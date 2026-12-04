@@ -9,6 +9,7 @@
 
 import { store } from './core/store.js';
 import { crmRepo, buildAllCustomerProfiles, buildDailyCallQueue } from './core/crmEngine.js';
+import { accRepo } from './core/accountingEngine.js';
 import { esc, hasPermission } from './core/security.js';
 import { faNumber, todayLongPersian } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
@@ -31,7 +32,7 @@ import { renderCustomersView } from './modules/customers.js';
 import { openCustomerProfileModal, refreshOpenCustomerProfile } from './modules/customerProfileModal.js';
 import { renderCrmView, openCallFormModal, setCrmInitialState } from './modules/crm.js';
 import { renderAnalyticsView } from './modules/analytics.js';
-import { renderAccountingView } from './modules/accounting.js';
+import { renderAccountingView, openOrderFinancialModal } from './modules/accounting.js';
 import { renderToolsView } from './modules/tools.js';
 import { openTeamChatModal } from './modules/teamChat.js';
 import { openBulkMessagingModal } from './modules/bulkMessaging.js';
@@ -59,6 +60,7 @@ const ctx = {
   actions: {
     openOrderForm: (id) => openOrderFormModal(ctx, id),
     openOrderDetail: (id) => openOrderDetailModal(ctx, id),
+    openOrderFinancial: (id) => openOrderFinancialModal(ctx, id),
     openMessageCenter: (opts) => openMessageCenterModal(ctx, opts),
     openBarcodeQueue: () => openBarcodeQueueModal(ctx),
     openLinkOrdersModal: () => openLinkOrdersModal(ctx),
@@ -348,6 +350,7 @@ function bootstrap() {
   };
   store.subscribe(handleStateChange);
   crmRepo.subscribe(handleStateChange);
+  accRepo.subscribe(handleStateChange);
   renderCurrentView();
   refreshConnectionBadge();
   autoDetectDockerServer();

@@ -56,8 +56,46 @@ const JWT_SECRET = loadOrCreateJwtSecret();
 
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@emperor.local').trim().toLowerCase();
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
+const ACCOUNTANT_EMAIL = (process.env.ACCOUNTANT_EMAIL || 'accountant@emperor.local').trim().toLowerCase();
+const ACCOUNTANT_PASSWORD = (process.env.ACCOUNTANT_PASSWORD || '').trim();
 const STAFF_EMAIL = (process.env.STAFF_EMAIL || 'staff@emperor.local').trim().toLowerCase();
 const STAFF_PASSWORD = (process.env.STAFF_PASSWORD || '').trim();
+
+function canAccessPrivate(user) {
+  return Boolean(user && (user.role === 'admin' || user.role === 'accountant'));
+}
+
+function mergePrivatePartSecurely(prevPrivate = {}, incomingPrivate = {}, user) {
+  const prevAcc = prevPrivate?.accData;
+  const nextAcc = incomingPrivate?.accData;
+  const merged = { ...incomingPrivate };
+
+  if (nextAcc && typeof nextAcc === 'object') {
+    const safeAcc = { ...nextAcc };
+
+    // Append-only audit log enforcement: historical audit records can never be modified or deleted.
+    const prevAudit = Array.isArray(prevAcc?.audit) ? prevAcc.audit : [];
+    const nextAudit = Array.isArray(nextAcc?.audit) ? nextAcc.audit : [];
+    const seenIds = new Set(prevAudit.map((e) => e?.id).filter(Boolean));
+    const appended = nextAudit.filter((e) => e && e.id && !seenIds.has(e.id));
+    safeAcc.audit = [...appended, ...prevAudit].slice(0, 5000);
+
+    // Non-admin users (including accountant) cannot unlock an already-closed accounting period.
+    if (user.role !== 'admin' && prevAcc?.periods && typeof prevAcc.periods === 'object') {
+      const nextPeriods = { ...(nextAcc.periods || {}) };
+      for (const [ym, meta] of Object.entries(prevAcc.periods)) {
+        if (meta && meta.closedAt && !nextPeriods[ym]?.closedAt) {
+          nextPeriods[ym] = meta;
+        }
+      }
+      safeAcc.periods = nextPeriods;
+    }
+
+    merged.accData = safeAcc;
+  }
+
+  return merged;
+}
 
 const ALLOWED_ORIGINS = new Set(
   (process.env.ALLOWED_ORIGINS || 'https://appassets.androidplatform.net')
@@ -231,7 +269,7 @@ async function handleApi(req, res, pathname) {
     return sendJson(req, res, 200, {
       ok: true,
       service: 'امپراطور چرم',
-      version: '4.0',
+      version: '5.0',
       authConfigured: Boolean(ADMIN_PASSWORD),
       rev: db.rev || 1,
       updatedAt: db.updatedAt || Date.now(),
@@ -251,6 +289,8 @@ async function handleApi(req, res, pathname) {
     let role = '';
     if (email === ADMIN_EMAIL && safeCompare(password, ADMIN_PASSWORD)) {
       role = 'admin';
+    } else if (ACCOUNTANT_PASSWORD && email === ACCOUNTANT_EMAIL && safeCompare(password, ACCOUNTANT_PASSWORD)) {
+      role = 'accountant';
     } else if (STAFF_PASSWORD && email === STAFF_EMAIL && safeCompare(password, STAFF_PASSWORD)) {
       role = 'staff';
     }
@@ -259,7 +299,7 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 401, { error: 'ایمیل یا رمز عبور نادرست است.' });
     }
 
-    const user = { email, role };
+    const user = { email, role, hasPrivateAccess: role === 'admin' || role === 'accountant' };
     const accessToken = signToken(user);
     return sendJson(req, res, 200, {
       accessToken,
@@ -276,7 +316,7 @@ async function handleApi(req, res, pathname) {
     const db = readDb();
     return sendJson(req, res, 200, {
       publicPart: db.publicPart || {},
-      privatePart: user.role === 'admin' ? db.privatePart || {} : {},
+      privatePart: canAccessPrivate(user) ? db.privatePart || {} : {},
       rev: db.rev || 1,
       updatedAt: db.updatedAt || Date.now(),
     });
@@ -289,13 +329,29 @@ async function handleApi(req, res, pathname) {
     }
     const body = await readJsonBody(req);
     const prev = readDb();
+    const currentRev = prev.rev || 1;
+
+    // Optimistic concurrency check: reject stale client writes with 409 Conflict
+    if (body.expectedRev !== undefined && body.expectedRev !== null) {
+      const expected = Number(body.expectedRev);
+      if (!Number.isInteger(expected) || expected !== currentRev) {
+        return sendJson(req, res, 409, {
+          error: 'تداخل همزمانی: داده از دستگاه دیگری ویرایش شده است. ابتدا نسخه جدید را دریافت کنید.',
+          code: 'CONFLICT',
+          serverRev: currentRev,
+        });
+      }
+    }
+
+    const nextPrivate =
+      canAccessPrivate(user) && body.privatePart && typeof body.privatePart === 'object'
+        ? mergePrivatePartSecurely(prev.privatePart || {}, body.privatePart, user)
+        : prev.privatePart || {};
+
     const next = {
       publicPart: body.publicPart && typeof body.publicPart === 'object' ? body.publicPart : prev.publicPart,
-      privatePart:
-        user.role === 'admin' && body.privatePart && typeof body.privatePart === 'object'
-          ? body.privatePart
-          : prev.privatePart,
-      rev: Math.max((prev.rev || 1) + 1, Number(body.rev || 1)),
+      privatePart: nextPrivate,
+      rev: currentRev + 1,
       updatedAt: Date.now(),
       updatedBy: user.email,
     };

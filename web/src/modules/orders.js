@@ -652,6 +652,7 @@ export function openOrderDetailModal(ctx, orderId) {
 
       <div class="toolbar">
         <button type="button" class="btn btn-sm btn-gold" id="od-customer-profile">👤 پروفایل مشتری</button>
+        ${hasPermission(ctx.store.getRoleState(), 'accounting.view') ? '<button type="button" class="btn btn-sm btn-primary" id="od-acc-edit">🧮 اعداد حسابداری</button>' : ''}
         <a class="btn btn-sm" href="${safeUrl(`tel:${order.phone}`)}">📞 تماس مستقیم</a>
         <button type="button" class="btn btn-sm" id="od-msg-center">💬 مرکز پیام</button>
         <button type="button" class="btn btn-sm" id="od-edit">✏️ ویرایش کامل</button>
@@ -771,6 +772,11 @@ export function openOrderDetailModal(ctx, orderId) {
       body.querySelector('#od-customer-profile')?.addEventListener('click', () => {
         close();
         ctx.actions.openCustomerProfile?.(order.phone);
+      });
+
+      body.querySelector('#od-acc-edit')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openOrderFinancial?.(order.id);
       });
 
       body.querySelector('#od-msg-center')?.addEventListener('click', () => {

@@ -758,3 +758,110 @@ button.kpi-card:hover {
 .queue-row .order-card-top {
   flex-wrap: wrap;
 }
+
+/* Accounting Module: SVG Trend Chart, Budgets, Lock Card & A4 Print */
+.acc-title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.acc-clickable-row {
+  cursor: pointer;
+}
+.acc-clickable-row:hover td {
+  background: var(--surface-tint);
+}
+.acc-lock-card {
+  max-width: 440px;
+  margin: 40px auto;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+.ok-text {
+  color: var(--ok);
+}
+.bad-text {
+  color: var(--bad);
+}
+.kpi-card.ok-bar {
+  border-inline-start: 4px solid var(--ok);
+}
+.kpi-card.bad-bar {
+  border-inline-start: 4px solid var(--bad);
+}
+.kpi-card.warn-bar {
+  border-inline-start: 4px solid var(--warn);
+}
+.svg-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.acc-trend-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.svg-grid-line {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.svg-bar-sales {
+  fill: var(--info);
+}
+.svg-bar-profit {
+  fill: var(--ok);
+}
+.svg-bar-exp {
+  fill: var(--bad);
+}
+.svg-axis-label {
+  fill: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.budget-progress {
+  width: 100%;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  accent-color: var(--ok);
+}
+.budget-progress.over {
+  accent-color: var(--bad);
+}
+.justify-center {
+  justify-content: center;
+}
+.print-only-header {
+  display: none;
+}
+
+@media print {
+  .no-print,
+  .app-header,
+  .desktop-nav,
+  .bottom-nav,
+  .quick-dial-wrap,
+  .urgent-banner,
+  .app-footer,
+  .subtabs {
+    display: none !important;
+  }
+  .print-only-header {
+    display: block;
+    margin-bottom: 16px;
+    border-bottom: 2px solid #222;
+    padding-bottom: 8px;
+  }
+  .panel {
+    break-inside: avoid;
+    box-shadow: none !important;
+    border: 1px solid #ccc !important;
+  }
+}
+

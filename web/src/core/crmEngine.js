@@ -474,7 +474,7 @@ class CrmRepository {
 
   #load() {
     const seed = createSeedCrmData();
-    const hasExisting = Boolean(localStorage.getItem(CRM_KEYS.codes));
+    const hasExisting = Boolean(globalThis.localStorage?.getItem(CRM_KEYS.codes));
     if (!hasExisting) {
       this.#persistAll(seed);
       return seed;

@@ -176,3 +176,53 @@ export function daysUntilJalaliBirthday(birthJalali) {
   const diff = toDayOfYear(bm, bd) - toDayOfYear(tm, td);
   return diff >= 0 ? diff : diff + 365;
 }
+
+/**
+ * تبدیل دقیق تاریخ شمسی (جلالی) به میلادی [gy, gm, gd]
+ * @param {number} jy
+ * @param {number} jm
+ * @param {number} jd
+ * @returns {[number, number, number]}
+ */
+export function jalaliToGregorian(jy, jm, jd) {
+  let y = Number(jy);
+  const m = Number(jm);
+  const d = Number(jd);
+  let gy;
+  if (y > 979) {
+    gy = 1600;
+    y -= 979;
+  } else {
+    gy = 621;
+  }
+  let days =
+    365 * y +
+    Math.floor(y / 33) * 8 +
+    Math.floor(((y % 33) + 3) / 4) +
+    78 +
+    d +
+    (m < 7 ? (m - 1) * 31 : (m - 7) * 30 + 186);
+  gy += 400 * Math.floor(days / 146097);
+  days %= 146097;
+  if (days > 36524) {
+    gy += 100 * Math.floor(--days / 36524);
+    days %= 36524;
+    if (days >= 365) days++;
+  }
+  gy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) {
+    gy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
+  let gd = days + 1;
+  const salA = [0, 31, (gy % 4 === 0 && gy % 100 !== 0) || gy % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  let gm;
+  for (gm = 0; gm < 13; gm++) {
+    const v = salA[gm];
+    if (gd <= v) break;
+    gd -= v;
+  }
+  return [gy, gm, gd];
+}
+

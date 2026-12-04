@@ -127,13 +127,28 @@ export function uid(prefix = 'id') {
 
 /**
  * جدول نقش‌ها و مجوزهای استاندارد (RBAC)
- * نکته امنیتی: این جدول برای تجربه کاربری در فرانت‌اند است و در اتصال به سرور/Supabase
- * باید عیناً توسط RLS یا Middleware سرور نیز بررسی شود (فایل web/sql/schema.sql).
+ * نکته امنیتی: در اتصال به سرور داکر، دسترسی به داده‌های خصوصی/حسابداری
+ * در سمت سرور (server/server.mjs) نیز بر اساس توکن JWT بررسی و اعمال می‌شود.
  */
 export const ROLE_PRESETS = Object.freeze({
   admin: {
-    label: 'مدیر کل',
+    label: '⭐ سرپرست / مدیر کل',
     permissions: ['*'],
+  },
+  accountant: {
+    label: '🧾 حسابدار',
+    permissions: [
+      'today.view',
+      'orders.view',
+      'customers.view',
+      'analytics.view',
+      'priv.view',
+      'accounting.view', 'accounting.edit',
+      'acc.exp', 'acc.csv', 'acc.add', 'acc.miss', 'acc.set', 'acc.edit',
+      'acc.ledger', 'acc.close', 'acc.settle', 'acc.supplier', 'acc.cheque', 'acc.backup',
+      // عمداً بدون acc.unlock و acc.audit طبق سیاست دسترسی
+      'tools.export',
+    ],
   },
   operator: {
     label: 'اپراتور فروش و CRM',
@@ -156,16 +171,6 @@ export const ROLE_PRESETS = Object.freeze({
       'packing.view', 'packing.update',
       'parcels.view', 'parcels.import',
       'chat.use',
-    ],
-  },
-  accountant: {
-    label: 'حسابدار',
-    permissions: [
-      'today.view',
-      'orders.view',
-      'analytics.view',
-      'accounting.view', 'accounting.edit',
-      'tools.export',
     ],
   },
   viewer: {

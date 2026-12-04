@@ -12,6 +12,8 @@ services:
       DATA_DIR: "/data"
       ADMIN_EMAIL: "${ADMIN_EMAIL:-admin@emperor.local}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      ACCOUNTANT_EMAIL: "${ACCOUNTANT_EMAIL:-accountant@emperor.local}"
+      ACCOUNTANT_PASSWORD: "${ACCOUNTANT_PASSWORD:-}"
       STAFF_EMAIL: "${STAFF_EMAIL:-staff@emperor.local}"
       STAFF_PASSWORD: "${STAFF_PASSWORD:-}"
       JWT_SECRET: "${JWT_SECRET:-}"

@@ -9,6 +9,9 @@
 import { sessionStore } from '../core/security.js';
 import { store } from '../core/store.js';
 import { crmRepo } from '../core/crmEngine.js';
+import { accRepo } from '../core/accountingEngine.js';
+
+let lastSyncedRev = null;
 
 function mergeById(localArr = [], remoteArr = []) {
   const map = new Map();
@@ -44,6 +47,7 @@ function splitPayload(state) {
       supportChat: state.supportChat,
       auditLog: state.auditLog,
       crmData: crmRepo.exportSnapshot(),
+      accData: accRepo.exportSnapshot(),
     },
   };
 }
@@ -150,6 +154,9 @@ class DockerRestAdapter {
 
   async pull() {
     const data = await this.#request('/sync/snapshot');
+    if (Number.isInteger(data?.rev)) {
+      lastSyncedRev = data.rev;
+    }
     store.update((s) => {
       if (Array.isArray(data?.publicPart?.orders)) s.orders = mergeById(s.orders, data.publicPart.orders);
       if (Array.isArray(data?.publicPart?.parcels)) s.parcels = mergeById(s.parcels, data.publicPart.parcels);
@@ -161,17 +168,27 @@ class DockerRestAdapter {
     if (data?.privatePart?.crmData) {
       crmRepo.importSnapshot(data.privatePart.crmData);
     }
-    return { ok: true, merged: true, message: 'تمام داده‌ها و CRM از سرور داکر دریافت و ادغام شد.' };
+    if (data?.privatePart?.accData) {
+      accRepo.importSnapshot(data.privatePart.accData);
+    }
+    return { ok: true, merged: true, message: 'تمام داده‌ها، CRM و حسابداری از سرور داکر دریافت و ادغام شد.' };
   }
 
   async push() {
     const state = store.getState();
-    const payload = { ...splitPayload(state), rev: state.rev };
-    await this.#request('/sync/snapshot', {
+    const payload = {
+      ...splitPayload(state),
+      rev: state.rev,
+      ...(lastSyncedRev !== null ? { expectedRev: lastSyncedRev } : {}),
+    };
+    const res = await this.#request('/sync/snapshot', {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
-    return { ok: true, message: 'تغییرات روی سرور داکر ذخیره شد.' };
+    if (Number.isInteger(res?.rev)) {
+      lastSyncedRev = res.rev;
+    }
+    return { ok: true, rev: res?.rev, message: 'تغییرات روی سرور داکر ذخیره شد.' };
   }
 }
 
