@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-8dHODlFHdYLpNdknaMHonbUFsdNzMAyl9C8DDIv+mTc='; style-src 'sha256-LVpKDSdIsj3RcufxMP6bw5JdiX2oIzjPzDr5ssAaExc='; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-kFh3jQ0JlBJUCcJ+S4VGmSuSYk8EPpYr996Ns1IjWYA='; style-src 'sha256-mkYJ98yxZgE1SJ5DGYiWgNFeVWLVxyiPycdils1mKvw='; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="theme-color" content="#27180E" />
@@ -1477,6 +1477,39 @@ button.kpi-card:hover {
   }
 }
 
+
+/* زیرتب‌های حسابداری */
+.subtabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.subtab-btn { flex: none; white-space: nowrap; min-height: 40px; padding: 8px 14px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--surface); color: var(--ink-secondary); font-size: 0.83rem; font-weight: 700; }
+.subtab-btn.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+
+/* فیلتر جمع‌شونده حسابداری */
+.acc-filters { flex: 1 1 100%; }
+.acc-filters > summary { display: inline-flex; list-style: none; cursor: pointer; }
+.acc-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
+.acc-filter-grid > * { width: 100%; min-width: 0; }
+
+/* جدول‌ها: به جای فشرده شدن، افقی کشیده شوند */
+.table-wrap table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.table-wrap th, .table-wrap td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+
+/* چیدمان مرتب موبایل */
+@media (max-width: 780px) {
+  #btn-link-orders, #btn-theme-toggle { display: none; }
+  .brand-copy h1 { white-space: nowrap; font-size: 0.92rem; }
+  .topbar { gap: 6px; }
+  .brand-badge { display: none; }
+  #conn-label { display: block; max-width: 74px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .urgent-banner { flex-wrap: nowrap; padding: 6px 8px; gap: 6px; }
+  .urgent-chips { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .urgent-chips > * { flex: none; white-space: nowrap; }
+  #urg-dismiss { flex: none; font-size: 0; }
+  #urg-dismiss::after { content: "✕"; font-size: 0.9rem; }
+  .chip-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
+  .chip-bar > * { flex: none; white-space: nowrap; }
+  .main-content { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+  .quick-dial-fab { width: 48px; height: 48px; }
+}
 </style>
 </head>
 <body>
@@ -1880,8 +1913,8 @@ function renderUrgentBanner() {
 
   el.hidden = false;
   el.innerHTML = `
-    <div class="toolbar">
-      <strong>🔔 یادآور فوری:</strong>
+    <div class="toolbar urgent-chips">
+      <strong>🔔</strong>
       ${chips.join('')}
     </div>
     <button type="button" class="btn btn-sm" id="urg-dismiss" aria-label="بستن یادآور">بستن ✕</button>
@@ -2002,8 +2035,16 @@ function openMobileMoreSheet() {
       ${extraRoutes
         .map((r) => `<button type="button" class="btn" data-more-go="${esc(r)}">${esc(ROUTES[r].title)}</button>`)
         .join('')}
+      <button type="button" class="btn" data-more-click="btn-link-orders">🔗 سفارش‌های لینک آنلاین</button>
+      <button type="button" class="btn" data-more-click="btn-theme-toggle">🌓 پوسته روشن / تاریک</button>
     </div>`,
     onMount(body, close) {
+      body.querySelectorAll('[data-more-click]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          close();
+          document.getElementById(btn.dataset.moreClick)?.click();
+        });
+      });
       body.querySelectorAll('[data-more-go]').forEach((btn) => {
         btn.addEventListener('click', () => {
           close();
@@ -8260,6 +8301,11 @@ function openInAppConfirm({ title, message, confirmLabel = 'تأیید', danger 
   });
 }
 
+/** نمایش ماه شمسی (۱۴۰۵/۰۹) بدون تبدیل آن به عدد */
+function faMonth(ym) {
+  return String(ym).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
+}
+
 /** نمودار ساده SVG روند ماهانه بدون کتابخانه خارجی و بدون inline style */
 function buildSvgTrendChart(series, masked) {
   if (!series.length) return '<div class="empty-state">داده‌ای برای نمودار موجود نیست.</div>';
@@ -8293,7 +8339,7 @@ function buildSvgTrendChart(series, masked) {
         <rect class="svg-bar-sales" x="${cx - barW * 1.5}" y="${ySales}" width="${barW - 1}" height="${hSales}" rx="3" />
         <rect class="svg-bar-profit" x="${cx - barW * 0.5}" y="${yProfit}" width="${barW - 1}" height="${hProfit}" rx="3" />
         <rect class="svg-bar-exp" x="${cx + barW * 0.5}" y="${yExp}" width="${barW - 1}" height="${hExp}" rx="3" />
-        <text class="svg-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${esc(faNumber(s.ym))}</text>
+        <text class="svg-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${esc(faMonth(s.ym))}</text>
       </g>`;
     })
     .join('');
@@ -8582,7 +8628,7 @@ function renderAccountingView(root, ctx) {
         <div class="toolbar justify-between">
           <div class="toolbar">
             <h2 class="acc-title">🧮 حسابداری امپراطور چرم</h2>
-            <span class="pill ${isClosed ? 'pill-bad' : 'pill-ok'}">${isClosed ? `🔒 ماه ${faNumber(uiState.month)} بسته است` : `📂 دوره ${faNumber(uiState.month)} باز`}</span>
+            <span class="pill ${isClosed ? 'pill-bad' : 'pill-ok'}">${isClosed ? `🔒 ماه ${faMonth(uiState.month)} بسته است` : `📂 دوره ${faMonth(uiState.month)} باز`}</span>
           </div>
           <div class="toolbar">
             <button type="button" class="btn btn-sm ${masked ? 'btn-gold' : ''}" id="acc-mask-btn" aria-label="حالت نمایش عمومی">
@@ -8614,6 +8660,9 @@ function renderAccountingView(root, ctx) {
             <input class="input ltr w-short" id="acc-month-inp" value="${esc(uiState.month)}" aria-label="ماه شمسی" />
             <button type="button" class="btn btn-sm" id="acc-next-m" aria-label="ماه بعد">⬅️</button>
           </div>
+          <details class="acc-filters" ${uiState.startDate || uiState.endDate || uiState.seller || uiState.category || uiState.supplier || uiState.payMethod ? 'open' : ''}>
+            <summary class="btn btn-sm">🔎 فیلترها</summary>
+            <div class="acc-filter-grid">
           <input class="input ltr w-date" id="acc-start-inp" placeholder="از YYYY/MM/DD" value="${esc(uiState.startDate)}" aria-label="تاریخ شروع" />
           <input class="input ltr w-date" id="acc-end-inp" placeholder="تا YYYY/MM/DD" value="${esc(uiState.endDate)}" aria-label="تاریخ پایان" />
           <select class="select" id="acc-flt-seller" aria-label="فیلتر فروشنده">
@@ -8634,6 +8683,8 @@ function renderAccountingView(root, ctx) {
           </select>
           <button type="button" class="btn btn-sm btn-primary" id="acc-apply-flt">اعمال فیلتر</button>
           ${uiState.startDate || uiState.endDate || uiState.seller || uiState.category || uiState.supplier || uiState.payMethod ? '<button type="button" class="btn btn-sm" id="acc-clear-flt">پاک کردن</button>' : ''}
+            </div>
+          </details>
         </div>
 
         <!-- ۹ تب داخلی حسابداری -->
@@ -8834,26 +8885,26 @@ function renderSummaryTab(container, { state, summary, accData, omMap, cxMap, ro
 
   container.querySelector('#sum-close-period')?.addEventListener('click', () => {
     openInAppConfirm({
-      title: `بستن دوره مالی ${faNumber(uiState.month)}`,
-      message: `با بستن ماه ${faNumber(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
+      title: `بستن دوره مالی ${faMonth(uiState.month)}`,
+      message: `با بستن ماه ${faMonth(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
       confirmLabel: '🔒 بستن قطعی ماه',
       danger: true,
       onConfirm() {
         accRepo.closePeriod(uiState.month, actor, role);
-        showToast(`دوره مالی ${faNumber(uiState.month)} با موفقیت بسته شد.`, 'ok');
+        showToast(`دوره مالی ${faMonth(uiState.month)} با موفقیت بسته شد.`, 'ok');
       },
     });
   });
 
   container.querySelector('#sum-reopen-period')?.addEventListener('click', () => {
     openInAppConfirm({
-      title: `باز کردن دوره بسته‌شده ${faNumber(uiState.month)}`,
+      title: `باز کردن دوره بسته‌شده ${faMonth(uiState.month)}`,
       message: 'بازگشایی ماه بسته‌شده در لاگ ممیزی ثبت دائمی می‌شود.',
       confirmLabel: '🔓 بازگشایی دوره',
       requireReason: true,
       onConfirm(reason) {
         accRepo.reopenPeriod(uiState.month, reason, actor, role);
-        showToast(`دوره ${faNumber(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
+        showToast(`دوره ${faMonth(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
       },
     });
   });

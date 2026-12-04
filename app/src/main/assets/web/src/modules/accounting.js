@@ -106,6 +106,11 @@ function openInAppConfirm({ title, message, confirmLabel = 'تأیید', danger 
   });
 }
 
+/** نمایش ماه شمسی (۱۴۰۵/۰۹) بدون تبدیل آن به عدد */
+function faMonth(ym) {
+  return String(ym).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
+}
+
 /** نمودار ساده SVG روند ماهانه بدون کتابخانه خارجی و بدون inline style */
 function buildSvgTrendChart(series, masked) {
   if (!series.length) return '<div class="empty-state">داده‌ای برای نمودار موجود نیست.</div>';
@@ -139,7 +144,7 @@ function buildSvgTrendChart(series, masked) {
         <rect class="svg-bar-sales" x="${cx - barW * 1.5}" y="${ySales}" width="${barW - 1}" height="${hSales}" rx="3" />
         <rect class="svg-bar-profit" x="${cx - barW * 0.5}" y="${yProfit}" width="${barW - 1}" height="${hProfit}" rx="3" />
         <rect class="svg-bar-exp" x="${cx + barW * 0.5}" y="${yExp}" width="${barW - 1}" height="${hExp}" rx="3" />
-        <text class="svg-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${esc(faNumber(s.ym))}</text>
+        <text class="svg-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${esc(faMonth(s.ym))}</text>
       </g>`;
     })
     .join('');
@@ -428,7 +433,7 @@ export function renderAccountingView(root, ctx) {
         <div class="toolbar justify-between">
           <div class="toolbar">
             <h2 class="acc-title">🧮 حسابداری امپراطور چرم</h2>
-            <span class="pill ${isClosed ? 'pill-bad' : 'pill-ok'}">${isClosed ? `🔒 ماه ${faNumber(uiState.month)} بسته است` : `📂 دوره ${faNumber(uiState.month)} باز`}</span>
+            <span class="pill ${isClosed ? 'pill-bad' : 'pill-ok'}">${isClosed ? `🔒 ماه ${faMonth(uiState.month)} بسته است` : `📂 دوره ${faMonth(uiState.month)} باز`}</span>
           </div>
           <div class="toolbar">
             <button type="button" class="btn btn-sm ${masked ? 'btn-gold' : ''}" id="acc-mask-btn" aria-label="حالت نمایش عمومی">
@@ -460,6 +465,9 @@ export function renderAccountingView(root, ctx) {
             <input class="input ltr w-short" id="acc-month-inp" value="${esc(uiState.month)}" aria-label="ماه شمسی" />
             <button type="button" class="btn btn-sm" id="acc-next-m" aria-label="ماه بعد">⬅️</button>
           </div>
+          <details class="acc-filters" ${uiState.startDate || uiState.endDate || uiState.seller || uiState.category || uiState.supplier || uiState.payMethod ? 'open' : ''}>
+            <summary class="btn btn-sm">🔎 فیلترها</summary>
+            <div class="acc-filter-grid">
           <input class="input ltr w-date" id="acc-start-inp" placeholder="از YYYY/MM/DD" value="${esc(uiState.startDate)}" aria-label="تاریخ شروع" />
           <input class="input ltr w-date" id="acc-end-inp" placeholder="تا YYYY/MM/DD" value="${esc(uiState.endDate)}" aria-label="تاریخ پایان" />
           <select class="select" id="acc-flt-seller" aria-label="فیلتر فروشنده">
@@ -480,6 +488,8 @@ export function renderAccountingView(root, ctx) {
           </select>
           <button type="button" class="btn btn-sm btn-primary" id="acc-apply-flt">اعمال فیلتر</button>
           ${uiState.startDate || uiState.endDate || uiState.seller || uiState.category || uiState.supplier || uiState.payMethod ? '<button type="button" class="btn btn-sm" id="acc-clear-flt">پاک کردن</button>' : ''}
+            </div>
+          </details>
         </div>
 
         <!-- ۹ تب داخلی حسابداری -->
@@ -680,26 +690,26 @@ function renderSummaryTab(container, { state, summary, accData, omMap, cxMap, ro
 
   container.querySelector('#sum-close-period')?.addEventListener('click', () => {
     openInAppConfirm({
-      title: `بستن دوره مالی ${faNumber(uiState.month)}`,
-      message: `با بستن ماه ${faNumber(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
+      title: `بستن دوره مالی ${faMonth(uiState.month)}`,
+      message: `با بستن ماه ${faMonth(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
       confirmLabel: '🔒 بستن قطعی ماه',
       danger: true,
       onConfirm() {
         accRepo.closePeriod(uiState.month, actor, role);
-        showToast(`دوره مالی ${faNumber(uiState.month)} با موفقیت بسته شد.`, 'ok');
+        showToast(`دوره مالی ${faMonth(uiState.month)} با موفقیت بسته شد.`, 'ok');
       },
     });
   });
 
   container.querySelector('#sum-reopen-period')?.addEventListener('click', () => {
     openInAppConfirm({
-      title: `باز کردن دوره بسته‌شده ${faNumber(uiState.month)}`,
+      title: `باز کردن دوره بسته‌شده ${faMonth(uiState.month)}`,
       message: 'بازگشایی ماه بسته‌شده در لاگ ممیزی ثبت دائمی می‌شود.',
       confirmLabel: '🔓 بازگشایی دوره',
       requireReason: true,
       onConfirm(reason) {
         accRepo.reopenPeriod(uiState.month, reason, actor, role);
-        showToast(`دوره ${faNumber(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
+        showToast(`دوره ${faMonth(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
       },
     });
   });

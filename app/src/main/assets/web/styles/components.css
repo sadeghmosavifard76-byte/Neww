@@ -865,3 +865,36 @@ button.kpi-card:hover {
   }
 }
 
+
+/* زیرتب‌های حسابداری */
+.subtabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.subtab-btn { flex: none; white-space: nowrap; min-height: 40px; padding: 8px 14px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--surface); color: var(--ink-secondary); font-size: 0.83rem; font-weight: 700; }
+.subtab-btn.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+
+/* فیلتر جمع‌شونده حسابداری */
+.acc-filters { flex: 1 1 100%; }
+.acc-filters > summary { display: inline-flex; list-style: none; cursor: pointer; }
+.acc-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
+.acc-filter-grid > * { width: 100%; min-width: 0; }
+
+/* جدول‌ها: به جای فشرده شدن، افقی کشیده شوند */
+.table-wrap table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.table-wrap th, .table-wrap td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+
+/* چیدمان مرتب موبایل */
+@media (max-width: 780px) {
+  #btn-link-orders, #btn-theme-toggle { display: none; }
+  .brand-copy h1 { white-space: nowrap; font-size: 0.92rem; }
+  .topbar { gap: 6px; }
+  .brand-badge { display: none; }
+  #conn-label { display: block; max-width: 74px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .urgent-banner { flex-wrap: nowrap; padding: 6px 8px; gap: 6px; }
+  .urgent-chips { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .urgent-chips > * { flex: none; white-space: nowrap; }
+  #urg-dismiss { flex: none; font-size: 0; }
+  #urg-dismiss::after { content: "✕"; font-size: 0.9rem; }
+  .chip-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
+  .chip-bar > * { flex: none; white-space: nowrap; }
+  .main-content { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+  .quick-dial-fab { width: 48px; height: 48px; }
+}

@@ -142,8 +142,8 @@ function renderUrgentBanner() {
 
   el.hidden = false;
   el.innerHTML = `
-    <div class="toolbar">
-      <strong>🔔 یادآور فوری:</strong>
+    <div class="toolbar urgent-chips">
+      <strong>🔔</strong>
       ${chips.join('')}
     </div>
     <button type="button" class="btn btn-sm" id="urg-dismiss" aria-label="بستن یادآور">بستن ✕</button>
@@ -264,8 +264,16 @@ function openMobileMoreSheet() {
       ${extraRoutes
         .map((r) => `<button type="button" class="btn" data-more-go="${esc(r)}">${esc(ROUTES[r].title)}</button>`)
         .join('')}
+      <button type="button" class="btn" data-more-click="btn-link-orders">🔗 سفارش‌های لینک آنلاین</button>
+      <button type="button" class="btn" data-more-click="btn-theme-toggle">🌓 پوسته روشن / تاریک</button>
     </div>`,
     onMount(body, close) {
+      body.querySelectorAll('[data-more-click]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          close();
+          document.getElementById(btn.dataset.moreClick)?.click();
+        });
+      });
       body.querySelectorAll('[data-more-go]').forEach((btn) => {
         btn.addEventListener('click', () => {
           close();
