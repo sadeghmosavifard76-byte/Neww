@@ -1,0 +1,10 @@
+{
+  "name": "emperor-leather-server",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Emperor Leather self-hosted web panel and sync API server for Docker",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

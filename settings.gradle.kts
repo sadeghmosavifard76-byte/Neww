@@ -24,6 +24,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "CharmYar"
+rootProject.name = "EmperorLeather"
 
 include(":app")

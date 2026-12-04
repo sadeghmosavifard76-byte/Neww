@@ -1,4 +1,4 @@
-name: Build CharmYar Android APK
+name: Build Emperor Leather Android APK
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-android:
-    name: Build Android Release APK
+    name: Build Emperor Leather APK
     runs-on: ubuntu-latest
 
     steps:
@@ -42,24 +42,6 @@ jobs:
             "platforms;android-36.1" \
             "build-tools;36.0.0"
 
-      - name: Restore app/google-services.json
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-        run: |
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
-            fi
-          fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json! Firebase AI Logic requires google-services.json to initialize FirebaseApp."
-            echo "Add your app/google-services.json content as a GitHub Actions secret named GOOGLE_SERVICES_JSON (Settings -> Secrets and variables -> Actions)."
-            exit 1
-          fi
-
       - name: Prepare signing keystores for CI
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -83,12 +65,12 @@ jobs:
             STORE_PW="$SECRET_STORE_PASSWORD"
             KEY_PW="$SECRET_KEY_PASSWORD"
           else
-            STORE_PW="${SECRET_STORE_PASSWORD:-charmyar_ci_store_pass}"
+            STORE_PW="${SECRET_STORE_PASSWORD:-emperor_leather_ci_store}"
             KEY_PW="${SECRET_KEY_PASSWORD:-$STORE_PW}"
             keytool -genkeypair -v -keystore "$RELEASE_KS" \
               -storepass "$STORE_PW" -alias upload -keypass "$KEY_PW" \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=CharmYar,O=CharmYar,C=IR"
+              -dname "CN=EmperorLeather,O=EmperorLeather,C=IR"
           fi
           echo "KEYSTORE_PATH=$RELEASE_KS" >> "$GITHUB_ENV"
           echo "STORE_PASSWORD=$STORE_PW" >> "$GITHUB_ENV"
@@ -99,7 +81,7 @@ jobs:
         with:
           gradle-version: 9.3.1
 
-      - name: Build Release APK (uses reCAPTCHA App Check for real devices)
+      - name: Build Emperor Leather Release APK
         run: |
           for attempt in 1 2; do
             gradle :app:assembleRelease \
@@ -117,13 +99,15 @@ jobs:
             sleep 15
           done
 
-      - name: Verify APK output
-        run: ls -lh app/build/outputs/apk/release/*.apk
+      - name: Rename and verify APK output
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/emperor-leather.apk
+          ls -lh app/build/outputs/apk/release/*.apk
 
       - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: charmyar-android-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: emperor-leather-android-apk
+          path: app/build/outputs/apk/release/emperor-leather.apk
           if-no-files-found: error
           retention-days: 30

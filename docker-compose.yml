@@ -1,0 +1,24 @@
+services:
+  emperor-leather:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: emperor-leather
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      DATA_DIR: "/data"
+      ADMIN_EMAIL: "${ADMIN_EMAIL:-admin@emperor.local}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      STAFF_EMAIL: "${STAFF_EMAIL:-staff@emperor.local}"
+      STAFF_PASSWORD: "${STAFF_PASSWORD:-}"
+      JWT_SECRET: "${JWT_SECRET:-}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-https://appassets.androidplatform.net}"
+    volumes:
+      - emperor_data:/data
+
+volumes:
+  emperor_data:
+    driver: local

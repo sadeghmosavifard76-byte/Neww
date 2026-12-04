@@ -519,6 +519,38 @@ class CrmRepository {
     this.#emit();
   }
 
+  exportSnapshot() {
+    return JSON.parse(JSON.stringify(this.#data));
+  }
+
+  importSnapshot(snap) {
+    if (!snap || typeof snap !== 'object') return;
+    this.mutate((d) => {
+      if (snap.crm && typeof snap.crm === 'object') d.crm = { ...d.crm, ...snap.crm };
+      if (Array.isArray(snap.rem)) {
+        const map = new Map(d.rem.map((r) => [r.id, r]));
+        snap.rem.forEach((r) => r?.id && map.set(r.id, r));
+        d.rem = Array.from(map.values());
+      }
+      if (snap.cx && typeof snap.cx === 'object') d.cx = { ...d.cx, ...snap.cx };
+      if (snap.om && typeof snap.om === 'object') d.om = { ...d.om, ...snap.om };
+      if (snap.cd && typeof snap.cd === 'object') d.cd = { ...d.cd, ...snap.cd };
+      if (snap.codes && typeof snap.codes === 'object') {
+        d.codes = {
+          customers: { ...(d.codes?.customers || {}), ...(snap.codes.customers || {}) },
+          orders: { ...(d.codes?.orders || {}), ...(snap.codes.orders || {}) },
+          nextCustomerCode: Math.max(d.codes?.nextCustomerCode || 1001, snap.codes.nextCustomerCode || 1001),
+          nextOrderCode: Math.max(d.codes?.nextOrderCode || 1001, snap.codes.nextOrderCode || 1001),
+        };
+      }
+      if (Array.isArray(snap.pbxCalls)) {
+        const map = new Map(d.pbxCalls.map((c) => [c.id, c]));
+        snap.pbxCalls.forEach((c) => c?.id && map.set(c.id, c));
+        d.pbxCalls = Array.from(map.values());
+      }
+    });
+  }
+
   ensureCustomerCode(canonPhone) {
     if (!canonPhone) return null;
     if (!this.#data.codes.customers[canonPhone]) {

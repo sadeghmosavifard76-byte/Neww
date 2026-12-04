@@ -1,50 +1,37 @@
 <resources>
-    <string name="app_name">چرم‌یار</string>
-    <string name="app_subtitle">مشاور تخصصی خرید چرم طبیعی</string>
+    <string name="app_name">امپراطور چرم</string>
+    <string name="app_subtitle">سامانه مدیریت سفارش‌ها و CRM</string>
 
-    <!-- Navigation -->
-    <string name="nav_chat">مشاور هوشمند</string>
-    <string name="nav_guide">پاسخ‌های آماده</string>
-    <string name="nav_verdict">جمع‌بندی خرید</string>
-    <string name="nav_tracking">پیگیری سفارش</string>
+    <!-- Top Bar & Connection -->
+    <string name="mode_offline_label">آفلاین (داخلی)</string>
+    <string name="mode_server_label">متصل به سرور</string>
+    <string name="server_settings_btn">سرور</string>
+    <string name="reload_btn_cd">بارگذاری مجدد</string>
+    <string name="home_btn_cd">صفحه اصلی</string>
+    <string name="back_btn_cd">بازگشت</string>
 
-    <!-- Chat Screen -->
-    <string name="chat_hero_title">مشاور اختصاصی چرم طبیعی شما</string>
-    <string name="chat_hero_subtitle">از جنس چرم و زیره کفش تا ست کردن کیف و لباس — هر سوالی دارید بپرسید تا بهترین خرید شخصی خود را انجام دهید.</string>
-    <string name="chat_input_placeholder">سوال خود درباره کفش، کیف، زیره یا ست کردن را بنویسید…</string>
-    <string name="chat_send_cd">ارسال پیام</string>
-    <string name="chat_reset_cd">شروع گفتگوی جدید</string>
-    <string name="chat_generate_verdict_cta">دریافت جمع‌بندی نهایی خرید</string>
-    <string name="chat_quick_prompts_title">پرسش‌های آماده و سریع</string>
-    <string name="chat_thinking">استاد چرم‌یار در حال بررسی و نگارش پاسخ…</string>
-    <string name="chat_retry">تلاش مجدد</string>
-    <string name="chat_copy_cd">کپی متن</string>
+    <!-- Server Connection Sheet -->
+    <string name="sheet_title">اتصال اپلیکیشن به سرور امپراطور چرم</string>
+    <string name="sheet_subtitle">اپلیکیشن به صورت پیش‌فرض با تمام امکانات روی گوشی کار می‌کند. برای همگام‌سازی با سایت و سرور داکر خود، آدرس سرور را وارد کنید.</string>
+    <string name="mode_local_title">حالت داخلی (آفلاین و آماده)</string>
+    <string name="mode_local_desc">اجرای مستقیم و سریع تمام بخش‌های CRM، سفارش‌ها و حسابداری روی گوشی</string>
+    <string name="mode_remote_title">حالت سرور داکر شما (آنلاین)</string>
+    <string name="mode_remote_desc">باز کردن مستقیم سایت نصب‌شده روی سرور داکر یا گیت‌هاب پیج شما</string>
+    <string name="server_url_label">آدرس سایت یا سرور داکر شما</string>
+    <string name="server_url_hint">مثلاً https://yourdomain.ir یا http://1.2.3.4:3000</string>
+    <string name="quick_github_pages_btn">آدرس گیت‌هاب پیج من</string>
+    <string name="test_connection_btn">تست اتصال سرور</string>
+    <string name="save_and_apply_btn">ذخیره و اعمال</string>
+    <string name="testing_connection">در حال بررسی ارتباط با سرور…</string>
+    <string name="connection_ok">سرور امپراطور چرم در دسترس و آماده است</string>
+    <string name="connection_fail">سرور پاسخ نداد؛ آدرس یا روشن بودن داکر را بررسی کنید</string>
+    <string name="invalid_url_msg">آدرس باید با http:// یا https:// شروع شود</string>
 
-    <!-- Guide Screen -->
-    <string name="guide_title">دانشنامه و پاسخ‌های آماده</string>
-    <string name="guide_subtitle">پاسخ دقیق به مهم‌ترین پرسش‌های خرید چرم، زیره کفش و ست کردن استایل</string>
-    <string name="guide_tab_leathers">انواع چرم</string>
-    <string name="guide_tab_soles">انواع زیره</string>
-    <string name="guide_tab_styling">ست کردن</string>
-    <string name="guide_tab_faq">پاسخ‌های آماده</string>
-    <string name="guide_ask_in_chat">ادامه در چت هوشمند</string>
-
-    <!-- Verdict Screen -->
-    <string name="verdict_title">جمع‌بندی نهایی خرید شما</string>
-    <string name="verdict_subtitle">نسخه شخصی‌سازی‌شده برای خرید مطمئن کفش و کیف چرم طبیعی</string>
-    <string name="verdict_wizard_title">مشخصات خرید شخصی خود را انتخاب کنید</string>
-    <string name="verdict_wizard_desc">اگر هنوز چت نکرده‌اید یا می‌خواهید سریع جمع‌بندی بگیرید، نیازتان را انتخاب کنید تا هوشمند برایتان نسخه خرید بسازیم.</string>
-    <string name="verdict_generate_btn">ساخت جمع‌بندی نهایی هوشمند</string>
-    <string name="verdict_from_chat_btn">به‌روزرسانی جمع‌بندی بر اساس گفتگوی چت</string>
-    <string name="verdict_share_btn">اشتراک‌گذاری نسخه خرید</string>
-    <string name="verdict_copy_btn">کپی چک‌لیست</string>
-    <string name="verdict_copied_toast">جمع‌بندی خرید در حافظه کپی شد</string>
-    <string name="verdict_loading">در حال تحلیل نیازهای شما و تدوین نسخه نهایی خرید…</string>
-
-    <!-- Order Tracking Admin Screen -->
-    <string name="tracking_title">امپراطور چرم · پیگیری ارسال</string>
-    <string name="tracking_subtitle">مدیریت سریع سفارش‌ها، صف بسته‌بندی و ثبت کد رهگیری ۲۴ رقمی پست</string>
-    <string name="tracking_search_hint">جستجوی نام مشتری، شهر، محصول یا کد رهگیری…</string>
-    <string name="tracking_add_order">ثبت سفارش جدید</string>
-    <string name="tracking_web_note">نسخه کامل و ماژولار وب (شامل CRM، حسابداری، باشگاه مشتریان، چت تیمی و اتصال به سرور داخلی) در پوشه web/ آماده استقرار روی GitHub Pages قرار دارد.</string>
+    <!-- Error / Loading States -->
+    <string name="loading_panel">در حال بارگذاری سامانه امپراطور چرم…</string>
+    <string name="error_title">ارتباط با سرور برقرار نشد</string>
+    <string name="error_desc">لطفاً اتصال اینترنت یا آدرس سرور داکر خود را بررسی کنید، یا موقتاً به حالت داخلی آفلاین بروید.</string>
+    <string name="retry_btn">تلاش مجدد</string>
+    <string name="switch_to_offline_btn">استفاده از حالت آفلاین داخلی</string>
+    <string name="file_exported_msg">فایل آماده اشتراک‌گذاری و ذخیره است</string>
 </resources>

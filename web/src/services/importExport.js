@@ -10,6 +10,10 @@ import { ORDER_STATUSES, PAYMENT_METHODS } from '../core/store.js';
  * دانلود ایمن فایل در مرورگر بدون هیچ لینک ناامن
  */
 export function downloadBlob(filename, content, mimeType = 'text/plain;charset=utf-8') {
+  if (typeof window !== 'undefined' && window.EmperorAndroid?.saveTextFile) {
+    window.EmperorAndroid.saveTextFile(String(filename), String(content), String(mimeType));
+    return;
+  }
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

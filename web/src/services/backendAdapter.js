@@ -9,6 +9,7 @@
 
 import { sessionStore } from '../core/security.js';
 import { store } from '../core/store.js';
+import { crmRepo } from '../core/crmEngine.js';
 
 /**
  * ادغام هوشمند آرایه‌ها هنگام تعارض هم‌زمانی (Optimistic Concurrency Merge)
@@ -47,7 +48,9 @@ function splitPayload(state) {
       expenses: state.expenses,
       accountingSettings: state.accountingSettings,
       teamChat: state.teamChat,
+      supportChat: state.supportChat,
       auditLog: state.auditLog,
+      crmData: crmRepo.exportSnapshot(),
     },
   };
 }
@@ -188,11 +191,12 @@ class DomesticRestAdapter {
 
   #assertConfig() {
     if (!this.baseUrl) {
-      throw new Error('آدرس سرور داخلی در تنظیمات وارد نشده است.');
+      throw new Error('آدرس سرور داکر/داخلی در تنظیمات وارد نشده است (مثلاً /api/v1 یا https://domain.ir/api/v1).');
     }
+    if (this.baseUrl.startsWith('/')) return;
     const parsed = new URL(this.baseUrl);
-    if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost') {
-      throw new Error('سرور داخلی باید روی HTTPS باشد (به‌جز محیط توسعه localhost).');
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('آدرس سرور باید با https:// یا http:// شروع شود.');
     }
   }
 
@@ -218,7 +222,7 @@ class DomesticRestAdapter {
     try {
       this.#assertConfig();
       await this.#request('/health');
-      return { ok: true, mode: 'rest', message: 'متصل به سرور داخلی ایران' };
+      return { ok: true, mode: 'rest', message: 'متصل به سرور داکر امپراطور چرم' };
     } catch (err) {
       return { ok: false, mode: 'rest', message: err.message };
     }
@@ -242,11 +246,15 @@ class DomesticRestAdapter {
     store.update((s) => {
       if (Array.isArray(data?.publicPart?.orders)) s.orders = mergeById(s.orders, data.publicPart.orders);
       if (Array.isArray(data?.publicPart?.parcels)) s.parcels = mergeById(s.parcels, data.publicPart.parcels);
+      if (Array.isArray(data?.publicPart?.linkOrders)) s.linkOrders = mergeById(s.linkOrders, data.publicPart.linkOrders);
       if (Array.isArray(data?.privatePart?.customers)) s.customers = mergeById(s.customers, data.privatePart.customers);
       if (Array.isArray(data?.privatePart?.calls)) s.calls = mergeById(s.calls, data.privatePart.calls);
       if (Array.isArray(data?.privatePart?.expenses)) s.expenses = mergeById(s.expenses, data.privatePart.expenses);
-    }, 'همگام‌سازی دریافت از سرور داخلی');
-    return { ok: true, merged: true, message: 'داده‌ها از سرور داخلی دریافت شد.' };
+    }, 'همگام‌سازی دریافت از سرور داکر');
+    if (data?.privatePart?.crmData) {
+      crmRepo.importSnapshot(data.privatePart.crmData);
+    }
+    return { ok: true, merged: true, message: 'تمام داده‌ها و CRM از سرور دریافت و ادغام شد.' };
   }
 
   async push() {

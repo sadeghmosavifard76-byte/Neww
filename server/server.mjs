@@ -1,0 +1,382 @@
+/**
+ * سرور اختصاصی و سبک «امپراطور چرم» (Docker-Ready · Zero External Dependencies)
+ *
+ * امکانات:
+ * 1. سرو مستقیم وب‌سایت کامل امپراطور چرم از پوشه web/ با هدرهای امنیتی استاندارد
+ * 2. ارائه API همگام‌سازی REST v1 برای اتصال همزمان وب‌سایت و اپلیکیشن اندروید:
+ *    - GET  /api/v1/health
+ *    - POST /api/v1/auth/login
+ *    - GET  /api/v1/sync/snapshot
+ *    - PUT  /api/v1/sync/snapshot
+ * 3. ذخیره‌سازی ایمن و اتمیک داده‌ها روی Docker Volume (/data/db.json)
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '0.0.0.0';
+const WEB_ROOT = path.resolve(process.env.WEB_ROOT || path.join(__dirname, '..', 'web'));
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+const SECRET_FILE = path.join(DATA_DIR, '.jwt_secret');
+const MAX_BODY_BYTES = 15 * 1024 * 1024; // 15MB
+const TOKEN_TTL_SECONDS = Number(process.env.TOKEN_TTL_SECONDS || 86400 * 7); // 7 روز
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+function loadOrCreateJwtSecret() {
+  if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 16) {
+    return process.env.JWT_SECRET.trim();
+  }
+  try {
+    if (fs.existsSync(SECRET_FILE)) {
+      const saved = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+      if (saved.length >= 32) return saved;
+    }
+  } catch {
+    // fallback to fresh secret
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(SECRET_FILE, generated, { mode: 0o600 });
+  } catch {
+    // ignore if read-only
+  }
+  return generated;
+}
+
+const JWT_SECRET = loadOrCreateJwtSecret();
+
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@emperor.local').trim().toLowerCase();
+const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
+const STAFF_EMAIL = (process.env.STAFF_EMAIL || 'staff@emperor.local').trim().toLowerCase();
+const STAFF_PASSWORD = (process.env.STAFF_PASSWORD || '').trim();
+
+const ALLOWED_ORIGINS = new Set(
+  (process.env.ALLOWED_ORIGINS || 'https://appassets.androidplatform.net')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+
+const MIME_TYPES = Object.freeze({
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+});
+
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function base64UrlDecode(str) {
+  const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4));
+  const b64 = str.replace(/-/g, '+').replace(/_/g, '/') + pad;
+  return Buffer.from(b64, 'base64').toString('utf8');
+}
+
+function signToken(payload) {
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const now = Math.floor(Date.now() / 1000);
+  const body = base64UrlEncode(
+    JSON.stringify({ ...payload, iat: now, exp: now + TOKEN_TTL_SECONDS })
+  );
+  const sig = crypto
+    .createHmac('sha256', JWT_SECRET)
+    .update(`${header}.${body}`)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return `${header}.${body}.${sig}`;
+}
+
+function verifyToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [header, body, sig] = parts;
+  const expected = crypto
+    .createHmac('sha256', JWT_SECRET)
+    .update(`${header}.${body}`)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const data = JSON.parse(base64UrlDecode(body));
+    if (!data.exp || data.exp < Math.floor(Date.now() / 1000)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function safeCompare(a, b) {
+  if (!a || !b) return false;
+  const h1 = crypto.createHash('sha256').update(String(a)).digest();
+  const h2 = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(h1, h2);
+}
+
+function readDb() {
+  try {
+    if (!fs.existsSync(DB_FILE)) {
+      return { publicPart: {}, privatePart: {}, rev: 1, updatedAt: Date.now() };
+    }
+    const raw = fs.readFileSync(DB_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch {
+    // fallback empty
+  }
+  return { publicPart: {}, privatePart: {}, rev: 1, updatedAt: Date.now() };
+}
+
+function writeDbAtomic(nextData) {
+  const tmpFile = `${DB_FILE}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmpFile, JSON.stringify(nextData, null, 2), 'utf8');
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        reject(Object.assign(new Error('حجم درخواست بیش از حد مجاز است.'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (!text) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(text));
+      } catch {
+        reject(Object.assign(new Error('ساختار JSON نامعتبر است.'), { status: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function setCommonHeaders(req, res) {
+  const origin = req.headers.origin;
+  if (origin && (ALLOWED_ORIGINS.has('*') || ALLOWED_ORIGINS.has(origin))) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+}
+
+function sendJson(req, res, status, payload) {
+  setCommonHeaders(req, res);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(payload));
+}
+
+function authenticate(req) {
+  const auth = req.headers.authorization || '';
+  if (!auth.startsWith('Bearer ')) return null;
+  return verifyToken(auth.slice(7).trim());
+}
+
+async function handleApi(req, res, pathname) {
+  if (req.method === 'OPTIONS') {
+    setCommonHeaders(req, res);
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  if (pathname === '/api/v1/health' && req.method === 'GET') {
+    const db = readDb();
+    return sendJson(req, res, 200, {
+      ok: true,
+      service: 'امپراطور چرم',
+      version: '4.0',
+      authConfigured: Boolean(ADMIN_PASSWORD),
+      rev: db.rev || 1,
+      updatedAt: db.updatedAt || Date.now(),
+    });
+  }
+
+  if (pathname === '/api/v1/auth/login' && req.method === 'POST') {
+    if (!ADMIN_PASSWORD) {
+      return sendJson(req, res, 503, {
+        error: 'رمز ورود مدیر (ADMIN_PASSWORD) در فایل تنظیمات سرور (.env) تعیین نشده است.',
+      });
+    }
+    const body = await readJsonBody(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+
+    let role = '';
+    if (email === ADMIN_EMAIL && safeCompare(password, ADMIN_PASSWORD)) {
+      role = 'admin';
+    } else if (STAFF_PASSWORD && email === STAFF_EMAIL && safeCompare(password, STAFF_PASSWORD)) {
+      role = 'staff';
+    }
+
+    if (!role) {
+      return sendJson(req, res, 401, { error: 'ایمیل یا رمز عبور نادرست است.' });
+    }
+
+    const user = { email, role };
+    const accessToken = signToken(user);
+    return sendJson(req, res, 200, {
+      accessToken,
+      expiresIn: TOKEN_TTL_SECONDS,
+      user,
+    });
+  }
+
+  if (pathname === '/api/v1/sync/snapshot' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    const db = readDb();
+    return sendJson(req, res, 200, {
+      publicPart: db.publicPart || {},
+      privatePart: user.role === 'admin' ? db.privatePart || {} : {},
+      rev: db.rev || 1,
+      updatedAt: db.updatedAt || Date.now(),
+    });
+  }
+
+  if (pathname === '/api/v1/sync/snapshot' && req.method === 'PUT') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    const body = await readJsonBody(req);
+    const prev = readDb();
+    const next = {
+      publicPart: body.publicPart && typeof body.publicPart === 'object' ? body.publicPart : prev.publicPart,
+      privatePart:
+        user.role === 'admin' && body.privatePart && typeof body.privatePart === 'object'
+          ? body.privatePart
+          : prev.privatePart,
+      rev: Math.max((prev.rev || 1) + 1, Number(body.rev || 1)),
+      updatedAt: Date.now(),
+      updatedBy: user.email,
+    };
+    writeDbAtomic(next);
+    return sendJson(req, res, 200, { ok: true, rev: next.rev, updatedAt: next.updatedAt });
+  }
+
+  return sendJson(req, res, 404, { error: 'مسیر API یافت نشد.' });
+}
+
+function serveStatic(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    setCommonHeaders(req, res);
+    res.writeHead(405);
+    res.end('Method Not Allowed');
+    return;
+  }
+
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
+
+  const relative = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
+  const resolved = path.resolve(WEB_ROOT, relative);
+
+  if (resolved !== WEB_ROOT && !resolved.startsWith(WEB_ROOT + path.sep)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  let filePath = resolved;
+  if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+    filePath = path.join(filePath, 'index.html');
+  }
+
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    filePath = path.join(WEB_ROOT, 'index.html');
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+  setCommonHeaders(req, res);
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; frame-ancestors 'self';"
+  );
+  res.setHeader('Cache-Control', ext === '.html' ? 'no-cache' : 'public, max-age=3600');
+  res.writeHead(200, { 'Content-Type': contentType });
+
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  fs.createReadStream(filePath).pipe(res);
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    if (url.pathname.startsWith('/api/v1/')) {
+      await handleApi(req, res, url.pathname);
+    } else {
+      serveStatic(req, res, url.pathname);
+    }
+  } catch (err) {
+    const status = err?.status || 500;
+    sendJson(req, res, status, { error: err?.message || 'خطای داخلی سرور' });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Emperor Leather Server listening on http://${HOST}:${PORT}`);
+  console.log(`Serving web from: ${WEB_ROOT}`);
+  console.log(`Data volume path: ${DATA_DIR}`);
+  if (!ADMIN_PASSWORD) {
+    console.warn('WARNING: ADMIN_PASSWORD is not set. Website works locally, set ADMIN_PASSWORD in .env to enable multi-device sync login.');
+  }
+});
