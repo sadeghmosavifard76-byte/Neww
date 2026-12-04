@@ -651,6 +651,7 @@ export function openOrderDetailModal(ctx, orderId) {
       </div>
 
       <div class="toolbar">
+        <button type="button" class="btn btn-sm btn-gold" id="od-customer-profile">👤 پروفایل مشتری</button>
         <a class="btn btn-sm" href="${safeUrl(`tel:${order.phone}`)}">📞 تماس مستقیم</a>
         <button type="button" class="btn btn-sm" id="od-msg-center">💬 مرکز پیام</button>
         <button type="button" class="btn btn-sm" id="od-edit">✏️ ویرایش کامل</button>
@@ -767,6 +768,11 @@ export function openOrderDetailModal(ctx, orderId) {
         openMessageCenterModal(ctx, { order, templateId: 'tpl_barcode' });
       });
 
+      body.querySelector('#od-customer-profile')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openCustomerProfile?.(order.phone);
+      });
+
       body.querySelector('#od-msg-center')?.addEventListener('click', () => {
         openMessageCenterModal(ctx, { order });
       });
@@ -779,12 +785,13 @@ export function openOrderDetailModal(ctx, orderId) {
   });
 }
 
-export function openMessageCenterModal(ctx, { order = null, phone = '', name = '', templateId = '' } = {}) {
+export function openMessageCenterModal(ctx, { order = null, phone = '', name = '', templateId = '', extraContext = {} } = {}) {
   const templates = ctx.store.getState().templates;
   const targetPhone = order?.phone || phone;
   const targetName = order?.customerName || name || 'مشتری';
   const defaultTpl = templates.find((t) => t.id === templateId) || templates[0];
-  const initialBody = renderTemplate(defaultTpl?.body || '', order || { name: targetName });
+  const mergedCtx = { ...(order || { name: targetName }), ...extraContext };
+  const initialBody = renderTemplate(defaultTpl?.body || '', mergedCtx);
 
   openDialog({
     title: `مرکز پیام · ${targetName}`,
@@ -839,7 +846,7 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
 
       tplSel?.addEventListener('change', () => {
         const found = templates.find((t) => t.id === tplSel.value);
-        if (found) txtEl.value = renderTemplate(found.body, order || { name: targetName });
+        if (found) txtEl.value = renderTemplate(found.body, mergedCtx);
       });
 
       body.querySelector('#mc-copy')?.addEventListener('click', async () => {

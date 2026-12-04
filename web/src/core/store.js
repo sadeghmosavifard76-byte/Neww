@@ -63,17 +63,54 @@ export function createDefaultTemplates() {
       body: 'سلام {name} گرامی 🎂\nزادروزتان مبارک! به مناسبت تولد شما هدیه ویژه باشگاه مشتریان امپراطور چرم برایتان فعال شده است.',
     },
     {
+      id: 'tpl_waiting',
+      title: 'در انتظار ارسال سفارش',
+      body: 'سلام {نام} عزیز\nسفارش {محصول} ({کد}) ثبت‌شده در تاریخ {تاریخ} در مرحله آماده‌سازی و کنترل کیفیت است و به‌زودی با پست پیشتاز ارسال می‌شود.',
+    },
+    {
       id: 'tpl_followup',
-      title: 'نظرسنجی پس از تحویل',
-      body: 'سلام {name} عزیز\nامیدواریم محصول چرم طبیعی شما به سلامت رسیده باشد. خوشحال می‌شویم نظرتان درباره کیفیت و سایز را با ما به اشتراک بگذارید.',
+      title: 'پیگیری و نظرسنجی پس از خرید',
+      body: 'سلام {نام} عزیز\nامیدواریم محصول {محصول} چرم طبیعی شما به سلامت رسیده باشد. خوشحال می‌شویم نظرتان درباره کیفیت و سایز را با ما به اشتراک بگذارید.',
+    },
+    {
+      id: 'tpl_club',
+      title: '🏅 امتیاز و جایگاه باشگاه مشتریان',
+      body: 'سلام {نام} عزیز 🏅\nجایگاه فعلی شما در باشگاه مشتریان امپراطور چرم:\nسطح: {سطح}\nامتیاز کل: {امتیاز}\nوضعیت ارتقا: {فاصله}\nاز همراهی شما سپاسگزاریم 🌹',
     },
   ];
 }
 
 function createStarterState() {
   const today = toJalaliISO();
+  const daysAgo75 = toJalaliISO(new Date(Date.now() - 86400000 * 75));
   const demoOrders = APP_CONFIG.features.enableSampleDataOnEmpty
     ? [
+        {
+          id: 'ord_1000',
+          code: 1000,
+          date: daysAgo75,
+          customerName: 'امیرحسین رضایی',
+          phone: '09123456789',
+          city: 'تهران',
+          address: 'تهران، سعادت‌آباد، بلوار دریا، پلاک ۲۴',
+          product: 'کمربند و کیف پول ست چرم گاوی قهوه ای',
+          color: 'قهوه‌ای',
+          size: 'تک‌سایز',
+          amount: 2950000,
+          deposit: 2950000,
+          paymentMethod: 'card',
+          seller: 'فرشته',
+          supplier: 'کارگاه مرکزی',
+          status: 'shipped',
+          barcode: '987654321012345678900001',
+          barcodeNotified: true,
+          flagged: false,
+          archived: false,
+          notes: 'سفارش قبلی موفق',
+          accounting: { buyCost: 1600000, shipCost: 75000, packCost: 40000, otherCost: 0, exchangeDiff: 0 },
+          createdAt: Date.now() - 86400000 * 75,
+          updatedAt: Date.now() - 86400000 * 74,
+        },
         {
           id: 'ord_1001',
           code: 1001,
@@ -375,9 +412,16 @@ class AppStore {
         return createStarterState();
       }
       const starter = createStarterState();
+      const mergedTemplates = Array.isArray(parsed.templates) ? [...parsed.templates] : [...starter.templates];
+      starter.templates.forEach((tpl) => {
+        if (!mergedTemplates.some((existing) => existing.id === tpl.id)) {
+          mergedTemplates.push(tpl);
+        }
+      });
       return {
         ...starter,
         ...parsed,
+        templates: mergedTemplates,
         lists: { ...starter.lists, ...(parsed.lists || {}) },
         accountingSettings: { ...starter.accountingSettings, ...(parsed.accountingSettings || {}) },
         settings: {

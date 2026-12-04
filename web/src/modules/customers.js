@@ -1,97 +1,246 @@
 /**
- * ماژول «مشتریان، سلیقه‌ها، تولدها و باشگاه مشتریان (VIP / Pro / Gold)»
+ * ماژول «مشتریان، تولدها، باشگاه، آمار فروش، گزارش، یادداشت‌ها و آمار تماس‌ها» (بخش‌های ۵، ۷، ۱۰، ۱۲، ۱۴)
  *
  * شامل:
- * - امتیازدهی و رتبه‌بندی باشگاه مشتریان (Gold / Pro / VIP)
- * - فیلتر ناقص‌ها (بدون شهر یا تولد)، سلیقه‌ها، تقویم تولدها و بایگانی بدون حذف دائمی
- * - ورود گروهی مشتریان از فایل اکسل/CSV و ارسال پیام انبوه باشگاه
+ * - ۴ کارت میان‌بر صف تماس بالای صفحه (کلیک = پرش مستقیم به همان دسته در میز کار اپراتور)
+ * - ۷ زیرتب کامل: مشتریان · تولدها · باشگاه · آمار فروش · گزارش · یادداشت‌ها · آمار تماس‌ها
+ * - جستجوی با تأخیر ۲۰۰ms با حفظ مکان‌نما (پشتیبانی از «مشتری ۱۰۰۱»، «کد ۱۰۰۱»، «سفارش ۱۰۰۱»، نام، تلفن، شهر، محصول)
+ * - ۱۵ فیلتر سگمنت خودکار، ۵ نوع مرتب‌سازی، بازه تاریخ آخرین خرید، صفحه‌بندی ۶۰تایی + نمایش بیشتر
+ * - دکمه «یادآوری فردا برای همه» هنگام فعال بودن فیلتر در خطر ریزش
  */
 
 import { esc, cleanText, uid, hasPermission } from '../core/security.js';
 import {
   faNumber,
   formatToman,
-  normalizePhone,
   normalizePersian,
-  daysUntilJalaliBirthday,
+  toLatinDigits,
+  toJalaliISO,
+  displayJalali,
 } from '../core/jalali.js';
-import { readSpreadsheetFile } from '../services/xlsxService.js';
+import {
+  crmRepo,
+  buildAllCustomerProfiles,
+  buildDailyCallQueue,
+  toCanonicalPhone,
+  parseBirthdayInput,
+  addDaysToJalali,
+  exportCrm18Csv,
+  OM_PAYMENT_LABELS,
+} from '../core/crmEngine.js';
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
-import { openDialog, showToast } from '../ui/feedback.js';
+import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
 
-let query = '';
-let tab = 'all'; // 'all' | 'club' | 'tastes' | 'birthdays' | 'incomplete' | 'archived'
+const ui = {
+  subTab: 'list', // 'list' | 'birthdays' | 'club' | 'sales' | 'report' | 'notes' | 'calls'
+  query: '',
+  segment: 'all',
+  sortBy: 'latest', // 'latest' | 'net' | 'points' | 'orders' | 'name'
+  dateFrom: '',
+  dateTo: '',
+  limit: 60,
+  clubTier: 'all',
+  clubLimit: 60,
+};
 
-function computeCustomerMetrics(customer, orders) {
-  const phone = normalizePhone(customer.phone);
-  const myOrders = orders.filter(
-    (o) => !o.archived && o.status !== 'cancelled' && normalizePhone(o.phone) === phone
+let searchTimer = null;
+
+const SEGMENT_CHIPS = [
+  { key: 'all', label: 'همه' },
+  { key: 'buyer', label: 'خریدار' },
+  { key: 'Gold', label: 'Gold' },
+  { key: 'Pro', label: 'Pro' },
+  { key: 'VIP', label: 'VIP' },
+  { key: 'big_spender', label: 'پرخرید' },
+  { key: 'loyal', label: 'وفادار' },
+  { key: 'churn', label: 'در خطر ریزش' },
+  { key: 'new', label: 'جدید' },
+  { key: 'ret_ex', label: 'مرجوعی/تعویض' },
+  { key: 'sales_lead', label: 'سرنخ فروش' },
+  { key: 'questionnaire', label: 'پرسشنامه' },
+  { key: 'referred', label: 'معرفی‌شده' },
+  { key: 'contact', label: 'مخاطب (غیرخریدار)' },
+  { key: 'phone_lead', label: 'سرنخ (فقط شماره)' },
+];
+
+export function isPrivateAccessAllowed(store) {
+  const state = store.getState();
+  const role = store.getRoleState();
+  if (role.isAdmin) return true;
+  const activeUser = (state.users || []).find(
+    (u) => normalizePersian(u.name) === normalizePersian(state.settings.operatorName)
   );
-  const totalSpent = myOrders.reduce((s, o) => s + (o.amount || 0), 0);
-  const points = Math.floor(totalSpent / 100000) + (Number(customer.bonusPoints) || 0);
-  const tier = points > 100 ? 'Gold' : points > 50 ? 'Pro' : 'VIP';
-  const daysToBirthday = customer.birthday ? daysUntilJalaliBirthday(customer.birthday) : null;
-  const incomplete = !customer.city || !customer.birthday || !customer.phone;
-  return { orderCount: myOrders.length, totalSpent, points, tier, daysToBirthday, incomplete };
+  if (activeUser && activeUser.canViewPrivate === false) return false;
+  return hasPermission(role, 'customers.view');
+}
+
+function matchesSearch(p, rawQuery) {
+  const trimmed = String(rawQuery || '').trim();
+  if (!trimmed) return true;
+  const latin = toLatinDigits(trimmed);
+
+  // جستجوی کد مشتری («مشتری 1001» یا «کد 1001»)
+  const custCodeMatch = latin.match(/(?:مشتری|کد)\s*#?(\d{4,})/);
+  if (custCodeMatch) return String(p.code) === custCodeMatch[1];
+
+  // جستجوی کد سفارش («سفارش 1001»)
+  const ordCodeMatch = latin.match(/سفارش\s*#?(\d{4,})/);
+  if (ordCodeMatch) return p.orders.some((o) => String(o.stableCode) === ordCodeMatch[1]);
+
+  // عدد ۴ رقمی خالی = هم کد مشتری هم کد سفارش و هم بخشی از شماره
+  if (/^\d{4}$/.test(latin)) {
+    if (String(p.code) === latin) return true;
+    if (p.orders.some((o) => String(o.stableCode) === latin)) return true;
+  }
+
+  const q = normalizePersian(trimmed);
+  const hay = normalizePersian(
+    `${p.name} ${p.displayPhone} ${p.phone} ${p.city} ${p.instagram} ${p.lastOrderDate} ${p.orders
+      .map((o) => o.product)
+      .join(' ')}`
+  );
+  return hay.includes(q);
+}
+
+function matchesSegment(p, seg) {
+  if (seg === 'all') return !p.isPhoneOnlyLead;
+  if (seg === 'buyer') return p.isBuyer;
+  if (seg === 'Gold' || seg === 'Pro' || seg === 'VIP') return p.isBuyer && p.tier === seg;
+  return p.tags.some((t) => t.key === seg);
 }
 
 export function renderCustomersView(root, ctx) {
+  if (!isPrivateAccessAllowed(ctx.store)) {
+    root.innerHTML = `
+      <section class="panel empty-state">
+        <strong>🔒 دسترسی به اطلاعات خصوصی مشتریان محدود است</strong>
+        <p class="small muted">مدیر سیستم دسترسی «اطلاعات خصوصی (مشتریان، CRM و حسابداری)» را برای کاربر فعلی غیرفعال کرده است.</p>
+      </section>
+    `;
+    return;
+  }
+
   const state = ctx.store.getState();
-  const canEdit = hasPermission(ctx.store.getRoleState(), 'customers.edit');
-  const q = normalizePersian(query);
+  const role = ctx.store.getRoleState();
+  const canEdit = hasPermission(role, 'customers.edit');
+  const canExportCsv = role.isAdmin || hasPermission(role, 'crm.export_csv') || hasPermission(role, 'customers.view');
 
-  const enriched = state.customers
-    .filter((c) => (tab === 'archived' ? Boolean(c.archived) : !c.archived))
-    .map((c) => ({ ...c, meta: computeCustomerMetrics(c, state.orders) }))
-    .filter((c) => {
-      if (tab === 'birthdays' && c.meta.daysToBirthday === null) return false;
-      if (tab === 'tastes' && !c.favoriteColor && !c.favoriteStyle && !c.shoeSize) return false;
-      if (tab === 'incomplete' && !c.meta.incomplete) return false;
-      if (!q) return true;
-      return normalizePersian(`${c.name} ${c.phone} ${c.city} ${c.favoriteColor} ${c.favoriteStyle} ${c.notes}`).includes(q);
-    })
-    .sort((a, b) => {
-      if (tab === 'birthdays') return (a.meta.daysToBirthday ?? 999) - (b.meta.daysToBirthday ?? 999);
-      return b.meta.points - a.meta.points;
-    });
+  const allProfiles = buildAllCustomerProfiles(state);
+  const queue = buildDailyCallQueue(allProfiles);
 
-  const activeAll = state.customers
-    .filter((c) => !c.archived)
-    .map((c) => ({ ...c, meta: computeCustomerMetrics(c, state.orders) }));
-  const goldCnt = activeAll.filter((c) => c.meta.tier === 'Gold').length;
-  const proCnt = activeAll.filter((c) => c.meta.tier === 'Pro').length;
-  const vipCnt = activeAll.filter((c) => c.meta.tier === 'VIP').length;
+  const shortcutBar = `
+    <section class="kpi-grid">
+      <button type="button" class="kpi-card gold-bar" data-jump-queue="birthday">
+        <span class="kpi-label">🎂 تولد ۷ روز آینده</span>
+        <strong class="kpi-value">${faNumber(queue.birthday.length)}</strong>
+        <span class="kpi-sub">کلیک برای صف تماس تولد</span>
+      </button>
+      <button type="button" class="kpi-card warn" data-jump-queue="reminder">
+        <span class="kpi-label">🔔 پیگیری امروز</span>
+        <strong class="kpi-value">${faNumber(queue.reminder.length)}</strong>
+        <span class="kpi-sub">یادآوری‌های سررسید و عقب‌افتاده</span>
+      </button>
+      <button type="button" class="kpi-card bad" data-jump-queue="churn">
+        <span class="kpi-label">⚠️ در خطر ریزش</span>
+        <strong class="kpi-value">${faNumber(queue.churn.length)}</strong>
+        <span class="kpi-sub">مرتب بر اساس بیشترین فروش</span>
+      </button>
+      <button type="button" class="kpi-card info" data-jump-queue="unshipped">
+        <span class="kpi-label">📦 ارسال‌نشده بدون پیگیری</span>
+        <strong class="kpi-value">${faNumber(queue.unshipped.length)}</strong>
+        <span class="kpi-sub">۷ روز+ بدون یادداشت و تماس</span>
+      </button>
+    </section>
+  `;
+
+  const subTabsBar = `
+    <div class="chip-bar" id="cus-subtabs">
+      <button type="button" class="chip ${ui.subTab === 'list' ? 'active' : ''}" data-csub="list">👥 مشتریان</button>
+      <button type="button" class="chip ${ui.subTab === 'birthdays' ? 'active' : ''}" data-csub="birthdays">🎂 تولدها</button>
+      <button type="button" class="chip ${ui.subTab === 'club' ? 'active' : ''}" data-csub="club">🏅 باشگاه</button>
+      <button type="button" class="chip ${ui.subTab === 'sales' ? 'active' : ''}" data-csub="sales">💰 آمار فروش</button>
+      <button type="button" class="chip ${ui.subTab === 'report' ? 'active' : ''}" data-csub="report">📊 گزارش</button>
+      <button type="button" class="chip ${ui.subTab === 'notes' ? 'active' : ''}" data-csub="notes">📝 یادداشت‌ها</button>
+      <button type="button" class="chip ${ui.subTab === 'calls' ? 'active' : ''}" data-csub="calls">📞 آمار تماس‌ها</button>
+    </div>
+  `;
+
+  let bodyHtml = '';
+  if (ui.subTab === 'list') bodyHtml = renderListTab(allProfiles, canEdit, canExportCsv);
+  else if (ui.subTab === 'birthdays') bodyHtml = renderBirthdaysTab(allProfiles);
+  else if (ui.subTab === 'club') bodyHtml = renderClubTab(allProfiles);
+  else if (ui.subTab === 'sales') bodyHtml = renderSalesTab(allProfiles);
+  else if (ui.subTab === 'report') bodyHtml = renderReportTab(allProfiles);
+  else if (ui.subTab === 'notes') bodyHtml = renderNotesTab(allProfiles);
+  else bodyHtml = renderCallStatsTab(allProfiles);
 
   root.innerHTML = `
-    <section class="kpi-grid">
-      <div class="kpi-card ok">
-        <span class="kpi-label">سطح Gold (بالای ۱۰۰ امتیاز)</span>
-        <strong class="kpi-value">${faNumber(goldCnt)} نفر</strong>
-      </div>
-      <div class="kpi-card info">
-        <span class="kpi-label">سطح Pro (۵۱ تا ۱۰۰ امتیاز)</span>
-        <strong class="kpi-value">${faNumber(proCnt)} نفر</strong>
-      </div>
-      <div class="kpi-card warn">
-        <span class="kpi-label">سطح VIP (تا ۵۰ امتیاز)</span>
-        <strong class="kpi-value">${faNumber(vipCnt)} نفر</strong>
-      </div>
+    ${shortcutBar}
+    <section class="panel">
+      ${subTabsBar}
     </section>
+    ${bodyHtml}
+  `;
 
+  // پرش به صف تماس در CRM
+  root.querySelectorAll('[data-jump-queue]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ctx.actions.openCrmQueueBucket?.(btn.dataset.jumpQueue);
+    });
+  });
+
+  // تغییر زیرتب
+  root.querySelectorAll('[data-csub]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.subTab = btn.dataset.csub;
+      renderCustomersView(root, ctx);
+    });
+  });
+
+  // باز کردن پروفایل بزرگ مشتری
+  root.querySelectorAll('[data-open-profile]').forEach((el) => {
+    el.addEventListener('click', () => {
+      ctx.actions.openCustomerProfile?.(el.dataset.openProfile);
+    });
+  });
+
+  bindSubTabEvents(root, ctx, allProfiles);
+}
+
+function renderListTab(allProfiles, canEdit, canExportCsv) {
+  const filtered = allProfiles
+    .filter((p) => matchesSegment(p, ui.segment))
+    .filter((p) => matchesSearch(p, ui.query))
+    .filter((p) => (!ui.dateFrom ? true : Boolean(p.lastOrderDate) && p.lastOrderDate >= ui.dateFrom))
+    .filter((p) => (!ui.dateTo ? true : Boolean(p.lastOrderDate) && p.lastOrderDate <= ui.dateTo))
+    .sort((a, b) => {
+      if (ui.sortBy === 'net') return b.netSales - a.netSales;
+      if (ui.sortBy === 'points') return b.points - a.points;
+      if (ui.sortBy === 'orders') return b.orderCount - a.orderCount;
+      if (ui.sortBy === 'name') return a.name.localeCompare(b.name, 'fa');
+      return String(b.lastOrderDate || '').localeCompare(String(a.lastOrderDate || ''));
+    });
+
+  const buyersCnt = allProfiles.filter((p) => p.isBuyer).length;
+  const leadsCnt = allProfiles.filter((p) => !p.isBuyer).length;
+  const questCnt = allProfiles.filter((p) => p.hasQuestionnaire).length;
+  const refCnt = allProfiles.filter((p) => p.hasReferral).length;
+  const visible = filtered.slice(0, ui.limit);
+
+  return `
     <section class="panel">
       <div class="panel-header">
-        <h3>👥 پروفایل مشتریان و باشگاه امپراطور چرم (${faNumber(enriched.length)})</h3>
+        <div>
+          <h3>👥 فهرست واحد مشتریان و مخاطبان (${faNumber(filtered.length)})</h3>
+          <p class="small muted">
+            کل پروفایل‌ها: ${faNumber(allProfiles.length)} · خریداران: ${faNumber(buyersCnt)} · مخاطبان و سرنخ‌ها: ${faNumber(leadsCnt)} · پرسشنامه: ${faNumber(questCnt)} · معرفی‌شده: ${faNumber(refCnt)}
+          </p>
+        </div>
         <div class="toolbar">
-          <button type="button" class="btn btn-sm" id="cus-bulk-btn">💬 پیام انبوه باشگاه</button>
-          ${
-            canEdit
-              ? `<label class="btn btn-sm">
-                   📥 ورود اکسل/CSV
-                   <input type="file" id="cus-import-file" accept=".xlsx,.csv,.txt" hidden />
-                 </label>
-                 <button type="button" class="btn btn-primary btn-sm" id="cus-add-btn">＋ افزودن مشتری</button>`
-              : ''
-          }
+          ${ui.segment === 'churn' && filtered.length ? '<button type="button" class="btn btn-gold btn-sm" id="cus-remind-churn">⏰ یادآوری فردا برای همه</button>' : ''}
+          ${canEdit ? '<button type="button" class="btn btn-primary btn-sm" id="cus-add-contact">＋ مخاطب جدید</button>' : ''}
+          ${canExportCsv ? '<button type="button" class="btn btn-sm" id="cus-export-csv">⬇️ خروجی CSV</button>' : ''}
+          <button type="button" class="btn btn-sm" id="cus-go-import">⬆️ ایمپورت CRM</button>
         </div>
       </div>
 
@@ -100,219 +249,508 @@ export function renderCustomersView(root, ctx) {
           type="search"
           class="input search-grow"
           id="cus-search"
-          placeholder="جستجو بر اساس نام، موبایل، شهر، رنگ یا سبک سلیقه..."
-          value="${esc(query)}"
+          placeholder="جستجو: نام، شماره، شهر، محصول، تاریخ، «مشتری ۱۰۰۱» یا «سفارش ۱۰۰۱»..."
+          value="${esc(ui.query)}"
         />
-        <div class="chip-bar">
-          <button type="button" class="chip ${tab === 'all' ? 'active' : ''}" data-ct="all">همه مشتریان</button>
-          <button type="button" class="chip ${tab === 'club' ? 'active' : ''}" data-ct="club">🏅 باشگاه</button>
-          <button type="button" class="chip ${tab === 'tastes' ? 'active' : ''}" data-ct="tastes">🎨 سلیقه‌ها</button>
-          <button type="button" class="chip ${tab === 'birthdays' ? 'active' : ''}" data-ct="birthdays">🎂 تولدها</button>
-          <button type="button" class="chip ${tab === 'incomplete' ? 'active' : ''}" data-ct="incomplete">⚠️ ناقص‌ها</button>
-          <button type="button" class="chip ${tab === 'archived' ? 'active' : ''}" data-ct="archived">🗄️ بایگانی</button>
+        <select class="select w-date" id="cus-sort">
+          <option value="latest" ${ui.sortBy === 'latest' ? 'selected' : ''}>جدیدترین خرید</option>
+          <option value="net" ${ui.sortBy === 'net' ? 'selected' : ''}>بیشترین خرید خالص</option>
+          <option value="points" ${ui.sortBy === 'points' ? 'selected' : ''}>بیشترین امتیاز باشگاه</option>
+          <option value="orders" ${ui.sortBy === 'orders' ? 'selected' : ''}>بیشترین تعداد سفارش</option>
+          <option value="name" ${ui.sortBy === 'name' ? 'selected' : ''}>نام الفبایی (فارسی)</option>
+        </select>
+        <div class="toolbar">
+          <input class="input ltr w-date" id="cus-dfrom" placeholder="آخرین خرید از" value="${esc(ui.dateFrom)}" />
+          <button type="button" class="btn btn-sm" data-jalali-trigger="cus-dfrom" aria-label="تقویم شروع">📅</button>
+          <input class="input ltr w-date" id="cus-dto" placeholder="تا تاریخ" value="${esc(ui.dateTo)}" />
+          <button type="button" class="btn btn-sm" data-jalali-trigger="cus-dto" aria-label="تقویم پایان">📅</button>
         </div>
       </div>
 
+      <div class="chip-bar">
+        ${SEGMENT_CHIPS.map((c) => {
+          const cnt = allProfiles.filter((p) => matchesSegment(p, c.key)).length;
+          return `<button type="button" class="chip ${ui.segment === c.key ? 'active' : ''}" data-cseg="${esc(c.key)}">
+            ${esc(c.label)} (${faNumber(cnt)})
+          </button>`;
+        }).join('')}
+      </div>
+
       ${
-        enriched.length
+        visible.length
           ? `<div class="card-grid">
-              ${enriched
+              ${visible
                 .map(
-                  (c) => `
+                  (p) => `
+                <article class="order-card clickable-card" data-open-profile="${esc(p.phone)}">
+                  <div class="order-card-top">
+                    <div>
+                      <strong>${esc(p.name)}</strong>
+                      <span class="small muted">(#${faNumber(p.code)})</span>
+                      <div class="small muted ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
+                    </div>
+                    ${p.orderCount >= 3 ? '<span class="pill pill-gold">⭐ وفادار</span>' : ''}
+                  </div>
+                  <div class="toolbar">
+                    ${p.tags
+                      .slice(0, 2)
+                      .map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`)
+                      .join('')}
+                    <span class="small muted">${faNumber(p.orderCount)} سفارش · ${formatToman(p.netSales)}</span>
+                  </div>
+                  ${p.lastOrderDate ? `<div class="small muted">آخرین خرید: ${displayJalali(p.lastOrderDate)}</div>` : ''}
+                </article>`
+                )
+                .join('')}
+            </div>
+            ${
+              filtered.length > visible.length
+                ? `<div class="toolbar justify-end mt-3">
+                     <button type="button" class="btn btn-primary btn-sm" id="cus-load-more">
+                       نمایش بیشتر (${faNumber(filtered.length - visible.length)} مورد دیگر)
+                     </button>
+                   </div>`
+                : ''
+            }`
+          : '<div class="empty-state"><strong>مشتری یا مخاطبی با این فیلتر یافت نشد.</strong></div>'
+      }
+    </section>
+  `;
+}
+
+function renderBirthdaysTab(allProfiles) {
+  const withBday = allProfiles
+    .filter((p) => p.daysToBirthday !== null)
+    .sort((a, b) => a.daysToBirthday - b.daysToBirthday);
+  const todayCnt = withBday.filter((p) => p.daysToBirthday === 0).length;
+  const d7Cnt = withBday.filter((p) => p.daysToBirthday <= 7).length;
+  const d30Cnt = withBday.filter((p) => p.daysToBirthday <= 30).length;
+  const calledCnt = withBday.filter((p) => p.birthdayCalledRecently).length;
+
+  return `
+    <section class="kpi-grid">
+      <div class="kpi-card gold-bar"><span class="kpi-label">🎂 تولد امروز</span><strong class="kpi-value">${faNumber(todayCnt)}</strong></div>
+      <div class="kpi-card warn"><span class="kpi-label">۷ روز آینده</span><strong class="kpi-value">${faNumber(d7Cnt)}</strong></div>
+      <div class="kpi-card info"><span class="kpi-label">۳۰ روز آینده</span><strong class="kpi-value">${faNumber(d30Cnt)}</strong></div>
+      <div class="kpi-card ok"><span class="kpi-label">✓ تماس تبریک انجام‌شده (۳۰ روز اخیر)</span><strong class="kpi-value">${faNumber(calledCnt)}</strong></div>
+    </section>
+
+    <section class="panel">
+      <h3>🎂 تقویم تولد مشتریان (مرتب بر اساس نزدیک‌ترین تولد)</h3>
+      ${
+        withBday.length
+          ? `<div class="card-grid">
+              ${withBday
+                .map((p) => {
+                  const when =
+                    p.daysToBirthday === 0
+                      ? 'امروز 🎉'
+                      : p.daysToBirthday === 1
+                        ? 'فردا'
+                        : `${faNumber(p.daysToBirthday)} روز دیگر`;
+                  return `
                 <article class="order-card">
                   <div class="order-card-top">
                     <div>
-                      <strong>${esc(c.name)}</strong>
-                      <div class="small muted ltr">${esc(c.phone)} · ${esc(c.city || '—')}</div>
+                      <strong>${esc(p.name)}</strong>
+                      <div class="small muted">🎂 ${esc(p.birthday.mmdd)}${p.age ? ` · سن ${faNumber(p.age)}` : ''}</div>
                     </div>
-                    <span class="pill ${c.meta.tier === 'Gold' ? 'pill-gold' : c.meta.tier === 'Pro' ? 'pill-info' : 'pill-muted'}">
-                      ${esc(c.meta.tier)} · ${faNumber(c.meta.points)} امتیاز
-                    </span>
+                    <span class="pill ${p.daysToBirthday === 0 ? 'pill-gold' : p.daysToBirthday <= 7 ? 'pill-warn' : 'pill-muted'}">${esc(when)}</span>
                   </div>
-
-                  <div class="order-meta">
-                    <span><strong>خرید کل:</strong> ${formatToman(c.meta.totalSpent)}</span>
-                    <span><strong>تعداد سفارش:</strong> ${faNumber(c.meta.orderCount)}</span>
-                    <span><strong>سلیقه رنگ/سبک:</strong> ${esc(c.favoriteColor || '—')} / ${esc(c.favoriteStyle || '—')}</span>
-                    <span><strong>سایز / تولد:</strong> ${esc(c.shoeSize || '—')} / ${esc(c.birthday || '—')}</span>
+                  <div class="toolbar justify-between">
+                    ${p.birthdayCalledRecently ? '<span class="pill pill-ok">✓ تماس گرفته شد</span>' : '<span class="small muted">هنوز تماس تبریک ثبت نشده</span>'}
+                    <div class="toolbar">
+                      <button type="button" class="btn btn-sm btn-gold" data-bday-msg="${esc(p.phone)}">💬 پیام تبریک</button>
+                      <button type="button" class="btn btn-sm" data-open-profile="${esc(p.phone)}">پروفایل</button>
+                    </div>
                   </div>
+                </article>`;
+                })
+                .join('')}
+            </div>`
+          : '<div class="empty-state"><strong>تاریخ تولدی ثبت نشده است.</strong></div>'
+      }
+    </section>
+  `;
+}
 
-                  ${
-                    c.meta.daysToBirthday !== null && c.meta.daysToBirthday <= 30
-                      ? `<span class="pill pill-warn">🎂 ${c.meta.daysToBirthday === 0 ? 'امروز تولد مشتری است!' : `${faNumber(c.meta.daysToBirthday)} روز تا تولد`}</span>`
-                      : ''
-                  }
+function renderClubTab(allProfiles) {
+  const buyers = allProfiles.filter((p) => p.isBuyer).sort((a, b) => b.points - a.points);
+  const goldCnt = buyers.filter((p) => p.tier === 'Gold').length;
+  const proCnt = buyers.filter((p) => p.tier === 'Pro').length;
+  const vipCnt = buyers.filter((p) => p.tier === 'VIP').length;
 
-                  <div class="order-actions">
-                    <button type="button" class="btn btn-sm" data-cus-msg="${esc(c.id)}">💬 پیام</button>
-                    ${canEdit ? `<button type="button" class="btn btn-sm btn-primary" data-cus-edit="${esc(c.id)}">ویرایش</button>` : ''}
-                    ${canEdit ? `<button type="button" class="btn btn-sm" data-cus-arch="${esc(c.id)}">${c.archived ? '↩ بازگردانی' : '🗄️ بایگانی'}</button>` : ''}
+  const filtered = buyers.filter((p) => (ui.clubTier === 'all' ? true : p.tier === ui.clubTier));
+  const visible = filtered.slice(0, ui.clubLimit);
+
+  return `
+    <section class="kpi-grid">
+      <button type="button" class="kpi-card gold-bar" data-club-tier="Gold">
+        <span class="kpi-label">👑 سطح Gold (۱۰۱+ امتیاز)</span>
+        <strong class="kpi-value">${faNumber(goldCnt)} نفر</strong>
+      </button>
+      <button type="button" class="kpi-card info" data-club-tier="Pro">
+        <span class="kpi-label">💎 سطح Pro (۵۱ تا ۱۰۰ امتیاز)</span>
+        <strong class="kpi-value">${faNumber(proCnt)} نفر</strong>
+      </button>
+      <button type="button" class="kpi-card warn" data-club-tier="VIP">
+        <span class="kpi-label">⭐ سطح VIP (تا ۵۰ امتیاز)</span>
+        <strong class="kpi-value">${faNumber(vipCnt)} نفر</strong>
+      </button>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h3>🏅 رتبه‌بندی باشگاه مشتریان (${faNumber(filtered.length)} عضو)</h3>
+        <div class="chip-bar">
+          <button type="button" class="chip ${ui.clubTier === 'all' ? 'active' : ''}" data-club-tier="all">همه</button>
+          <button type="button" class="chip ${ui.clubTier === 'Gold' ? 'active' : ''}" data-club-tier="Gold">Gold</button>
+          <button type="button" class="chip ${ui.clubTier === 'Pro' ? 'active' : ''}" data-club-tier="Pro">Pro</button>
+          <button type="button" class="chip ${ui.clubTier === 'VIP' ? 'active' : ''}" data-club-tier="VIP">VIP</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>رتبه</th><th>مشتری</th><th>سطح</th><th>امتیاز</th><th>خرید موفق</th><th>فروش خالص</th><th>عملیات</th></tr>
+          </thead>
+          <tbody>
+            ${visible
+              .map(
+                (p, idx) => `
+              <tr>
+                <td><strong>#${faNumber(idx + 1)}</strong></td>
+                <td><strong>${esc(p.name)}</strong><div class="small muted ltr">${esc(p.displayPhone)}</div></td>
+                <td><span class="pill ${p.tier === 'Gold' ? 'pill-gold' : p.tier === 'Pro' ? 'pill-info' : 'pill-muted'}">${esc(p.tier)}</span></td>
+                <td><strong>${faNumber(p.points)}</strong></td>
+                <td>${faNumber(p.successfulCount)}</td>
+                <td>${formatToman(p.netSales)}</td>
+                <td>
+                  <div class="toolbar">
+                    <button type="button" class="btn btn-sm btn-gold" data-club-msg="${esc(p.phone)}">🏅 پیام امتیاز</button>
+                    <button type="button" class="btn btn-sm" data-open-profile="${esc(p.phone)}">پروفایل</button>
                   </div>
+                </td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+      ${
+        filtered.length > visible.length
+          ? `<div class="toolbar justify-end mt-2">
+               <button type="button" class="btn btn-primary btn-sm" id="club-load-more">نمایش بیشتر</button>
+             </div>`
+          : ''
+      }
+    </section>
+  `;
+}
+
+function renderSalesTab(allProfiles) {
+  const gross = allProfiles.reduce((s, p) => s + p.grossSales, 0);
+  const returns = allProfiles.reduce((s, p) => s + p.totalReturns, 0);
+  const net = allProfiles.reduce((s, p) => s + p.netSales, 0);
+  const costs = allProfiles.reduce((s, p) => s + p.totalCosts, 0);
+
+  const payMap = new Map();
+  const prodMap = new Map();
+  for (const p of allProfiles) {
+    for (const o of p.orders) {
+      if (o.om.cancelled) continue;
+      const lbl = OM_PAYMENT_LABELS[o.om.payment] || 'ثبت‌نشده';
+      payMap.set(lbl, (payMap.get(lbl) || 0) + o.amountToman);
+      if (o.product) prodMap.set(o.product, (prodMap.get(o.product) || 0) + 1);
+    }
+  }
+  const payBars = Array.from(payMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([label, value]) => ({ label, value, display: formatToman(value) }));
+  const prodBars = Array.from(prodMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([label, value]) => ({ label, value, display: `${faNumber(value)} عدد` }));
+
+  return `
+    <section class="kpi-grid">
+      <div class="kpi-card info"><span class="kpi-label">خرید ناخالص کل</span><strong class="kpi-value">${formatToman(gross)}</strong></div>
+      <div class="kpi-card warn"><span class="kpi-label">مجموع برگشتی مرجوعی/تعویض</span><strong class="kpi-value">${formatToman(returns)}</strong></div>
+      <div class="kpi-card ok"><span class="kpi-label">فروش خالص کل</span><strong class="kpi-value">${formatToman(net)}</strong></div>
+      <div class="kpi-card bad"><span class="kpi-label">ارزش خالص (پس از هزینه‌ها)</span><strong class="kpi-value">${formatToman(net - costs)}</strong></div>
+    </section>
+    <div class="two-col">
+      <section class="panel"><h3>💳 روش‌های پرداخت مشتریان</h3>${renderBarList(payBars, 'ok')}</section>
+      <section class="panel"><h3>👞 پرفروش‌ترین محصولات</h3>${renderBarList(prodBars)}</section>
+    </div>
+  `;
+}
+
+function renderReportTab(allProfiles) {
+  const segCounts = SEGMENT_CHIPS.filter((c) => c.key !== 'all').map((c) => {
+    const cnt = allProfiles.filter((p) => matchesSegment(p, c.key)).length;
+    return { label: c.label, value: cnt, display: `${faNumber(cnt)} نفر` };
+  }).filter((x) => x.value > 0);
+
+  const srcMap = new Map();
+  for (const p of allProfiles) {
+    for (const s of p.sources) srcMap.set(s, (srcMap.get(s) || 0) + 1);
+  }
+  const srcBars = Array.from(srcMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([label, value]) => ({ label, value, display: `${faNumber(value)} پروفایل` }));
+
+  return `
+    <div class="two-col">
+      <section class="panel"><h3>🏷️ توزیع برچسب‌های خودکار (سگمنت‌ها)</h3>${renderBarList(segCounts)}</section>
+      <section class="panel"><h3>🗂️ توزیع منابع اطلاعات (بیت‌ماسک)</h3>${renderBarList(srcBars, 'ok')}</section>
+    </div>
+  `;
+}
+
+function renderNotesTab(allProfiles) {
+  const items = [];
+  for (const p of allProfiles) {
+    if (p.note) items.push({ phone: p.phone, name: p.name, kind: 'یادداشت پروفایل', date: '', text: p.note });
+    if (p.feedback) items.push({ phone: p.phone, name: p.name, kind: 'پیشنهاد و انتقاد', date: '', text: p.feedback });
+    for (const n of p.expertNotes) {
+      items.push({ phone: p.phone, name: p.name, kind: 'یادداشت کارشناس', date: n.date || '', text: n.text });
+    }
+  }
+
+  return `
+    <section class="panel">
+      <h3>📝 همه یادداشت‌ها و پیشنهادهای مشتریان (${faNumber(items.length)})</h3>
+      ${
+        items.length
+          ? `<div class="stack">
+              ${items
+                .map(
+                  (it) => `
+                <article class="order-card">
+                  <div class="order-card-top">
+                    <div>
+                      <strong>${esc(it.name)}</strong>
+                      <span class="pill pill-info">${esc(it.kind)}</span>
+                      ${it.date ? `<span class="small muted">${displayJalali(it.date)}</span>` : ''}
+                    </div>
+                    <button type="button" class="btn btn-sm" data-open-profile="${esc(it.phone)}">باز کردن پروفایل</button>
+                  </div>
+                  <p class="small">${esc(it.text)}</p>
                 </article>`
                 )
                 .join('')}
             </div>`
-          : '<div class="empty-state"><strong>مشتری با این مشخصات یافت نشد.</strong></div>'
+          : '<div class="empty-state"><strong>یادداشتی ثبت نشده است.</strong></div>'
       }
     </section>
   `;
+}
 
-  root.querySelector('#cus-add-btn')?.addEventListener('click', () => openCustomerFormModal(ctx));
-  root.querySelector('#cus-bulk-btn')?.addEventListener('click', () =>
-    ctx.actions.openBulkMessaging?.(tab === 'birthdays' ? 'birthdays' : tab === 'club' ? 'vip' : 'all')
-  );
-  root.querySelector('#cus-import-file')?.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const rows = await readSpreadsheetFile(file);
-      if (rows.length < 2) {
-        showToast('ردیفی برای ورود در فایل یافت نشد.', 'warn');
-        return;
+function renderCallStatsTab(allProfiles) {
+  const allCalls = allProfiles.flatMap((p) => p.calls);
+  const answered = allCalls.filter((c) => c.result === 'پاسخ داده شد' || c.result === 'سفارش ثبت شد').length;
+  const missed = allCalls.filter((c) => c.result === 'بی‌پاسخ' || c.missed).length;
+  const topicMap = new Map();
+  for (const c of allCalls) {
+    const t = c.topic || 'سایر';
+    topicMap.set(t, (topicMap.get(t) || 0) + 1);
+  }
+  const topicBars = Array.from(topicMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([label, value]) => ({ label, value, display: `${faNumber(value)} تماس` }));
+
+  return `
+    <section class="kpi-grid">
+      <div class="kpi-card info"><span class="kpi-label">کل تماس‌ها</span><strong class="kpi-value">${faNumber(allCalls.length)}</strong></div>
+      <div class="kpi-card ok"><span class="kpi-label">پاسخ داده‌شده / منجر به سفارش</span><strong class="kpi-value">${faNumber(answered)}</strong></div>
+      <div class="kpi-card bad"><span class="kpi-label">بی‌پاسخ</span><strong class="kpi-value">${faNumber(missed)}</strong></div>
+    </section>
+    <section class="panel">
+      <h3>📞 فراوانی موضوع تماس‌ها</h3>
+      ${renderBarList(topicBars)}
+    </section>
+  `;
+}
+
+function bindSubTabEvents(root, ctx, allProfiles) {
+  attachJalaliPickers(root);
+
+  // جستجو با تأخیر ۲۰۰ms و حفظ مکان‌نما (بخش ۱۰)
+  const searchEl = root.querySelector('#cus-search');
+  searchEl?.addEventListener('input', (e) => {
+    const val = e.target.value;
+    const pos = e.target.selectionStart ?? val.length;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      ui.query = val;
+      ui.limit = 60;
+      renderCustomersView(root, ctx);
+      const next = root.querySelector('#cus-search');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(pos, pos);
       }
-      const headers = rows[0].map((h) => normalizePersian(h));
-      const findCol = (kws) => headers.findIndex((h) => kws.some((k) => h.includes(normalizePersian(k))));
-      const cName = findCol(['نام', 'مشتری', 'name']);
-      const cPhone = findCol(['موبایل', 'تلفن', 'شماره', 'phone']);
-      const cCity = findCol(['شهر', 'city']);
-      const cBday = findCol(['تولد', 'birthday']);
-      let added = 0;
-      ctx.store.update((s) => {
-        for (let i = 1; i < rows.length; i += 1) {
-          const r = rows[i];
-          const name = cleanText(r[cName >= 0 ? cName : 0], 80);
-          const phone = normalizePhone(r[cPhone >= 0 ? cPhone : 1]);
-          if (!name && !phone) continue;
-          if (phone && s.customers.some((c) => normalizePhone(c.phone) === phone)) continue;
-          s.customers.unshift({
-            id: uid('cus'),
-            name: name || 'مشتری',
-            phone,
-            city: cleanText(cCity >= 0 ? r[cCity] : '', 50),
-            birthday: cleanText(cBday >= 0 ? r[cBday] : '', 20),
-            favoriteColor: '',
-            favoriteStyle: '',
-            shoeSize: '',
-            bonusPoints: 0,
-            archived: false,
-            notes: 'ورود گروهی از اکسل',
-          });
-          added += 1;
-        }
-      }, `ورود گروهی ${added} مشتری از فایل`);
-      showToast(`${faNumber(added)} مشتری جدید اضافه شد.`, added ? 'ok' : 'warn');
-    } catch (err) {
-      showToast(err.message || 'خطا در خواندن فایل مشتریان', 'bad');
-    }
-    e.target.value = '';
+    }, 200);
   });
 
-  root.querySelector('#cus-search')?.addEventListener('input', (e) => {
-    query = e.target.value;
+  root.querySelector('#cus-sort')?.addEventListener('change', (e) => {
+    ui.sortBy = e.target.value;
     renderCustomersView(root, ctx);
-    const next = root.querySelector('#cus-search');
-    if (next) {
-      next.focus();
-      next.setSelectionRange(next.value.length, next.value.length);
-    }
   });
-  root.querySelectorAll('[data-ct]').forEach((btn) => {
+  root.querySelector('#cus-dfrom')?.addEventListener('change', (e) => {
+    ui.dateFrom = e.target.value.trim();
+    renderCustomersView(root, ctx);
+  });
+  root.querySelector('#cus-dto')?.addEventListener('change', (e) => {
+    ui.dateTo = e.target.value.trim();
+    renderCustomersView(root, ctx);
+  });
+
+  root.querySelectorAll('[data-cseg]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      tab = btn.dataset.ct;
+      ui.segment = btn.dataset.cseg;
+      ui.limit = 60;
       renderCustomersView(root, ctx);
     });
   });
-  root.querySelectorAll('[data-cus-edit]').forEach((btn) => {
-    btn.addEventListener('click', () => openCustomerFormModal(ctx, btn.dataset.cusEdit));
+
+  root.querySelector('#cus-load-more')?.addEventListener('click', () => {
+    ui.limit += 60;
+    renderCustomersView(root, ctx);
   });
-  root.querySelectorAll('[data-cus-arch]').forEach((btn) => {
+
+  // یادآوری فردا برای همه مشتریان در خطر ریزش (بخش ۸)
+  root.querySelector('#cus-remind-churn')?.addEventListener('click', () => {
+    const tomorrow = addDaysToJalali(toJalaliISO(), 1);
+    const targets = allProfiles.filter((p) => matchesSegment(p, 'churn'));
+    let added = 0;
+    crmRepo.mutate((d) => {
+      for (const p of targets) {
+        const exists = d.rem.some((r) => !r.done && r.phone === p.phone && r.date === tomorrow);
+        if (!exists) {
+          d.rem.unshift({
+            id: uid('rem'),
+            phone: p.phone,
+            date: tomorrow,
+            text: 'پیگیری مشتری در خطر ریزش (یادآوری گروهی)',
+            done: false,
+          });
+          added += 1;
+        }
+      }
+    });
+    showToast(`برای ${faNumber(added)} مشتری در خطر ریزش، یادآوری فردا ثبت شد.`, 'ok');
+  });
+
+  root.querySelector('#cus-add-contact')?.addEventListener('click', () => openNewContactModal(ctx));
+
+  root.querySelector('#cus-export-csv')?.addEventListener('click', () => {
+    const filtered = allProfiles.filter((p) => matchesSegment(p, ui.segment) && matchesSearch(p, ui.query));
+    exportCrm18Csv(filtered);
+    showToast('خروجی استاندارد CSV (UTF-8 با BOM) دانلود شد.', 'ok');
+  });
+
+  root.querySelector('#cus-go-import')?.addEventListener('click', () => {
+    ctx.actions.openCrmImportTab?.();
+  });
+
+  // دکمه‌های پیام تبریک تولد و باشگاه
+  root.querySelectorAll('[data-bday-msg]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = btn.dataset.cusArch;
-      const target = state.customers.find((c) => c.id === id);
-      if (!target) return;
-      ctx.store.update((s) => {
-        const x = s.customers.find((c) => c.id === id);
-        if (x) x.archived = !x.archived;
-      }, target.archived ? `بازگردانی مشتری ${target.name}` : `بایگانی مشتری ${target.name}`);
-      showToast(target.archived ? 'مشتری از بایگانی بازگردانی شد.' : 'مشتری به بایگانی منتقل شد.', 'ok');
+      const p = allProfiles.find((x) => x.phone === btn.dataset.bdayMsg);
+      if (p) ctx.actions.openMessageCenter({ phone: p.displayPhone, name: p.name, templateId: 'tpl_birthday' });
     });
   });
-  root.querySelectorAll('[data-cus-msg]').forEach((btn) => {
+
+  root.querySelectorAll('[data-club-tier]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const cus = state.customers.find((c) => c.id === btn.dataset.cusMsg);
-      if (cus) ctx.actions.openMessageCenter({ phone: cus.phone, name: cus.name });
+      ui.clubTier = btn.dataset.clubTier;
+      ui.clubLimit = 60;
+      renderCustomersView(root, ctx);
+    });
+  });
+
+  root.querySelector('#club-load-more')?.addEventListener('click', () => {
+    ui.clubLimit += 60;
+    renderCustomersView(root, ctx);
+  });
+
+  root.querySelectorAll('[data-club-msg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = allProfiles.find((x) => x.phone === btn.dataset.clubMsg);
+      if (!p) return;
+      ctx.actions.openMessageCenter({
+        phone: p.displayPhone,
+        name: p.name,
+        templateId: 'tpl_club',
+        extraContext: {
+          tier: p.tier,
+          points: faNumber(p.points),
+          nextGap:
+            p.nextTier && p.nextTier.remaining > 0
+              ? `${faNumber(p.nextTier.remaining)} امتیاز تا سطح ${p.nextTier.name}`
+              : 'بالاترین سطح باشگاه (Gold) 👑',
+          code: p.code,
+        },
+      });
     });
   });
 }
 
-function openCustomerFormModal(ctx, editId = null) {
-  const state = ctx.store.getState();
-  const existing = editId ? state.customers.find((c) => c.id === editId) : null;
-  const c = existing || {
-    name: '',
-    phone: '',
-    city: '',
-    birthday: '',
-    favoriteColor: '',
-    favoriteStyle: '',
-    shoeSize: '',
-    bonusPoints: 0,
-    notes: '',
-  };
-
+function openNewContactModal(ctx) {
   openDialog({
-    title: existing ? `ویرایش پروفایل ${existing.name}` : 'افزودن مشتری جدید',
+    title: '＋ افزودن مخاطب جدید به پروفایل یکپارچه',
     html: `
-      <form id="cus-form" class="view-container gap-sm">
+      <form id="nc-form" class="stack">
         <div class="form-grid-2">
-          <div class="field"><label for="cf-name">نام و نام خانوادگی *</label><input class="input" id="cf-name" required value="${esc(c.name)}" /></div>
-          <div class="field"><label for="cf-phone">شماره موبایل *</label><input class="input ltr" id="cf-phone" required value="${esc(c.phone)}" /></div>
-          <div class="field"><label for="cf-city">شهر</label><input class="input" id="cf-city" value="${esc(c.city)}" /></div>
-          <div class="field">
-            <label for="cf-bday">تاریخ تولد (شمسی)</label>
-            <div class="toolbar">
-              <input class="input ltr flex-1" id="cf-bday" placeholder="1374/09/14" value="${esc(c.birthday)}" />
-              <button type="button" class="btn btn-sm" data-jalali-trigger="cf-bday" aria-label="تقویم شمسی">📅</button>
-            </div>
-          </div>
-          <div class="field"><label for="cf-color">رنگ محبوب چرم</label><input class="input" id="cf-color" value="${esc(c.favoriteColor)}" /></div>
-          <div class="field"><label for="cf-style">سبک پوشش (رسمی / کژوال)</label><input class="input" id="cf-style" value="${esc(c.favoriteStyle)}" /></div>
-          <div class="field"><label for="cf-size">سایز کفش</label><input class="input" id="cf-size" value="${esc(c.shoeSize)}" /></div>
-          <div class="field"><label for="cf-pts">امتیاز هدیه باشگاه</label><input class="input ltr" id="cf-pts" type="number" value="${esc(c.bonusPoints || 0)}" /></div>
+          <div class="field"><label for="nc-name">نام و نام خانوادگی *</label><input class="input" id="nc-name" required /></div>
+          <div class="field"><label for="nc-phone">شماره موبایل (09...) *</label><input class="input ltr" id="nc-phone" required placeholder="09123456789" /></div>
+          <div class="field"><label for="nc-bday">تولد (ماه/روز یا سال/ماه/روز)</label><input class="input ltr" id="nc-bday" placeholder="1374/09/14" /></div>
+          <div class="field"><label for="nc-city">شهر</label><input class="input" id="nc-city" /></div>
+          <div class="field"><label for="nc-ig">آیدی اینستاگرام</label><input class="input ltr" id="nc-ig" placeholder="username" /></div>
         </div>
-        <div class="field"><label for="cf-notes">یادداشت سلیقه و ترجیحات</label><textarea class="textarea" id="cf-notes">${esc(c.notes || '')}</textarea></div>
+        <div class="field"><label for="nc-note">یادداشت اولیه</label><textarea class="textarea" id="nc-note"></textarea></div>
         <div class="toolbar justify-end">
-          <button type="button" class="btn" id="cf-cancel">انصراف</button>
-          <button type="submit" class="btn btn-primary">ذخیره مشتری</button>
+          <button type="button" class="btn" id="nc-cancel">انصراف</button>
+          <button type="submit" class="btn btn-primary">ثبت و باز کردن پروفایل</button>
         </div>
       </form>
     `,
     onMount(body, close) {
-      attachJalaliPickers(body);
-      body.querySelector('#cf-cancel')?.addEventListener('click', close);
-      body.querySelector('#cus-form')?.addEventListener('submit', (e) => {
+      body.querySelector('#nc-cancel')?.addEventListener('click', close);
+      body.querySelector('#nc-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
-        const data = {
-          name: cleanText(body.querySelector('#cf-name').value, 80),
-          phone: normalizePhone(body.querySelector('#cf-phone').value),
-          city: cleanText(body.querySelector('#cf-city').value, 50),
-          birthday: cleanText(body.querySelector('#cf-bday').value, 20),
-          favoriteColor: cleanText(body.querySelector('#cf-color').value, 40),
-          favoriteStyle: cleanText(body.querySelector('#cf-style').value, 60),
-          shoeSize: cleanText(body.querySelector('#cf-size').value, 20),
-          bonusPoints: Number(body.querySelector('#cf-pts').value) || 0,
-          notes: cleanText(body.querySelector('#cf-notes').value, 300),
-        };
-        ctx.store.update((s) => {
-          if (existing) {
-            const target = s.customers.find((x) => x.id === existing.id);
-            if (target) Object.assign(target, data);
-          } else {
-            s.customers.unshift({ id: uid('cus'), archived: false, ...data });
-          }
-        }, existing ? `ویرایش مشتری ${data.name}` : `افزودن مشتری ${data.name}`);
+        const phone = toCanonicalPhone(body.querySelector('#nc-phone').value);
+        if (!phone) {
+          showToast('شماره موبایل معتبر ایران (۱۱ رقمی با ۰۹) وارد کنید.', 'bad');
+          return;
+        }
+        const name = cleanText(body.querySelector('#nc-name').value, 80);
+        const city = cleanText(body.querySelector('#nc-city').value, 50);
+        const instagram = cleanText(body.querySelector('#nc-ig').value, 50).replace(/^@+/, '');
+        const note = cleanText(body.querySelector('#nc-note').value, 500);
+        const bp = parseBirthdayInput(body.querySelector('#nc-bday').value);
+
+        crmRepo.mutate((d) => {
+          crmRepo.ensureCustomerCode(phone);
+          d.cx[phone] = {
+            ...(d.cx[phone] || { expenses: [] }),
+            name,
+            city,
+            instagram,
+            note,
+            del: false,
+          };
+          if (bp.mmdd) d.crm[phone] = { mmdd: bp.mmdd, full: bp.full };
+          d.cd[phone] = {
+            ...(d.cd[phone] || { taste: {}, notes: [] }),
+            sourceMask: (d.cd[phone]?.sourceMask || 0) | 1 | (bp.mmdd ? 2 : 0),
+          };
+        });
         close();
-        showToast('پروفایل مشتری ذخیره شد.', 'ok');
+        showToast('مخاطب جدید ثبت شد.', 'ok');
+        ctx.actions.openCustomerProfile?.(phone);
       });
     },
   });

@@ -696,3 +696,65 @@ button.kpi-card:hover {
     padding: 0 !important;
   }
 }
+
+/* Customer Profile Big Modal & Collapsible Sections */
+.profile-dialog {
+  width: min(920px, calc(100vw - 20px));
+}
+.prof-section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+.prof-summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 12px 14px;
+  background: var(--surface-tint);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+.prof-summary::-webkit-details-marker {
+  display: none;
+}
+.prof-section-body {
+  padding: 14px;
+  border-top: 1px solid var(--border);
+}
+.club-box.club-gold {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+.club-box.club-info {
+  border-color: var(--info);
+  background: var(--info-soft);
+}
+.smart-note-box {
+  border-inline-start: 4px solid var(--brand);
+}
+.taste-summary-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+}
+.clickable-card {
+  cursor: pointer;
+  transition: border-color 0.16s ease, transform 0.12s ease;
+}
+.clickable-card:hover {
+  border-color: var(--brand);
+  transform: translateY(-2px);
+}
+.kpi-card.gold-bar {
+  border-inline-start: 4px solid var(--gold);
+}
+.queue-row .order-card-top {
+  flex-wrap: wrap;
+}

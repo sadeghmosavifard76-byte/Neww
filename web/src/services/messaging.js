@@ -17,13 +17,38 @@ export const MESSENGERS = Object.freeze([
  * جایگذاری متغیرهای قالب پیام با اطلاعات سفارش/مشتری
  */
 export function renderTemplate(templateBody, context = {}) {
+  const name = context.customerName || context.name || 'مشتری گرامی';
+  const code = context.code ? `#${faNumber(context.code)}` : '—';
+  const product = context.product || 'محصول چرم طبیعی';
+  const barcode = context.barcode || '—';
+  const amount = context.amount ? formatToman(context.amount) : '—';
+  const city = context.city || '—';
+  const date = context.date || '—';
+  const tier = context.tier || 'VIP';
+  const points = context.points ?? '۰';
+  const nextGap = context.nextGap || '—';
+
   const vars = {
-    '{name}': context.customerName || context.name || 'مشتری گرامی',
-    '{code}': context.code ? `#${faNumber(context.code)}` : '—',
-    '{product}': context.product || 'محصول چرم طبیعی',
-    '{barcode}': context.barcode || '—',
-    '{amount}': context.amount ? formatToman(context.amount) : '—',
-    '{city}': context.city || '—',
+    '{name}': name,
+    '{نام}': name,
+    '{code}': code,
+    '{کد}': code,
+    '{product}': product,
+    '{محصول}': product,
+    '{barcode}': barcode,
+    '{بارکد}': barcode,
+    '{amount}': amount,
+    '{مبلغ}': amount,
+    '{city}': city,
+    '{شهر}': city,
+    '{date}': date,
+    '{تاریخ}': date,
+    '{tier}': tier,
+    '{سطح}': tier,
+    '{points}': String(points),
+    '{امتیاز}': String(points),
+    '{nextGap}': nextGap,
+    '{فاصله}': nextGap,
   };
   let output = String(templateBody || '');
   for (const [key, val] of Object.entries(vars)) {

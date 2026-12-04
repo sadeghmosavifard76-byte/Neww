@@ -8,8 +8,9 @@
  */
 
 import { store } from './core/store.js';
+import { crmRepo, buildAllCustomerProfiles, buildDailyCallQueue } from './core/crmEngine.js';
 import { esc, hasPermission } from './core/security.js';
-import { faNumber, todayLongPersian, daysUntilJalaliBirthday } from './core/jalali.js';
+import { faNumber, todayLongPersian } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
 import { purgeExpiredOrderPhotos } from './services/photoStore.js';
 import { showToast, closeDialog, openDialog } from './ui/feedback.js';
@@ -27,7 +28,8 @@ import {
 import { renderPackingView } from './modules/packing.js';
 import { renderParcelsView, openReceiptImportModal } from './modules/parcels.js';
 import { renderCustomersView } from './modules/customers.js';
-import { renderCrmView, openCallFormModal } from './modules/crm.js';
+import { openCustomerProfileModal, refreshOpenCustomerProfile } from './modules/customerProfileModal.js';
+import { renderCrmView, openCallFormModal, setCrmInitialState } from './modules/crm.js';
 import { renderAnalyticsView } from './modules/analytics.js';
 import { renderAccountingView } from './modules/accounting.js';
 import { renderToolsView } from './modules/tools.js';
@@ -61,7 +63,16 @@ const ctx = {
     openBarcodeQueue: () => openBarcodeQueueModal(ctx),
     openLinkOrdersModal: () => openLinkOrdersModal(ctx),
     openExcelImport: () => openExcelImportModal(ctx),
-    openCallForm: () => openCallFormModal(ctx),
+    openCallForm: (preset) => openCallFormModal(ctx, preset),
+    openCustomerProfile: (phone) => openCustomerProfileModal(ctx, phone),
+    openCrmQueueBucket: (bucket) => {
+      setCrmInitialState('calls', bucket || 'all');
+      navigate('crm');
+    },
+    openCrmImportTab: () => {
+      setCrmInitialState('import', 'all');
+      navigate('crm');
+    },
     openReceiptImport: () => openReceiptImportModal(ctx),
     openTeamChat: () => openTeamChatModal(ctx, 'channels'),
     openTeamTasks: () => openTeamChatModal(ctx, 'tasks'),
@@ -100,22 +111,20 @@ function renderUrgentBanner() {
 
   const activeOrders = state.orders.filter((o) => !o.archived);
   const unshipped = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
-  const missed = state.calls.filter((c) => c.missed && !c.followUpDone).length;
-  const bdays = state.customers.filter((c) => {
-    if (c.archived || !c.birthday) return false;
-    const d = daysUntilJalaliBirthday(c.birthday);
-    return d !== null && d <= 3;
-  }).length;
+  const profiles = buildAllCustomerProfiles(state);
+  const queueBuckets = buildDailyCallQueue(profiles);
+  const missed = state.calls.filter((c) => c.missed && !c.followUpDone).length + queueBuckets.pbx_missed.length;
+  const bdays = profiles.filter((p) => p.daysToBirthday !== null && p.daysToBirthday <= 3).length;
 
   const chips = [];
   if (cfg.showUnshipped && unshipped > 0) {
     chips.push(`<button type="button" class="pill pill-warn" data-urg-go="packing">📦 ${faNumber(unshipped)} سفارش ارسال‌نشده</button>`);
   }
   if (cfg.showMissed && missed > 0) {
-    chips.push(`<button type="button" class="pill pill-bad" data-urg-go="crm">📵 ${faNumber(missed)} تماس از دست رفته</button>`);
+    chips.push(`<button type="button" class="pill pill-bad" data-urg-queue="pbx_missed">📵 ${faNumber(missed)} تماس از دست رفته</button>`);
   }
   if (cfg.showBirthdays && bdays > 0) {
-    chips.push(`<button type="button" class="pill pill-gold" data-urg-go="customers">🎂 ${faNumber(bdays)} تولد نزدیک</button>`);
+    chips.push(`<button type="button" class="pill pill-gold" data-urg-queue="birthday">🎂 ${faNumber(bdays)} تولد نزدیک</button>`);
   }
 
   if (!chips.length) {
@@ -135,6 +144,9 @@ function renderUrgentBanner() {
   el.querySelectorAll('[data-urg-go]').forEach((btn) => {
     btn.addEventListener('click', () => navigate(btn.dataset.urgGo));
   });
+  el.querySelectorAll('[data-urg-queue]').forEach((btn) => {
+    btn.addEventListener('click', () => ctx.actions.openCrmQueueBucket(btn.dataset.urgQueue));
+  });
   el.querySelector('#urg-dismiss')?.addEventListener('click', () => {
     urgentBannerDismissed = true;
     el.hidden = true;
@@ -153,7 +165,9 @@ function updateHeaderAndBadges() {
 
   const activeOrders = state.orders.filter((o) => !o.archived);
   const unshippedCount = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
-  const openCalls = state.calls.filter((c) => !c.followUpDone).length;
+  const profiles = buildAllCustomerProfiles(state);
+  const queueBuckets = buildDailyCallQueue(profiles);
+  const queueCount = Object.values(queueBuckets).reduce((acc, list) => acc + list.length, 0);
   const newLinks = state.linkOrders.filter((l) => l.status === 'new').length;
   const openTasks = (state.teamChat?.tasks || []).filter((t) => !t.done).length;
   const openSupport = (state.supportChat?.threads || []).filter((t) => !t.resolved).length;
@@ -166,8 +180,8 @@ function updateHeaderAndBadges() {
 
   const crmCountEl = document.getElementById('nav-count-crm');
   if (crmCountEl) {
-    crmCountEl.textContent = faNumber(openCalls);
-    crmCountEl.hidden = openCalls === 0;
+    crmCountEl.textContent = faNumber(queueCount);
+    crmCountEl.hidden = queueCount === 0;
   }
 
   const linkBadge = document.getElementById('link-orders-badge');
@@ -307,7 +321,12 @@ function bindGlobalEvents() {
 
 function bootstrap() {
   bindGlobalEvents();
-  store.subscribe(() => renderCurrentView());
+  const handleStateChange = () => {
+    renderCurrentView();
+    refreshOpenCustomerProfile(ctx);
+  };
+  store.subscribe(handleStateChange);
+  crmRepo.subscribe(handleStateChange);
   renderCurrentView();
   refreshConnectionBadge();
   // ذخیره خودکار اسنپ‌شات روزانه و پاک‌سازی عکس‌های بالای ۹۰ روز در پس‌زمینه
