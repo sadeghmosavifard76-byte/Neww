@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.view.ViewGroup
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -118,6 +119,11 @@ fun EmperorWebView(
         modifier = modifier,
         factory = { ctx ->
             WebView(ctx).apply {
+                // بدون این، ارتفاع dvh در CSS صفر حساب می‌شود و پنجره‌ها به شکل یک خط دیده می‌شوند
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
