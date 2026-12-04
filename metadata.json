@@ -1,0 +1,6 @@
+{
+  "name": "چرم‌یار",
+  "description": "مشاور هوشمند خرید کفش و کیف چرم طبیعی با راهنمای جنس چرم، زیره کفش، ست کردن و جمع‌بندی نهایی خرید",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

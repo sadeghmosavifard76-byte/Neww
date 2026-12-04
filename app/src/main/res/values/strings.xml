@@ -1,0 +1,50 @@
+<resources>
+    <string name="app_name">چرم‌یار</string>
+    <string name="app_subtitle">مشاور تخصصی خرید چرم طبیعی</string>
+
+    <!-- Navigation -->
+    <string name="nav_chat">مشاور هوشمند</string>
+    <string name="nav_guide">پاسخ‌های آماده</string>
+    <string name="nav_verdict">جمع‌بندی خرید</string>
+    <string name="nav_tracking">پیگیری سفارش</string>
+
+    <!-- Chat Screen -->
+    <string name="chat_hero_title">مشاور اختصاصی چرم طبیعی شما</string>
+    <string name="chat_hero_subtitle">از جنس چرم و زیره کفش تا ست کردن کیف و لباس — هر سوالی دارید بپرسید تا بهترین خرید شخصی خود را انجام دهید.</string>
+    <string name="chat_input_placeholder">سوال خود درباره کفش، کیف، زیره یا ست کردن را بنویسید…</string>
+    <string name="chat_send_cd">ارسال پیام</string>
+    <string name="chat_reset_cd">شروع گفتگوی جدید</string>
+    <string name="chat_generate_verdict_cta">دریافت جمع‌بندی نهایی خرید</string>
+    <string name="chat_quick_prompts_title">پرسش‌های آماده و سریع</string>
+    <string name="chat_thinking">استاد چرم‌یار در حال بررسی و نگارش پاسخ…</string>
+    <string name="chat_retry">تلاش مجدد</string>
+    <string name="chat_copy_cd">کپی متن</string>
+
+    <!-- Guide Screen -->
+    <string name="guide_title">دانشنامه و پاسخ‌های آماده</string>
+    <string name="guide_subtitle">پاسخ دقیق به مهم‌ترین پرسش‌های خرید چرم، زیره کفش و ست کردن استایل</string>
+    <string name="guide_tab_leathers">انواع چرم</string>
+    <string name="guide_tab_soles">انواع زیره</string>
+    <string name="guide_tab_styling">ست کردن</string>
+    <string name="guide_tab_faq">پاسخ‌های آماده</string>
+    <string name="guide_ask_in_chat">ادامه در چت هوشمند</string>
+
+    <!-- Verdict Screen -->
+    <string name="verdict_title">جمع‌بندی نهایی خرید شما</string>
+    <string name="verdict_subtitle">نسخه شخصی‌سازی‌شده برای خرید مطمئن کفش و کیف چرم طبیعی</string>
+    <string name="verdict_wizard_title">مشخصات خرید شخصی خود را انتخاب کنید</string>
+    <string name="verdict_wizard_desc">اگر هنوز چت نکرده‌اید یا می‌خواهید سریع جمع‌بندی بگیرید، نیازتان را انتخاب کنید تا هوشمند برایتان نسخه خرید بسازیم.</string>
+    <string name="verdict_generate_btn">ساخت جمع‌بندی نهایی هوشمند</string>
+    <string name="verdict_from_chat_btn">به‌روزرسانی جمع‌بندی بر اساس گفتگوی چت</string>
+    <string name="verdict_share_btn">اشتراک‌گذاری نسخه خرید</string>
+    <string name="verdict_copy_btn">کپی چک‌لیست</string>
+    <string name="verdict_copied_toast">جمع‌بندی خرید در حافظه کپی شد</string>
+    <string name="verdict_loading">در حال تحلیل نیازهای شما و تدوین نسخه نهایی خرید…</string>
+
+    <!-- Order Tracking Admin Screen -->
+    <string name="tracking_title">امپراطور چرم · پیگیری ارسال</string>
+    <string name="tracking_subtitle">مدیریت سریع سفارش‌ها، صف بسته‌بندی و ثبت کد رهگیری ۲۴ رقمی پست</string>
+    <string name="tracking_search_hint">جستجوی نام مشتری، شهر، محصول یا کد رهگیری…</string>
+    <string name="tracking_add_order">ثبت سفارش جدید</string>
+    <string name="tracking_web_note">نسخه کامل و ماژولار وب (شامل CRM، حسابداری، باشگاه مشتریان، چت تیمی و اتصال به سرور داخلی) در پوشه web/ آماده استقرار روی GitHub Pages قرار دارد.</string>
+</resources>
