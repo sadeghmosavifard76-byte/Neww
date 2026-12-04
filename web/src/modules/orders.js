@@ -16,7 +16,21 @@ import {
 } from '../core/jalali.js';
 import { ORDER_STATUSES, PAYMENT_METHODS } from '../core/store.js';
 import { exportOrdersToCsv } from '../services/importExport.js';
+import {
+  readSpreadsheetFile,
+  mapRowsToDraftOrders,
+  downloadSampleOrdersTemplate,
+} from '../services/xlsxService.js';
+import {
+  getOrderPhotos,
+  addOrderPhoto,
+  deleteOrderPhoto,
+  daysUntilPhotoExpiry,
+  listPromoPhotos,
+  copyDataUrlImageToClipboard,
+} from '../services/photoStore.js';
 import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
+import { attachJalaliPickers, attachTomanFormatter, playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 
 const filters = {
@@ -77,8 +91,10 @@ export function renderOrdersView(root, ctx) {
         </div>
         <div class="toolbar">
           ${canCreate ? '<button type="button" class="btn btn-primary btn-sm" id="ord-add-btn">＋ سفارش دستی</button>' : ''}
+          ${canCreate ? '<button type="button" class="btn btn-gold btn-sm" id="ord-import-xlsx-btn">📥 ورود از اکسل</button>' : ''}
+          <button type="button" class="btn btn-sm" id="ord-bulk-msg-btn">💬 ارسال انبوه</button>
           <button type="button" class="btn btn-sm" id="ord-barcode-queue-btn">📲 صف پیامک بارکد</button>
-          <button type="button" class="btn btn-sm" id="ord-export-csv-btn">📊 خروجی اکسل (CSV)</button>
+          <button type="button" class="btn btn-sm" id="ord-export-csv-btn">📊 خروجی اکسل</button>
           <button type="button" class="btn btn-sm" id="ord-toggle-view-btn">
             ${filters.viewMode === 'cards' ? '☰ نمای جدولی' : '▦ نمای کارتی'}
           </button>
@@ -153,11 +169,17 @@ export function renderOrdersView(root, ctx) {
               </div>
               <div class="field">
                 <label for="f-from">از تاریخ (شمسی)</label>
-                <input class="input ltr" id="f-from" placeholder="1405/01/01" value="${esc(filters.dateFrom)}" />
+                <div class="toolbar">
+                  <input class="input ltr flex-1" id="f-from" placeholder="1405/01/01" value="${esc(filters.dateFrom)}" />
+                  <button type="button" class="btn btn-sm" data-jalali-trigger="f-from" aria-label="انتخاب تاریخ شروع">📅</button>
+                </div>
               </div>
               <div class="field">
                 <label for="f-to">تا تاریخ (شمسی)</label>
-                <input class="input ltr" id="f-to" placeholder="1405/12/29" value="${esc(filters.dateTo)}" />
+                <div class="toolbar">
+                  <input class="input ltr flex-1" id="f-to" placeholder="1405/12/29" value="${esc(filters.dateTo)}" />
+                  <button type="button" class="btn btn-sm" data-jalali-trigger="f-to" aria-label="انتخاب تاریخ پایان">📅</button>
+                </div>
               </div>
             </div>`
           : ''
@@ -180,11 +202,14 @@ export function renderOrdersView(root, ctx) {
 
   // Bind toolbar events
   root.querySelector('#ord-add-btn')?.addEventListener('click', () => openOrderFormModal(ctx));
+  root.querySelector('#ord-import-xlsx-btn')?.addEventListener('click', () => openExcelImportModal(ctx));
+  root.querySelector('#ord-bulk-msg-btn')?.addEventListener('click', () => ctx.actions.openBulkMessaging?.());
   root.querySelector('#ord-barcode-queue-btn')?.addEventListener('click', () => openBarcodeQueueModal(ctx));
   root.querySelector('#ord-export-csv-btn')?.addEventListener('click', () => {
     exportOrdersToCsv(list);
     showToast('فایل CSV ایمن با کدگذاری UTF-8 دانلود شد.', 'ok');
   });
+  attachJalaliPickers(root);
   root.querySelector('#ord-toggle-view-btn')?.addEventListener('click', () => {
     filters.viewMode = filters.viewMode === 'cards' ? 'table' : 'cards';
     renderOrdersView(root, ctx);
@@ -397,7 +422,10 @@ export function openOrderFormModal(ctx, editId = null) {
           </div>
           <div class="field">
             <label for="of-date">تاریخ شمسی</label>
-            <input class="input ltr" id="of-date" value="${esc(o.date)}" />
+            <div class="toolbar">
+              <input class="input ltr flex-1" id="of-date" value="${esc(o.date)}" />
+              <button type="button" class="btn btn-sm" data-jalali-trigger="of-date" aria-label="تقویم شمسی">📅</button>
+            </div>
           </div>
         </div>
 
@@ -437,11 +465,11 @@ export function openOrderFormModal(ctx, editId = null) {
           </div>
           <div class="field">
             <label for="of-amount">مبلغ کل (تومان) *</label>
-            <input class="input ltr" id="of-amount" inputmode="numeric" required value="${esc(o.amount)}" />
+            <input class="input ltr" id="of-amount" data-toman-input inputmode="numeric" required value="${esc(o.amount)}" />
           </div>
           <div class="field">
             <label for="of-deposit">مبلغ دریافتی / بیعانه (تومان)</label>
-            <input class="input ltr" id="of-deposit" inputmode="numeric" value="${esc(o.deposit)}" />
+            <input class="input ltr" id="of-deposit" data-toman-input inputmode="numeric" value="${esc(o.deposit)}" />
           </div>
           <div class="field">
             <label for="of-payment">روش پرداخت</label>
@@ -469,7 +497,7 @@ export function openOrderFormModal(ctx, editId = null) {
           </div>
           <div class="field">
             <label for="of-buycost">قیمت تمام‌شده خرید کالا (حسابداری)</label>
-            <input class="input ltr" id="of-buycost" inputmode="numeric" value="${esc(o.accounting?.buyCost ?? 0)}" />
+            <input class="input ltr" id="of-buycost" data-toman-input inputmode="numeric" value="${esc(o.accounting?.buyCost ?? 0)}" />
           </div>
         </div>
 
@@ -490,6 +518,8 @@ export function openOrderFormModal(ctx, editId = null) {
       </form>
     `,
     onMount(body, close) {
+      attachJalaliPickers(body);
+      attachTomanFormatter(body);
       body.querySelector('#of-cancel')?.addEventListener('click', close);
       body.querySelector('#order-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -554,6 +584,9 @@ export function openOrderFormModal(ctx, editId = null) {
         }, existing ? `ویرایش سفارش #${existing.code}` : `ثبت سفارش جدید برای ${payload.customerName}`);
 
         close();
+        if (!existing && ctx.store.getState().settings.alerts?.sound !== false) {
+          playNotificationChime('order');
+        }
         showToast(existing ? 'تغییرات سفارش ذخیره شد.' : 'سفارش جدید با موفقیت ثبت شد.', 'ok');
       });
     },
@@ -606,6 +639,17 @@ export function openOrderDetailModal(ctx, orderId) {
         }
       </div>
 
+      <div class="panel pad-sm">
+        <div class="toolbar justify-between mb-2">
+          <strong>📷 گالری عکس‌های سفارش (حداکثر ۸ عکس · نگهداری خودکار ۹۰ روزه)</strong>
+          <label class="btn btn-sm">
+            ＋ افزودن عکس
+            <input type="file" id="od-photo-input" accept="image/*" hidden />
+          </label>
+        </div>
+        <div id="od-photos-area"><p class="muted small">در حال بارگذاری عکس‌ها...</p></div>
+      </div>
+
       <div class="toolbar">
         <a class="btn btn-sm" href="${safeUrl(`tel:${order.phone}`)}">📞 تماس مستقیم</a>
         <button type="button" class="btn btn-sm" id="od-msg-center">💬 مرکز پیام</button>
@@ -613,6 +657,77 @@ export function openOrderDetailModal(ctx, orderId) {
       </div>
     `,
     onMount(body, close) {
+      const photosArea = body.querySelector('#od-photos-area');
+      const loadPhotos = async () => {
+        if (!photosArea) return;
+        const photos = await getOrderPhotos(orderId);
+        if (!photos.length) {
+          photosArea.innerHTML = '<p class="muted small">هنوز عکسی برای این سفارش ثبت نشده است (فشرده‌سازی خودکار روی دستگاه).</p>';
+          return;
+        }
+        photosArea.innerHTML = `<div class="photo-grid">
+          ${photos
+            .map(
+              (p) => `
+            <div class="photo-thumb">
+              <img src="${esc(p.dataUrl)}" alt="عکس سفارش" data-view-photo="${esc(p.id)}" />
+              <div class="photo-thumb-bar">
+                <span class="small muted">${faNumber(daysUntilPhotoExpiry(p.createdAt))} روز</span>
+                <button type="button" class="btn btn-sm btn-danger" data-del-photo="${esc(p.id)}" aria-label="حذف عکس">✕</button>
+              </div>
+            </div>`
+            )
+            .join('')}
+        </div>`;
+
+        photosArea.querySelectorAll('[data-view-photo]').forEach((img) => {
+          img.addEventListener('click', () => {
+            const found = photos.find((x) => x.id === img.dataset.viewPhoto);
+            if (!found) return;
+            const lb = document.createElement('dialog');
+            lb.className = 'app-dialog lightbox-dialog';
+            lb.innerHTML = `
+              <div class="dialog-header">
+                <h2>نمای کامل عکس سفارش #${faNumber(order.code)}</h2>
+                <button type="button" class="icon-btn" data-lb-close aria-label="بستن">✕</button>
+              </div>
+              <div class="dialog-body">
+                <img src="${esc(found.dataUrl)}" alt="نمای کامل عکس سفارش" class="lightbox-img" />
+              </div>
+            `;
+            lb.querySelector('[data-lb-close]')?.addEventListener('click', () => lb.close());
+            lb.addEventListener('click', (ev) => {
+              if (ev.target === lb) lb.close();
+            });
+            lb.addEventListener('close', () => lb.remove());
+            document.body.appendChild(lb);
+            lb.showModal();
+          });
+        });
+
+        photosArea.querySelectorAll('[data-del-photo]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            await deleteOrderPhoto(btn.dataset.delPhoto);
+            showToast('عکس از گالری سفارش حذف شد.', 'ok');
+            loadPhotos();
+          });
+        });
+      };
+
+      loadPhotos();
+
+      body.querySelector('#od-photo-input')?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          await addOrderPhoto(orderId, file);
+          showToast('عکس با کیفیت بهینه فشرده و ذخیره شد.', 'ok');
+          loadPhotos();
+        } catch (err) {
+          showToast(err.message || 'خطا در ثبت عکس', 'bad');
+        }
+        e.target.value = '';
+      });
       body.querySelector('#od-save-barcode')?.addEventListener('click', () => {
         const raw = body.querySelector('#od-barcode').value.trim();
         const check = validateIranPostBarcode(raw);
@@ -684,6 +799,7 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
         <label for="mc-body">متن پیام (قابل ویرایش)</label>
         <textarea class="textarea" id="mc-body" rows="5">${esc(initialBody)}</textarea>
       </div>
+      <div id="mc-promo-area" class="field"></div>
       <div class="toolbar">
         ${MESSENGERS.map((m) => `<button type="button" class="btn btn-sm" data-mc-ch="${esc(m.id)}">${esc(m.icon)} ${esc(m.label)}</button>`).join('')}
         <button type="button" class="btn btn-sm btn-primary" id="mc-copy">📋 کپی متن</button>
@@ -692,6 +808,34 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
     onMount(body) {
       const tplSel = body.querySelector('#mc-tpl');
       const txtEl = body.querySelector('#mc-body');
+      const promoArea = body.querySelector('#mc-promo-area');
+
+      listPromoPhotos().then((photos) => {
+        if (!promoArea || !photos.length) return;
+        promoArea.innerHTML = `
+          <label>عکس‌های آماده (کلیک برای کپی در کلیپ‌بورد)</label>
+          <div class="photo-grid">
+            ${photos
+              .slice(0, 6)
+              .map(
+                (p) => `
+              <button type="button" class="photo-thumb" data-mc-promo="${esc(p.id)}">
+                <img src="${esc(p.dataUrl)}" alt="${esc(p.title)}" />
+                <span class="small">${esc(p.title)}</span>
+              </button>`
+              )
+              .join('')}
+          </div>
+        `;
+        promoArea.querySelectorAll('[data-mc-promo]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const p = photos.find((x) => x.id === btn.dataset.mcPromo);
+            if (!p) return;
+            const ok = await copyDataUrlImageToClipboard(p.dataUrl);
+            showToast(ok ? 'عکس آماده کپی شد؛ در پیام‌رسان Paste کنید.' : 'کپی تصویر پشتیبانی نشد.', ok ? 'ok' : 'warn');
+          });
+        });
+      });
 
       tplSel?.addEventListener('change', () => {
         const found = templates.find((t) => t.id === tplSel.value);
@@ -717,6 +861,162 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
           window.open(url, '_blank', 'noopener,noreferrer');
           showToast('متن کپی شد و پیام‌رسان باز شد.', 'ok');
         });
+      });
+    },
+  });
+}
+
+/**
+ * پنجره ورود سفارش از فایل اکسل (.xlsx یا .csv) با صف بررسی ردیف‌به‌ردیف پیش از ثبت
+ */
+export function openExcelImportModal(ctx) {
+  const state = ctx.store.getState();
+  let drafts = [];
+
+  const renderStaging = (body, close) => {
+    const area = body.querySelector('#xlsx-staging');
+    if (!area) return;
+    if (!drafts.length) {
+      area.innerHTML = '<p class="muted small">پس از انتخاب فایل اکسل یا CSV، ردیف‌ها برای بررسی و تأیید اینجا نمایش داده می‌شوند.</p>';
+      return;
+    }
+    const approvedCount = drafts.filter((d) => d.approved).length;
+    area.innerHTML = `
+      <div class="toolbar justify-between mb-2">
+        <strong>ردیف‌های آماده ثبت: ${faNumber(approvedCount)} از ${faNumber(drafts.length)}</strong>
+        <div class="toolbar">
+          <button type="button" class="btn btn-sm" id="imp-all-on">تأیید همه</button>
+          <button type="button" class="btn btn-primary btn-sm" id="imp-commit">✅ ثبت نهایی (${faNumber(approvedCount)} سفارش)</button>
+        </div>
+      </div>
+      <div class="scroll-y-md stack">
+        ${drafts
+          .map(
+            (d, idx) => `
+          <div class="order-card">
+            <div class="order-card-top">
+              <label class="small fw-bold">
+                <input type="checkbox" data-imp-chk="${idx}" ${d.approved ? 'checked' : ''} />
+                ${esc(d.customerName)} · <span class="mono">${esc(d.phone || 'بدون شماره')}</span>
+              </label>
+              <button type="button" class="btn btn-sm btn-danger" data-imp-del="${idx}">حذف</button>
+            </div>
+            <div class="small muted">
+              ${esc(d.product)} (${esc(d.color || '—')} / ${esc(d.size || '—')}) · ${esc(d.city || '—')} · ${formatToman(d.amount)}
+            </div>
+          </div>`
+          )
+          .join('')}
+      </div>
+    `;
+
+    area.querySelectorAll('[data-imp-chk]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        drafts[Number(chk.dataset.impChk)].approved = chk.checked;
+        renderStaging(body, close);
+      });
+    });
+
+    area.querySelectorAll('[data-imp-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        drafts.splice(Number(btn.dataset.impDel), 1);
+        renderStaging(body, close);
+      });
+    });
+
+    area.querySelector('#imp-all-on')?.addEventListener('click', () => {
+      drafts.forEach((d) => {
+        d.approved = true;
+      });
+      renderStaging(body, close);
+    });
+
+    area.querySelector('#imp-commit')?.addEventListener('click', () => {
+      const selected = drafts.filter((d) => d.approved);
+      if (!selected.length) {
+        showToast('حداقل یک ردیف را برای ثبت انتخاب کنید.', 'warn');
+        return;
+      }
+      ctx.store.update((s) => {
+        for (const d of selected) {
+          const created = {
+            id: uid('ord'),
+            code: ctx.store.nextOrderCode(),
+            date: d.date || toJalaliISO(),
+            customerName: d.customerName,
+            phone: d.phone,
+            city: d.city,
+            address: d.address,
+            product: d.product,
+            color: d.color || s.lists.colors[0] || '',
+            size: d.size || '',
+            amount: d.amount || 0,
+            deposit: d.deposit || 0,
+            paymentMethod: 'card',
+            seller: d.seller || s.lists.sellers[0] || '',
+            supplier: d.supplier || s.lists.suppliers[0] || '',
+            status: d.barcode ? 'shipped' : 'pending',
+            barcode: d.barcode || '',
+            barcodeNotified: false,
+            flagged: false,
+            archived: false,
+            notes: d.notes || 'ورود از فایل اکسل',
+            accounting: { buyCost: 0, shipCost: 85000, packCost: 45000, otherCost: 0, exchangeDiff: 0 },
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          s.orders.unshift(created);
+          ctx.store.ensureCustomerForOrder(created);
+        }
+      }, `ورود ${selected.length} سفارش از فایل اکسل`);
+      close();
+      showToast(`${faNumber(selected.length)} سفارش با موفقیت وارد سامانه شد.`, 'ok');
+    });
+  };
+
+  openDialog({
+    title: '📥 ورود سفارش از فایل اکسل (.xlsx / .csv)',
+    html: `
+      <div class="stack">
+        <p class="small muted">
+          فایل اکسل (.xlsx) یا CSV سفارش‌ها را انتخاب کنید. سیستم ستون‌های فارسی (نام، موبایل، شهر، محصول، رنگ، سایز، مبلغ...) را خودکار تشخیص می‌دهد و قبل از ثبت به شما نشان می‌دهد.
+        </p>
+        <div class="toolbar">
+          <label class="btn btn-primary btn-sm">
+            📂 انتخاب فایل اکسل (.xlsx / .csv)
+            <input type="file" id="xlsx-file-input" accept=".xlsx,.csv,.txt" hidden />
+          </label>
+          <button type="button" class="btn btn-sm" id="xlsx-dl-template">⬇️ دانلود فایل نمونه استاندارد</button>
+        </div>
+        <div id="xlsx-staging"></div>
+      </div>
+    `,
+    onMount(body, close) {
+      renderStaging(body, close);
+      body.querySelector('#xlsx-dl-template')?.addEventListener('click', () => {
+        downloadSampleOrdersTemplate();
+        showToast('فایل نمونه استاندارد دانلود شد.', 'ok');
+      });
+      body.querySelector('#xlsx-file-input')?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const rows = await readSpreadsheetFile(file);
+          drafts = mapRowsToDraftOrders(rows, {
+            seller: state.lists.sellers[0] || '',
+            supplier: state.lists.suppliers[0] || '',
+            color: state.lists.colors[0] || '',
+          });
+          if (!drafts.length) {
+            showToast('ردیف معتبری در فایل یافت نشد. سرستون‌ها را بررسی کنید.', 'warn');
+          } else {
+            showToast(`${faNumber(drafts.length)} ردیف برای بررسی آماده شد.`, 'ok');
+          }
+          renderStaging(body, close);
+        } catch (err) {
+          showToast(err.message || 'خطا در خواندن فایل اکسل', 'bad');
+        }
+        e.target.value = '';
       });
     },
   });

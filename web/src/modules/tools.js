@@ -1,25 +1,31 @@
 /**
- * ماژول «ابزارها، پشتیبان‌گیری، کنترل دسترسی (RBAC) و اتصال سرور»
+ * ماژول «ابزارها، پشتیبان‌گیری، قالب‌های پیام، بایگانی، تیم و اتصال سرور»
  *
  * شامل:
  * - تعویض تمیز بین حالت محلی، Supabase و سرور داخلی ایران (Backend Adapter)
  * - ورود ایمن کاربر با نگهداری JWT صرفاً در حافظه RAM
  * - پشتیبان‌گیری JSON و اسنپ‌شات‌های IndexedDB
- * - ویرایش فهرست‌های پایه (فروشندگان، تأمین‌کنندگان، رنگ‌ها) و قالب‌های پیام
- * - نمایش گزارش ممیزی فعالیت‌ها (Audit Log)
+ * - ویرایشگر کامل قالب‌های پیام (CRUD)
+ * - مدیریت بایگانی سفارش‌ها و مشتریان با بازگردانی یک‌کلیکی
+ * - مدیریت اعضای تیم و سطوح دسترسی + تنظیمات هشدار فوری و دکمه دسترسی سریع
+ * - گزارش ممیزی فعالیت‌ها (Audit Log)
  */
 
-import { esc, cleanText, ROLE_PRESETS, sessionStore } from '../core/security.js';
-import { faNumber } from '../core/jalali.js';
+import { esc, cleanText, uid, ROLE_PRESETS, sessionStore } from '../core/security.js';
+import { faNumber, formatToman, displayJalali } from '../core/jalali.js';
 import { exportFullBackupJson, parseBackupJson } from '../services/importExport.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
-import { showToast } from '../ui/feedback.js';
+import { openDialog, showToast } from '../ui/feedback.js';
 
 export async function renderToolsView(root, ctx) {
   const state = ctx.store.getState();
   const snapshots = await ctx.store.listSnapshots();
   const isAuthed = sessionStore.isAuthenticated();
   const userEmail = sessionStore.getUser()?.email || '';
+  const archivedOrders = state.orders.filter((o) => o.archived);
+  const archivedCustomers = state.customers.filter((c) => c.archived);
+  const alerts = state.settings.alerts || { enabled: true, sound: true, showUnshipped: true, showMissed: true, showBirthdays: true };
+  const dial = state.settings.dial || { enabled: true, side: 'left' };
 
   root.innerHTML = `
     <div class="two-col">
@@ -115,6 +121,129 @@ export async function renderToolsView(root, ctx) {
           <button type="button" class="btn btn-sm" id="bk-up-json">⬆️ بازیابی از فایل JSON</button>
         </div>
         <p class="small muted">تعداد اسنپ‌شات‌های ذخیره‌شده در IndexedDB این دستگاه: ${faNumber(snapshots.length)} نسخه</p>
+      </section>
+    </div>
+
+    <!-- Message Templates CRUD + Alerts/QuickDial Settings -->
+    <div class="two-col">
+      <section class="panel">
+        <div class="panel-header">
+          <h3>📝 قالب‌های پیام آماده (${faNumber(state.templates.length)})</h3>
+          <button type="button" class="btn btn-primary btn-sm" id="tpl-add-btn">＋ قالب جدید</button>
+        </div>
+        <div class="stack">
+          ${state.templates
+            .map(
+              (t) => `
+            <div class="order-card">
+              <div class="order-card-top">
+                <strong>${esc(t.title)}</strong>
+                <div class="toolbar">
+                  <button type="button" class="btn btn-sm" data-tpl-edit="${esc(t.id)}">ویرایش</button>
+                  <button type="button" class="btn btn-sm btn-danger" data-tpl-del="${esc(t.id)}">حذف</button>
+                </div>
+              </div>
+              <p class="small muted">${esc(t.body)}</p>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </section>
+
+      <section class="panel">
+        <h3>🔔 تنظیمات هشدارهای فوری و دکمه دسترسی سریع</h3>
+        <div class="stack">
+          <label class="small"><input type="checkbox" id="al-enabled" ${alerts.enabled ? 'checked' : ''} /> نمایش نوار هشدار فوری (سفارش‌های ارسال‌نشده، تماس از دست رفته و تولدها)</label>
+          <label class="small"><input type="checkbox" id="al-sound" ${alerts.sound ? 'checked' : ''} /> پخش صدای ملایم اعلان هنگام ثبت سفارش یا پیام جدید</label>
+          <label class="small"><input type="checkbox" id="al-unshipped" ${alerts.showUnshipped ? 'checked' : ''} /> هشدار سفارش‌های منتظر ارسال</label>
+          <label class="small"><input type="checkbox" id="al-missed" ${alerts.showMissed ? 'checked' : ''} /> هشدار تماس‌های از دست رفته (PBX)</label>
+          <label class="small"><input type="checkbox" id="al-bday" ${alerts.showBirthdays ? 'checked' : ''} /> هشدار تولدهای نزدیک مشتریان</label>
+          <hr class="divider" />
+          <label class="small"><input type="checkbox" id="dial-enabled" ${dial.enabled !== false ? 'checked' : ''} /> نمایش دکمه شناور دسترسی سریع (＋)</label>
+          <div class="field">
+            <label for="dial-side">محل قرارگیری دکمه شناور</label>
+            <select class="select" id="dial-side">
+              <option value="left" ${dial.side !== 'right' ? 'selected' : ''}>پایین سمت چپ</option>
+              <option value="right" ${dial.side === 'right' ? 'selected' : ''}>پایین سمت راست</option>
+            </select>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="save-ux-btn">ذخیره تنظیمات هشدار و دکمه سریع</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- Team Members & Granular Permissions + Archive Viewer -->
+    <div class="two-col">
+      <section class="panel">
+        <div class="panel-header">
+          <h3>👥 مدیریت اعضای تیم و دسترسی‌ها</h3>
+          <button type="button" class="btn btn-primary btn-sm" id="usr-add-btn">＋ افزودن همکار</button>
+        </div>
+        <div class="stack">
+          ${(state.users || [])
+            .map(
+              (u) => `
+            <div class="order-card">
+              <div class="order-card-top">
+                <div>
+                  <strong>${esc(u.name)}</strong>
+                  <div class="small muted">نقش: ${esc(ROLE_PRESETS[u.roleKey]?.label || u.roleKey)} · ${u.canViewPrivate ? 'دسترسی به حسابداری و داده‌های محرمانه' : 'دسترسی محدود عملیاتی'}</div>
+                </div>
+                <div class="toolbar">
+                  <button type="button" class="btn btn-sm" data-usr-priv="${esc(u.id)}">${u.canViewPrivate ? '🔒 بستن محرمانه' : '🔓 مجاز به محرمانه'}</button>
+                  <button type="button" class="btn btn-sm btn-danger" data-usr-del="${esc(u.id)}">حذف</button>
+                </div>
+              </div>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </section>
+
+      <section class="panel">
+        <h3>🗄️ مدیریت بایگانی (بازگردانی بدون حذف دائمی)</h3>
+        <div class="stack">
+          <div class="small fw-bold">سفارش‌های بایگانی‌شده (${faNumber(archivedOrders.length)})</div>
+          ${
+            archivedOrders.length
+              ? archivedOrders
+                  .map(
+                    (o) => `
+                <div class="order-card">
+                  <div class="order-card-top">
+                    <div>
+                      <strong>#${faNumber(o.code)} · ${esc(o.customerName)}</strong>
+                      <div class="small muted">${esc(o.product)} · ${displayJalali(o.date)} · ${formatToman(o.amount)}</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>
+                  </div>
+                </div>`
+                  )
+                  .join('')
+              : '<p class="muted small">سفارشی در بایگانی نیست.</p>'
+          }
+
+          <hr class="divider" />
+          <div class="small fw-bold">مشتریان بایگانی‌شده (${faNumber(archivedCustomers.length)})</div>
+          ${
+            archivedCustomers.length
+              ? archivedCustomers
+                  .map(
+                    (c) => `
+                <div class="order-card">
+                  <div class="order-card-top">
+                    <div>
+                      <strong>${esc(c.name)}</strong>
+                      <div class="small muted mono">${esc(c.phone)} · ${esc(c.city || '—')}</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary" data-rest-cus="${esc(c.id)}">↩ بازگردانی</button>
+                  </div>
+                </div>`
+                  )
+                  .join('')
+              : '<p class="muted small">مشتری در بایگانی نیست.</p>'
+          }
+        </div>
       </section>
     </div>
 
@@ -238,6 +367,169 @@ export async function renderToolsView(root, ctx) {
       s.settings.activeRoleKey = roleKey;
     }, `به‌روزرسانی هویت (${opName}) و نقش (${roleKey})`);
     showToast('هویت و سطح دسترسی اعمال شد.', 'ok');
+  });
+
+  // Alerts & Quick Dial settings
+  root.querySelector('#save-ux-btn')?.addEventListener('click', () => {
+    ctx.store.update((s) => {
+      s.settings.alerts = {
+        enabled: root.querySelector('#al-enabled').checked,
+        sound: root.querySelector('#al-sound').checked,
+        showUnshipped: root.querySelector('#al-unshipped').checked,
+        showMissed: root.querySelector('#al-missed').checked,
+        showBirthdays: root.querySelector('#al-bday').checked,
+      };
+      s.settings.dial = {
+        enabled: root.querySelector('#dial-enabled').checked,
+        side: root.querySelector('#dial-side').value === 'right' ? 'right' : 'left',
+      };
+    }, 'به‌روزرسانی تنظیمات هشدار و دکمه دسترسی سریع');
+    ctx.actions.applyShellPreferences?.();
+    showToast('تنظیمات هشدارها و دکمه دسترسی سریع ذخیره شد.', 'ok');
+  });
+
+  // Templates CRUD
+  const openTemplateEditor = (existing = null) => {
+    openDialog({
+      title: existing ? 'ویرایش قالب پیام' : 'افزودن قالب پیام جدید',
+      html: `
+        <form id="tpl-form" class="view-container gap-sm">
+          <div class="field"><label for="tf-title">عنوان قالب *</label><input class="input" id="tf-title" required value="${esc(existing?.title || '')}" /></div>
+          <div class="field">
+            <label for="tf-body">متن پیام (متغیرها: {name} {code} {product} {barcode} {amount} {city}) *</label>
+            <textarea class="textarea" id="tf-body" rows="5" required>${esc(existing?.body || '')}</textarea>
+          </div>
+          <div class="toolbar justify-end">
+            <button type="button" class="btn" id="tf-cancel">انصراف</button>
+            <button type="submit" class="btn btn-primary">ذخیره قالب</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        body.querySelector('#tf-cancel')?.addEventListener('click', close);
+        body.querySelector('#tpl-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const title = cleanText(body.querySelector('#tf-title').value, 80);
+          const tplBody = cleanText(body.querySelector('#tf-body').value, 800);
+          if (!title || !tplBody) return;
+          ctx.store.update((s) => {
+            if (existing) {
+              const t = s.templates.find((x) => x.id === existing.id);
+              if (t) {
+                t.title = title;
+                t.body = tplBody;
+              }
+            } else {
+              s.templates.push({ id: uid('tpl'), title, body: tplBody });
+            }
+          }, existing ? `ویرایش قالب پیام: ${title}` : `افزودن قالب پیام: ${title}`);
+          close();
+          showToast('قالب پیام ذخیره شد.', 'ok');
+        });
+      },
+    });
+  };
+
+  root.querySelector('#tpl-add-btn')?.addEventListener('click', () => openTemplateEditor(null));
+  root.querySelectorAll('[data-tpl-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tpl = state.templates.find((t) => t.id === btn.dataset.tplEdit);
+      if (tpl) openTemplateEditor(tpl);
+    });
+  });
+  root.querySelectorAll('[data-tpl-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.tplDel;
+      ctx.store.update((s) => {
+        s.templates = s.templates.filter((t) => t.id !== id);
+      }, 'حذف یک قالب پیام');
+      showToast('قالب پیام حذف شد.', 'ok');
+    });
+  });
+
+  // Team Users Manager
+  root.querySelector('#usr-add-btn')?.addEventListener('click', () => {
+    openDialog({
+      title: 'افزودن عضو جدید به تیم',
+      html: `
+        <form id="usr-form" class="view-container gap-sm">
+          <div class="field"><label for="uf-name">نام همکار *</label><input class="input" id="uf-name" required /></div>
+          <div class="field">
+            <label for="uf-role">نقش دسترسی</label>
+            <select class="select" id="uf-role">
+              ${Object.entries(ROLE_PRESETS)
+                .map(([k, p]) => `<option value="${esc(k)}">${esc(p.label)}</option>`)
+                .join('')}
+            </select>
+          </div>
+          <label class="small"><input type="checkbox" id="uf-priv" /> مجاز به مشاهده حسابداری و آمار محرمانه</label>
+          <div class="toolbar justify-end">
+            <button type="button" class="btn" id="uf-cancel">انصراف</button>
+            <button type="submit" class="btn btn-primary">افزودن همکار</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        body.querySelector('#uf-cancel')?.addEventListener('click', close);
+        body.querySelector('#usr-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const name = cleanText(body.querySelector('#uf-name').value, 60);
+          if (!name) return;
+          const roleKey = body.querySelector('#uf-role').value;
+          const canViewPrivate = body.querySelector('#uf-priv').checked;
+          ctx.store.update((s) => {
+            if (!Array.isArray(s.users)) s.users = [];
+            s.users.push({ id: uid('usr'), name, roleKey, canViewPrivate, active: true });
+            if (!s.lists.sellers.includes(name)) s.lists.sellers.push(name);
+          }, `افزودن همکار جدید: ${name}`);
+          close();
+          showToast('عضو جدید به تیم اضافه شد.', 'ok');
+        });
+      },
+    });
+  });
+
+  root.querySelectorAll('[data-usr-priv]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.usrPriv;
+      ctx.store.update((s) => {
+        const u = (s.users || []).find((x) => x.id === id);
+        if (u) u.canViewPrivate = !u.canViewPrivate;
+      }, 'تغییر سطح دسترسی محرمانه همکار');
+    });
+  });
+
+  root.querySelectorAll('[data-usr-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.usrDel;
+      ctx.store.update((s) => {
+        s.users = (s.users || []).filter((x) => x.id !== id);
+      }, 'حذف یک عضو تیم');
+      showToast('کاربر از فهرست تیم حذف شد.', 'ok');
+    });
+  });
+
+  // Restore Archived Orders & Customers
+  root.querySelectorAll('[data-rest-ord]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.restOrd;
+      ctx.store.update((s) => {
+        const o = s.orders.find((x) => x.id === id);
+        if (o) o.archived = false;
+      }, 'بازگردانی سفارش از بایگانی');
+      showToast('سفارش از بایگانی بازگردانی شد.', 'ok');
+    });
+  });
+
+  root.querySelectorAll('[data-rest-cus]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.restCus;
+      ctx.store.update((s) => {
+        const c = s.customers.find((x) => x.id === id);
+        if (c) c.archived = false;
+      }, 'بازگردانی مشتری از بایگانی');
+      showToast('مشتری از بایگانی بازگردانی شد.', 'ok');
+    });
   });
 
   // Backups

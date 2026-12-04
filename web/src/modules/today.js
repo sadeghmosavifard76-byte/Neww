@@ -30,9 +30,12 @@ export function renderTodayView(root, ctx) {
         <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} سفارش منتظر ارسال و ${faNumber(openFollowUps.length)} پیگیری باز دارید.</p>
       </div>
       <div class="toolbar">
-        <button type="button" class="btn btn-gold" data-today-act="new-order">＋ ثبت سفارش جدید</button>
-        <button type="button" class="btn" data-today-act="go-packing">📦 صف بسته‌بندی (${faNumber(unshipped.length)})</button>
-        <button type="button" class="btn" data-today-act="go-parcels">📮 ورود رسید پست</button>
+        <button type="button" class="btn btn-gold" data-today-act="new-order">＋ ثبت سفارش</button>
+        <button type="button" class="btn" data-today-act="import-excel">📥 ورود اکسل</button>
+        <button type="button" class="btn" data-today-act="bulk-msg">💬 پیام انبوه</button>
+        <button type="button" class="btn" data-today-act="support-chat">🎧 پشتیبانی</button>
+        <button type="button" class="btn" data-today-act="team-tasks">✅ وظایف تیم (${faNumber((state.teamChat?.tasks || []).filter((t) => !t.done).length)})</button>
+        <button type="button" class="btn" data-today-act="go-packing">📦 بسته‌بندی (${faNumber(unshipped.length)})</button>
       </div>
     </section>
 
@@ -161,6 +164,10 @@ export function renderTodayView(root, ctx) {
     btn.addEventListener('click', () => {
       const act = btn.dataset.todayAct;
       if (act === 'new-order') ctx.actions.openOrderForm();
+      else if (act === 'import-excel') ctx.actions.openExcelImport?.();
+      else if (act === 'bulk-msg') ctx.actions.openBulkMessaging?.();
+      else if (act === 'support-chat') ctx.actions.openSupportChat?.();
+      else if (act === 'team-tasks') ctx.actions.openTeamTasks?.();
       else if (act === 'go-packing') ctx.navigate('packing');
       else if (act === 'go-parcels') ctx.navigate('parcels');
       else if (act === 'go-orders') ctx.navigate('orders');

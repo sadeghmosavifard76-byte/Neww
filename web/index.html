@@ -49,9 +49,20 @@
         <button
           type="button"
           class="icon-btn"
+          id="btn-support-chat"
+          title="میز پشتیبانی مشتریان"
+          aria-label="میز پشتیبانی مشتریان"
+        >
+          <span>🎧</span>
+          <span class="badge-dot" id="support-unread-badge" hidden>0</span>
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn"
           id="btn-team-chat"
-          title="چت تیمی"
-          aria-label="چت تیمی"
+          title="چت تیمی و وظایف"
+          aria-label="چت تیمی و وظایف"
         >
           <span>💬</span>
           <span class="badge-dot" id="chat-unread-badge" hidden>0</span>
@@ -133,6 +144,7 @@
 
     <!-- Main Dynamic View Container -->
     <main class="main-content" id="main-content" tabindex="-1">
+      <div class="urgent-banner" id="urgent-banner" hidden role="region" aria-label="هشدارهای فوری"></div>
       <section class="view-container" id="view-root" aria-live="polite"></section>
     </main>
 
@@ -175,10 +187,12 @@
   <div class="quick-dial-wrap" id="quick-dial-wrap">
     <div class="quick-dial-menu" id="quick-dial-menu" hidden>
       <button type="button" class="dial-action" data-dial="new-order">＋ ثبت سفارش</button>
-      <button type="button" class="dial-action" data-dial="new-call">☎️ ثبت تماس</button>
+      <button type="button" class="dial-action" data-dial="import-excel">📥 ورود اکسل سفارش</button>
+      <button type="button" class="dial-action" data-dial="new-call">☎️ ثبت تماس CRM</button>
       <button type="button" class="dial-action" data-dial="import-receipt">📄 ورود رسید پست</button>
-      <button type="button" class="dial-action" data-dial="bulk-msg">💬 پیام انبوه</button>
-      <button type="button" class="dial-action" data-dial="team-chat">👥 چت تیمی</button>
+      <button type="button" class="dial-action" data-dial="bulk-msg">💬 پیام انبوه نوبتی</button>
+      <button type="button" class="dial-action" data-dial="support-chat">🎧 میز پشتیبانی</button>
+      <button type="button" class="dial-action" data-dial="team-chat">👥 چت تیمی و وظایف</button>
     </div>
     <button
       type="button"

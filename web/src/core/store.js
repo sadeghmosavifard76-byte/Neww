@@ -96,7 +96,7 @@ function createStarterState() {
           flagged: false,
           archived: false,
           notes: 'مشتری خوش‌حساب، ارسال با جعبه کادویی',
-          accounting: { buyCost: 2650000, shipCost: 85000, packCost: 45000, otherCost: 0 },
+          accounting: { buyCost: 2650000, shipCost: 85000, packCost: 45000, otherCost: 0, exchangeDiff: 0 },
           createdAt: Date.now() - 86400000 * 2,
           updatedAt: Date.now() - 3600000 * 5,
         },
@@ -248,6 +248,7 @@ function createStarterState() {
         category: 'بسته‌بندی و کارتن',
         title: 'خرید جعبه چرم و ساک دستی ماهانه',
         amount: 1200000,
+        recurring: true,
       },
     ],
     accountingSettings: {
@@ -271,7 +272,59 @@ function createStarterState() {
           createdAt: Date.now() - 3600000,
         },
       ],
+      dms: [
+        {
+          id: 'dm_1',
+          peer: 'فرشته',
+          sender: 'فرشته',
+          body: 'سلام، بسته سفارش #۱۰0۲ آماده شد؛ منتظر تسویه مانده بیعانه هستیم.',
+          createdAt: Date.now() - 2400000,
+        },
+      ],
+      tasks: [
+        {
+          id: 'tsk_1',
+          title: 'ثبت بارکد ۲۴ رقمی مرسولات ارسالی امروز',
+          scope: 'daily',
+          assignee: 'فرشته',
+          done: false,
+          createdAt: Date.now() - 7200000,
+        },
+        {
+          id: 'tsk_2',
+          title: 'بررسی موجودی جعبه‌های کادویی و ساک چرم',
+          scope: 'weekly',
+          assignee: 'بهار',
+          done: false,
+          createdAt: Date.now() - 3600000,
+        },
+      ],
     },
+    supportChat: {
+      threads: [
+        {
+          id: 'sup_1',
+          customerName: 'امیرحسین رضایی',
+          phone: '09123456789',
+          resolved: false,
+          updatedAt: Date.now() - 1800000,
+          messages: [
+            {
+              id: 'sm_1',
+              from: 'customer',
+              text: 'سلام وقت بخیر، درباره مراقبت از کفش چرم گاوی و زمان تحویل بسته سوال داشتم.',
+              at: Date.now() - 1800000,
+            },
+          ],
+        },
+      ],
+    },
+    users: [
+      { id: 'usr_1', name: 'مدیر کل', roleKey: 'admin', canViewPrivate: true, active: true },
+      { id: 'usr_2', name: 'فرشته', roleKey: 'seller', canViewPrivate: false, active: true },
+      { id: 'usr_3', name: 'بهار', roleKey: 'seller', canViewPrivate: false, active: true },
+      { id: 'usr_4', name: 'مسئول بسته‌بندی', roleKey: 'packer', canViewPrivate: false, active: true },
+    ],
     lists: createInitialLists(),
     templates: createDefaultTemplates(),
     auditLog: [
@@ -290,6 +343,17 @@ function createStarterState() {
       supabaseUrl: APP_CONFIG.supabase.url,
       supabaseAnonKey: APP_CONFIG.supabase.anonKey,
       domesticBaseUrl: APP_CONFIG.domesticServer.baseUrl,
+      alerts: {
+        enabled: true,
+        sound: true,
+        showUnshipped: true,
+        showMissed: true,
+        showBirthdays: true,
+      },
+      dial: {
+        enabled: true,
+        side: 'left',
+      },
     },
   };
 }
@@ -316,8 +380,26 @@ class AppStore {
         ...parsed,
         lists: { ...starter.lists, ...(parsed.lists || {}) },
         accountingSettings: { ...starter.accountingSettings, ...(parsed.accountingSettings || {}) },
-        settings: { ...starter.settings, ...(parsed.settings || {}) },
-        teamChat: { ...starter.teamChat, ...(parsed.teamChat || {}) },
+        settings: {
+          ...starter.settings,
+          ...(parsed.settings || {}),
+          alerts: { ...starter.settings.alerts, ...(parsed.settings?.alerts || {}) },
+          dial: { ...starter.settings.dial, ...(parsed.settings?.dial || {}) },
+        },
+        teamChat: {
+          ...starter.teamChat,
+          ...(parsed.teamChat || {}),
+          dms: Array.isArray(parsed.teamChat?.dms) ? parsed.teamChat.dms : starter.teamChat.dms,
+          tasks: Array.isArray(parsed.teamChat?.tasks) ? parsed.teamChat.tasks : starter.teamChat.tasks,
+        },
+        supportChat: {
+          ...starter.supportChat,
+          ...(parsed.supportChat || {}),
+          threads: Array.isArray(parsed.supportChat?.threads)
+            ? parsed.supportChat.threads
+            : starter.supportChat.threads,
+        },
+        users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : starter.users,
       };
     } catch {
       return createStarterState();

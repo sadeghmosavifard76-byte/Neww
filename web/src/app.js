@@ -3,14 +3,15 @@
  *
  * مسئولیت‌ها:
  * - مسیریابی (Routing) تمیز بین ماژول‌ها با بررسی مجوزهای RBAC
- * - همگام‌سازی نشانگرهای شمارنده (Badges) و وضعیت اتصال سرور
- * - مدیریت تم روشن/تاریک، دکمه دسترسی سریع (Quick Dial) و پنجره مودال
+ * - همگام‌سازی نشانگرهای شمارنده (Badges)، نوار هشدار فوری و وضعیت اتصال سرور
+ * - مدیریت تم روشن/تاریک، دکمه دسترسی سریع (Quick Dial)، پاک‌سازی خودکار عکس‌های بالای ۹۰ روز و پنجره مودال
  */
 
 import { store } from './core/store.js';
-import { hasPermission } from './core/security.js';
-import { faNumber, todayLongPersian } from './core/jalali.js';
+import { esc, hasPermission } from './core/security.js';
+import { faNumber, todayLongPersian, daysUntilJalaliBirthday } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
+import { purgeExpiredOrderPhotos } from './services/photoStore.js';
 import { showToast, closeDialog, openDialog } from './ui/feedback.js';
 
 import { renderTodayView } from './modules/today.js';
@@ -21,6 +22,7 @@ import {
   openMessageCenterModal,
   openBarcodeQueueModal,
   openLinkOrdersModal,
+  openExcelImportModal,
 } from './modules/orders.js';
 import { renderPackingView } from './modules/packing.js';
 import { renderParcelsView, openReceiptImportModal } from './modules/parcels.js';
@@ -30,6 +32,8 @@ import { renderAnalyticsView } from './modules/analytics.js';
 import { renderAccountingView } from './modules/accounting.js';
 import { renderToolsView } from './modules/tools.js';
 import { openTeamChatModal } from './modules/teamChat.js';
+import { openBulkMessagingModal } from './modules/bulkMessaging.js';
+import { openSupportChatModal } from './modules/supportChat.js';
 
 const ROUTES = Object.freeze({
   today: { permission: 'today.view', render: renderTodayView, title: 'امروز' },
@@ -44,6 +48,7 @@ const ROUTES = Object.freeze({
 });
 
 let currentRoute = 'today';
+let urgentBannerDismissed = false;
 
 const ctx = {
   store,
@@ -55,16 +60,85 @@ const ctx = {
     openMessageCenter: (opts) => openMessageCenterModal(ctx, opts),
     openBarcodeQueue: () => openBarcodeQueueModal(ctx),
     openLinkOrdersModal: () => openLinkOrdersModal(ctx),
+    openExcelImport: () => openExcelImportModal(ctx),
     openCallForm: () => openCallFormModal(ctx),
     openReceiptImport: () => openReceiptImportModal(ctx),
-    openTeamChat: () => openTeamChatModal(ctx),
+    openTeamChat: () => openTeamChatModal(ctx, 'channels'),
+    openTeamTasks: () => openTeamChatModal(ctx, 'tasks'),
+    openBulkMessaging: (seg) => openBulkMessagingModal(seg),
+    openSupportChat: () => openSupportChatModal(),
     refreshConnectionBadge,
+    applyShellPreferences,
   },
 };
 
 function applyTheme() {
   const theme = store.getState().settings.theme || 'light';
   document.documentElement.dataset.theme = theme;
+}
+
+function applyShellPreferences() {
+  const state = store.getState();
+  const dial = state.settings.dial || { enabled: true, side: 'left' };
+  const wrap = document.getElementById('quick-dial-wrap');
+  if (wrap) {
+    wrap.hidden = dial.enabled === false;
+    wrap.classList.toggle('quick-dial-right', dial.side === 'right');
+  }
+  renderUrgentBanner();
+}
+
+function renderUrgentBanner() {
+  const el = document.getElementById('urgent-banner');
+  if (!el) return;
+  const state = store.getState();
+  const cfg = state.settings.alerts || { enabled: true, showUnshipped: true, showMissed: true, showBirthdays: true };
+  if (!cfg.enabled || urgentBannerDismissed) {
+    el.hidden = true;
+    return;
+  }
+
+  const activeOrders = state.orders.filter((o) => !o.archived);
+  const unshipped = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
+  const missed = state.calls.filter((c) => c.missed && !c.followUpDone).length;
+  const bdays = state.customers.filter((c) => {
+    if (c.archived || !c.birthday) return false;
+    const d = daysUntilJalaliBirthday(c.birthday);
+    return d !== null && d <= 3;
+  }).length;
+
+  const chips = [];
+  if (cfg.showUnshipped && unshipped > 0) {
+    chips.push(`<button type="button" class="pill pill-warn" data-urg-go="packing">📦 ${faNumber(unshipped)} سفارش ارسال‌نشده</button>`);
+  }
+  if (cfg.showMissed && missed > 0) {
+    chips.push(`<button type="button" class="pill pill-bad" data-urg-go="crm">📵 ${faNumber(missed)} تماس از دست رفته</button>`);
+  }
+  if (cfg.showBirthdays && bdays > 0) {
+    chips.push(`<button type="button" class="pill pill-gold" data-urg-go="customers">🎂 ${faNumber(bdays)} تولد نزدیک</button>`);
+  }
+
+  if (!chips.length) {
+    el.hidden = true;
+    return;
+  }
+
+  el.hidden = false;
+  el.innerHTML = `
+    <div class="toolbar">
+      <strong>🔔 یادآور فوری:</strong>
+      ${chips.join('')}
+    </div>
+    <button type="button" class="btn btn-sm" id="urg-dismiss" aria-label="بستن یادآور">بستن ✕</button>
+  `;
+
+  el.querySelectorAll('[data-urg-go]').forEach((btn) => {
+    btn.addEventListener('click', () => navigate(btn.dataset.urgGo));
+  });
+  el.querySelector('#urg-dismiss')?.addEventListener('click', () => {
+    urgentBannerDismissed = true;
+    el.hidden = true;
+  });
 }
 
 function updateHeaderAndBadges() {
@@ -81,6 +155,8 @@ function updateHeaderAndBadges() {
   const unshippedCount = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
   const openCalls = state.calls.filter((c) => !c.followUpDone).length;
   const newLinks = state.linkOrders.filter((l) => l.status === 'new').length;
+  const openTasks = (state.teamChat?.tasks || []).filter((t) => !t.done).length;
+  const openSupport = (state.supportChat?.threads || []).filter((t) => !t.resolved).length;
 
   const ordCountEl = document.getElementById('nav-count-orders');
   if (ordCountEl) ordCountEl.textContent = faNumber(activeOrders.length);
@@ -98,6 +174,18 @@ function updateHeaderAndBadges() {
   if (linkBadge) {
     linkBadge.textContent = faNumber(newLinks);
     linkBadge.hidden = newLinks === 0;
+  }
+
+  const chatBadge = document.getElementById('chat-unread-badge');
+  if (chatBadge) {
+    chatBadge.textContent = faNumber(openTasks);
+    chatBadge.hidden = openTasks === 0;
+  }
+
+  const supBadge = document.getElementById('support-unread-badge');
+  if (supBadge) {
+    supBadge.textContent = faNumber(openSupport);
+    supBadge.hidden = openSupport === 0;
   }
 
   // اعمال نمایش دکمه‌های ناوبری بر اساس نقش کاربری
@@ -135,6 +223,7 @@ function navigate(routeKey) {
 
 function renderCurrentView() {
   applyTheme();
+  applyShellPreferences();
   updateHeaderAndBadges();
   const root = document.getElementById('view-root');
   if (!root) return;
@@ -151,7 +240,7 @@ function openMobileMoreSheet() {
     title: 'سایر بخش‌های سامانه',
     html: `<div class="bar-list">
       ${extraRoutes
-        .map((r) => `<button type="button" class="btn" data-more-go="${r}">${ROUTES[r].title}</button>`)
+        .map((r) => `<button type="button" class="btn" data-more-go="${esc(r)}">${esc(ROUTES[r].title)}</button>`)
         .join('')}
     </div>`,
     onMount(body, close) {
@@ -174,6 +263,7 @@ function bindGlobalEvents() {
   document.getElementById('bnav-more-btn')?.addEventListener('click', openMobileMoreSheet);
   document.getElementById('btn-quick-new-order')?.addEventListener('click', () => ctx.actions.openOrderForm());
   document.getElementById('btn-team-chat')?.addEventListener('click', () => ctx.actions.openTeamChat());
+  document.getElementById('btn-support-chat')?.addEventListener('click', () => ctx.actions.openSupportChat());
   document.getElementById('btn-link-orders')?.addEventListener('click', () => ctx.actions.openLinkOrdersModal());
   document.getElementById('conn-status-btn')?.addEventListener('click', () => navigate('tools'));
 
@@ -206,9 +296,11 @@ function bindGlobalEvents() {
     fab?.setAttribute('aria-expanded', 'false');
     const act = btn.dataset.dial;
     if (act === 'new-order') ctx.actions.openOrderForm();
+    else if (act === 'import-excel') ctx.actions.openExcelImport();
     else if (act === 'new-call') ctx.actions.openCallForm();
     else if (act === 'import-receipt') ctx.actions.openReceiptImport();
-    else if (act === 'bulk-msg') ctx.actions.openBarcodeQueue();
+    else if (act === 'bulk-msg') ctx.actions.openBulkMessaging();
+    else if (act === 'support-chat') ctx.actions.openSupportChat();
     else if (act === 'team-chat') ctx.actions.openTeamChat();
   });
 }
@@ -218,8 +310,9 @@ function bootstrap() {
   store.subscribe(() => renderCurrentView());
   renderCurrentView();
   refreshConnectionBadge();
-  // ذخیره خودکار اسنپ‌شات روزانه در پس‌زمینه
+  // ذخیره خودکار اسنپ‌شات روزانه و پاک‌سازی عکس‌های بالای ۹۰ روز در پس‌زمینه
   store.saveSnapshot().catch(() => {});
+  purgeExpiredOrderPhotos().catch(() => {});
 }
 
 bootstrap();
