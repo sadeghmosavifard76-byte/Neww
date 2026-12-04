@@ -10,6 +10,7 @@
 import { store } from './core/store.js';
 import { crmRepo, buildAllCustomerProfiles, buildDailyCallQueue } from './core/crmEngine.js';
 import { accRepo } from './core/accountingEngine.js';
+import { ordersMetaRepo } from './core/ordersEngine.js';
 import { esc, hasPermission } from './core/security.js';
 import { faNumber, todayLongPersian } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
@@ -19,6 +20,7 @@ import { showToast, closeDialog, openDialog } from './ui/feedback.js';
 import { renderTodayView } from './modules/today.js';
 import {
   renderOrdersView,
+  applyOrdersFilterFromOverview,
   openOrderFormModal,
   openOrderDetailModal,
   openMessageCenterModal,
@@ -58,8 +60,12 @@ const ctx = {
   toast: showToast,
   navigate,
   actions: {
-    openOrderForm: (id) => openOrderFormModal(ctx, id),
+    openOrderForm: (id, opts) => openOrderFormModal(ctx, id, opts),
     openOrderDetail: (id) => openOrderDetailModal(ctx, id),
+    openOrdersFiltered: (preset) => {
+      applyOrdersFilterFromOverview(preset || {});
+      navigate('orders');
+    },
     openOrderFinancial: (id) => openOrderFinancialModal(ctx, id),
     openMessageCenter: (opts) => openMessageCenterModal(ctx, opts),
     openBarcodeQueue: () => openBarcodeQueueModal(ctx),
@@ -351,6 +357,7 @@ function bootstrap() {
   store.subscribe(handleStateChange);
   crmRepo.subscribe(handleStateChange);
   accRepo.subscribe(handleStateChange);
+  ordersMetaRepo.subscribe(handleStateChange);
   renderCurrentView();
   refreshConnectionBadge();
   autoDetectDockerServer();

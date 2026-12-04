@@ -170,7 +170,8 @@ export function renderTodayView(root, ctx) {
       else if (act === 'team-tasks') ctx.actions.openTeamTasks?.();
       else if (act === 'go-packing') ctx.navigate('packing');
       else if (act === 'go-parcels') ctx.navigate('parcels');
-      else if (act === 'go-orders') ctx.navigate('orders');
+      else if (act === 'go-orders') ctx.actions.openOrdersFiltered ? ctx.actions.openOrdersFiltered({}) : ctx.navigate('orders');
+      else if (act === 'go-unshipped') ctx.actions.openOrdersFiltered ? ctx.actions.openOrdersFiltered({ shipStatus: 'unshipped' }) : ctx.navigate('orders');
       else if (act === 'go-crm') ctx.navigate('crm');
       else if (act === 'go-analytics') ctx.navigate('analytics');
       else if (act === 'open-links') ctx.actions.openLinkOrdersModal();

@@ -562,6 +562,17 @@ class CrmRepository {
     return this.#data.codes.customers[canonPhone];
   }
 
+  setCustomerCode(canonPhone, desiredCode) {
+    const code = Number(desiredCode);
+    if (!canonPhone || !Number.isInteger(code) || code < 1001) return null;
+    this.#data.codes.customers[canonPhone] = code;
+    if (code >= (Number(this.#data.codes.nextCustomerCode) || 1001)) {
+      this.#data.codes.nextCustomerCode = code + 1;
+    }
+    writeLs(CRM_KEYS.codes, this.#data.codes);
+    return code;
+  }
+
   ensureOrderCodes(orders) {
     let changed = false;
     const sorted = [...orders].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));

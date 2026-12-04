@@ -7,7 +7,11 @@
  *    - GET  /api/v1/health
  *    - POST /api/v1/auth/login
  *    - GET  /api/v1/sync/snapshot
- *    - PUT  /api/v1/sync/snapshot
+ *    - PUT  /api/v1/sync/snapshot   (قفل نسخه خوش‌بینانه rev + حفظ بایگانی + لاگ ممیزی append-only)
+ *    - POST /api/v1/link-orders     (عمومی با Rate-Limit و اعتبارسنجی عکس Base64، بدون افشای سفارش دیگران)
+ *    - GET  /api/v1/link-orders     (نیازمند ورود)
+ *    - GET  /api/v1/backups         (فقط مدیر)
+ *    - POST /api/v1/backups         (فقط مدیر — بکاپ روزانه اتمیک روی دیسک)
  * 3. ذخیره‌سازی ایمن و اتمیک داده‌ها روی Docker Volume (/data/db.json)
  */
 
@@ -24,12 +28,17 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const WEB_ROOT = path.resolve(process.env.WEB_ROOT || path.join(__dirname, '..', 'web'));
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
+const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SECRET_FILE = path.join(DATA_DIR, '.jwt_secret');
 const MAX_BODY_BYTES = 15 * 1024 * 1024; // 15MB
+const MAX_LINK_IMAGE_BYTES = 1.5 * 1024 * 1024; // 1.5MB per data:image
 const TOKEN_TTL_SECONDS = Number(process.env.TOKEN_TTL_SECONDS || 86400 * 7); // 7 روز
+const LINK_RATE_WINDOW_MS = Number(process.env.LINK_RATE_WINDOW_MS || 60_000);
+const LINK_RATE_MAX = Number(process.env.LINK_RATE_MAX || 10);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(BACKUPS_DIR, { recursive: true });
 
 function loadOrCreateJwtSecret() {
   if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 16) {
@@ -65,15 +74,91 @@ function canAccessPrivate(user) {
   return Boolean(user && (user.role === 'admin' || user.role === 'accountant'));
 }
 
+function isValidLinkImageDataUrl(val) {
+  if (!val) return true;
+  if (typeof val !== 'string') return false;
+  if (val.length > Math.ceil(MAX_LINK_IMAGE_BYTES * 1.4)) return false;
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(val.trim());
+}
+
+// Per-IP in-memory rate limiter for public link-order submissions
+const linkRateMap = new Map();
+function checkLinkRateLimit(req) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown')
+    .split(',')[0]
+    .trim();
+  const now = Date.now();
+  const bucket = (linkRateMap.get(ip) || []).filter((ts) => now - ts < LINK_RATE_WINDOW_MS);
+  if (bucket.length >= LINK_RATE_MAX) {
+    linkRateMap.set(ip, bucket);
+    return false;
+  }
+  bucket.push(now);
+  linkRateMap.set(ip, bucket);
+  return true;
+}
+
+/**
+ * ادغام ایمن بخش عمومی:
+ * - جلوگیری از حذف دائمی سفارش‌های موجود روی سرور
+ * - حفظ archived: true و om[id].del: true مگر آنکه بازگردانی صریح با restoredAt جدیدتر ارسال شود
+ */
+function mergePublicPartSecurely(prevPublic = {}, incomingPublic = {}) {
+  const merged = { ...prevPublic, ...incomingPublic };
+
+  if (Array.isArray(prevPublic.orders) && Array.isArray(incomingPublic.orders)) {
+    const prevById = new Map(prevPublic.orders.filter((o) => o && o.id).map((o) => [o.id, o]));
+    const nextById = new Map(incomingPublic.orders.filter((o) => o && o.id).map((o) => [o.id, { ...o }]));
+
+    for (const [id, prevOrd] of prevById.entries()) {
+      const nextOrd = nextById.get(id);
+      if (!nextOrd) {
+        // هیچ سفارشی دائماً پاک نمی‌شود؛ در صورت نبودن در payload، بایگانی حفظ می‌شود
+        nextById.set(id, { ...prevOrd, archived: true });
+      } else if (prevOrd.archived && !nextOrd.archived) {
+        const explicitlyRestored = Number(nextOrd.restoredAt || 0) > Number(prevOrd.updatedAt || 0);
+        if (!explicitlyRestored) {
+          nextOrd.archived = true;
+        }
+      }
+    }
+    merged.orders = Array.from(nextById.values());
+  }
+
+  // حفظ om[id].del: true در متادیتای سفارش
+  const prevOm = prevPublic?.ordersMeta?.om;
+  const nextOm = incomingPublic?.ordersMeta?.om;
+  if (prevOm && typeof prevOm === 'object' && nextOm && typeof nextOm === 'object') {
+    const safeOm = { ...nextOm };
+    for (const [id, meta] of Object.entries(prevOm)) {
+      if (meta && meta.del && !safeOm[id]?.del && !safeOm[id]?.restoredAt) {
+        safeOm[id] = { ...(safeOm[id] || {}), del: true, dby: meta.dby || '' };
+      }
+    }
+    merged.ordersMeta = { ...incomingPublic.ordersMeta, om: safeOm };
+  }
+
+  return merged;
+}
+
 function mergePrivatePartSecurely(prevPrivate = {}, incomingPrivate = {}, user) {
   const prevAcc = prevPrivate?.accData;
   const nextAcc = incomingPrivate?.accData;
   const merged = { ...incomingPrivate };
 
+  // Append-only activity log enforcement
+  const prevLog = Array.isArray(prevPrivate?.auditLog) ? prevPrivate.auditLog : [];
+  const nextLog = Array.isArray(incomingPrivate?.auditLog) ? incomingPrivate.auditLog : [];
+  if (prevLog.length || nextLog.length) {
+    const seenLogIds = new Set(prevLog.map((e) => e?.id).filter(Boolean));
+    const newLogs = nextLog.filter((e) => e && e.id && !seenLogIds.has(e.id));
+    merged.auditLog = [...newLogs, ...prevLog].slice(0, 1000);
+  }
+
   if (nextAcc && typeof nextAcc === 'object') {
     const safeAcc = { ...nextAcc };
 
-    // Append-only audit log enforcement: historical audit records can never be modified or deleted.
+    // Append-only accounting audit log enforcement
     const prevAudit = Array.isArray(prevAcc?.audit) ? prevAcc.audit : [];
     const nextAudit = Array.isArray(nextAcc?.audit) ? nextAcc.audit : [];
     const seenIds = new Set(prevAudit.map((e) => e?.id).filter(Boolean));
@@ -256,6 +341,10 @@ function authenticate(req) {
   return verifyToken(auth.slice(7).trim());
 }
 
+function cleanStr(val, max = 200) {
+  return String(val ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
 async function handleApi(req, res, pathname) {
   if (req.method === 'OPTIONS') {
     setCommonHeaders(req, res);
@@ -269,7 +358,7 @@ async function handleApi(req, res, pathname) {
     return sendJson(req, res, 200, {
       ok: true,
       service: 'امپراطور چرم',
-      version: '5.0',
+      version: '5.1',
       authConfigured: Boolean(ADMIN_PASSWORD),
       rev: db.rev || 1,
       updatedAt: db.updatedAt || Date.now(),
@@ -308,6 +397,118 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  // Stage 7: Public rate-limited customer link-order submission (INSERT ONLY, never returns other orders)
+  if (pathname === '/api/v1/link-orders' && req.method === 'POST') {
+    if (!checkLinkRateLimit(req)) {
+      return sendJson(req, res, 429, { error: 'تعداد درخواست‌های ثبت سفارش بیش از حد مجاز است. کمی بعد تلاش کنید.' });
+    }
+    const body = await readJsonBody(req);
+    const name = cleanStr(body.name, 80);
+    const phone = cleanStr(body.phone, 24);
+    const product = cleanStr(body.product, 160);
+    const amount = Number(body.amount) || 0;
+
+    if (!name || !phone || !product) {
+      return sendJson(req, res, 400, { error: 'نام، شماره تماس و محصول الزامی است.' });
+    }
+    if (!Number.isFinite(amount) || amount < 0) {
+      return sendJson(req, res, 400, { error: 'مبلغ نامعتبر است.' });
+    }
+
+    const photo = body.photo || '';
+    const receipt = body.receipt || '';
+    const images = Array.isArray(body.images) ? body.images.slice(0, 4) : [];
+    if (
+      !isValidLinkImageDataUrl(photo) ||
+      !isValidLinkImageDataUrl(receipt) ||
+      images.some((img) => !isValidLinkImageDataUrl(img))
+    ) {
+      return sendJson(req, res, 400, { error: 'فرمت یا حجم تصویر پیوست نامعتبر است (فقط JPEG/PNG/WebP مجاز است).' });
+    }
+
+    const db = readDb();
+    const list = Array.isArray(db.publicPart?.linkOrders) ? [...db.publicPart.linkOrders] : [];
+    const newItem = {
+      id: `lnk_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      name,
+      phone,
+      city: cleanStr(body.city, 40),
+      address: cleanStr(body.address, 260),
+      postal_code: cleanStr(body.postal_code || body.postalCode, 14),
+      product,
+      color: cleanStr(body.color, 40),
+      size: cleanStr(body.size, 24),
+      amount: Math.round(amount),
+      seller: cleanStr(body.seller || body.s, 40),
+      note: cleanStr(body.note, 300),
+      photo,
+      receipt,
+      images,
+      status: 'new',
+    };
+    list.unshift(newItem);
+
+    const next = {
+      ...db,
+      publicPart: { ...(db.publicPart || {}), linkOrders: list },
+      rev: (db.rev || 1) + 1,
+      updatedAt: Date.now(),
+    };
+    writeDbAtomic(next);
+    return sendJson(req, res, 201, { ok: true, id: newItem.id, createdAt: newItem.createdAt });
+  }
+
+  // Authenticated read of link orders
+  if (pathname === '/api/v1/link-orders' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    const db = readDb();
+    return sendJson(req, res, 200, {
+      ok: true,
+      linkOrders: Array.isArray(db.publicPart?.linkOrders) ? db.publicPart.linkOrders : [],
+    });
+  }
+
+  // Stage 8: Admin-only daily backups
+  if (pathname === '/api/v1/backups' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
+    }
+    if (user.role !== 'admin') {
+      return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به ایجاد پشتیبان سرور است.' });
+    }
+    const db = readDb();
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const fileName = `backup_${stamp}_rev${db.rev || 1}.json`;
+    const filePath = path.join(BACKUPS_DIR, fileName);
+    const tmp = `${filePath}.tmp.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify({ createdAt: Date.now(), createdBy: user.email, db }, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
+    return sendJson(req, res, 201, { ok: true, file: fileName, rev: db.rev || 1 });
+  }
+
+  if (pathname === '/api/v1/backups' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
+    }
+    if (user.role !== 'admin') {
+      return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به مشاهده فهرست پشتیبان‌های سرور است.' });
+    }
+    const files = fs
+      .readdirSync(BACKUPS_DIR)
+      .filter((f) => f.endsWith('.json'))
+      .sort()
+      .reverse()
+      .slice(0, 30);
+    return sendJson(req, res, 200, { ok: true, backups: files });
+  }
+
   if (pathname === '/api/v1/sync/snapshot' && req.method === 'GET') {
     const user = authenticate(req);
     if (!user) {
@@ -343,13 +544,18 @@ async function handleApi(req, res, pathname) {
       }
     }
 
+    const nextPublic =
+      body.publicPart && typeof body.publicPart === 'object'
+        ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart)
+        : prev.publicPart || {};
+
     const nextPrivate =
       canAccessPrivate(user) && body.privatePart && typeof body.privatePart === 'object'
         ? mergePrivatePartSecurely(prev.privatePart || {}, body.privatePart, user)
         : prev.privatePart || {};
 
     const next = {
-      publicPart: body.publicPart && typeof body.publicPart === 'object' ? body.publicPart : prev.publicPart,
+      publicPart: nextPublic,
       privatePart: nextPrivate,
       rev: currentRev + 1,
       updatedAt: Date.now(),

@@ -1,24 +1,30 @@
 /**
- * ماژول «کد رهگیری و رسیدهای پستی»
+ * ماژول «کد رهگیری و رسیدهای پستی» (مرحله ۵)
  *
  * شامل:
- * - جستجوی هوشمند فارسی در مرسوله‌ها (بدون حساسیت به فاصله و ی/ک)
- * - چاپ برچسب و رسید پستی فارسی برای سفارش‌ها
- * - ورود رسید انبوه پست از فایل PDF / CSV / TXT یا متن خام
- * - دو حالت بررسی: «یکی‌یکی» (مشتری من / مال من نیست) و «همه کنار هم» (انتخاب مطمئن‌ها و تأیید کلی)
+ * - جستجوی هوشمند فارسی در مرسوله‌ها + چاپ برچسب پستی فارسی
+ * - خواندن PDF رسید انبوه اداره پست (داخلی بدون اینترنت)، CSV یا متن خام
+ * - تطبیق دقیق با موتور scoreOne / matchAll / applyMatch (امتیازهای ۱۰۰/۹۰/۸۰/۷۰/۶۰/۵۰/۴۰، هر بارکد یک سفارش، بررسی مجدد ارسال‌نشده‌های قدیمی)
+ * - دو حالت بررسی: «همه کنار هم» و «یکی‌یکی»
  */
 
-import { esc, safeUrl, uid } from '../core/security.js';
+import { esc, safeUrl, uid, can } from '../core/security.js';
 import { faNumber, normalizePersian, displayJalali, toJalaliISO } from '../core/jalali.js';
+import { ordersMetaRepo, matchAll, applyMatch } from '../core/ordersEngine.js';
 import { parsePostalReceiptText } from '../services/importExport.js';
 import { extractReceiptFromFile, openPostalPrintModal } from '../services/pdfReceiptService.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
+import { syncLinkOrderBack } from './ordersLinkModal.js';
 
 let searchQuery = '';
 let matchFilter = 'all'; // 'all' | 'linked' | 'unlinked'
 
 export function renderParcelsView(root, ctx) {
   const state = ctx.store.getState();
+  const role = ctx.store.getRoleState();
+  const canSmart = can(role, 'p.smart') || can(role, 'parcels.import');
+  const canImport = can(role, 'p.pickpdf') || can(role, 'p.paste') || can(role, 'parcels.import');
+
   const q = normalizePersian(searchQuery);
   const parcels = state.parcels.filter((p) => {
     if (matchFilter === 'linked' && !p.orderId) return false;
@@ -56,10 +62,11 @@ export function renderParcelsView(root, ctx) {
 
     <section class="panel">
       <div class="panel-header">
-        <h3>📮 جستجو و ورود رسیدهای پستی</h3>
+        <h3>📮 جستجو، ورود رسید و تطبیق هوشمند پستی</h3>
         <div class="toolbar">
-          <button type="button" class="btn btn-sm" id="prc-print-btn">🖨️ چاپ برچسب پستی فارسی</button>
-          <button type="button" class="btn btn-primary btn-sm" id="prc-import-btn">📄 ورود رسید پست (PDF / متن / CSV)</button>
+          ${canSmart ? '<button type="button" class="btn btn-sm btn-gold" id="prc-rematch-btn">🧠 تطبیق مجدد ارسال‌نشده‌ها</button>' : ''}
+          <button type="button" class="btn btn-sm" id="prc-print-btn">🖨️ چاپ برچسب پستی</button>
+          ${canImport ? '<button type="button" class="btn btn-primary btn-sm" id="prc-import-btn">📄 ورود رسید پست (PDF / متن / CSV)</button>' : ''}
         </div>
       </div>
 
@@ -111,6 +118,28 @@ export function renderParcelsView(root, ctx) {
     </section>
   `;
 
+  // تطبیق مجدد سفارش‌های ارسال‌نشده قدیمی با کل مرسوله‌های ثبت‌شده
+  root.querySelector('#prc-rematch-btn')?.addEventListener('click', () => {
+    const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
+    let applied = 0;
+    ctx.store.update((s) => {
+      const matches = matchAll(s.orders, s.parcels, { eligibleSuppliers });
+      applied = applyMatch(s.orders, matches);
+      for (const m of matches) {
+        const prc = s.parcels.find((p) => p.barcode === m.barcode);
+        if (prc) prc.orderId = m.orderId;
+        const ord = s.orders.find((o) => o.id === m.orderId);
+        if (ord) syncLinkOrderBack(s, ord);
+      }
+    }, 'اجرای تطبیق هوشمند مجدد مرسولات با سفارش‌های ارسال‌نشده');
+    showToast(
+      applied > 0
+        ? `${faNumber(applied)} سفارش با الگوریتم هوشمند تطبیق یافت.`
+        : 'تطبیق جدیدی برای تأمین‌کننده‌های مشمول یافت نشد.',
+      applied > 0 ? 'ok' : 'warn'
+    );
+  });
+
   root.querySelector('#prc-import-btn')?.addEventListener('click', () => openReceiptImportModal(ctx));
   root.querySelector('#prc-print-btn')?.addEventListener('click', () => {
     const printable = state.orders.filter((o) => !o.archived && o.status !== 'cancelled');
@@ -138,29 +167,56 @@ export function renderParcelsView(root, ctx) {
 
 export function openReceiptImportModal(ctx) {
   const orders = ctx.store.getState().orders.filter((o) => !o.archived);
+  const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
   let stagedRows = [];
   let reviewMode = 'all'; // 'all' | 'one'
   let oneIdx = 0;
 
+  const enrichStagedWithSmartMatch = (rows) => {
+    const asParcels = rows.map((r) => ({
+      id: r.id,
+      receiver: r.name,
+      name: r.name,
+      city: r.city,
+      date: r.date || toJalaliISO(),
+      barcode: r.barcode,
+    }));
+    const smartMatches = matchAll(orders, asParcels, { eligibleSuppliers });
+    const byBarcode = new Map(smartMatches.map((m) => [m.barcode, m]));
+    return rows.map((r) => {
+      const m = byBarcode.get(r.barcode);
+      if (m) {
+        return {
+          ...r,
+          matchedOrderId: m.orderId,
+          confidence: m.score,
+          matchStatus: m.status,
+          matchReason: m.reason,
+          delay: m.delay,
+          approved: m.status === 'shipped',
+        };
+      }
+      return { ...r, matchStatus: r.matchedOrderId ? 'suspicious' : '', matchReason: r.matchedOrderId ? 'تطبیق عمومی نام' : '' };
+    });
+  };
+
   openDialog({
-    title: '📄 ورود و تطبیق رسید پستی (PDF / CSV / متن)',
+    title: '📄 ورود و تطبیق هوشمند رسید پستی (PDF / CSV / متن)',
     html: `
       <div class="stack">
         <p class="small muted">
-          فایل PDF رسید انبوه اداره پست یا فایل CSV/متن را انتخاب کنید (یا متن رسید را کپی کنید). سیستم کدهای ۲۴ رقمی را استخراج و با سفارش‌های ارسال‌نشده تطبیق می‌دهد.
+          فایل PDF رسید انبوه اداره پست (خوانش داخلی بدون اینترنت) یا متن رسید را وارد کنید. تطبیق دقیق (امتیاز ۱۰۰/۹۰/۸۰/۷۰/۶۰/۵۰/۴۰، یک بارکد برای یک سفارش) روی تأمین‌کننده‌های مشمول (${esc(eligibleSuppliers.join('، '))}) انجام می‌شود.
         </p>
         <div class="toolbar">
           <label class="btn btn-gold btn-sm">
             📂 انتخاب فایل رسید (PDF / CSV / TXT)
             <input type="file" id="rcp-file" accept=".pdf,.csv,.txt" hidden />
           </label>
-          <button type="button" class="btn btn-primary btn-sm" id="rcp-parse-btn">🔍 تحلیل متن کادر زیر</button>
+          <button type="button" class="btn btn-primary btn-sm" id="rcp-parse-btn">🔍 تحلیل و تطبیق متن زیر</button>
         </div>
         <div class="field">
           <label for="rcp-input">متن رسید پستی (اختیاری — هر ردیف در یک خط)</label>
-          <textarea class="textarea" id="rcp-input" rows="4" placeholder="مثال:
-987654321098765432101111 مریم کاظمی اصفهان
-987654321098765432102222 سهیل مرادی شیراز"></textarea>
+          <textarea class="textarea" id="rcp-input" rows="4" placeholder="987654321098765432101111 مریم کاظمی اصفهان"></textarea>
         </div>
         <div id="rcp-preview"></div>
       </div>
@@ -175,11 +231,12 @@ export function openReceiptImportModal(ctx) {
           return;
         }
         ctx.store.update((s) => {
+          const usedBarcodes = new Set(s.orders.map((o) => o.parcel?.barcode || o.barcode).filter(Boolean));
           for (const row of approved) {
             if (!s.parcels.some((p) => p.barcode === row.barcode)) {
               s.parcels.unshift({
                 id: uid('prc'),
-                date: toJalaliISO(),
+                date: row.date || toJalaliISO(),
                 name: row.name,
                 city: row.city,
                 barcode: row.barcode,
@@ -187,18 +244,34 @@ export function openReceiptImportModal(ctx) {
                 source: 'receipt-import',
               });
             }
-            if (row.matchedOrderId) {
+            if (row.matchedOrderId && !usedBarcodes.has(row.barcode)) {
               const ord = s.orders.find((o) => o.id === row.matchedOrderId);
               if (ord) {
+                usedBarcodes.add(row.barcode);
+                const nextShip = row.matchStatus === 'suspicious' ? 'suspicious' : 'shipped';
                 ord.barcode = row.barcode;
-                ord.status = 'shipped';
+                ord.shipStatus = nextShip;
+                ord.status = nextShip === 'shipped' ? 'shipped' : ord.status;
+                ord.match_reason = row.matchReason || 'تطبیق رسید پستی';
+                ord.delay = row.delay ?? null;
+                ord.parcel = {
+                  receiver: row.name,
+                  city: row.city,
+                  date: row.date || toJalaliISO(),
+                  barcode: row.barcode,
+                };
                 ord.updatedAt = Date.now();
+                if (nextShip === 'shipped') ordersMetaRepo.setOm(ord.id, { ws: 'sent' });
+                syncLinkOrderBack(s, ord);
               }
             }
           }
-        }, `ثبت ${approved.length} بارکد از رسید پستی`);
+          // بازبررسی سفارش‌های قدیمی ارسال‌نشده با رسیدهای تازه ثبت‌شده
+          const extraMatches = matchAll(s.orders, s.parcels, { eligibleSuppliers });
+          applyMatch(s.orders, extraMatches);
+        }, `ثبت ${approved.length} بارکد از رسید پستی با تطبیق هوشمند`);
         close();
-        showToast(`${faNumber(approved.length)} بارکد پستی با موفقیت ثبت شد.`, 'ok');
+        showToast(`${faNumber(approved.length)} بارکد پستی با موفقیت ثبت و تطبیق شد.`, 'ok');
       };
 
       const renderPreview = () => {
@@ -206,7 +279,6 @@ export function openReceiptImportModal(ctx) {
           previewEl.innerHTML = '<p class="small muted">هنوز کد رهگیری ۲۴ رقمی معتبری استخراج نشده است.</p>';
           return;
         }
-
         const approvedCount = stagedRows.filter((r) => r.approved).length;
         const matchedCount = stagedRows.filter((r) => Boolean(r.matchedOrderId)).length;
 
@@ -218,14 +290,13 @@ export function openReceiptImportModal(ctx) {
             </div>
             <div class="toolbar">
               <button type="button" class="btn btn-sm" id="rcp-pick-sure">⭐ انتخاب مطمئن‌ها (${faNumber(matchedCount)})</button>
-              <button type="button" class="btn btn-primary btn-sm" id="rcp-commit-btn">✅ تأیید کلی و ثبت (${faNumber(approvedCount)})</button>
+              <button type="button" class="btn btn-primary btn-sm" id="rcp-commit-btn">✅ تأیید و ثبت (${faNumber(approvedCount)})</button>
             </div>
           </div>
         `;
 
         if (reviewMode === 'one') {
-          if (oneIdx >= stagedRows.length) oneIdx = stagedRows.length - 1;
-          if (oneIdx < 0) oneIdx = 0;
+          oneIdx = Math.max(0, Math.min(oneIdx, stagedRows.length - 1));
           const r = stagedRows[oneIdx];
           const pct = Math.round(((oneIdx + 1) / stagedRows.length) * 100);
           previewEl.innerHTML = `
@@ -233,7 +304,9 @@ export function openReceiptImportModal(ctx) {
             <div class="order-card">
               <div class="toolbar justify-between">
                 <strong>مرسوله ${faNumber(oneIdx + 1)} از ${faNumber(stagedRows.length)}</strong>
-                <span class="pill ${r.approved ? 'pill-ok' : 'pill-bad'}">${r.approved ? 'مشتری من (تأیید)' : 'مال من نیست (رد)'}</span>
+                <span class="pill ${r.matchStatus === 'shipped' ? 'pill-ok' : r.matchStatus === 'suspicious' ? 'pill-gold' : 'pill-muted'}">
+                  ${r.matchReason ? esc(r.matchReason) : 'بدون تطبیق خودکار'}
+                </span>
               </div>
               <progress class="bar-progress ok" max="100" value="${pct}"></progress>
               <div class="mt-2">
@@ -247,7 +320,7 @@ export function openReceiptImportModal(ctx) {
                   ${orders
                     .map(
                       (o) => `<option value="${esc(o.id)}" ${r.matchedOrderId === o.id ? 'selected' : ''}>
-                        #${faNumber(o.code)} · ${esc(o.customerName)} (${esc(o.city)})
+                        #${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)} (${esc(o.city)})
                       </option>`
                     )
                     .join('')}
@@ -277,8 +350,9 @@ export function openReceiptImportModal(ctx) {
                     <div>
                       <strong>${esc(r.name)} · ${esc(r.city)}</strong>
                       <div class="mono ltr small">${esc(r.barcode)}</div>
+                      ${r.matchReason ? `<div class="small muted">${esc(r.matchReason)}</div>` : ''}
                     </div>
-                    <label class="small"><input type="checkbox" data-rcp-chk="${idx}" ${r.approved ? 'checked' : ''} /> مشتری من</label>
+                    <label class="small"><input type="checkbox" data-rcp-chk="${idx}" ${r.approved ? 'checked' : ''} /> تأیید</label>
                   </div>
                   <div class="field">
                     <label>اتصال به سفارش</label>
@@ -287,7 +361,7 @@ export function openReceiptImportModal(ctx) {
                       ${orders
                         .map(
                           (o) => `<option value="${esc(o.id)}" ${r.matchedOrderId === o.id ? 'selected' : ''}>
-                            #${faNumber(o.code)} · ${esc(o.customerName)} (${esc(o.city)})
+                            #${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)} (${esc(o.city)})
                           </option>`
                         )
                         .join('')}
@@ -310,13 +384,11 @@ export function openReceiptImportModal(ctx) {
         });
         previewEl.querySelector('#rcp-pick-sure')?.addEventListener('click', () => {
           stagedRows.forEach((r) => {
-            r.approved = Boolean(r.matchedOrderId);
+            r.approved = r.matchStatus === 'shipped' || Boolean(r.matchedOrderId);
           });
           renderPreview();
-          showToast('فقط مرسوله‌های تطبیق‌یافته با سفارش انتخاب شدند.', 'ok');
         });
         previewEl.querySelector('#rcp-commit-btn')?.addEventListener('click', commitApproved);
-
         previewEl.querySelector('#rcp-one-ord')?.addEventListener('change', (e) => {
           stagedRows[oneIdx].matchedOrderId = e.target.value;
         });
@@ -338,7 +410,6 @@ export function openReceiptImportModal(ctx) {
           if (oneIdx + 1 < stagedRows.length) oneIdx += 1;
           renderPreview();
         });
-
         previewEl.querySelectorAll('[data-rcp-chk]').forEach((chk) => {
           chk.addEventListener('change', () => {
             stagedRows[Number(chk.dataset.rcpChk)].approved = chk.checked;
@@ -359,13 +430,12 @@ export function openReceiptImportModal(ctx) {
           const { rawText } = await extractReceiptFromFile(file);
           const inputEl = body.querySelector('#rcp-input');
           if (inputEl) inputEl.value = rawText.slice(0, 8000);
-          stagedRows = parsePostalReceiptText(rawText, orders);
+          stagedRows = enrichStagedWithSmartMatch(parsePostalReceiptText(rawText, orders));
           oneIdx = 0;
-          if (!stagedRows.length) {
-            showToast('کد رهگیری ۲۴ رقمی در فایل پیدا نشد. اگر PDF اسکن‌شده است متن رسید را وارد کنید.', 'warn');
-          } else {
-            showToast(`${faNumber(stagedRows.length)} کد رهگیری ۲۴ رقمی استخراج شد.`, 'ok');
-          }
+          showToast(
+            stagedRows.length ? `${faNumber(stagedRows.length)} کد رهگیری ۲۴ رقمی استخراج و تطبیق شد.` : 'کد رهگیری ۲۴ رقمی یافت نشد.',
+            stagedRows.length ? 'ok' : 'warn'
+          );
           renderPreview();
         } catch (err) {
           showToast(err.message || 'خطا در خواندن فایل رسید', 'bad');
@@ -375,7 +445,7 @@ export function openReceiptImportModal(ctx) {
 
       body.querySelector('#rcp-parse-btn')?.addEventListener('click', () => {
         const text = body.querySelector('#rcp-input').value;
-        stagedRows = parsePostalReceiptText(text, orders);
+        stagedRows = enrichStagedWithSmartMatch(parsePostalReceiptText(text, orders));
         oneIdx = 0;
         renderPreview();
       });

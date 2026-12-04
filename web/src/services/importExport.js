@@ -26,37 +26,105 @@ export function downloadBlob(filename, content, mimeType = 'text/plain;charset=u
 }
 
 /**
+ * ستون‌های استاندارد خروجی سفارش‌ها (مطابق جدول HD سامانه مرجع)
+ */
+export const ORDER_EXPORT_HEADERS = Object.freeze([
+  'کد سفارش', 'کد مشتری', 'تاریخ', 'نام مشتری', 'موبایل', 'شهر', 'کدپستی', 'آدرس',
+  'محصول', 'رنگ', 'سایز', 'مبلغ (تومان)', 'بیعانه (تومان)',
+  'روش پرداخت', 'فروشنده', 'تأمین‌کننده', 'وضعیت ارسال', 'وضعیت کاری',
+  'کد رهگیری پست', 'تاریخ ارسال', 'تأخیر (روز)', 'برچسب‌ها', 'یادداشت',
+]);
+
+function orderToExportRow(o) {
+  return [
+    o.oc || o.code || '',
+    o.cc || '',
+    o.date || '',
+    o.customerName || o.name || '',
+    o.displayPhone || o.phone || '',
+    o.city || '',
+    o.postal_code || o.postalCode || '',
+    o.address || '',
+    o.product || '',
+    o.color || '',
+    o.size || '',
+    o.amountToman ?? o.amount ?? 0,
+    o.deposit ?? 0,
+    PAYMENT_METHODS[o.paymentMethod] || o.paymentMethod || '',
+    o.seller || '',
+    Array.isArray(o.sups) && o.sups.length ? o.sups.join(' + ') : o.supplier || '',
+    o.shipStatus || ORDER_STATUSES[o.status]?.label || o.status || '',
+    o.ws || '',
+    o.parcel?.barcode || o.barcode || '',
+    o.parcel?.date || '',
+    o.delay ?? '',
+    Array.isArray(o.tags) ? o.tags.join(' | ') : '',
+    o.manualNote?.t || o.notes || '',
+  ];
+}
+
+/**
  * خروجی استاندارد اکسل (CSV UTF-8 با BOM و محافظت Formula Injection)
  */
-export function exportOrdersToCsv(orders) {
-  const headers = [
-    'کد سفارش', 'تاریخ', 'نام مشتری', 'موبایل', 'شهر', 'آدرس',
-    'محصول', 'رنگ', 'سایز', 'مبلغ (تومان)', 'بیعانه (تومان)',
-    'روش پرداخت', 'فروشنده', 'تأمین‌کننده', 'وضعیت', 'کد رهگیری پست', 'یادداشت',
-  ];
-  const rows = orders.map((o) => [
-    o.code,
-    o.date,
-    o.customerName,
-    o.phone,
-    o.city,
-    o.address,
-    o.product,
-    o.color,
-    o.size,
-    o.amount,
-    o.deposit,
-    PAYMENT_METHODS[o.paymentMethod] || o.paymentMethod,
-    o.seller,
-    o.supplier,
-    ORDER_STATUSES[o.status]?.label || o.status,
-    o.barcode || '',
-    o.notes || '',
-  ].map(sanitizeCsvCell).join(','));
+export function buildOrdersCsvString(orders) {
+  const rows = orders.map((o) => orderToExportRow(o).map(sanitizeCsvCell).join(','));
+  return '\uFEFF' + [ORDER_EXPORT_HEADERS.map(sanitizeCsvCell).join(','), ...rows].join('\r\n');
+}
 
-  const bom = '\uFEFF';
-  const csv = bom + [headers.map(sanitizeCsvCell).join(','), ...rows].join('\r\n');
+export function exportOrdersToCsv(orders) {
+  const csv = buildOrdersCsvString(orders);
   downloadBlob(`emperor-orders-${toJalaliISO().replace(/\//g, '-')}.csv`, csv, 'text/csv;charset=utf-8');
+}
+
+/**
+ * کپی ایمن برای چسباندن مستقیم داخل اکسل (TSV با محافظ Formula Injection)
+ */
+export function buildOrdersTsvString(orders) {
+  const safeTsv = (val) => {
+    let s = String(val ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+    if (/^[=+\-@]/.test(s)) s = `'${s}`;
+    return s;
+  };
+  const head = ORDER_EXPORT_HEADERS.map(safeTsv).join('\t');
+  const lines = orders.map((o) => orderToExportRow(o).map(safeTsv).join('\t'));
+  return [head, ...lines].join('\n');
+}
+
+export async function copyOrdersForExcel(orders) {
+  const tsv = buildOrdersTsvString(orders);
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(tsv);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  const ta = document.createElement('textarea');
+  ta.value = tsv;
+  ta.setAttribute('readonly', '');
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  return ok;
+}
+
+export async function shareOrdersSummary(orders) {
+  const total = orders.reduce((s, o) => s + (Number(o.amountToman ?? o.amount) || 0), 0);
+  const text = `گزارش سفارش‌های امپراطور چرم (${orders.length} سفارش — جمع ${total.toLocaleString('fa-IR')} تومان)\n` +
+    orders.slice(0, 20).map((o) => `#${o.oc || o.code} | ${o.customerName} | ${o.product} | ${o.city || '—'}`).join('\n');
+  if (typeof navigator !== 'undefined' && navigator.share) {
+    await navigator.share({ title: 'گزارش سفارش‌های امپراطور چرم', text });
+    return { shared: true };
+  }
+  await copyOrdersForExcel(orders);
+  return { shared: false };
+}
+
+export function printOrdersReport(orders) {
+  if (typeof window === 'undefined') return;
+  window.print();
 }
 
 /**

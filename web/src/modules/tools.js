@@ -1,31 +1,172 @@
 /**
- * ماژول «ابزارها، پشتیبان‌گیری، قالب‌های پیام، بایگانی، تیم و اتصال سرور»
+ * ماژول «ابزارها، پشتیبان‌گیری، مهاجرت داده مرجع، قالب‌های پیام، بایگانی، تیم (PERMG) و اتصال سرور»
  *
  * شامل:
  * - تعویض تمیز بین حالت محلی و سرور داکر اختصاصی امپراطور چرم (Backend Adapter)
  * - ورود ایمن کاربر با نگهداری JWT صرفاً در حافظه RAM
- * - پشتیبان‌گیری JSON و اسنپ‌شات‌های IndexedDB
- * - ویرایشگر کامل قالب‌های پیام (CRUD)
- * - مدیریت بایگانی سفارش‌ها و مشتریان با بازگردانی یک‌کلیکی
- * - مدیریت اعضای تیم و سطوح دسترسی + تنظیمات هشدار فوری و دکمه دسترسی سریع
- * - گزارش ممیزی فعالیت‌ها (Audit Log)
+ * - پشتیبان‌گیری JSON، اسنپ‌شات‌های IndexedDB با بازگردانی یک‌کلیکی و بکاپ روزانه روی سرور داکر
+ * - ابزار مهاجرت داده از فایل پشتیبان اپ مرجع (پیش‌نمایش + حذف تکراری + حفظ oc/cc + برگشت Rollback)
+ * - مدیریت اعضای تیم با ماتریس مجوزهای ریز PERMG و منع ویرایش نقش خود کاربر
+ * - ویرایشگر قالب‌های پیام (CRUD)، مدیریت بایگانی و فهرست تأمین‌کنندگان مجاز تطبیق پستی
  */
 
-import { esc, cleanText, uid, ROLE_PRESETS, sessionStore } from '../core/security.js';
+import { esc, cleanText, uid, ROLE_PRESETS, PERMG, can, sessionStore } from '../core/security.js';
 import { faNumber, formatToman, displayJalali } from '../core/jalali.js';
+import {
+  ordersMetaRepo,
+  previewLegacyBackupMigration,
+  commitLegacyBackupMigration,
+} from '../core/ordersEngine.js';
 import { exportFullBackupJson, parseBackupJson } from '../services/importExport.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 
+let pendingMigrationPreview = null;
+let pendingMigrationFileName = '';
+
+function isSameOperatorUser(u, state) {
+  const activeOp = cleanText(state.settings.operatorName || '', 60).toLowerCase();
+  const sessEmail = cleanText(sessionStore.getUser()?.email || '', 120).toLowerCase();
+  const uName = cleanText(u?.name || '', 60).toLowerCase();
+  const uEmail = cleanText(u?.email || '', 120).toLowerCase();
+  return Boolean((activeOp && uName && activeOp === uName) || (sessEmail && uEmail && sessEmail === uEmail));
+}
+
+function openUserPermsModal(ctx, user) {
+  const state = ctx.store.getState();
+  if (isSameOperatorUser(user, state)) {
+    showToast('برای حفظ امنیت، هیچ کاربری اجازه تغییر نقش یا مجوزهای حساب خودش را ندارد.', 'bad');
+    return;
+  }
+
+  const preset = ROLE_PRESETS[user.roleKey] || ROLE_PRESETS.operator;
+  const currentSections = new Set(Array.isArray(user.sections) ? user.sections : preset.sections || ['o', 'v2', 'w1']);
+  const currentPerms = new Set(Array.isArray(user.permissions) ? user.permissions : preset.permissions || []);
+
+  const sectionDefs = [
+    ['o', 'بخش سفارش‌ها (o)'],
+    ['p', 'کد رهگیری و تطبیق پستی (p)'],
+    ['w', 'بسته‌بندی و ارسال (w)'],
+    ['priv', 'داده‌های خصوصی، CRM و حسابداری (priv)'],
+    ['v2', 'حالت مجوزهای ریز (v2)'],
+    ['w1', 'اجازه ویرایش و ثبت تغییر (w1)'],
+  ];
+
+  openDialog({
+    title: `🔐 تنظیم مجوزهای ریز همکار: ${user.name}`,
+    html: `
+      <form id="usr-perm-form" class="view-container gap-sm">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="up-role">نقش پایه</label>
+            <select class="select" id="up-role">
+              ${Object.entries(ROLE_PRESETS)
+                .map(([k, p]) => `<option value="${esc(k)}" ${user.roleKey === k ? 'selected' : ''}>${esc(p.label)}</option>`)
+                .join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="up-email">ایمیل (اختیاری برای اتصال سرور)</label>
+            <input class="input ltr" id="up-email" value="${esc(user.email || '')}" placeholder="staff@domain.ir" />
+          </div>
+        </div>
+
+        <div class="panel">
+          <strong class="small">بخش‌های کلیدی (sections)</strong>
+          <div class="form-grid-2 mt-2">
+            ${sectionDefs
+              .map(
+                ([code, label]) => `
+              <label class="small"><input type="checkbox" data-sec-chk="${esc(code)}" ${currentSections.has(code) ? 'checked' : ''} /> ${esc(label)}</label>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="panel scroll-y-md">
+          <strong class="small">جدول مجوزهای ریز (PERMG)</strong>
+          <div class="stack mt-2">
+            ${PERMG.map(
+              (grp) => `
+              <div>
+                <div class="small fw-bold mb-1">${esc(grp.group)}</div>
+                <div class="form-grid-2">
+                  ${grp.items
+                    .map(
+                      (item) => `
+                    <label class="small">
+                      <input type="checkbox" data-perm-chk="${esc(item.key)}" ${currentPerms.has('*') || currentPerms.has(item.key) ? 'checked' : ''} />
+                      ${esc(item.label)} <span class="muted mono">(${esc(item.key)})</span>
+                    </label>`
+                    )
+                    .join('')}
+                </div>
+              </div>`
+            ).join('<hr class="divider" />')}
+          </div>
+        </div>
+
+        <div class="toolbar justify-end">
+          <button type="button" class="btn" id="up-cancel">انصراف</button>
+          <button type="submit" class="btn btn-primary">ذخیره مجوزهای همکار</button>
+        </div>
+      </form>
+    `,
+    onMount(body, close) {
+      body.querySelector('#up-cancel')?.addEventListener('click', close);
+      body.querySelector('#up-role')?.addEventListener('change', (e) => {
+        const nextPreset = ROLE_PRESETS[e.target.value];
+        if (!nextPreset) return;
+        const secSet = new Set(nextPreset.sections || []);
+        const permSet = new Set(nextPreset.permissions || []);
+        body.querySelectorAll('[data-sec-chk]').forEach((cb) => {
+          cb.checked = secSet.has(cb.dataset.secChk);
+        });
+        body.querySelectorAll('[data-perm-chk]').forEach((cb) => {
+          cb.checked = permSet.has('*') || permSet.has(cb.dataset.permChk);
+        });
+      });
+
+      body.querySelector('#usr-perm-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const roleKey = body.querySelector('#up-role').value;
+        const email = cleanText(body.querySelector('#up-email').value, 120).toLowerCase();
+        const sections = Array.from(body.querySelectorAll('[data-sec-chk]:checked')).map((cb) => cb.dataset.secChk);
+        const permissions = Array.from(body.querySelectorAll('[data-perm-chk]:checked')).map((cb) => cb.dataset.permChk);
+        const canViewPrivate = sections.includes('priv') || roleKey === 'admin' || roleKey === 'accountant';
+
+        ctx.store.update((s) => {
+          const target = (s.users || []).find((x) => x.id === user.id);
+          if (!target) return;
+          target.roleKey = roleKey;
+          target.email = email;
+          target.sections = sections;
+          target.permissions = permissions;
+          target.canViewPrivate = canViewPrivate;
+        }, `به‌روزرسانی نقش و مجوزهای ریز همکار: ${user.name} (${roleKey})`);
+
+        close();
+        showToast('مجوزهای همکار ذخیره شد.', 'ok');
+      });
+    },
+  });
+}
+
 export async function renderToolsView(root, ctx) {
   const state = ctx.store.getState();
+  const role = ctx.store.getRoleState();
+  const isAdmin = role.role === 'admin' || can(role, 'admin.roles');
   const snapshots = await ctx.store.listSnapshots();
   const isAuthed = sessionStore.isAuthenticated();
-  const userEmail = sessionStore.getUser()?.email || '';
+  const sessUser = sessionStore.getUser();
+  const userEmail = sessUser?.email || '';
   const archivedOrders = state.orders.filter((o) => o.archived);
   const archivedCustomers = state.customers.filter((c) => c.archived);
   const alerts = state.settings.alerts || { enabled: true, sound: true, showUnshipped: true, showMissed: true, showBirthdays: true };
   const dial = state.settings.dial || { enabled: true, side: 'left' };
+  const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
+  const preMigrationSnap = snapshots.find((s) => s.key === 'snap_pre-legacy-migration');
 
   root.innerHTML = `
     <div class="two-col">
@@ -38,7 +179,7 @@ export async function renderToolsView(root, ctx) {
           </span>
         </div>
         <p class="small muted">
-          وب‌سایت و اپلیکیشن اندروید امپراطور چرم کاملاً یکسان هستند و با اتصال به سرور داکر خودتان، تمام سفارش‌ها و اطلاعات CRM بین همه‌ی دستگاه‌ها همگام می‌ماند.
+          وب‌سایت و اپلیکیشن اندروید امپراطور چرم کاملاً یکسان هستند و با قفل نسخه خوش‌بینانه (rev) و ادغام بدون بازگرداندن بایگانی، روی سرور داکر همگام می‌مانند.
         </p>
 
         <form id="backend-form" class="view-container gap-sm">
@@ -74,7 +215,8 @@ export async function renderToolsView(root, ctx) {
                  ${
                    isAuthed
                      ? `<div class="toolbar">
-                          <span class="pill pill-ok">وارد شده: ${esc(userEmail)}</span>
+                          <span class="pill pill-ok">وارد شده: ${esc(userEmail)} (${esc(sessUser?.role || 'staff')})</span>
+                          ${sessUser?.role === 'admin' ? '<button type="button" class="btn btn-sm" id="bk-server-backup">🗄️ بکاپ سرور</button>' : ''}
                           <button type="button" class="btn btn-sm btn-danger" id="auth-logout-btn">خروج امن</button>
                         </div>`
                      : `<div class="form-grid-2">
@@ -90,18 +232,19 @@ export async function renderToolsView(root, ctx) {
 
       <!-- Security, RBAC & Operator Identity -->
       <section class="panel">
-        <h3>🛡️ نقش کاربری (RBAC) و هویت اپراتور</h3>
+        <h3>🛡️ نقش کاربری (RBAC / can) و هویت اپراتور</h3>
         <div class="field">
           <label for="op-name-in">نام اپراتور فعال (برای ثبت در گزارش تماس و ممیزی)</label>
           <input class="input" id="op-name-in" value="${esc(state.settings.operatorName || '')}" />
         </div>
         <div class="field">
-          <label for="role-select">پیش‌نمایش و انتخاب نقش دسترسی</label>
-          <select class="select" id="role-select">
+          <label for="role-select">پیش‌نمایش و انتخاب نقش دسترسی محلی</label>
+          <select class="select" id="role-select" ${isAuthed ? 'disabled' : ''}>
             ${Object.entries(ROLE_PRESETS)
               .map(([k, p]) => `<option value="${esc(k)}" ${state.settings.activeRoleKey === k ? 'selected' : ''}>${esc(p.label)}</option>`)
               .join('')}
           </select>
+          ${isAuthed ? '<span class="small muted">در حالت متصل به سرور، نقش کاربری از JWT سرور اعمال می‌شود و قابل تغییر توسط خود کاربر نیست.</span>' : ''}
         </div>
         <button type="button" class="btn btn-primary btn-sm" id="save-identity-btn">ذخیره هویت و نقش</button>
 
@@ -113,9 +256,64 @@ export async function renderToolsView(root, ctx) {
           <button type="button" class="btn btn-sm" id="bk-dl-json">⬇️ دانلود بکاپ کامل JSON</button>
           <button type="button" class="btn btn-sm" id="bk-up-json">⬆️ بازیابی از فایل JSON</button>
         </div>
-        <p class="small muted">تعداد اسنپ‌شات‌های ذخیره‌شده در IndexedDB این دستگاه: ${faNumber(snapshots.length)} نسخه</p>
+        <p class="small muted">اسنپ‌شات‌های IndexedDB این دستگاه (${faNumber(snapshots.length)} نسخه):</p>
+        ${
+          snapshots.length
+            ? `<div class="stack mt-1">
+                ${snapshots
+                  .slice(0, 5)
+                  .map(
+                    (sp) => `
+                  <div class="toolbar">
+                    <span class="small flex-1">${esc(sp.label || sp.key)} · ${esc(new Date(sp.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
+                    <button type="button" class="btn btn-sm" data-snap-restore="${esc(sp.key)}">↩ بازگردانی</button>
+                  </div>`
+                  )
+                  .join('')}
+              </div>`
+            : '<p class="small muted">هنوز اسنپ‌شاتی ثبت نشده است.</p>'
+        }
       </section>
     </div>
+
+    <!-- Stage 10: Legacy Reference Backup Migration Tool -->
+    <section class="panel">
+      <div class="panel-header">
+        <h3>🚚 ابزار انتقال داده از فایل پشتیبان اپ مرجع (مرحله ۱۰)</h3>
+        <div class="toolbar">
+          <input type="file" id="legacy-mig-file" accept=".json,application/json" hidden />
+          <button type="button" class="btn btn-sm btn-gold" id="legacy-mig-pick">📂 انتخاب فایل بکاپ JSON مرجع</button>
+          ${
+            preMigrationSnap
+              ? `<button type="button" class="btn btn-sm btn-danger" id="legacy-mig-rollback">↩ برگشت به پیش از انتقال (Rollback)</button>`
+              : ''
+          }
+        </div>
+      </div>
+      <p class="small muted">
+        سفارش‌ها، مرسوله‌ها، یادداشت‌ها، ستاره‌ها و وضعیت‌های کاری فایل پشتیبان اپ مرجع را بدون ایجاد تکراری و با حفظ کامل کدهای یکتای سفارش (<code>oc</code>) و مشتری (<code>cc</code>) منتقل می‌کند. پیش از انتقال، اسنپ‌شات برگشت خودکار گرفته می‌شود.
+      </p>
+      ${
+        pendingMigrationPreview
+          ? `<div class="order-card mt-2">
+              <div class="order-card-top">
+                <strong>پیش‌نمایش فایل: ${esc(pendingMigrationFileName)}</strong>
+                <span class="pill pill-info">آماده انتقال</span>
+              </div>
+              <div class="kpi-grid mt-2">
+                <div class="kpi-card"><span class="kpi-label">کل رکورد فایل</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totalInFile)}</strong></div>
+                <div class="kpi-card ok"><span class="kpi-label">سفارش جدید برای انتقال</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.newCount)}</strong></div>
+                <div class="kpi-card warn"><span class="kpi-label">تکراری (رد شده)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.duplicateCount)}</strong></div>
+                <div class="kpi-card info"><span class="kpi-label">کد oc حفظ‌شده</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.preservedCodesCount)}</strong></div>
+              </div>
+              <div class="toolbar mt-2">
+                <button type="button" class="btn btn-primary btn-sm" id="legacy-mig-commit" ${pendingMigrationPreview.newCount === 0 ? 'disabled' : ''}>✔ تأیید و اجرای انتقال امن</button>
+                <button type="button" class="btn btn-sm" id="legacy-mig-cancel">انصراف</button>
+              </div>
+            </div>`
+          : ''
+      }
+    </section>
 
     <!-- Message Templates CRUD + Alerts/QuickDial Settings -->
     <div class="two-col">
@@ -165,30 +363,39 @@ export async function renderToolsView(root, ctx) {
       </section>
     </div>
 
-    <!-- Team Members & Granular Permissions + Archive Viewer -->
+    <!-- Team Members & Granular Permissions (PERMG) + Archive Viewer -->
     <div class="two-col">
       <section class="panel">
         <div class="panel-header">
-          <h3>👥 مدیریت اعضای تیم و دسترسی‌ها</h3>
-          <button type="button" class="btn btn-primary btn-sm" id="usr-add-btn">＋ افزودن همکار</button>
+          <h3>👥 مدیریت اعضای تیم و مجوزهای ریز (PERMG)</h3>
+          ${isAdmin ? '<button type="button" class="btn btn-primary btn-sm" id="usr-add-btn">＋ افزودن همکار</button>' : '<span class="pill">فقط مدیر</span>'}
         </div>
         <div class="stack">
           ${(state.users || [])
-            .map(
-              (u) => `
+            .map((u) => {
+              const isSelf = isSameOperatorUser(u, state);
+              const permCount = Array.isArray(u.permissions)
+                ? u.permissions.length
+                : (ROLE_PRESETS[u.roleKey]?.permissions || []).length;
+              return `
             <div class="order-card">
               <div class="order-card-top">
                 <div>
-                  <strong>${esc(u.name)}</strong>
-                  <div class="small muted">نقش: ${esc(ROLE_PRESETS[u.roleKey]?.label || u.roleKey)} · ${u.canViewPrivate ? 'دسترسی به حسابداری و داده‌های محرمانه' : 'دسترسی محدود عملیاتی'}</div>
+                  <strong>${esc(u.name)} ${isSelf ? '<span class="pill pill-info">شما (قفل ویرایش نقش)</span>' : ''}</strong>
+                  <div class="small muted">نقش: ${esc(ROLE_PRESETS[u.roleKey]?.label || u.roleKey)} · ${faNumber(permCount)} مجوز · ${u.canViewPrivate ? 'محرمانه باز' : 'محدود عملیاتی'}</div>
                 </div>
-                <div class="toolbar">
-                  <button type="button" class="btn btn-sm" data-usr-priv="${esc(u.id)}">${u.canViewPrivate ? '🔒 بستن محرمانه' : '🔓 مجاز به محرمانه'}</button>
-                  <button type="button" class="btn btn-sm btn-danger" data-usr-del="${esc(u.id)}">حذف</button>
-                </div>
+                ${
+                  isAdmin
+                    ? `<div class="toolbar">
+                        <button type="button" class="btn btn-sm" data-usr-perms="${esc(u.id)}" ${isSelf ? 'disabled title="تغییر نقش خود مجاز نیست"' : ''}>🔐 مجوزها</button>
+                        <button type="button" class="btn btn-sm" data-usr-priv="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>${u.canViewPrivate ? '🔒 بستن محرمانه' : '🔓 محرمانه'}</button>
+                        <button type="button" class="btn btn-sm btn-danger" data-usr-del="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>حذف</button>
+                      </div>`
+                    : ''
+                }
               </div>
-            </div>`
-            )
+            </div>`;
+            })
             .join('')}
         </div>
       </section>
@@ -205,7 +412,7 @@ export async function renderToolsView(root, ctx) {
                 <div class="order-card">
                   <div class="order-card-top">
                     <div>
-                      <strong>#${faNumber(o.code)} · ${esc(o.customerName)}</strong>
+                      <strong>#${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)}</strong>
                       <div class="small muted">${esc(o.product)} · ${displayJalali(o.date)} · ${formatToman(o.amount)}</div>
                     </div>
                     <button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>
@@ -243,7 +450,7 @@ export async function renderToolsView(root, ctx) {
     <div class="two-col">
       <!-- Editable Lists -->
       <section class="panel">
-        <h3>📋 مدیریت فهرست‌های پایه</h3>
+        <h3>📋 مدیریت فهرست‌های پایه و تطبیق پستی</h3>
         <div class="field">
           <label for="list-sellers">فروشندگان (با ویرگول جدا کنید)</label>
           <input class="input" id="list-sellers" value="${esc(state.lists.sellers.join('، '))}" />
@@ -251,6 +458,10 @@ export async function renderToolsView(root, ctx) {
         <div class="field">
           <label for="list-suppliers">تأمین‌کنندگان (با ویرگول جدا کنید)</label>
           <input class="input" id="list-suppliers" value="${esc(state.lists.suppliers.join('، '))}" />
+        </div>
+        <div class="field">
+          <label for="list-match-sups">تأمین‌کنندگان مجاز برای تطبیق خودکار رسید پستی (مرحله ۵)</label>
+          <input class="input" id="list-match-sups" value="${esc(eligibleSuppliers.join('، '))}" />
         </div>
         <div class="field">
           <label for="list-colors">رنگ‌های چرم (با ویرگول جدا کنید)</label>
@@ -267,7 +478,7 @@ export async function renderToolsView(root, ctx) {
             <thead><tr><th>زمان</th><th>کاربر</th><th>عملیات</th></tr></thead>
             <tbody>
               ${state.auditLog
-                .slice(0, 25)
+                .slice(0, 30)
                 .map((entry) => {
                   const dt = new Date(entry.at).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
                   return `<tr>
@@ -307,7 +518,7 @@ export async function renderToolsView(root, ctx) {
     ctx.actions.refreshConnectionBadge();
   });
 
-  // Backend test / pull / push
+  // Backend test / pull / push / server backup
   root.querySelector('#bk-test-btn')?.addEventListener('click', async () => {
     const res = await getActiveAdapter().healthCheck();
     showToast(res.message, res.ok ? 'ok' : 'warn');
@@ -327,6 +538,19 @@ export async function renderToolsView(root, ctx) {
       showToast(res.message, 'ok');
     } catch (err) {
       showToast(`خطا در ارسال: ${err.message}`, 'bad');
+    }
+  });
+  root.querySelector('#bk-server-backup')?.addEventListener('click', async () => {
+    try {
+      const adapter = getActiveAdapter();
+      if (!adapter.createServerBackup) {
+        showToast('بکاپ سرور فقط در حالت متصل به سرور داکر در دسترس است.', 'warn');
+        return;
+      }
+      const res = await adapter.createServerBackup();
+      showToast(res.message || 'بکاپ روزانه روی سرور داکر ثبت شد.', 'ok');
+    } catch (err) {
+      showToast(`خطای بکاپ سرور: ${err.message}`, 'bad');
     }
   });
 
@@ -358,9 +582,63 @@ export async function renderToolsView(root, ctx) {
     const roleKey = root.querySelector('#role-select').value;
     ctx.store.update((s) => {
       s.settings.operatorName = opName;
-      s.settings.activeRoleKey = roleKey;
-    }, `به‌روزرسانی هویت (${opName}) و نقش (${roleKey})`);
-    showToast('هویت و سطح دسترسی اعمال شد.', 'ok');
+      if (!isAuthed) {
+        s.settings.activeRoleKey = roleKey;
+      }
+    }, `به‌روزرسانی هویت (${opName})`);
+    showToast('هویت اپراتور ذخیره شد.', 'ok');
+  });
+
+  // Stage 10 Legacy Reference Backup Migration
+  const migInput = root.querySelector('#legacy-mig-file');
+  root.querySelector('#legacy-mig-pick')?.addEventListener('click', () => migInput?.click());
+  migInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    migInput.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      pendingMigrationPreview = previewLegacyBackupMigration(text, ctx.store.getState());
+      pendingMigrationFileName = file.name;
+      renderToolsView(root, ctx);
+    } catch (err) {
+      showToast(err.message || 'خطا در خواندن فایل بکاپ مرجع.', 'bad');
+    }
+  });
+
+  root.querySelector('#legacy-mig-cancel')?.addEventListener('click', () => {
+    pendingMigrationPreview = null;
+    pendingMigrationFileName = '';
+    renderToolsView(root, ctx);
+  });
+
+  root.querySelector('#legacy-mig-commit')?.addEventListener('click', async () => {
+    if (!pendingMigrationPreview) return;
+    try {
+      const res = await commitLegacyBackupMigration(pendingMigrationPreview, ctx);
+      pendingMigrationPreview = null;
+      pendingMigrationFileName = '';
+      showToast(
+        `انتقال امن انجام شد: ${faNumber(res.importedOrders)} سفارش وارد و ${faNumber(res.skippedDuplicates)} مورد تکراری رد شد.`,
+        'ok'
+      );
+      renderToolsView(root, ctx);
+    } catch (err) {
+      showToast(err.message || 'خطا در اجرای انتقال داده.', 'bad');
+    }
+  });
+
+  root.querySelector('#legacy-mig-rollback')?.addEventListener('click', async () => {
+    const ok = await ctx.store.restoreSnapshot('snap_pre-legacy-migration');
+    showToast(ok ? 'داده‌ها دقیقاً به وضعیت پیش از انتقال بازگشت داده شدند.' : 'اسنپ‌شات برگشت یافت نشد.', ok ? 'ok' : 'warn');
+  });
+
+  // Snapshot Restore Buttons
+  root.querySelectorAll('[data-snap-restore]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const ok = await ctx.store.restoreSnapshot(btn.dataset.snapRestore);
+      showToast(ok ? 'اسنپ‌شات با موفقیت بازیابی شد.' : 'بازیابی اسنپ‌شات ناموفق بود.', ok ? 'ok' : 'bad');
+    });
   });
 
   // Alerts & Quick Dial settings
@@ -441,8 +719,9 @@ export async function renderToolsView(root, ctx) {
     });
   });
 
-  // Team Users Manager
+  // Team Users Manager (Admin-only, Self-edit forbidden)
   root.querySelector('#usr-add-btn')?.addEventListener('click', () => {
+    if (!isAdmin) return;
     openDialog({
       title: 'افزودن عضو جدید به تیم',
       html: `
@@ -471,9 +750,19 @@ export async function renderToolsView(root, ctx) {
           if (!name) return;
           const roleKey = body.querySelector('#uf-role').value;
           const canViewPrivate = body.querySelector('#uf-priv').checked;
+          const preset = ROLE_PRESETS[roleKey] || ROLE_PRESETS.operator;
+          const sections = Array.from(new Set([...(preset.sections || ['o', 'v2', 'w1']), ...(canViewPrivate ? ['priv'] : [])]));
           ctx.store.update((s) => {
             if (!Array.isArray(s.users)) s.users = [];
-            s.users.push({ id: uid('usr'), name, roleKey, canViewPrivate, active: true });
+            s.users.push({
+              id: uid('usr'),
+              name,
+              roleKey,
+              canViewPrivate,
+              sections,
+              permissions: [...(preset.permissions || [])],
+              active: true,
+            });
             if (!s.lists.sellers.includes(name)) s.lists.sellers.push(name);
           }, `افزودن همکار جدید: ${name}`);
           close();
@@ -483,22 +772,47 @@ export async function renderToolsView(root, ctx) {
     });
   });
 
+  root.querySelectorAll('[data-usr-perms]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!isAdmin) return;
+      const u = (state.users || []).find((x) => x.id === btn.dataset.usrPerms);
+      if (u) openUserPermsModal(ctx, u);
+    });
+  });
+
   root.querySelectorAll('[data-usr-priv]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!isAdmin) return;
       const id = btn.dataset.usrPriv;
+      const target = (state.users || []).find((x) => x.id === id);
+      if (!target || isSameOperatorUser(target, state)) {
+        showToast('ویرایش دسترسی خود کاربر مجاز نیست.', 'bad');
+        return;
+      }
       ctx.store.update((s) => {
         const u = (s.users || []).find((x) => x.id === id);
-        if (u) u.canViewPrivate = !u.canViewPrivate;
-      }, 'تغییر سطح دسترسی محرمانه همکار');
+        if (!u) return;
+        u.canViewPrivate = !u.canViewPrivate;
+        const sec = new Set(Array.isArray(u.sections) ? u.sections : ROLE_PRESETS[u.roleKey]?.sections || ['o', 'v2', 'w1']);
+        if (u.canViewPrivate) sec.add('priv');
+        else sec.delete('priv');
+        u.sections = Array.from(sec);
+      }, `تغییر سطح دسترسی محرمانه همکار: ${target.name}`);
     });
   });
 
   root.querySelectorAll('[data-usr-del]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!isAdmin) return;
       const id = btn.dataset.usrDel;
+      const target = (state.users || []).find((x) => x.id === id);
+      if (!target || isSameOperatorUser(target, state)) {
+        showToast('حذف حساب کاربری خودتان مجاز نیست.', 'bad');
+        return;
+      }
       ctx.store.update((s) => {
         s.users = (s.users || []).filter((x) => x.id !== id);
-      }, 'حذف یک عضو تیم');
+      }, `حذف عضو تیم: ${target.name}`);
       showToast('کاربر از فهرست تیم حذف شد.', 'ok');
     });
   });
@@ -507,6 +821,7 @@ export async function renderToolsView(root, ctx) {
   root.querySelectorAll('[data-rest-ord]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.restOrd;
+      ordersMetaRepo.setArchived(id, false, state.settings.operatorName);
       ctx.store.update((s) => {
         const o = s.orders.find((x) => x.id === id);
         if (o) o.archived = false;
@@ -567,6 +882,10 @@ export async function renderToolsView(root, ctx) {
         .split(/[،,]+/)
         .map((x) => cleanText(x, 40))
         .filter(Boolean);
+    const matchSups = splitList(root.querySelector('#list-match-sups').value);
+    if (matchSups.length) {
+      ordersMetaRepo.setMatchEligibleSuppliers(matchSups);
+    }
     ctx.store.update((s) => {
       const sellers = splitList(root.querySelector('#list-sellers').value);
       const suppliers = splitList(root.querySelector('#list-suppliers').value);
@@ -574,7 +893,7 @@ export async function renderToolsView(root, ctx) {
       if (sellers.length) s.lists.sellers = sellers;
       if (suppliers.length) s.lists.suppliers = suppliers;
       if (colors.length) s.lists.colors = colors;
-    }, 'به‌روزرسانی فهرست‌های پایه سامانه');
+    }, 'به‌روزرسانی فهرست‌های پایه و تأمین‌کنندگان مجاز تطبیق پستی');
     showToast('فهرست‌ها ذخیره شدند.', 'ok');
   });
 }

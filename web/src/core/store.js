@@ -457,11 +457,15 @@ class AppStore {
   getRoleState() {
     const key = this.#state.settings.activeRoleKey || 'admin';
     const preset = ROLE_PRESETS[key] || ROLE_PRESETS.admin;
+    const activeName = this.#state.settings.operatorName || '';
+    const customUser = (this.#state.users || []).find((u) => u.name === activeName && Array.isArray(u.customSections));
     return {
       key,
+      role: key,
       label: preset.label,
       isAdmin: key === 'admin',
-      permissions: preset.permissions,
+      sections: customUser?.customSections || preset.sections || [],
+      permissions: customUser?.customPermissions || preset.permissions,
     };
   }
 
@@ -591,6 +595,26 @@ class AppStore {
       });
     } catch {
       return [];
+    }
+  }
+
+  async restoreSnapshot(key) {
+    if (!globalThis.indexedDB || !key) return false;
+    try {
+      const db = await openBackupDb();
+      const record = await new Promise((resolve, reject) => {
+        const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
+        const req = tx.objectStore(BACKUP_STORE_NAME).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+      if (!record || !record.payload) return false;
+      const parsed = safeJsonParse(record.payload, null);
+      if (!parsed || typeof parsed !== 'object') return false;
+      this.replaceAll(parsed, `بازگردانی اسنپ‌شات محلی (${record.label || key})`);
+      return true;
+    } catch {
+      return false;
     }
   }
 }

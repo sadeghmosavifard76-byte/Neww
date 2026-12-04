@@ -1,29 +1,55 @@
 /**
- * لایه اتصال به سرور یکپارچه «امپراطور چرم» (Backend Adapter)
+ * لایه اتصال به سرور یکپارچه «امپراطور چرم» (Backend Adapter — مرحله ۸)
  *
  * دو حالت استاندارد:
  * 1. LocalAdapter      : اجرای مستقل و آفلاین روی مرورگر یا اپلیکیشن اندروید (+ بکاپ IndexedDB)
  * 2. DockerRestAdapter : همگام‌سازی مشترک وب و اپلیکیشن اندروید با سرور داکر اختصاصی (/api/v1)
+ *    - قفل نسخه خوش‌بینانه (rev / expectedRev)
+ *    - حل خودکار تداخل 409 Conflict با دریافت، ادغام ایمن و ارسال مجدد (Exponential Backoff)
+ *    - عدم بازگردانی سفارش‌های بایگانی/حذف‌شده هنگام ادغام چنددستگاهی
  */
 
 import { sessionStore } from '../core/security.js';
 import { store } from '../core/store.js';
 import { crmRepo } from '../core/crmEngine.js';
 import { accRepo } from '../core/accountingEngine.js';
+import { ordersMetaRepo } from '../core/ordersEngine.js';
 
 let lastSyncedRev = null;
 
-function mergeById(localArr = [], remoteArr = []) {
+/**
+ * ادغام ایمن رکوردها بر اساس شناسه و updatedAt
+ * قاعده ضد بازگشت حذف/بایگانی: اگر رکوردی در هر سمت بایگانی یا soft-delete شده باشد،
+ * در ادغام زنده نمی‌شود مگر آنکه یک عمل بازگردانی صریح با timestamp جدیدتر ثبت شده باشد.
+ */
+export function mergeById(localArr = [], remoteArr = []) {
   const map = new Map();
   for (const item of remoteArr) {
-    if (item && item.id) map.set(item.id, item);
+    if (item && item.id) map.set(item.id, { ...item });
   }
   for (const item of localArr) {
     if (!item || !item.id) continue;
     const prev = map.get(item.id);
-    if (!prev || (item.updatedAt || 0) >= (prev.updatedAt || 0)) {
-      map.set(item.id, item);
+    if (!prev) {
+      map.set(item.id, { ...item });
+      continue;
     }
+    const localTime = Number(item.updatedAt || 0);
+    const remoteTime = Number(prev.updatedAt || 0);
+    const winner = localTime >= remoteTime ? { ...item } : { ...prev };
+    // محافظت از بایگانی و حذف نرم (archive/del) در تداخل دو دستگاه
+    if (prev.archived || item.archived) {
+      const restoredExplicitly =
+        (item.restoredAt && item.restoredAt > Math.max(prev.archivedAt || 0, remoteTime)) ||
+        (prev.restoredAt && prev.restoredAt > Math.max(item.archivedAt || 0, localTime));
+      if (!restoredExplicitly) {
+        winner.archived = true;
+      }
+    }
+    if (prev.deletedAt || item.deletedAt) {
+      winner.deletedAt = winner.deletedAt || prev.deletedAt || item.deletedAt;
+    }
+    map.set(item.id, winner);
   }
   return Array.from(map.values());
 }
@@ -37,6 +63,7 @@ function splitPayload(state) {
       linkOrders: state.linkOrders,
       lists: state.lists,
       templates: state.templates,
+      ordersMeta: ordersMetaRepo.exportSnapshot(),
     },
     privatePart: {
       customers: state.customers,
@@ -58,6 +85,10 @@ function normalizeApiBase(rawUrl) {
   if (clean.startsWith('/')) return clean;
   if (clean.endsWith('/api/v1')) return clean;
   return `${clean}/api/v1`;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 class LocalAdapter {
@@ -82,7 +113,9 @@ class LocalAdapter {
  * - GET  /api/v1/health
  * - POST /api/v1/auth/login       -> { accessToken, expiresIn, user }
  * - GET  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev }
- * - PUT  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev }
+ * - PUT  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev } (409 on rev conflict)
+ * - GET  /api/v1/link-orders      -> { linkOrders }
+ * - POST /api/v1/backups          -> { ok, file } (Admin only)
  */
 class DockerRestAdapter {
   name = 'سرور داکر امپراطور چرم';
@@ -121,7 +154,11 @@ class DockerRestAdapter {
       const text = await res.text();
       const json = text ? JSON.parse(text) : null;
       if (!res.ok) {
-        throw new Error(json?.error || json?.message || `HTTP ${res.status}`);
+        const err = new Error(json?.error || json?.message || `HTTP ${res.status}`);
+        err.status = res.status;
+        err.code = json?.code || '';
+        err.serverRev = json?.serverRev;
+        throw err;
       }
       return json;
     } finally {
@@ -157,6 +194,9 @@ class DockerRestAdapter {
     if (Number.isInteger(data?.rev)) {
       lastSyncedRev = data.rev;
     }
+    if (data?.publicPart?.ordersMeta) {
+      ordersMetaRepo.importSnapshot(data.publicPart.ordersMeta, { merge: true });
+    }
     store.update((s) => {
       if (Array.isArray(data?.publicPart?.orders)) s.orders = mergeById(s.orders, data.publicPart.orders);
       if (Array.isArray(data?.publicPart?.parcels)) s.parcels = mergeById(s.parcels, data.publicPart.parcels);
@@ -171,24 +211,56 @@ class DockerRestAdapter {
     if (data?.privatePart?.accData) {
       accRepo.importSnapshot(data.privatePart.accData);
     }
-    return { ok: true, merged: true, message: 'تمام داده‌ها، CRM و حسابداری از سرور داکر دریافت و ادغام شد.' };
+    return { ok: true, merged: true, rev: lastSyncedRev, message: 'تمام داده‌ها، سفارش‌ها، CRM و حسابداری از سرور داکر دریافت و ادغام شد.' };
   }
 
-  async push() {
-    const state = store.getState();
-    const payload = {
-      ...splitPayload(state),
-      rev: state.rev,
-      ...(lastSyncedRev !== null ? { expectedRev: lastSyncedRev } : {}),
-    };
-    const res = await this.#request('/sync/snapshot', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-    if (Number.isInteger(res?.rev)) {
-      lastSyncedRev = res.rev;
+  async push(maxRetries = 3) {
+    let attempt = 0;
+    while (attempt < maxRetries) {
+      attempt += 1;
+      const state = store.getState();
+      const payload = {
+        ...splitPayload(state),
+        rev: state.rev,
+        ...(lastSyncedRev !== null ? { expectedRev: lastSyncedRev } : {}),
+      };
+      try {
+        const res = await this.#request('/sync/snapshot', {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        if (Number.isInteger(res?.rev)) {
+          lastSyncedRev = res.rev;
+        }
+        return {
+          ok: true,
+          rev: res?.rev,
+          resolvedConflict: attempt > 1,
+          message:
+            attempt > 1
+              ? 'تداخل دو دستگاه به‌صورت خودکار ادغام و روی سرور داکر ذخیره شد.'
+              : 'تغییرات روی سرور داکر ذخیره شد.',
+        };
+      } catch (err) {
+        if (err.status === 409 && attempt < maxRetries) {
+          // دریافت آخرین نسخه سرور، ادغام ایمن بدون بازگردانی بایگانی، و تلاش مجدد با تأخیر نمایی
+          await this.pull();
+          await sleep(250 * Math.pow(2, attempt - 1));
+          continue;
+        }
+        throw err;
+      }
     }
-    return { ok: true, rev: res?.rev, message: 'تغییرات روی سرور داکر ذخیره شد.' };
+    throw new Error('تداخل همزمانی پس از چند بار تلاش برطرف نشد.');
+  }
+
+  async createServerBackup() {
+    const res = await this.#request('/backups', { method: 'POST', body: '{}' });
+    return { ok: true, file: res?.file, message: `بکاپ سرور ثبت شد (${res?.file || 'ok'}).` };
+  }
+
+  async listServerBackups() {
+    return this.#request('/backups');
   }
 }
 

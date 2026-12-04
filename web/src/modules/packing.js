@@ -1,54 +1,89 @@
 /**
- * ماژول «بسته‌بندی و ارسال» (صف کامل سفارش‌های ارسال‌نشده به تفکیک تاریخ، تأمین‌کننده یا فروشنده)
+ * ماژول «بسته‌بندی و ارسال» (مرحله ۶)
+ *
+ * شامل:
+ * - تمام سفارش‌های ارسال‌نشده (حتی روزهای قبل و قدیمی)
+ * - گروه‌بندی (data-pkby): تاریخ، مدل محصول، نام مشتری، شهر (با تشخیص خودکار شهر از آدرس)
+ * - فیلتر صف (data-pkfl): همه، بسته‌بندی‌نشده، بسته‌بندی‌شده
+ * - جستجوی سریع داخل صف بسته‌بندی
+ * - تیک بسته‌بندی (data-pk) قفل‌شده با مجوز w.pack
  */
 
-import { esc, hasPermission } from '../core/security.js';
-import { faNumber, displayJalali, formatToman } from '../core/jalali.js';
-import { ORDER_STATUSES } from '../core/store.js';
+import { esc, can } from '../core/security.js';
+import { faNumber, displayJalali, formatToman, normalizePersian } from '../core/jalali.js';
+import { ordersMetaRepo, detectCityFromAddress } from '../core/ordersEngine.js';
 import { showToast } from '../ui/feedback.js';
 
-let groupBy = 'date'; // 'date' | 'supplier' | 'seller' | 'product'
+let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
+let pkFl = 'all'; // 'all' | 'todo' | 'done'
+let pkQuery = '';
 
 export function renderPackingView(root, ctx) {
   const state = ctx.store.getState();
-  const canUpdate = hasPermission(ctx.store.getRoleState(), 'packing.update');
-  const queue = state.orders
-    .filter((o) => !o.archived && (o.status === 'pending' || o.status === 'packing'))
-    .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const role = ctx.store.getRoleState();
+  const canPack = can(role, 'w.pack') || can(role, 'packing.update');
+  ordersMetaRepo.ensureOrderCodes(state.orders);
+
+  const allUnshipped = state.orders
+    .map((o) => ordersMetaRepo.enrichOrder(o))
+    .filter((o) => !o.archived && o.ws !== 'cancelled' && o.shipStatus !== 'shipped' && o.shipStatus !== 'hist')
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+  const packedCount = allUnshipped.filter((o) => o.packed).length;
+  const todoCount = allUnshipped.length - packedCount;
+  const q = normalizePersian(pkQuery);
+
+  const queue = allUnshipped
+    .filter((o) => (pkFl === 'todo' ? !o.packed : pkFl === 'done' ? o.packed : true))
+    .filter((o) => {
+      if (!q) return true;
+      const city = detectCityFromAddress(o.address, o.city);
+      return normalizePersian(`${o.oc} ${o.customerName} ${o.product} ${city} ${o.address} ${o.supplier}`).includes(q);
+    });
 
   const groups = new Map();
   for (const o of queue) {
+    const detectedCity = detectCityFromAddress(o.address, o.city) || 'شهر نامشخص';
     const key =
-      groupBy === 'date'
+      pkBy === 'date'
         ? displayJalali(o.date)
-        : groupBy === 'supplier'
-          ? o.supplier || 'نامشخص'
-          : groupBy === 'seller'
-            ? o.seller || 'نامشخص'
-            : o.product || 'نامشخص';
+        : pkBy === 'product'
+          ? o.product || 'نامشخص'
+          : pkBy === 'name'
+            ? o.customerName || 'نامشخص'
+            : detectedCity;
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(o);
+    groups.get(key).push({ ...o, detectedCity });
   }
 
   root.innerHTML = `
-    <section class="panel">
+    <section class="panel stack">
       <div class="panel-header">
         <div>
-          <h3>📦 صف بسته‌بندی و ارسال (${faNumber(queue.length)} سفارش)</h3>
-          <p class="muted small">تمام سفارش‌های ارسال‌نشده (حتی روزهای قبل) با قابلیت دسته‌بندی سریع</p>
+          <h3>📦 صف بسته‌بندی و ارسال (${faNumber(allUnshipped.length)} سفارش ارسال‌نشده)</h3>
+          <p class="muted small">بسته‌بندی‌شده: ${faNumber(packedCount)} · باقی‌مانده: ${faNumber(todoCount)} (شامل همه سفارش‌های ارسال‌نشده حتی قدیمی)</p>
         </div>
         <div class="chip-bar">
-          <button type="button" class="chip ${groupBy === 'date' ? 'active' : ''}" data-pk-grp="date">📅 تاریخ</button>
-          <button type="button" class="chip ${groupBy === 'supplier' ? 'active' : ''}" data-pk-grp="supplier">🏭 تأمین‌کننده</button>
-          <button type="button" class="chip ${groupBy === 'seller' ? 'active' : ''}" data-pk-grp="seller">👤 فروشنده</button>
-          <button type="button" class="chip ${groupBy === 'product' ? 'active' : ''}" data-pk-grp="product">👞 محصول</button>
+          <button type="button" class="chip ${pkFl === 'all' ? 'active' : ''}" data-pkfl="all">همه (${faNumber(allUnshipped.length)})</button>
+          <button type="button" class="chip ${pkFl === 'todo' ? 'active' : ''}" data-pkfl="todo">در انتظار بسته‌بندی (${faNumber(todoCount)})</button>
+          <button type="button" class="chip ${pkFl === 'done' ? 'active' : ''}" data-pkfl="done">بسته‌بندی‌شده (${faNumber(packedCount)})</button>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <input type="search" class="input search-grow" id="pk-search" placeholder="جستجو در صف بسته‌بندی (نام، محصول، شهر، کد سفارش)..." value="${esc(pkQuery)}" />
+        <div class="chip-bar">
+          <button type="button" class="chip ${pkBy === 'date' ? 'active' : ''}" data-pkby="date">📅 تاریخ</button>
+          <button type="button" class="chip ${pkBy === 'product' ? 'active' : ''}" data-pkby="product">👞 مدل محصول</button>
+          <button type="button" class="chip ${pkBy === 'name' ? 'active' : ''}" data-pkby="name">👤 نام مشتری</button>
+          <button type="button" class="chip ${pkBy === 'city' ? 'active' : ''}" data-pkby="city">🏙️ شهر</button>
         </div>
       </div>
     </section>
 
     ${
       !queue.length
-        ? `<section class="panel empty-state"><strong>صف بسته‌بندی خالی است 🎉</strong><span>همه سفارش‌ها ارسال شده‌اند.</span></section>`
+        ? `<section class="panel empty-state"><strong>صف بسته‌بندی با این فیلتر خالی است 🎉</strong><span>همه سفارش‌های این صف رسیدگی شده‌اند.</span></section>`
         : Array.from(groups.entries())
             .map(
               ([label, items]) => `
@@ -59,29 +94,22 @@ export function renderPackingView(root, ctx) {
             <div class="card-grid">
               ${items
                 .map((o) => {
-                  const st = ORDER_STATUSES[o.status] || { label: o.status, tone: 'muted' };
-                  const rem = Math.max(0, (o.amount || 0) - (o.deposit || 0));
-                  return `<article class="order-card">
+                  const rem = Math.max(0, (o.amountToman || 0) - (o.deposit || 0));
+                  return `<article class="order-card ${o.packed ? 'flagged' : ''}">
                     <div class="order-card-top">
-                      <div>
-                        <strong>#${faNumber(o.code)} · ${esc(o.customerName)}</strong>
-                        <div class="small muted">${esc(o.city)} · ${esc(o.product)} (${esc(o.color)} / ${esc(o.size)})</div>
-                      </div>
-                      <span class="pill pill-${esc(st.tone)}">${esc(st.label)}</span>
+                      <label class="toolbar small fw-bold">
+                        <input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} />
+                        <span>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</span>
+                      </label>
+                      <span class="pill ${o.packed ? 'pill-ok' : 'pill-warn'}">${o.packed ? 'بسته‌بندی شد ✔' : 'در انتظار'}</span>
+                    </div>
+                    <div class="small muted">
+                      ${esc(o.detectedCity)} · ${esc(o.product)} (${esc(o.color || '—')} / ${esc(o.size || '—')}) · ${displayJalali(o.date)}
                     </div>
                     ${rem > 0 ? `<div class="pill pill-bad">⚠️ مانده تسویه: ${formatToman(rem)}</div>` : ''}
                     <div class="small muted">${esc(o.address || 'آدرس ثبت نشده')}</div>
                     <div class="order-actions">
-                      ${
-                        canUpdate && o.status === 'pending'
-                          ? `<button type="button" class="btn btn-sm btn-primary" data-pk-step="${esc(o.id)}" data-to="packing">📦 شروع بسته‌بندی</button>`
-                          : ''
-                      }
-                      ${
-                        canUpdate
-                          ? `<button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 ثبت بارکد و ارسال</button>`
-                          : ''
-                      }
+                      <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 جزئیات / ثبت بارکد</button>
                     </div>
                   </article>`;
                 })
@@ -93,25 +121,48 @@ export function renderPackingView(root, ctx) {
     }
   `;
 
-  root.querySelectorAll('[data-pk-grp]').forEach((btn) => {
+  root.querySelectorAll('[data-pkby]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      groupBy = btn.dataset.pkGrp;
+      pkBy = btn.dataset.pkby;
       renderPackingView(root, ctx);
     });
   });
 
-  root.querySelectorAll('[data-pk-step]').forEach((btn) => {
+  root.querySelectorAll('[data-pkfl]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = btn.dataset.pkStep;
-      const nextStatus = btn.dataset.to;
+      pkFl = btn.dataset.pkfl;
+      renderPackingView(root, ctx);
+    });
+  });
+
+  root.querySelector('#pk-search')?.addEventListener('input', (e) => {
+    pkQuery = e.target.value;
+    renderPackingView(root, ctx);
+    const next = root.querySelector('#pk-search');
+    if (next) {
+      next.focus();
+      next.setSelectionRange(next.value.length, next.value.length);
+    }
+  });
+
+  root.querySelectorAll('[data-pk]').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      if (!canPack) {
+        showToast('مجوز تیک بسته‌بندی (w.pack) برای نقش شما فعال نیست.', 'warn');
+        chk.checked = !chk.checked;
+        return;
+      }
+      const id = chk.dataset.pk;
+      const isNowPacked = ordersMetaRepo.togglePacked(id);
+      ordersMetaRepo.setOm(id, { ws: isNowPacked ? 'transit' : 'review' });
       ctx.store.update((s) => {
         const target = s.orders.find((o) => o.id === id);
         if (target) {
-          target.status = nextStatus;
+          target.status = isNowPacked ? 'packing' : 'pending';
           target.updatedAt = Date.now();
         }
-      }, 'تغییر وضعیت سفارش به در حال بسته‌بندی');
-      showToast('سفارش وارد مرحله بسته‌بندی شد.', 'ok');
+      }, isNowPacked ? 'تیک بسته‌بندی سفارش' : 'برداشتن تیک بسته‌بندی سفارش');
+      showToast(isNowPacked ? 'سفارش بسته‌بندی‌شده ثبت شد ✔' : 'تیک بسته‌بندی برداشته شد.', 'ok');
     });
   });
 
