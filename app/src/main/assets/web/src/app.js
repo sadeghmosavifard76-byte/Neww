@@ -319,6 +319,27 @@ function bindGlobalEvents() {
   });
 }
 
+async function autoDetectDockerServer() {
+  try {
+    const host = window.location.hostname || '';
+    if (!host || host === 'appassets.androidplatform.net' || host.endsWith('.github.io')) return;
+    const state = store.getState();
+    if (state.settings.backendMode === 'rest') return;
+    const res = await fetch('/api/v1/health', { cache: 'no-store' });
+    if (!res.ok) return;
+    const json = await res.json();
+    if (json && json.ok) {
+      store.update((s) => {
+        s.settings.backendMode = 'rest';
+        s.settings.domesticBaseUrl = '/api/v1';
+      });
+      refreshConnectionBadge();
+    }
+  } catch {
+    // Offline or static host — keep local mode silently
+  }
+}
+
 function bootstrap() {
   bindGlobalEvents();
   const handleStateChange = () => {
@@ -329,6 +350,7 @@ function bootstrap() {
   crmRepo.subscribe(handleStateChange);
   renderCurrentView();
   refreshConnectionBadge();
+  autoDetectDockerServer();
   // ذخیره خودکار اسنپ‌شات روزانه و پاک‌سازی عکس‌های بالای ۹۰ روز در پس‌زمینه
   store.saveSnapshot().catch(() => {});
   purgeExpiredOrderPhotos().catch(() => {});

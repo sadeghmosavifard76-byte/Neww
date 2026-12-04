@@ -2,7 +2,7 @@
  * ماژول «ابزارها، پشتیبان‌گیری، قالب‌های پیام، بایگانی، تیم و اتصال سرور»
  *
  * شامل:
- * - تعویض تمیز بین حالت محلی، Supabase و سرور داخلی ایران (Backend Adapter)
+ * - تعویض تمیز بین حالت محلی و سرور داکر اختصاصی امپراطور چرم (Backend Adapter)
  * - ورود ایمن کاربر با نگهداری JWT صرفاً در حافظه RAM
  * - پشتیبان‌گیری JSON و اسنپ‌شات‌های IndexedDB
  * - ویرایشگر کامل قالب‌های پیام (CRUD)
@@ -29,40 +29,33 @@ export async function renderToolsView(root, ctx) {
 
   root.innerHTML = `
     <div class="two-col">
-      <!-- Backend Connection & Migration Panel -->
+      <!-- Backend Connection & Docker Sync Panel -->
       <section class="panel">
         <div class="panel-header">
-          <h3>☁️ اتصال سرور و مهاجرت به سرور داخلی</h3>
+          <h3>🐳 اتصال به سرور داکر اختصاصی (وب + اندروید)</h3>
           <span class="pill ${state.settings.backendMode === 'local' ? 'pill-ok' : 'pill-info'}">
-            ${esc(state.settings.backendMode === 'local' ? 'حالت محلی' : state.settings.backendMode === 'supabase' ? 'Supabase' : 'سرور داخلی REST')}
+            ${esc(state.settings.backendMode === 'local' ? 'حالت محلی' : 'سرور داکر')}
           </span>
         </div>
         <p class="small muted">
-          معماری این سامانه بر پایه <strong>Adapter Pattern</strong> طراحی شده است؛ هیچ کلید محرمانه‌ای در کد ذخیره نمی‌شود و توکن ورود فقط در حافظه RAM مرورگر می‌ماند.
+          وب‌سایت و اپلیکیشن اندروید امپراطور چرم کاملاً یکسان هستند و با اتصال به سرور داکر خودتان، تمام سفارش‌ها و اطلاعات CRM بین همه‌ی دستگاه‌ها همگام می‌ماند.
         </p>
 
         <form id="backend-form" class="view-container gap-sm">
           <div class="field">
             <label for="bk-mode">حالت ذخیره‌سازی و همگام‌سازی</label>
             <select class="select" id="bk-mode">
-              <option value="local" ${state.settings.backendMode === 'local' ? 'selected' : ''}>محلی و آفلاین (پیش‌فرض + IndexedDB)</option>
-              <option value="supabase" ${state.settings.backendMode === 'supabase' ? 'selected' : ''}>ابر Supabase (با RLS و احراز هویت JWT)</option>
-              <option value="rest" ${state.settings.backendMode === 'rest' ? 'selected' : ''}>سرور داخلی ایران (REST API استاندارد)</option>
+              <option value="local" ${state.settings.backendMode === 'local' ? 'selected' : ''}>محلی و آفلاین روی همین دستگاه (+ IndexedDB)</option>
+              <option value="rest" ${state.settings.backendMode === 'rest' ? 'selected' : ''}>سرور داکر اختصاصی امپراطور چرم (REST API)</option>
             </select>
           </div>
 
-          <div class="field" id="grp-sb-url" ${state.settings.backendMode !== 'supabase' ? 'hidden' : ''}>
-            <label for="bk-sb-url">آدرس پروژه Supabase (HTTPS)</label>
-            <input class="input ltr" id="bk-sb-url" placeholder="https://xxxx.supabase.co" value="${esc(state.settings.supabaseUrl || '')}" />
-          </div>
-          <div class="field" id="grp-sb-key" ${state.settings.backendMode !== 'supabase' ? 'hidden' : ''}>
-            <label for="bk-sb-key">کلید عمومی Supabase (Anon / Publishable Key)</label>
-            <input class="input ltr" id="bk-sb-key" placeholder="sb_publishable_..." value="${esc(state.settings.supabaseAnonKey || '')}" />
-          </div>
-
           <div class="field" id="grp-rest-url" ${state.settings.backendMode !== 'rest' ? 'hidden' : ''}>
-            <label for="bk-rest-url">آدرس API سرور داخلی (HTTPS)</label>
-            <input class="input ltr" id="bk-rest-url" placeholder="https://api.emperorleather.ir/api/v1" value="${esc(state.settings.domesticBaseUrl || '')}" />
+            <label for="bk-rest-url">آدرس API سرور داکر (روی همان سایت: /api/v1)</label>
+            <div class="toolbar">
+              <input class="input ltr flex-1" id="bk-rest-url" placeholder="/api/v1 یا https://yourdomain.ir/api/v1" value="${esc(state.settings.domesticBaseUrl || '/api/v1')}" />
+              <button type="button" class="btn btn-sm" id="bk-fill-self">همین سرور</button>
+            </div>
           </div>
 
           <div class="toolbar">
@@ -295,21 +288,22 @@ export async function renderToolsView(root, ctx) {
   const modeSel = root.querySelector('#bk-mode');
   modeSel?.addEventListener('change', () => {
     const val = modeSel.value;
-    root.querySelector('#grp-sb-url').hidden = val !== 'supabase';
-    root.querySelector('#grp-sb-key').hidden = val !== 'supabase';
     root.querySelector('#grp-rest-url').hidden = val !== 'rest';
+  });
+
+  root.querySelector('#bk-fill-self')?.addEventListener('click', () => {
+    const inp = root.querySelector('#bk-rest-url');
+    if (inp) inp.value = '/api/v1';
   });
 
   // Save backend config
   root.querySelector('#backend-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     ctx.store.update((s) => {
-      s.settings.backendMode = modeSel.value;
-      s.settings.supabaseUrl = cleanText(root.querySelector('#bk-sb-url').value, 200);
-      s.settings.supabaseAnonKey = cleanText(root.querySelector('#bk-sb-key').value, 300);
-      s.settings.domesticBaseUrl = cleanText(root.querySelector('#bk-rest-url').value, 200);
+      s.settings.backendMode = modeSel.value === 'rest' ? 'rest' : 'local';
+      s.settings.domesticBaseUrl = cleanText(root.querySelector('#bk-rest-url').value, 200) || '/api/v1';
     }, `تغییر حالت اتصال سرور به ${modeSel.value}`);
-    showToast('تنظیمات اتصال ذخیره شد.', 'ok');
+    showToast('تنظیمات اتصال سرور ذخیره شد.', 'ok');
     ctx.actions.refreshConnectionBadge();
   });
 

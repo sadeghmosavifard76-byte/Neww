@@ -377,8 +377,6 @@ function createStarterState() {
       operatorName: 'مدیر کل',
       activeRoleKey: 'admin',
       backendMode: APP_CONFIG.backendMode,
-      supabaseUrl: APP_CONFIG.supabase.url,
-      supabaseAnonKey: APP_CONFIG.supabase.anonKey,
       domesticBaseUrl: APP_CONFIG.domesticServer.baseUrl,
       alerts: {
         enabled: true,
@@ -427,6 +425,8 @@ class AppStore {
         settings: {
           ...starter.settings,
           ...(parsed.settings || {}),
+          backendMode: parsed.settings?.backendMode === 'rest' ? 'rest' : 'local',
+          domesticBaseUrl: parsed.settings?.domesticBaseUrl || starter.settings.domesticBaseUrl,
           alerts: { ...starter.settings.alerts, ...(parsed.settings?.alerts || {}) },
           dial: { ...starter.settings.dial, ...(parsed.settings?.dial || {}) },
         },

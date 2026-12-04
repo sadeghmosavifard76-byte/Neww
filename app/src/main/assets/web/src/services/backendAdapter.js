@@ -1,19 +1,15 @@
 /**
- * لایه انتزاعی اتصال به سرور (Backend Adapter Pattern)
+ * لایه اتصال به سرور یکپارچه «امپراطور چرم» (Backend Adapter)
  *
- * هدف معماری:
- * کدهای رابط کاربری (UI) هرگز مستقیماً با Supabase یا API خاصی درگیر نمی‌شوند.
- * امروز می‌توانید روی GitHub Pages با حالت Local یا Supabase کار کنید و فردا
- * بدون تغییر یک خط در صفحات UI، با تعویض حالت به 'rest' به سرور داخلی ایران مهاجرت کنید.
+ * دو حالت استاندارد:
+ * 1. LocalAdapter      : اجرای مستقل و آفلاین روی مرورگر یا اپلیکیشن اندروید (+ بکاپ IndexedDB)
+ * 2. DockerRestAdapter : همگام‌سازی مشترک وب و اپلیکیشن اندروید با سرور داکر اختصاصی (/api/v1)
  */
 
 import { sessionStore } from '../core/security.js';
 import { store } from '../core/store.js';
 import { crmRepo } from '../core/crmEngine.js';
 
-/**
- * ادغام هوشمند آرایه‌ها هنگام تعارض هم‌زمانی (Optimistic Concurrency Merge)
- */
 function mergeById(localArr = [], remoteArr = []) {
   const map = new Map();
   for (const item of remoteArr) {
@@ -29,9 +25,6 @@ function mergeById(localArr = [], remoteArr = []) {
   return Array.from(map.values());
 }
 
-/**
- * تفکیک داده‌های عمومی عملیاتی (سفارش/ارسال) از داده‌های حساس (حسابداری/مشتریان/تماس)
- */
 function splitPayload(state) {
   return {
     publicPart: {
@@ -55,8 +48,16 @@ function splitPayload(state) {
   };
 }
 
+function normalizeApiBase(rawUrl) {
+  const clean = String(rawUrl || '/api/v1').trim().replace(/\/+$/, '');
+  if (!clean || clean === '/') return '/api/v1';
+  if (clean.startsWith('/')) return clean;
+  if (clean.endsWith('/api/v1')) return clean;
+  return `${clean}/api/v1`;
+}
+
 class LocalAdapter {
-  name = 'حالت محلی امن';
+  name = 'حالت محلی (آفلاین)';
   async healthCheck() {
     return { ok: true, mode: 'local', message: 'ذخیره‌سازی محلی + بکاپ IndexedDB فعال است' };
   }
@@ -72,126 +73,22 @@ class LocalAdapter {
   }
 }
 
-class SupabaseAdapter {
-  name = 'ابر Supabase';
-  constructor(url, anonKey) {
-    this.url = String(url || '').replace(/\/+$/, '');
-    this.anonKey = String(anonKey || '').trim();
-  }
-
-  #assertConfig() {
-    if (!this.url || !this.anonKey) {
-      throw new Error('آدرس و کلید عمومی Supabase در تنظیمات وارد نشده است.');
-    }
-    const parsed = new URL(this.url);
-    if (parsed.protocol !== 'https:') {
-      throw new Error('اتصال به Supabase فقط از طریق HTTPS مجاز است.');
-    }
-  }
-
-  async #request(path, options = {}) {
-    this.#assertConfig();
-    const token = sessionStore.getToken();
-    const headers = {
-      apikey: this.anonKey,
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    try {
-      const res = await fetch(`${this.url}${path}`, {
-        ...options,
-        headers,
-        signal: controller.signal,
-      });
-      const text = await res.text();
-      const json = text ? JSON.parse(text) : null;
-      if (!res.ok) {
-        throw new Error(json?.msg || json?.message || `HTTP ${res.status}`);
-      }
-      return json;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  async healthCheck() {
-    try {
-      this.#assertConfig();
-      if (!sessionStore.isAuthenticated()) {
-        return { ok: false, mode: 'supabase', message: 'نیاز به ورود کاربری (JWT در حافظه)' };
-      }
-      await this.#request('/rest/v1/app_state?id=eq.main&select=id,rev');
-      return { ok: true, mode: 'supabase', message: 'متصل به Supabase (همگام)' };
-    } catch (err) {
-      return { ok: false, mode: 'supabase', message: err.message };
-    }
-  }
-
-  async login(email, password) {
-    const data = await this.#request('/auth/v1/token?grant_type=password', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
-    sessionStore.set({
-      accessToken: data.access_token,
-      refreshToken: data.refresh_token,
-      user: data.user,
-      expiresIn: data.expires_in || 3600,
-    });
-    return { ok: true, user: data.user };
-  }
-
-  async pull() {
-    const rows = await this.#request('/rest/v1/app_state?id=in.(main,priv)&select=id,data,rev');
-    const mainRow = rows?.find((r) => r.id === 'main')?.data || {};
-    const privRow = rows?.find((r) => r.id === 'priv')?.data || {};
-    store.update((s) => {
-      if (Array.isArray(mainRow.orders)) s.orders = mergeById(s.orders, mainRow.orders);
-      if (Array.isArray(mainRow.parcels)) s.parcels = mergeById(s.parcels, mainRow.parcels);
-      if (Array.isArray(mainRow.linkOrders)) s.linkOrders = mergeById(s.linkOrders, mainRow.linkOrders);
-      if (Array.isArray(privRow.customers)) s.customers = mergeById(s.customers, privRow.customers);
-      if (Array.isArray(privRow.calls)) s.calls = mergeById(s.calls, privRow.calls);
-      if (Array.isArray(privRow.expenses)) s.expenses = mergeById(s.expenses, privRow.expenses);
-    }, 'همگام‌سازی دریافت از Supabase');
-    return { ok: true, merged: true, message: 'داده‌ها از Supabase دریافت و ادغام شدند.' };
-  }
-
-  async push() {
-    const state = store.getState();
-    const { publicPart, privatePart } = splitPayload(state);
-    const userEmail = sessionStore.getUser()?.email || state.settings.operatorName;
-    await this.#request('/rest/v1/app_state?on_conflict=id', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify([
-        { id: 'main', data: publicPart, rev: state.rev, updated_by: userEmail },
-        { id: 'priv', data: privatePart, rev: state.rev, updated_by: userEmail },
-      ]),
-    });
-    return { ok: true, message: 'تغییرات با موفقیت به Supabase ارسال شد.' };
-  }
-}
-
 /**
- * آداپتور استاندارد سرور داخلی ایران (REST API)
- * قرارداد مسیرهای پیشنهادی بک‌اند (Node/Django/Laravel/Go):
- * - GET  /health
- * - POST /auth/login       -> { accessToken, expiresIn, user }
- * - GET  /sync/snapshot    -> { publicPart, privatePart, rev }
- * - PUT  /sync/snapshot    -> { publicPart, privatePart, rev }
+ * آداپتور سرور داکر اختصاصی امپراطور چرم (REST API v1)
+ * - GET  /api/v1/health
+ * - POST /api/v1/auth/login       -> { accessToken, expiresIn, user }
+ * - GET  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev }
+ * - PUT  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev }
  */
-class DomesticRestAdapter {
-  name = 'سرور داخلی (REST API)';
+class DockerRestAdapter {
+  name = 'سرور داکر امپراطور چرم';
   constructor(baseUrl) {
-    this.baseUrl = String(baseUrl || '').replace(/\/+$/, '');
+    this.baseUrl = normalizeApiBase(baseUrl);
   }
 
   #assertConfig() {
     if (!this.baseUrl) {
-      throw new Error('آدرس سرور داکر/داخلی در تنظیمات وارد نشده است (مثلاً /api/v1 یا https://domain.ir/api/v1).');
+      throw new Error('آدرس سرور داکر در تنظیمات وارد نشده است (مثلاً /api/v1 یا https://domain.ir/api/v1).');
     }
     if (this.baseUrl.startsWith('/')) return;
     const parsed = new URL(this.baseUrl);
@@ -205,17 +102,27 @@ class DomesticRestAdapter {
     const token = sessionStore.getToken();
     const headers = {
       'Content-Type': 'application/json',
-      'X-Requested-With': 'EmperorLeatherWeb',
+      'X-Requested-With': 'EmperorLeatherApp',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     };
-    const res = await fetch(`${this.baseUrl}${path}`, { ...options, headers });
-    const text = await res.text();
-    const json = text ? JSON.parse(text) : null;
-    if (!res.ok) {
-      throw new Error(json?.error || json?.message || `HTTP ${res.status}`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(`${this.baseUrl}${path}`, {
+        ...options,
+        headers,
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      const json = text ? JSON.parse(text) : null;
+      if (!res.ok) {
+        throw new Error(json?.error || json?.message || `HTTP ${res.status}`);
+      }
+      return json;
+    } finally {
+      clearTimeout(timer);
     }
-    return json;
   }
 
   async healthCheck() {
@@ -254,7 +161,7 @@ class DomesticRestAdapter {
     if (data?.privatePart?.crmData) {
       crmRepo.importSnapshot(data.privatePart.crmData);
     }
-    return { ok: true, merged: true, message: 'تمام داده‌ها و CRM از سرور دریافت و ادغام شد.' };
+    return { ok: true, merged: true, message: 'تمام داده‌ها و CRM از سرور داکر دریافت و ادغام شد.' };
   }
 
   async push() {
@@ -264,17 +171,14 @@ class DomesticRestAdapter {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
-    return { ok: true, message: 'داده‌ها روی سرور داخلی ذخیره شد.' };
+    return { ok: true, message: 'تغییرات روی سرور داکر ذخیره شد.' };
   }
 }
 
 export function getActiveAdapter() {
   const { settings } = store.getState();
-  if (settings.backendMode === 'supabase') {
-    return new SupabaseAdapter(settings.supabaseUrl, settings.supabaseAnonKey);
-  }
   if (settings.backendMode === 'rest') {
-    return new DomesticRestAdapter(settings.domesticBaseUrl);
+    return new DockerRestAdapter(settings.domesticBaseUrl || '/api/v1');
   }
   return new LocalAdapter();
 }
