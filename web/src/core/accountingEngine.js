@@ -1711,6 +1711,36 @@ export class PeriodLockedError extends Error {
   }
 }
 
+const isRecordMap = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/** دو نسخه از یک ردیف: تازه‌تر برنده است و حذف نرم از بین نمی‌رود */
+function newerRow(local, remote) {
+  const win = Number(local?.updatedAt || 0) > Number(remote?.updatedAt || 0) ? local : remote;
+  const deletedAt = local?.deletedAt || remote?.deletedAt;
+  return deletedAt && isRecordMap(win) ? { ...win, deletedAt } : win;
+}
+
+/** ادغام حسابداری هنگام دریافت، تا ثبت‌های ارسال‌نشده‌ی همین دستگاه پاک نشوند */
+function mergeAccounting(local, remote) {
+  const out = { ...remote };
+  for (const [key, mine] of Object.entries(local)) {
+    const theirs = remote[key];
+    if (key === 'settings' || key === 'audit') continue;
+    if (Array.isArray(mine) && Array.isArray(theirs) && [...mine, ...theirs].every((r) => r?.id)) {
+      const map = new Map(theirs.map((r) => [r.id, r]));
+      for (const r of mine) map.set(r.id, map.has(r.id) ? newerRow(r, map.get(r.id)) : r);
+      out[key] = Array.from(map.values());
+    } else if (isRecordMap(mine) && isRecordMap(theirs)) {
+      const merged = { ...mine, ...theirs };
+      for (const k of Object.keys(mine)) {
+        if (k in theirs && isRecordMap(mine[k])) merged[k] = newerRow(mine[k], theirs[k]);
+      }
+      out[key] = merged;
+    }
+  }
+  return out;
+}
+
 class AccountingRepository {
   #data;
   #listeners = new Set();
@@ -2248,7 +2278,7 @@ class AccountingRepository {
     return JSON.parse(JSON.stringify(this.#data));
   }
 
-  importSnapshot(snap) {
+  importSnapshot(snap, { keepLocal = false } = {}) {
     if (!snap || typeof snap !== 'object') return;
     // ادغام فقط‌افزودنی لاگ ممیزی
     const auditMap = new Map((this.#data.audit || []).map((a) => [a.id, a]));
@@ -2257,7 +2287,7 @@ class AccountingRepository {
     }
     this.#data = {
       ...this.#data,
-      ...snap,
+      ...(keepLocal ? mergeAccounting(this.#data, snap) : snap),
       audit: Array.from(auditMap.values()).sort((a, b) => (b.at || 0) - (a.at || 0)),
     };
     this.#persist(this.#data);

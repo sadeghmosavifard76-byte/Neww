@@ -15,7 +15,26 @@ import { crmRepo } from '../core/crmEngine.js';
 import { accRepo } from '../core/accountingEngine.js';
 import { ordersMetaRepo } from '../core/ordersEngine.js';
 
-let lastSyncedRev = null;
+// آخرین نسخه‌ای که این دستگاه با هر سرور همگام کرده؛ بعد از بستن برنامه هم می‌ماند
+const REV_KEY = 'emperor_sync_rev:';
+const revMemory = new Map();
+function readRev(base) {
+  if (revMemory.has(base)) return revMemory.get(base);
+  try {
+    const n = Number(globalThis.localStorage?.getItem(REV_KEY + base));
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+function writeRev(base, rev) {
+  revMemory.set(base, rev);
+  try {
+    globalThis.localStorage?.setItem(REV_KEY + base, String(rev));
+  } catch {
+    // فقط در حافظه می‌ماند
+  }
+}
 
 /**
  * ادغام ایمن رکوردها بر اساس شناسه و updatedAt
@@ -191,9 +210,7 @@ class DockerRestAdapter {
 
   async pull() {
     const data = await this.#request('/sync/snapshot');
-    if (Number.isInteger(data?.rev)) {
-      lastSyncedRev = data.rev;
-    }
+    const syncedBefore = readRev(this.baseUrl) !== null;
     if (data?.publicPart?.ordersMeta) {
       ordersMetaRepo.importSnapshot(data.publicPart.ordersMeta, { merge: true });
     }
@@ -209,9 +226,13 @@ class DockerRestAdapter {
       crmRepo.importSnapshot(data.privatePart.crmData);
     }
     if (data?.privatePart?.accData) {
-      accRepo.importSnapshot(data.privatePart.accData);
+      accRepo.importSnapshot(data.privatePart.accData, { keepLocal: syncedBefore });
     }
-    return { ok: true, merged: true, rev: lastSyncedRev, message: 'تمام داده‌ها، سفارش‌ها، CRM و حسابداری از سرور داکر دریافت و ادغام شد.' };
+    // فقط پس از ادغام موفق ثبت می‌شود
+    if (Number.isInteger(data?.rev)) {
+      writeRev(this.baseUrl, data.rev);
+    }
+    return { ok: true, merged: true, rev: readRev(this.baseUrl), message: 'تمام داده‌ها، سفارش‌ها، CRM و حسابداری از سرور داکر دریافت و ادغام شد.' };
   }
 
   async push(maxRetries = 3) {
@@ -219,10 +240,11 @@ class DockerRestAdapter {
     while (attempt < maxRetries) {
       attempt += 1;
       const state = store.getState();
+      const knownRev = readRev(this.baseUrl);
       const payload = {
         ...splitPayload(state),
         rev: state.rev,
-        ...(lastSyncedRev !== null ? { expectedRev: lastSyncedRev } : {}),
+        ...(knownRev !== null ? { expectedRev: knownRev } : {}),
       };
       try {
         const res = await this.#request('/sync/snapshot', {
@@ -230,7 +252,7 @@ class DockerRestAdapter {
           body: JSON.stringify(payload),
         });
         if (Number.isInteger(res?.rev)) {
-          lastSyncedRev = res.rev;
+          writeRev(this.baseUrl, res.rev);
         }
         return {
           ok: true,

@@ -38,7 +38,8 @@ export function safeUrl(url) {
   const raw = String(url ?? '').trim();
   if (!raw) return '#';
   if (/^(https?:|tel:|sms:|mailto:)/i.test(raw)) {
-    return raw;
+    // نویسه‌هایی که می‌توانند از داخل href="..." بیرون بزنند کدگذاری می‌شوند
+    return raw.replace(/["'<>`\u0000-\u001f]/g, (ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, '0').toUpperCase()}`);
   }
   return '#';
 }

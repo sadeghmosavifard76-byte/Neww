@@ -81,12 +81,44 @@ function isValidLinkImageDataUrl(val) {
   return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(val.trim());
 }
 
+// آدرس واقعی کاربر: فقط آخرین مقدار X-Forwarded-For (افزوده‌شده توسط پروکسی) و فقط وقتی اتصال از شبکه داخلی است
+function clientIp(req) {
+  const peer = String(req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+  const fromProxy = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd])/i.test(peer);
+  const last = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
+  return fromProxy && last ? last : peer;
+}
+
+// محدودیت تلاش ناموفق ورود
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_PER_IP = 8;
+const LOGIN_MAX_TOTAL = 200;
+const loginFails = new Map();
+function recentFails(key) {
+  const list = (loginFails.get(key) || []).filter((ts) => Date.now() - ts < LOGIN_WINDOW_MS);
+  if (list.length) loginFails.set(key, list);
+  else loginFails.delete(key);
+  return list;
+}
+function loginBlocked(ip) {
+  return recentFails(`ip:${ip}`).length >= LOGIN_MAX_PER_IP || recentFails('all').length >= LOGIN_MAX_TOTAL;
+}
+function recordLoginFail(ip) {
+  for (const key of [`ip:${ip}`, 'all']) loginFails.set(key, [...recentFails(key), Date.now()]);
+}
+
+// سقف کلی فرم عمومی سفارش (حتی اگر آدرس‌ها عوض شوند)
+const LINK_GLOBAL_PER_HOUR = Number(process.env.LINK_GLOBAL_PER_HOUR || 60);
+const LINK_MAX_PENDING = 500;
+const LINK_MAX_TOTAL_BYTES = 60 * 1024 * 1024;
+let linkGlobal = [];
+
 // Per-IP in-memory rate limiter for public link-order submissions
 const linkRateMap = new Map();
 function checkLinkRateLimit(req) {
-  const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown')
-    .split(',')[0]
-    .trim();
+  const ip = clientIp(req);
+  linkGlobal = linkGlobal.filter((ts) => Date.now() - ts < 3_600_000);
+  if (linkGlobal.length >= LINK_GLOBAL_PER_HOUR) return false;
   const now = Date.now();
   const bucket = (linkRateMap.get(ip) || []).filter((ts) => now - ts < LINK_RATE_WINDOW_MS);
   if (bucket.length >= LINK_RATE_MAX) {
@@ -94,6 +126,7 @@ function checkLinkRateLimit(req) {
     return false;
   }
   bucket.push(now);
+  linkGlobal.push(now);
   linkRateMap.set(ip, bucket);
   return true;
 }
@@ -103,7 +136,30 @@ function checkLinkRateLimit(req) {
  * - جلوگیری از حذف دائمی سفارش‌های موجود روی سرور
  * - حفظ archived: true و om[id].del: true مگر آنکه بازگردانی صریح با restoredAt جدیدتر ارسال شود
  */
-function mergePublicPartSecurely(prevPublic = {}, incomingPublic = {}) {
+const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/** مقدار هم‌نوع نباشد (مثلاً null به جای فهرست)، مقدار قبلی سرور حفظ می‌شود */
+function keepShape(prev = {}, incoming = {}) {
+  const out = { ...incoming };
+  for (const [key, val] of Object.entries(prev)) {
+    if (!(key in out)) out[key] = val;
+    else if (Array.isArray(val) && !Array.isArray(out[key])) out[key] = val;
+    else if (isPlainObject(val) && !isPlainObject(out[key])) out[key] = val;
+  }
+  return out;
+}
+
+/** هیچ ردیفی حذف نمی‌شود: ردیف‌های غایب در درخواست از سرور برگردانده می‌شوند */
+function keepMissingRows(prevList, nextList) {
+  if (!Array.isArray(prevList)) return nextList;
+  if (!Array.isArray(nextList)) return prevList;
+  const keyOf = (r) => (r && typeof r === 'object' ? r.id ?? JSON.stringify(r) : r);
+  const seen = new Set(nextList.map(keyOf));
+  return [...nextList, ...prevList.filter((r) => !seen.has(keyOf(r)))];
+}
+
+function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}) {
+  const incomingPublic = keepShape(prevPublic, rawIncoming);
   const merged = { ...prevPublic, ...incomingPublic };
 
   if (Array.isArray(prevPublic.orders) && Array.isArray(incomingPublic.orders)) {
@@ -138,10 +194,29 @@ function mergePublicPartSecurely(prevPublic = {}, incomingPublic = {}) {
     merged.ordersMeta = { ...incomingPublic.ordersMeta, om: safeOm };
   }
 
+  // سفارش‌های لینکی و مرسوله‌ها فقط حذف نرم دارند
+  for (const key of ['linkOrders', 'parcels']) {
+    if (prevPublic[key]) merged[key] = keepMissingRows(prevPublic[key], incomingPublic[key]);
+  }
+  if (user.role !== 'admin') {
+    if (prevPublic.templates) merged.templates = keepMissingRows(prevPublic.templates, incomingPublic.templates);
+    if (isPlainObject(prevPublic.lists)) {
+      const lists = { ...incomingPublic.lists };
+      for (const [k, v] of Object.entries(prevPublic.lists)) lists[k] = keepMissingRows(v, lists[k]);
+      merged.lists = lists;
+    }
+  }
+
   return merged;
 }
 
-function mergePrivatePartSecurely(prevPrivate = {}, incomingPrivate = {}, user) {
+function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user) {
+  const incomingPrivate = keepShape(prevPrivate, rawIncoming);
+  if (user.role !== 'admin') {
+    for (const key of ['customers', 'calls', 'expenses']) {
+      if (prevPrivate[key]) incomingPrivate[key] = keepMissingRows(prevPrivate[key], incomingPrivate[key]);
+    }
+  }
   const prevAcc = prevPrivate?.accData;
   const nextAcc = incomingPrivate?.accData;
   const merged = { ...incomingPrivate };
@@ -268,34 +343,45 @@ function safeCompare(a, b) {
 }
 
 function readDb() {
-  try {
-    if (!fs.existsSync(DB_FILE)) {
-      return { publicPart: {}, privatePart: {}, rev: 1, updatedAt: Date.now() };
-    }
-    const raw = fs.readFileSync(DB_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') return parsed;
-  } catch {
-    // fallback empty
+  if (!fs.existsSync(DB_FILE)) {
+    return { publicPart: {}, privatePart: {}, rev: 1, updatedAt: Date.now() };
   }
-  return { publicPart: {}, privatePart: {}, rev: 1, updatedAt: Date.now() };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    if (isPlainObject(parsed)) return parsed;
+  } catch (err) {
+    console.error('DB read failed:', err.message);
+  }
+  // هرگز فایل خراب را خالی فرض نکن؛ وگرنه ذخیره بعدی همه چیز را پاک می‌کند
+  throw Object.assign(new Error('فایل اطلاعات سرور خوانده نشد. از پشتیبان بازیابی کنید.'), { status: 503, expose: true });
+}
+
+/** پیش از اولین تغییر هر روز یک نسخه خودکار نگه می‌دارد (۱۴ روز آخر) */
+function dailyAutoBackup() {
+  if (!fs.existsSync(DB_FILE)) return;
+  const target = path.join(BACKUPS_DIR, `auto_${new Date().toISOString().slice(0, 10)}.json`);
+  if (fs.existsSync(target)) return;
+  fs.copyFileSync(DB_FILE, target);
+  const old = fs.readdirSync(BACKUPS_DIR).filter((f) => f.startsWith('auto_')).sort().slice(0, -14);
+  for (const f of old) fs.unlinkSync(path.join(BACKUPS_DIR, f));
 }
 
 function writeDbAtomic(nextData) {
+  dailyAutoBackup();
   const tmpFile = `${DB_FILE}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmpFile, JSON.stringify(nextData, null, 2), 'utf8');
+  fs.writeFileSync(tmpFile, JSON.stringify(nextData, null, 2), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmpFile, DB_FILE);
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, limit = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let total = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
+      if (total > limit) {
         reject(Object.assign(new Error('حجم درخواست بیش از حد مجاز است.'), { status: 413 }));
-        req.destroy();
+        req.pause();
         return;
       }
       chunks.push(chunk);
@@ -307,7 +393,9 @@ function readJsonBody(req) {
         return;
       }
       try {
-        resolve(JSON.parse(text));
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object') throw new Error('bad');
+        resolve(parsed);
       } catch {
         reject(Object.assign(new Error('ساختار JSON نامعتبر است.'), { status: 400 }));
       }
@@ -335,10 +423,18 @@ function sendJson(req, res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
+// اثر انگشت رمز: با تغییر رمز، ورودهای قبلی همان نقش باطل می‌شوند
+function passwordVersion(role) {
+  const pw = { admin: ADMIN_PASSWORD, accountant: ACCOUNTANT_PASSWORD, staff: STAFF_PASSWORD }[role];
+  return pw ? crypto.createHmac('sha256', JWT_SECRET).update(`pv:${role}:${pw}`).digest('hex').slice(0, 16) : '';
+}
+
 function authenticate(req) {
   const auth = req.headers.authorization || '';
   if (!auth.startsWith('Bearer ')) return null;
-  return verifyToken(auth.slice(7).trim());
+  const user = verifyToken(auth.slice(7).trim());
+  if (!user || !user.pv || user.pv !== passwordVersion(user.role)) return null;
+  return user;
 }
 
 function cleanStr(val, max = 200) {
@@ -371,7 +467,15 @@ async function handleApi(req, res, pathname) {
         error: 'رمز ورود مدیر (ADMIN_PASSWORD) در فایل تنظیمات سرور (.env) تعیین نشده است.',
       });
     }
-    const body = await readJsonBody(req);
+    const ip = clientIp(req);
+    if (loginBlocked(ip)) {
+      return sendJson(req, res, 429, { error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.' });
+    }
+    const body = await readJsonBody(req, 4096);
+    // بررسی دوباره پس از دریافت بدنه تا درخواست‌های هم‌زمان از سقف رد نشوند
+    if (loginBlocked(ip)) {
+      return sendJson(req, res, 429, { error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.' });
+    }
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
 
@@ -385,11 +489,12 @@ async function handleApi(req, res, pathname) {
     }
 
     if (!role) {
+      recordLoginFail(ip);
       return sendJson(req, res, 401, { error: 'ایمیل یا رمز عبور نادرست است.' });
     }
 
     const user = { email, role, hasPrivateAccess: role === 'admin' || role === 'accountant' };
-    const accessToken = signToken(user);
+    const accessToken = signToken({ ...user, pv: passwordVersion(role) });
     return sendJson(req, res, 200, {
       accessToken,
       expiresIn: TOKEN_TTL_SECONDS,
@@ -402,7 +507,7 @@ async function handleApi(req, res, pathname) {
     if (!checkLinkRateLimit(req)) {
       return sendJson(req, res, 429, { error: 'تعداد درخواست‌های ثبت سفارش بیش از حد مجاز است. کمی بعد تلاش کنید.' });
     }
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, 13 * 1024 * 1024);
     const name = cleanStr(body.name, 80);
     const phone = cleanStr(body.phone, 24);
     const product = cleanStr(body.product, 160);
@@ -448,6 +553,10 @@ async function handleApi(req, res, pathname) {
       images,
       status: 'new',
     };
+    const pending = list.filter((l) => l?.status === 'new' && !l.deletedAt).length;
+    if (pending >= LINK_MAX_PENDING || JSON.stringify(list).length + JSON.stringify(newItem).length > LINK_MAX_TOTAL_BYTES) {
+      return sendJson(req, res, 429, { error: 'ظرفیت دریافت سفارش آنلاین پر است. با فروشگاه تماس بگیرید.' });
+    }
     list.unshift(newItem);
 
     const next = {
@@ -533,7 +642,7 @@ async function handleApi(req, res, pathname) {
     const currentRev = prev.rev || 1;
 
     // Optimistic concurrency check: reject stale client writes with 409 Conflict
-    if (body.expectedRev !== undefined && body.expectedRev !== null) {
+    if (currentRev > 1 || (body.expectedRev !== undefined && body.expectedRev !== null)) {
       const expected = Number(body.expectedRev);
       if (!Number.isInteger(expected) || expected !== currentRev) {
         return sendJson(req, res, 409, {
@@ -546,7 +655,7 @@ async function handleApi(req, res, pathname) {
 
     const nextPublic =
       body.publicPart && typeof body.publicPart === 'object'
-        ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart)
+        ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart, user)
         : prev.publicPart || {};
 
     const nextPrivate =
@@ -630,7 +739,9 @@ const server = http.createServer(async (req, res) => {
     }
   } catch (err) {
     const status = err?.status || 500;
-    sendJson(req, res, status, { error: err?.message || 'خطای داخلی سرور' });
+    if (status >= 500) console.error(err);
+    const safe = status < 500 || err?.expose;
+    sendJson(req, res, status, { error: safe ? err.message : 'خطای داخلی سرور' });
   }
 });
 

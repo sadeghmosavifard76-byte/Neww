@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Allows connecting to self-hosted Docker servers over HTTPS or local/LAN HTTP IP -->
-    <base-config cleartextTrafficPermitted="true">
+    <!-- فقط اتصال رمزنگاری‌شده (HTTPS) -->
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
