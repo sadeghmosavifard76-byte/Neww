@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-kFh3jQ0JlBJUCcJ+S4VGmSuSYk8EPpYr996Ns1IjWYA='; style-src 'sha256-mkYJ98yxZgE1SJ5DGYiWgNFeVWLVxyiPycdils1mKvw='; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-GBU/YN3FqpjSh3pRWppWBzDh07ugktzb+p13i/epsAk='; style-src 'sha256-bipTXhDHkxwJ69aAlIgZ01f5aSrBWwE2JtfQxsgk170='; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="theme-color" content="#27180E" />
@@ -1510,6 +1510,34 @@ button.kpi-card:hover {
   .main-content { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
   .quick-dial-fab { width: 48px; height: 48px; }
 }
+
+/* کاشی‌های رنگی پیام‌رسان‌ها */
+.msg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+.msg-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 66px; border: none; border-radius: var(--radius-sm); color: #fff; font-size: 0.8rem; font-weight: 800; background: #5b514a; }
+.msg-tile span { font-size: 1.25rem; }
+.msg-whatsapp { background: #1f7a3d; }
+.msg-telegram { background: #1d6f93; }
+.msg-bale { background: #1f6150; }
+.msg-eitaa { background: #c2530f; }
+.msg-rubika { background: #6d2f86; }
+.msg-instagram { background: #b3244f; }
+.msg-copy { background: var(--brand); }
+
+/* گروه‌های جمع‌شونده بسته‌بندی */
+.pk-group > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; min-height: 32px; }
+.pk-group > summary::after { content: "▾"; color: var(--ink-muted); }
+.pk-group[open] > summary::after { content: "▴"; }
+.pk-group > summary h3 { flex: 1; font-size: 0.95rem; }
+.pk-group[open] > summary { margin-bottom: 12px; }
+
+/* داشبورد امروز در موبایل: کاشی‌های دوتایی */
+@media (max-width: 780px) {
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi-grid .kpi-card { padding: 12px; min-width: 0; }
+  .hero-banner .toolbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .hero-banner .toolbar .btn { padding-inline: 4px; font-size: 0.76rem; }
+}
+.pk-group .card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
 </style>
 </head>
 <body>
@@ -14512,9 +14540,9 @@ function openMessageCenterModal(ctx, { order = null, phone = '', name = '', temp
         <textarea class="textarea" id="mc-body" rows="5">${esc(initialBody)}</textarea>
       </div>
       <div id="mc-promo-area" class="field"></div>
-      <div class="toolbar">
-        ${MESSENGERS.map((m) => `<button type="button" class="btn btn-sm" data-mc-ch="${esc(m.id)}">${esc(m.icon)} ${esc(m.label)}</button>`).join('')}
-        <button type="button" class="btn btn-sm btn-primary" id="mc-copy">📋 کپی متن</button>
+      <div class="msg-grid">
+        ${MESSENGERS.map((m) => `<button type="button" class="msg-tile msg-${esc(m.id)}" data-mc-ch="${esc(m.id)}"><span aria-hidden="true">${esc(m.icon)}</span>${esc(m.label)}</button>`).join('')}
+        <button type="button" class="msg-tile msg-copy" id="mc-copy"><span aria-hidden="true">📋</span>فقط کپی</button>
       </div>
     `,
     onMount(body) {
@@ -15794,6 +15822,7 @@ const { showToast } = __require("./src/ui/feedback.js");
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
 let pkFl = 'all'; // 'all' | 'todo' | 'done'
 let pkQuery = '';
+const pkOpen = new Map(); // وضعیت باز/بسته هر گروه
 
 function renderPackingView(root, ctx) {
   const state = ctx.store.getState();
@@ -15863,11 +15892,12 @@ function renderPackingView(root, ctx) {
         ? `<section class="panel empty-state"><strong>صف بسته‌بندی با این فیلتر خالی است 🎉</strong><span>همه سفارش‌های این صف رسیدگی شده‌اند.</span></section>`
         : Array.from(groups.entries())
             .map(
-              ([label, items]) => `
-          <section class="panel">
-            <div class="panel-header">
-              <h3>${esc(label)} <span class="pill pill-warn">${faNumber(items.length)} مورد</span></h3>
-            </div>
+              ([label, items], idx) => `
+          <details class="panel pk-group" data-pkgroup="${esc(`${pkBy}:${label}`)}" ${pkQuery || (pkOpen.get(`${pkBy}:${label}`) ?? idx === 0) ? 'open' : ''}>
+            <summary>
+              <h3>${esc(label)}</h3>
+              <span class="pill pill-warn">${faNumber(items.length)} مورد</span>
+            </summary>
             <div class="card-grid">
               ${items
                 .map((o) => {
@@ -15892,11 +15922,18 @@ function renderPackingView(root, ctx) {
                 })
                 .join('')}
             </div>
-          </section>`
+          </details>`
             )
             .join('')
     }
   `;
+
+  root.querySelectorAll('[data-pkgroup] > summary').forEach((summary) => {
+    summary.addEventListener('click', () => {
+      const group = summary.parentElement;
+      pkOpen.set(group.dataset.pkgroup, !group.open);
+    });
+  });
 
   root.querySelectorAll('[data-pkby]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -18653,6 +18690,8 @@ const MESSENGERS = Object.freeze([
   { id: 'telegram', label: 'تلگرام', icon: '✈️' },
   { id: 'bale', label: 'بله', icon: '💚' },
   { id: 'eitaa', label: 'ایتا', icon: '🟠' },
+  { id: 'rubika', label: 'روبیکا', icon: '🟣' },
+  { id: 'instagram', label: 'اینستاگرام', icon: '📷' },
 ]);
 
 /**
@@ -18716,6 +18755,10 @@ function buildMessengerUrl(channel, phone, text) {
       return safeUrl(`https://web.bale.ai/`);
     case 'eitaa':
       return safeUrl(`https://web.eitaa.com/`);
+    case 'rubika':
+      return safeUrl(`https://web.rubika.ir/`);
+    case 'instagram':
+      return safeUrl(`https://www.instagram.com/`);
     default:
       return '#';
   }

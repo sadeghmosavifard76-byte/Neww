@@ -17,6 +17,7 @@ import { showToast } from '../ui/feedback.js';
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
 let pkFl = 'all'; // 'all' | 'todo' | 'done'
 let pkQuery = '';
+const pkOpen = new Map(); // وضعیت باز/بسته هر گروه
 
 export function renderPackingView(root, ctx) {
   const state = ctx.store.getState();
@@ -86,11 +87,12 @@ export function renderPackingView(root, ctx) {
         ? `<section class="panel empty-state"><strong>صف بسته‌بندی با این فیلتر خالی است 🎉</strong><span>همه سفارش‌های این صف رسیدگی شده‌اند.</span></section>`
         : Array.from(groups.entries())
             .map(
-              ([label, items]) => `
-          <section class="panel">
-            <div class="panel-header">
-              <h3>${esc(label)} <span class="pill pill-warn">${faNumber(items.length)} مورد</span></h3>
-            </div>
+              ([label, items], idx) => `
+          <details class="panel pk-group" data-pkgroup="${esc(`${pkBy}:${label}`)}" ${pkQuery || (pkOpen.get(`${pkBy}:${label}`) ?? idx === 0) ? 'open' : ''}>
+            <summary>
+              <h3>${esc(label)}</h3>
+              <span class="pill pill-warn">${faNumber(items.length)} مورد</span>
+            </summary>
             <div class="card-grid">
               ${items
                 .map((o) => {
@@ -115,11 +117,18 @@ export function renderPackingView(root, ctx) {
                 })
                 .join('')}
             </div>
-          </section>`
+          </details>`
             )
             .join('')
     }
   `;
+
+  root.querySelectorAll('[data-pkgroup] > summary').forEach((summary) => {
+    summary.addEventListener('click', () => {
+      const group = summary.parentElement;
+      pkOpen.set(group.dataset.pkgroup, !group.open);
+    });
+  });
 
   root.querySelectorAll('[data-pkby]').forEach((btn) => {
     btn.addEventListener('click', () => {

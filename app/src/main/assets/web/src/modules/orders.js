@@ -1034,9 +1034,9 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
         <textarea class="textarea" id="mc-body" rows="5">${esc(initialBody)}</textarea>
       </div>
       <div id="mc-promo-area" class="field"></div>
-      <div class="toolbar">
-        ${MESSENGERS.map((m) => `<button type="button" class="btn btn-sm" data-mc-ch="${esc(m.id)}">${esc(m.icon)} ${esc(m.label)}</button>`).join('')}
-        <button type="button" class="btn btn-sm btn-primary" id="mc-copy">📋 کپی متن</button>
+      <div class="msg-grid">
+        ${MESSENGERS.map((m) => `<button type="button" class="msg-tile msg-${esc(m.id)}" data-mc-ch="${esc(m.id)}"><span aria-hidden="true">${esc(m.icon)}</span>${esc(m.label)}</button>`).join('')}
+        <button type="button" class="msg-tile msg-copy" id="mc-copy"><span aria-hidden="true">📋</span>فقط کپی</button>
       </div>
     `,
     onMount(body) {

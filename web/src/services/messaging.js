@@ -11,6 +11,8 @@ export const MESSENGERS = Object.freeze([
   { id: 'telegram', label: 'تلگرام', icon: '✈️' },
   { id: 'bale', label: 'بله', icon: '💚' },
   { id: 'eitaa', label: 'ایتا', icon: '🟠' },
+  { id: 'rubika', label: 'روبیکا', icon: '🟣' },
+  { id: 'instagram', label: 'اینستاگرام', icon: '📷' },
 ]);
 
 /**
@@ -74,6 +76,10 @@ export function buildMessengerUrl(channel, phone, text) {
       return safeUrl(`https://web.bale.ai/`);
     case 'eitaa':
       return safeUrl(`https://web.eitaa.com/`);
+    case 'rubika':
+      return safeUrl(`https://web.rubika.ir/`);
+    case 'instagram':
+      return safeUrl(`https://www.instagram.com/`);
     default:
       return '#';
   }

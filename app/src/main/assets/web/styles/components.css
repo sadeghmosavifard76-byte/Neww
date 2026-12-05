@@ -898,3 +898,31 @@ button.kpi-card:hover {
   .main-content { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
   .quick-dial-fab { width: 48px; height: 48px; }
 }
+
+/* کاشی‌های رنگی پیام‌رسان‌ها */
+.msg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+.msg-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 66px; border: none; border-radius: var(--radius-sm); color: #fff; font-size: 0.8rem; font-weight: 800; background: #5b514a; }
+.msg-tile span { font-size: 1.25rem; }
+.msg-whatsapp { background: #1f7a3d; }
+.msg-telegram { background: #1d6f93; }
+.msg-bale { background: #1f6150; }
+.msg-eitaa { background: #c2530f; }
+.msg-rubika { background: #6d2f86; }
+.msg-instagram { background: #b3244f; }
+.msg-copy { background: var(--brand); }
+
+/* گروه‌های جمع‌شونده بسته‌بندی */
+.pk-group > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; min-height: 32px; }
+.pk-group > summary::after { content: "▾"; color: var(--ink-muted); }
+.pk-group[open] > summary::after { content: "▴"; }
+.pk-group > summary h3 { flex: 1; font-size: 0.95rem; }
+.pk-group[open] > summary { margin-bottom: 12px; }
+
+/* داشبورد امروز در موبایل: کاشی‌های دوتایی */
+@media (max-width: 780px) {
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi-grid .kpi-card { padding: 12px; min-width: 0; }
+  .hero-banner .toolbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .hero-banner .toolbar .btn { padding-inline: 4px; font-size: 0.76rem; }
+}
+.pk-group .card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
