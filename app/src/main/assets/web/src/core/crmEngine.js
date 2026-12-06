@@ -663,6 +663,7 @@ export function buildAllCustomerProfiles(appState) {
 
   const today = toJalaliISO();
   const curJalaliYear = Number(today.slice(0, 4)) || 1405;
+  const lapsedDays = Math.max(1, Number(appState?.settings?.lapsedBuyerDays) || 60);
   const profiles = [];
 
   for (const phone of phoneSet) {
@@ -944,6 +945,8 @@ export function buildAllCustomerProfiles(appState) {
       isBuyer: orderCount > 0,
       isPhoneOnlyLead: false,
       isChurnRisk: false,
+      isLapsedBuyer: false,
+      lapsedSubtitle: '',
     });
   }
 
@@ -987,6 +990,13 @@ export function buildAllCustomerProfiles(appState) {
     if (p.orderCount > 1 && p.daysSinceLastOrder !== null && p.daysSinceLastOrder > churnLimit) {
       p.isChurnRisk = true;
       tags.push({ key: 'churn', label: 'در خطر ریزش', tone: 'bad' });
+    }
+
+    // «خریدار قدیمی»: دقیقاً حداقل ۲ خرید غیرکنسلی و بیش از lapsedBuyerDays روز از آخرین خرید گذشته
+    if (p.orderCount >= 2 && p.daysSinceLastOrder !== null && p.daysSinceLastOrder > lapsedDays) {
+      p.isLapsedBuyer = true;
+      p.lapsedSubtitle = `${faNumber(p.orderCount)} بار خرید کرده، ${faNumber(p.daysSinceLastOrder)} روز است نیامده`;
+      tags.push({ key: 'lapsed_buyer', label: 'خریدار قدیمی', tone: 'warn' });
     }
 
     if (p.returnCount > 0 || p.exchangeCount > 0) {
@@ -1073,6 +1083,7 @@ export function buildDailyCallQueue(profiles) {
     reminder: [],
     unshipped: [],
     churn: [],
+    lapsed: [],
     post_purchase: [],
     lead: [],
     retry: [],
@@ -1140,6 +1151,19 @@ export function buildDailyCallQueue(profiles) {
         phone: p.phone,
         name: p.name,
         reason: `${faNumber(p.daysSinceLastOrder)} روز از آخرین خرید گذشته · خالص ${formatToman(p.netSales)}`,
+        suggestedTopic: 'پیگیری ریزش',
+        netSales: p.netSales,
+        profile: p,
+      });
+    }
+
+    // ۴.۵ خریداران قدیمی (حداقل ۲ خرید و بیش از آستانه روز بدون خرید) بدون تماس در ۳۰ روز اخیر و بدون یادآوری باز
+    if (p.isLapsedBuyer && !calledLast30 && p.openReminders.length === 0) {
+      buckets.lapsed.push({
+        type: 'lapsed',
+        phone: p.phone,
+        name: p.name,
+        reason: p.lapsedSubtitle || `${faNumber(p.orderCount)} بار خرید کرده، ${faNumber(p.daysSinceLastOrder)} روز است نیامده`,
         suggestedTopic: 'پیگیری ریزش',
         netSales: p.netSales,
         profile: p,
@@ -1216,6 +1240,7 @@ export function buildDailyCallQueue(profiles) {
   }
 
   buckets.churn.sort((a, b) => (b.netSales || 0) - (a.netSales || 0));
+  buckets.lapsed.sort((a, b) => (b.netSales || 0) - (a.netSales || 0));
   return buckets;
 }
 

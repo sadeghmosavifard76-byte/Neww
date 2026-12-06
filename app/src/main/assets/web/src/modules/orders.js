@@ -12,7 +12,7 @@
  * - ورود اکسل (.xlsx/.csv) با تشخیص تکراری/به‌روزرسانی و برچسب‌زنی خودکار
  */
 
-import { esc, safeUrl, cleanText, uid, can } from '../core/security.js';
+import { esc, safeUrl, cleanText, uid, can, safeJsonParse } from '../core/security.js';
 import {
   faNumber,
   formatToman,
@@ -50,10 +50,14 @@ import {
 } from '../services/xlsxService.js';
 import { listPromoPhotos, copyDataUrlImageToClipboard } from '../services/photoStore.js';
 import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
+import { openCameraScannerModal } from '../services/cameraScanner.js';
+import { toCanonicalPhone } from '../core/crmEngine.js';
 import { attachJalaliPickers, attachTomanFormatter, playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { openOrderDetailModalUnified } from './ordersDetailModal.js';
 import { openLinkOrdersModal as openLinkOrdersModalImpl, syncLinkOrderBack } from './ordersLinkModal.js';
+
+const BC_QUEUE_STORAGE_KEY = 'emperor_bc_queue_v1';
 
 const PAGE_SIZE = 40;
 
@@ -832,6 +836,13 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null } = {}
             <input class="input ltr" id="of-shipcost" data-toman-input inputmode="numeric" value="${esc(accFin?.ship ?? o.accounting?.shipCost ?? 85000)}" />
           </div>
           <div class="field">
+            <label for="of-barcode">کد رهگیری / بارکد پستی (اختیاری)</label>
+            <div class="toolbar">
+              <input class="input ltr mono flex-1" id="of-barcode" maxlength="30" placeholder="۲۴ رقم بارکد پستی" value="${esc(o.parcel?.barcode || o.barcode || '')}" />
+              <button type="button" class="btn btn-sm" id="of-scan-barcode" title="اسکن بارکد با دوربین">📷 اسکن</button>
+            </div>
+          </div>
+          <div class="field">
             <label>تعویض / بیعانه</label>
             <div class="stack">
               <label class="small"><input type="checkbox" id="of-exchange" ${o.rt === 'x' ? 'checked' : ''} /> 🔄 نیاز به تعویض دارد</label>
@@ -855,6 +866,15 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null } = {}
       attachJalaliPickers(body);
       attachTomanFormatter(body);
       body.querySelector('#of-cancel')?.addEventListener('click', close);
+      body.querySelector('#of-scan-barcode')?.addEventListener('click', () => {
+        openCameraScannerModal({
+          title: '📷 اسکن بارکد برای فرم سفارش',
+          onDetected: (code) => {
+            const inp = body.querySelector('#of-barcode');
+            if (inp) inp.value = code;
+          },
+        });
+      });
 
       body.querySelector('#order-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -879,6 +899,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null } = {}
         const shipCost = parseAmount(body.querySelector('#of-shipcost').value);
         const isExchange = body.querySelector('#of-exchange').checked;
         const isDepositOnly = body.querySelector('#of-dpo').checked;
+        const barcode = cleanText(body.querySelector('#of-barcode')?.value || '', 40).replace(/\s+/g, '');
         const notes = cleanText(body.querySelector('#of-notes').value, 400);
         const actor = state.settings.operatorName || 'کاربر';
 
@@ -899,6 +920,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null } = {}
           seller: body.querySelector('#of-seller').value,
           supplier: sups[0] || 'نامشخص',
           sups,
+          barcode,
           notes,
           accounting: {
             buyCost,
@@ -914,31 +936,91 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null } = {}
           if (existing) {
             const target = s.orders.find((x) => x.id === existing.id);
             if (target) {
+              const diffFields = [
+                ['تاریخ', target.date || '', payload.date || ''],
+                ['نام مشتری', target.customerName || '', payload.customerName || ''],
+                ['موبایل', target.phone || '', payload.phone || ''],
+                ['شهر', target.city || '', payload.city || ''],
+                ['آدرس', target.address || '', payload.address || ''],
+                ['کدپستی', target.postal_code || '', payload.postal_code || ''],
+                ['محصول', target.product || '', payload.product || ''],
+                ['رنگ', target.color || '', payload.color || ''],
+                ['سایز', String(target.size || ''), String(payload.size || '')],
+                ['مبلغ (تومان)', String(target.amount ?? ''), String(payload.amount ?? '')],
+                ['بیعانه (تومان)', String(target.deposit ?? ''), String(payload.deposit ?? '')],
+                ['روش پرداخت', target.paymentMethod || '', payload.paymentMethod || ''],
+                ['فروشنده', target.seller || '', payload.seller || ''],
+                ['تأمین‌کننده', (target.sups || [target.supplier]).filter(Boolean).join(' + '), payload.sups.join(' + ')],
+                ['بارکد', target.parcel?.barcode || target.barcode || '', payload.barcode || ''],
+                ['یادداشت', target.notes || '', payload.notes || ''],
+              ];
+              if (!Array.isArray(target.history)) target.history = [];
+              const nowTs = Date.now();
+              const todayJ = toJalaliISO();
+              for (const [fieldLabel, fromVal, toVal] of diffFields) {
+                if (String(fromVal) !== String(toVal)) {
+                  target.history.unshift({
+                    at: nowTs,
+                    date: todayJ,
+                    by: actor,
+                    field: fieldLabel,
+                    from: String(fromVal || '—'),
+                    to: String(toVal || '—'),
+                  });
+                }
+              }
+              if (target.history.length > 80) target.history = target.history.slice(0, 80);
+
+              const nextParcel = payload.barcode
+                ? {
+                    receiver: payload.customerName,
+                    city: payload.city || '',
+                    date: target.parcel?.date || todayJ,
+                    barcode: payload.barcode,
+                  }
+                : null;
+
               Object.assign(target, payload, {
-                delay: computeOrderDelayDays(payload.date, target.parcel?.date),
-                updatedAt: Date.now(),
+                parcel: nextParcel,
+                shipStatus: payload.barcode ? 'shipped' : target.shipStatus === 'shipped' ? 'unshipped' : target.shipStatus,
+                delay: computeOrderDelayDays(payload.date, nextParcel?.date),
+                updatedAt: nowTs,
               });
               target.tags = autoTagOrder(target, s.orders);
               ctx.store.ensureCustomerForOrder(target);
               syncLinkOrderBack(s, target);
             }
           } else {
+            const todayJ = toJalaliISO();
             const created = {
               id: savedOrderId,
               code: ctx.store.nextOrderCode(),
               ...payload,
-              status: 'pending',
-              shipStatus: 'unshipped',
-              parcel: null,
-              delay: null,
-              match_reason: '',
+              status: barcode ? 'shipped' : 'pending',
+              shipStatus: barcode ? 'shipped' : 'unshipped',
+              parcel: barcode ? { receiver: customerName, city: city || '', date: todayJ, barcode } : null,
+              delay: barcode ? computeOrderDelayDays(payload.date, todayJ) : null,
+              match_reason: barcode ? 'ثبت دستی در فرم سفارش' : '',
               src: linkOrder ? 'link' : 'manual',
               link_id: linkOrder?.id || '',
-              barcode: '',
+              barcode,
               barcodeNotified: false,
+              barcodeNotifiedAt: null,
+              barcodeNotifiedBy: '',
               flagged: false,
               archived: false,
               tags: linkOrder ? ['لینک'] : [],
+              history: [
+                {
+                  at: Date.now(),
+                  date: todayJ,
+                  by: actor,
+                  field: 'ثبت سفارش',
+                  from: '—',
+                  to: `${product} · ${formatToman(valid.amount)}`,
+                },
+              ],
+              returns: [],
               createdAt: Date.now(),
               updatedAt: Date.now(),
             };
@@ -1084,16 +1166,33 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
       body.querySelectorAll('[data-mc-ch]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const ch = btn.dataset.mcCh;
+          const actor = ctx.store.getState().settings.operatorName || 'کاربر';
           await copyToClipboard(txtEl.value);
           const url = buildMessengerUrl(ch, targetPhone, txtEl.value);
-          if (order && (templateId === 'tpl_barcode' || autoTplId === 'tpl_barcode')) {
-            ctx.store.update((s) => {
+          ctx.store.update((s) => {
+            if (!Array.isArray(s.messages)) s.messages = [];
+            s.messages.unshift({
+              id: uid('msg'),
+              phone: toCanonicalPhone(targetPhone) || targetPhone,
+              customerName: targetName,
+              orderId: order?.id || '',
+              channel: ch,
+              body: txtEl.value,
+              date: toJalaliISO(),
+              at: Date.now(),
+              by: actor,
+            });
+            if (order && (templateId === 'tpl_barcode' || autoTplId === 'tpl_barcode' || tplSel?.value === 'tpl_barcode')) {
               const target = s.orders.find((x) => x.id === order.id);
-              if (target) target.barcodeNotified = true;
-            }, `اطلاع‌رسانی بارکد سفارش #${order.oc || order.code}`);
-          }
+              if (target) {
+                target.barcodeNotified = true;
+                target.barcodeNotifiedAt = Date.now();
+                target.barcodeNotifiedBy = actor;
+              }
+            }
+          }, `ارسال پیام (${ch}) به ${targetName}`);
           window.open(url, '_blank', 'noopener,noreferrer');
-          showToast('متن کپی شد و پیام‌رسان باز شد.', 'ok');
+          showToast('متن کپی شد، در تاریخچه ثبت شد و پیام‌رسان باز شد.', 'ok');
         });
       });
     },
@@ -1285,38 +1384,362 @@ export function openExcelImportModal(ctx) {
   });
 }
 
+function loadSavedBarcodeQueue() {
+  try {
+    const raw = globalThis.localStorage?.getItem(BC_QUEUE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = safeJsonParse(raw, null);
+    return parsed && Array.isArray(parsed.orderIds) && parsed.orderIds.length ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveBarcodeQueue(payload) {
+  try {
+    if (!payload) globalThis.localStorage?.removeItem(BC_QUEUE_STORAGE_KEY);
+    else globalThis.localStorage?.setItem(BC_QUEUE_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore
+  }
+}
+
 export function openBarcodeQueueModal(ctx) {
-  const queue = getEnrichedOrders(ctx.store.getState()).filter(
-    (o) => !o.archived && Boolean(o.parcel?.barcode || o.barcode) && !o.barcodeNotified
-  );
+  const getPendingPool = () =>
+    getEnrichedOrders(ctx.store.getState()).filter(
+      (o) => !o.archived && Boolean(o.parcel?.barcode || o.barcode) && !o.barcodeNotified && !o.barcodeNotifiedAt
+    );
+
+  let pool = getPendingPool();
+  let selectedIds = new Set(pool.map((o) => o.id));
+  let channel = 'whatsapp';
+  let templateBody =
+    'سلام {name} عزیز 🌹\nسفارش #{code} شما ({product}) تحویل پست شد.\nکد رهگیری مرسوله: {barcode}\nلینک پیگیری مستقیم پست:\nhttps://tracking.post.ir/?id={barcode}\nبا احترام، امپراطور چرم';
+
+  let activeIds = [];
+  let idx = 0;
+  let sentIds = new Set();
+
+  const buildBarcodeText = (o) => {
+    const bc = String(o.parcel?.barcode || o.barcode || '').trim();
+    return renderTemplate(templateBody, {
+      ...o,
+      code: o.oc || o.code || '',
+      barcode: bc,
+    });
+  };
+
+  const persistQueue = () => {
+    if (!activeIds.length) saveBarcodeQueue(null);
+    else {
+      saveBarcodeQueue({
+        channel,
+        templateBody,
+        orderIds: activeIds,
+        idx,
+        sentIds: Array.from(sentIds),
+        updatedAt: Date.now(),
+      });
+    }
+  };
+
+  const markBarcodeSent = (order, msgText) => {
+    const actor = ctx.store.getState().settings.operatorName || 'کاربر';
+    ctx.store.update((s) => {
+      const target = s.orders.find((x) => x.id === order.id);
+      if (target) {
+        target.barcodeNotified = true;
+        target.barcodeNotifiedAt = Date.now();
+        target.barcodeNotifiedBy = actor;
+        target.updatedAt = Date.now();
+      }
+      if (!Array.isArray(s.messages)) s.messages = [];
+      s.messages.unshift({
+        id: uid('msg'),
+        phone: toCanonicalPhone(order.phone) || order.phone,
+        customerName: order.customerName,
+        orderId: order.id,
+        channel,
+        body: msgText,
+        date: toJalaliISO(),
+        at: Date.now(),
+        by: actor,
+        barcodeQueue: true,
+      });
+    }, `ارسال کد رهگیری سفارش #${order.oc || order.code} (${channel})`);
+  };
+
+  const renderQueueModal = (body, close) => {
+    const enrichedAll = getEnrichedOrders(ctx.store.getState());
+    const saved = loadSavedBarcodeQueue();
+
+    if (activeIds.length > 0) {
+      const current = enrichedAll.find((o) => o.id === activeIds[idx]) || null;
+      if (!current) {
+        activeIds = [];
+        saveBarcodeQueue(null);
+        renderQueueModal(body, close);
+        return;
+      }
+      const bc = String(current.parcel?.barcode || current.barcode || '').trim();
+      const msgText = buildBarcodeText(current);
+      const url = buildMessengerUrl(channel, current.displayPhone || current.phone, msgText);
+      const pct = Math.round((sentIds.size / activeIds.length) * 100);
+
+      body.innerHTML = `
+        <div class="stack">
+          <div class="card">
+            <div class="toolbar justify-between">
+              <strong>صف ارسال بارکد: مورد ${faNumber(idx + 1)} از ${faNumber(activeIds.length)}</strong>
+              <span class="pill pill-ok">ارسال‌شده: ${faNumber(sentIds.size)}</span>
+            </div>
+            <progress class="bar-progress ok mt-2" max="100" value="${pct}"></progress>
+          </div>
+
+          <div class="card stack">
+            <div class="toolbar justify-between">
+              <div>
+                <strong>#${faNumber(current.oc || current.code)} · ${esc(current.customerName)}</strong>
+                <div class="small muted mono ltr">${esc(current.displayPhone || current.phone)} · بارکد: ${esc(bc)}</div>
+              </div>
+              <a class="btn btn-sm" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(bc)}`)}" target="_blank" rel="noopener noreferrer">🌐 رهگیری پست</a>
+            </div>
+            <label class="field">
+              <span>متن پیام آماده ارسال</span>
+              <textarea class="textarea" id="bq-step-text" rows="5">${esc(msgText)}</textarea>
+            </label>
+          </div>
+
+          <div class="toolbar justify-between">
+            <div class="toolbar">
+              <button type="button" class="btn btn-sm" id="bq-prev" ${idx <= 0 ? 'disabled' : ''}>قبلی</button>
+              <button type="button" class="btn btn-sm" id="bq-copy">📋 کپی متن</button>
+              <a class="btn btn-primary btn-sm" id="bq-open-app" href="${esc(url)}" target="_blank" rel="noopener noreferrer">
+                🚀 باز کردن ${esc(MESSENGERS.find((m) => m.id === channel)?.label || channel)}
+              </a>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="btn btn-gold btn-sm" id="bq-next">
+                ${idx + 1 < activeIds.length ? '✓ ارسال شد و بعدی' : '✓ ارسال شد و پایان'}
+              </button>
+              <button type="button" class="btn btn-sm" id="bq-pause">⏸ توقف موقت</button>
+              <button type="button" class="btn btn-sm btn-danger" id="bq-abort">لغو صف</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      body.querySelector('#bq-copy')?.addEventListener('click', async () => {
+        const txt = body.querySelector('#bq-step-text')?.value || msgText;
+        const ok = await copyToClipboard(txt);
+        showToast(ok ? 'متن بارکد کپی شد.' : 'کپی انجام نشد.', ok ? 'ok' : 'warn');
+      });
+
+      body.querySelector('#bq-open-app')?.addEventListener('click', () => {
+        const txt = body.querySelector('#bq-step-text')?.value || msgText;
+        copyToClipboard(txt);
+      });
+
+      body.querySelector('#bq-prev')?.addEventListener('click', () => {
+        if (idx > 0) {
+          idx -= 1;
+          persistQueue();
+          renderQueueModal(body, close);
+        }
+      });
+
+      body.querySelector('#bq-next')?.addEventListener('click', () => {
+        const txt = body.querySelector('#bq-step-text')?.value || msgText;
+        if (!sentIds.has(current.id)) {
+          sentIds.add(current.id);
+          markBarcodeSent(current, txt);
+        }
+        if (idx + 1 < activeIds.length) {
+          idx += 1;
+          persistQueue();
+          renderQueueModal(body, close);
+        } else {
+          const cnt = sentIds.size;
+          activeIds = [];
+          sentIds = new Set();
+          saveBarcodeQueue(null);
+          pool = getPendingPool();
+          selectedIds = new Set(pool.map((o) => o.id));
+          showToast(`اطلاع‌رسانی بارکد برای ${faNumber(cnt)} سفارش تکمیل و ثبت شد ✔`, 'ok');
+          renderQueueModal(body, close);
+        }
+      });
+
+      body.querySelector('#bq-pause')?.addEventListener('click', () => {
+        persistQueue();
+        showToast('صف بارکد ذخیره شد؛ بعداً می‌توانید از همین سفارش ادامه دهید.', 'info');
+        close();
+      });
+
+      body.querySelector('#bq-abort')?.addEventListener('click', () => {
+        activeIds = [];
+        sentIds = new Set();
+        saveBarcodeQueue(null);
+        pool = getPendingPool();
+        selectedIds = new Set(pool.map((o) => o.id));
+        renderQueueModal(body, close);
+      });
+      return;
+    }
+
+    pool = getPendingPool();
+    body.innerHTML = `
+      <div class="stack">
+        ${
+          saved
+            ? `<div class="alert-warn-panel toolbar justify-between">
+                <span class="small"><strong>⏸ صف بارکد ناتمام ذخیره شده است</strong> (${faNumber(saved.sentIds?.length || 0)} از ${faNumber(saved.orderIds.length)} ارسال شده)</span>
+                <div class="toolbar">
+                  <button type="button" class="btn btn-primary btn-sm" id="bq-resume">▶ ادامه صف قبلی</button>
+                  <button type="button" class="btn btn-sm btn-danger" id="bq-discard">حذف</button>
+                </div>
+              </div>`
+            : ''
+        }
+
+        <div class="toolbar justify-between">
+          <strong class="small">سفارش‌های دارای بارکد و اطلاع‌رسانی‌نشده: ${faNumber(pool.length)} مورد</strong>
+          <div class="toolbar">
+            <button type="button" class="btn btn-sm btn-gold" id="bq-cam-scan">📷 اسکن بارکد با دوربین</button>
+            <select class="select" id="bq-channel" aria-label="پیام‌رسان">
+              ${MESSENGERS.map((m) => `<option value="${esc(m.id)}" ${channel === m.id ? 'selected' : ''}>${esc(m.icon)} ${esc(m.label)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>قالب پیام بارکد (متغیرها: {name} {code} {product} {barcode})</span>
+          <textarea class="textarea" id="bq-tpl-body" rows="4">${esc(templateBody)}</textarea>
+        </label>
+
+        ${
+          pool.length
+            ? `<div class="card stack">
+                <div class="toolbar justify-between">
+                  <strong class="small">انتخاب‌شده: ${faNumber(selectedIds.size)} از ${faNumber(pool.length)}</strong>
+                  <div class="toolbar">
+                    <button type="button" class="btn btn-sm" id="bq-sel-all">انتخاب همه</button>
+                    <button type="button" class="btn btn-sm" id="bq-sel-none">لغو همه</button>
+                  </div>
+                </div>
+                <div class="scroll-y-md stack">
+                  ${pool
+                    .map(
+                      (o) => `
+                    <label class="toolbar justify-between item-check-row">
+                      <span>
+                        <input type="checkbox" data-bq-chk="${esc(o.id)}" ${selectedIds.has(o.id) ? 'checked' : ''} />
+                        <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
+                        <span class="small muted mono ltr">${esc(o.parcel?.barcode || o.barcode)}</span>
+                      </span>
+                      <button type="button" class="btn btn-sm" data-bq-single="${esc(o.id)}">ارسال تکی</button>
+                    </label>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+              <div class="toolbar justify-end">
+                <button type="button" class="btn btn-primary" id="bq-start" ${selectedIds.size === 0 ? 'disabled' : ''}>
+                  🚀 شروع ارسال نوبتی بارکد (${faNumber(selectedIds.size)} سفارش)
+                </button>
+              </div>`
+            : '<div class="empty-state"><strong>همه بارکدها اطلاع‌رسانی شده‌اند ✔</strong><span class="small muted">سفارش جدیدی با بارکد ارسال‌نشده در صف نیست.</span></div>'
+        }
+      </div>
+    `;
+
+    body.querySelector('#bq-resume')?.addEventListener('click', () => {
+      if (!saved) return;
+      channel = saved.channel || channel;
+      templateBody = saved.templateBody || templateBody;
+      activeIds = saved.orderIds || [];
+      idx = Math.min(saved.idx || 0, Math.max(0, activeIds.length - 1));
+      sentIds = new Set(saved.sentIds || []);
+      renderQueueModal(body, close);
+    });
+
+    body.querySelector('#bq-discard')?.addEventListener('click', () => {
+      saveBarcodeQueue(null);
+      renderQueueModal(body, close);
+    });
+
+    body.querySelector('#bq-channel')?.addEventListener('change', (e) => {
+      channel = e.target.value;
+    });
+
+    body.querySelector('#bq-tpl-body')?.addEventListener('input', (e) => {
+      templateBody = e.target.value;
+    });
+
+    body.querySelector('#bq-cam-scan')?.addEventListener('click', () => {
+      openCameraScannerModal({
+        title: '📷 اسکن بارکد برای یافتن سفارش در صف',
+        onDetected: (code) => {
+          const found = enrichedAll.find(
+            (o) => String(o.parcel?.barcode || o.barcode || '').includes(code) || String(o.oc || o.code) === code.replace(/^EMP-ORD-/i, '')
+          );
+          if (found) {
+            activeIds = [found.id];
+            idx = 0;
+            sentIds = new Set();
+            renderQueueModal(body, close);
+          } else {
+            showToast(`سفارشی با بارکد «${code}» پیدا نشد.`, 'warn');
+          }
+        },
+      });
+    });
+
+    body.querySelector('#bq-sel-all')?.addEventListener('click', () => {
+      selectedIds = new Set(pool.map((o) => o.id));
+      renderQueueModal(body, close);
+    });
+
+    body.querySelector('#bq-sel-none')?.addEventListener('click', () => {
+      selectedIds.clear();
+      renderQueueModal(body, close);
+    });
+
+    body.querySelectorAll('[data-bq-chk]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        if (chk.checked) selectedIds.add(chk.dataset.bqChk);
+        else selectedIds.delete(chk.dataset.bqChk);
+        const startBtn = body.querySelector('#bq-start');
+        if (startBtn) {
+          startBtn.disabled = selectedIds.size === 0;
+          startBtn.textContent = `🚀 شروع ارسال نوبتی بارکد (${faNumber(selectedIds.size)} سفارش)`;
+        }
+      });
+    });
+
+    body.querySelectorAll('[data-bq-single]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const ord = enrichedAll.find((o) => o.id === btn.dataset.bqSingle);
+        if (ord) openMessageCenterModal(ctx, { order: ord, templateId: 'tpl_barcode' });
+      });
+    });
+
+    body.querySelector('#bq-start')?.addEventListener('click', () => {
+      activeIds = pool.filter((o) => selectedIds.has(o.id)).map((o) => o.id);
+      if (!activeIds.length) return;
+      idx = 0;
+      sentIds = new Set();
+      persistQueue();
+      renderQueueModal(body, close);
+    });
+  };
 
   openDialog({
-    title: `صف اطلاع‌رسانی نوبتی بارکد (${faNumber(queue.length)} مورد)`,
-    html: queue.length
-      ? `<div class="bar-list">
-          ${queue
-            .map(
-              (o) => `
-            <div class="order-card">
-              <div class="order-card-top">
-                <div>
-                  <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
-                  <div class="small muted mono ltr">${esc(o.parcel?.barcode || o.barcode)}</div>
-                </div>
-                <button type="button" class="btn btn-sm btn-primary" data-bq-send="${esc(o.id)}">ارسال پیامک/واتساپ</button>
-              </div>
-            </div>`
-            )
-            .join('')}
-        </div>`
-      : '<div class="empty-state"><strong>همه بارکدها اطلاع‌رسانی شده‌اند ✔</strong></div>',
-    onMount(body) {
-      body.querySelectorAll('[data-bq-send]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const ord = getEnrichedOrders(ctx.store.getState()).find((o) => o.id === btn.dataset.bqSend);
-          if (ord) openMessageCenterModal(ctx, { order: ord, templateId: 'tpl_barcode' });
-        });
-      });
+    title: `📲 صف ارسال نوبتی بارکد (${faNumber(pool.length)} سفارش)`,
+    html: '',
+    onMount(body, close) {
+      renderQueueModal(body, close);
     },
   });
 }

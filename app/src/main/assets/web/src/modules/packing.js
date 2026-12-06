@@ -1,23 +1,95 @@
 /**
- * ماژول «بسته‌بندی و ارسال» (مرحله ۶)
+ * ماژول «بسته‌بندی و ارسال» (مرحله ۶ + ارتقای فاز ۴: گروه‌های تاشو، اسکن بارکد دوربین و برچسب QR)
  *
  * شامل:
  * - تمام سفارش‌های ارسال‌نشده (حتی روزهای قبل و قدیمی)
- * - گروه‌بندی (data-pkby): تاریخ، مدل محصول، نام مشتری، شهر (با تشخیص خودکار شهر از آدرس)
+ * - گروه‌بندی تاشو (<details class="panel pk-group">) بر اساس تاریخ، مدل محصول، نام مشتری و شهر
  * - فیلتر صف (data-pkfl): همه، بسته‌بندی‌نشده، بسته‌بندی‌شده
- * - جستجوی سریع داخل صف بسته‌بندی
+ * - اسکن سریع بارکد/QR با دوربین یا بارکدخوان USB + چاپ برچسب QR روی هر بسته
  * - تیک بسته‌بندی (data-pk) قفل‌شده با مجوز w.pack
  */
 
 import { esc, can } from '../core/security.js';
-import { faNumber, displayJalali, formatToman, normalizePersian } from '../core/jalali.js';
-import { ordersMetaRepo, detectCityFromAddress } from '../core/ordersEngine.js';
-import { showToast } from '../ui/feedback.js';
+import { faNumber, displayJalali, formatToman, normalizePersian, toJalaliISO } from '../core/jalali.js';
+import { ordersMetaRepo, detectCityFromAddress, computeOrderDelayDays } from '../core/ordersEngine.js';
+import { openCameraScannerModal } from '../services/cameraScanner.js';
+import { openPrintableQrLabelDialog } from '../services/qrSvg.js';
+import { openDialog, showToast } from '../ui/feedback.js';
 
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
 let pkFl = 'all'; // 'all' | 'todo' | 'done'
 let pkQuery = '';
 const pkOpen = new Map(); // وضعیت باز/بسته هر گروه
+
+function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
+  openDialog({
+    title: `📷 ثبت بارکد اسکن‌شده (${scannedCode})`,
+    html: `
+      <div class="stack">
+        <p class="small muted">بارکد <strong class="mono ltr">${esc(scannedCode)}</strong> در سفارش‌های فعلی پیدا نشد. برای ثبت سریع آن روی یکی از سفارش‌های صف بسته‌بندی کلیک کنید:</p>
+        <div class="scroll-y-md stack">
+          ${
+            candidates.length
+              ? candidates
+                  .slice(0, 30)
+                  .map(
+                    (o) => `
+                <div class="order-card">
+                  <div class="order-card-top">
+                    <div>
+                      <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
+                      <div class="small muted">${esc(o.product)} · ${esc(o.city || '—')} · ${displayJalali(o.date)}</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary" data-assign-ord="${esc(o.id)}">✓ ثبت روی این سفارش</button>
+                  </div>
+                </div>`
+                  )
+                  .join('')
+              : '<p class="muted small">سفارش ارسال‌نشده‌ای در صف نیست.</p>'
+          }
+        </div>
+      </div>
+    `,
+    onMount(body, close) {
+      body.querySelectorAll('[data-assign-ord]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.assignOrd;
+          const today = toJalaliISO();
+          const actor = ctx.store.getState().settings.operatorName || 'کاربر';
+          ctx.store.update((s) => {
+            const target = s.orders.find((x) => x.id === id);
+            if (!target) return;
+            const prevBc = target.parcel?.barcode || target.barcode || '—';
+            target.barcode = scannedCode;
+            target.status = 'shipped';
+            target.shipStatus = 'shipped';
+            target.delay = computeOrderDelayDays(target.date, today);
+            target.match_reason = 'اسکن دوربین در بسته‌بندی';
+            target.parcel = {
+              receiver: target.customerName,
+              city: target.city || '',
+              date: today,
+              barcode: scannedCode,
+            };
+            if (!Array.isArray(target.history)) target.history = [];
+            target.history.unshift({
+              at: Date.now(),
+              date: today,
+              by: actor,
+              field: 'بارکد (اسکن بسته‌بندی)',
+              from: prevBc,
+              to: scannedCode,
+            });
+            target.updatedAt = Date.now();
+          }, `ثبت بارکد اسکن‌شده (${scannedCode}) در بسته‌بندی`);
+          ordersMetaRepo.setOm(id, { ws: 'sent' });
+          close();
+          showToast('بارکد اسکن‌شده روی سفارش ثبت و وضعیت «ارسال‌شده» شد ✔', 'ok');
+        });
+      });
+    },
+  });
+}
 
 export function renderPackingView(root, ctx) {
   const state = ctx.store.getState();
@@ -64,10 +136,13 @@ export function renderPackingView(root, ctx) {
           <h3>📦 صف بسته‌بندی و ارسال (${faNumber(allUnshipped.length)} سفارش ارسال‌نشده)</h3>
           <p class="muted small">بسته‌بندی‌شده: ${faNumber(packedCount)} · باقی‌مانده: ${faNumber(todoCount)} (شامل همه سفارش‌های ارسال‌نشده حتی قدیمی)</p>
         </div>
-        <div class="chip-bar">
-          <button type="button" class="chip ${pkFl === 'all' ? 'active' : ''}" data-pkfl="all">همه (${faNumber(allUnshipped.length)})</button>
-          <button type="button" class="chip ${pkFl === 'todo' ? 'active' : ''}" data-pkfl="todo">در انتظار بسته‌بندی (${faNumber(todoCount)})</button>
-          <button type="button" class="chip ${pkFl === 'done' ? 'active' : ''}" data-pkfl="done">بسته‌بندی‌شده (${faNumber(packedCount)})</button>
+        <div class="toolbar">
+          <button type="button" class="btn btn-sm btn-gold" id="pk-scan-btn">📷 اسکن بارکد / QR</button>
+          <div class="chip-bar">
+            <button type="button" class="chip ${pkFl === 'all' ? 'active' : ''}" data-pkfl="all">همه (${faNumber(allUnshipped.length)})</button>
+            <button type="button" class="chip ${pkFl === 'todo' ? 'active' : ''}" data-pkfl="todo">در انتظار بسته‌بندی (${faNumber(todoCount)})</button>
+            <button type="button" class="chip ${pkFl === 'done' ? 'active' : ''}" data-pkfl="done">بسته‌بندی‌شده (${faNumber(packedCount)})</button>
+          </div>
         </div>
       </div>
 
@@ -86,9 +161,11 @@ export function renderPackingView(root, ctx) {
       !queue.length
         ? `<section class="panel empty-state"><strong>صف بسته‌بندی با این فیلتر خالی است 🎉</strong><span>همه سفارش‌های این صف رسیدگی شده‌اند.</span></section>`
         : Array.from(groups.entries())
-            .map(
-              ([label, items], idx) => `
-          <details class="panel pk-group" data-pkgroup="${esc(`${pkBy}:${label}`)}" ${pkQuery || (pkOpen.get(`${pkBy}:${label}`) ?? idx === 0) ? 'open' : ''}>
+            .map(([label, items], idx) => {
+              const gKey = `${pkBy}:${label}`;
+              const isOpen = Boolean(pkQuery) || (pkOpen.has(gKey) ? pkOpen.get(gKey) : idx === 0);
+              return `
+          <details class="panel pk-group" data-pkgroup="${esc(gKey)}" ${isOpen ? 'open' : ''}>
             <summary>
               <h3>${esc(label)}</h3>
               <span class="pill pill-warn">${faNumber(items.length)} مورد</span>
@@ -112,21 +189,43 @@ export function renderPackingView(root, ctx) {
                     <div class="small muted">${esc(o.address || 'آدرس ثبت نشده')}</div>
                     <div class="order-actions">
                       <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 جزئیات / ثبت بارکد</button>
+                      <button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">🖨️ برچسب QR</button>
                     </div>
                   </article>`;
                 })
                 .join('')}
             </div>
-          </details>`
-            )
+          </details>`;
+            })
             .join('')
     }
   `;
 
-  root.querySelectorAll('[data-pkgroup] > summary').forEach((summary) => {
-    summary.addEventListener('click', () => {
-      const group = summary.parentElement;
-      pkOpen.set(group.dataset.pkgroup, !group.open);
+  root.querySelector('#pk-scan-btn')?.addEventListener('click', () => {
+    openCameraScannerModal({
+      title: '📷 اسکن بارکد پستی یا QR سفارش در بسته‌بندی',
+      onDetected: (rawCode) => {
+        const cleanCode = rawCode.replace(/^https?:\/\/tracking\.post\.ir\/\?id=/i, '').trim();
+        const ordCode = cleanCode.replace(/^EMP-ORD-/i, '').trim();
+        const enrichedAll = ctx.store.getState().orders.map((o) => ordersMetaRepo.enrichOrder(o));
+        const matched = enrichedAll.find(
+          (o) =>
+            String(o.oc || o.code) === ordCode ||
+            String(o.parcel?.barcode || o.barcode || '') === cleanCode
+        );
+        if (matched) {
+          showToast(`سفارش #${faNumber(matched.oc || matched.code)} (${matched.customerName}) پیدا شد ✔`, 'ok');
+          ctx.actions.openOrderDetail(matched.id);
+        } else {
+          openAssignScannedBarcodeModal(ctx, cleanCode, allUnshipped);
+        }
+      },
+    });
+  });
+
+  root.querySelectorAll('.pk-group').forEach((group) => {
+    group.addEventListener('toggle', () => {
+      pkOpen.set(group.dataset.pkgroup, group.open);
     });
   });
 
@@ -177,5 +276,12 @@ export function renderPackingView(root, ctx) {
 
   root.querySelectorAll('[data-pk-barcode]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.actions.openOrderDetail(btn.dataset.pkBarcode));
+  });
+
+  root.querySelectorAll('[data-pk-qr]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ord = queue.find((x) => x.id === btn.dataset.pkQr);
+      if (ord) openPrintableQrLabelDialog(ord);
+    });
   });
 }

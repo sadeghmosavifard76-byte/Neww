@@ -378,6 +378,7 @@ function createStarterState() {
       activeRoleKey: 'admin',
       backendMode: APP_CONFIG.backendMode,
       domesticBaseUrl: APP_CONFIG.domesticServer.baseUrl,
+      lapsedBuyerDays: 60,
       alerts: {
         enabled: true,
         sound: true,
@@ -391,6 +392,83 @@ function createStarterState() {
       },
     },
   };
+}
+
+/**
+ * مهاجرت غیرمخرب اسکیمای داده به نسخه ۵ (حفظ کامل IndexedDB و بکاپ‌های قبلی)
+ */
+export function migrateStateToV5(rawState) {
+  const s = rawState && typeof rawState === 'object' ? { ...rawState } : createStarterState();
+  const prevVer = Number(s.schemaVersion || 1);
+
+  s.orders = Array.isArray(s.orders)
+    ? s.orders.map((o) => {
+        if (!o || typeof o !== 'object') return o;
+        return {
+          ...o,
+          history: Array.isArray(o.history) ? o.history : [],
+          returns: Array.isArray(o.returns) ? o.returns : [],
+          barcodeNotifiedAt: o.barcodeNotifiedAt || (o.barcodeNotified ? o.updatedAt || '' : ''),
+          barcodeNotifiedBy: o.barcodeNotifiedBy || '',
+        };
+      })
+    : [];
+
+  s.calls = Array.isArray(s.calls)
+    ? s.calls.map((c) => {
+        if (!c || typeof c !== 'object') return c;
+        const time = typeof c.time === 'string' ? c.time.trim() : '';
+        const ts = Number.isFinite(Number(c.ts)) ? Number(c.ts) : 0;
+        const direction = c.direction === 'inbound' || c.direction === 'outbound' ? c.direction : 'outbound';
+        const missed =
+          typeof c.missed === 'boolean'
+            ? c.missed
+            : c.result === 'بی‌پاسخ' || c.result === 'عدم پاسخ';
+        return {
+          ...c,
+          date: c.date || toJalaliISO(),
+          time,
+          ts,
+          direction,
+          missed,
+          durationSec: Number.isFinite(Number(c.durationSec)) ? Math.max(0, Math.round(Number(c.durationSec))) : 0,
+          operator: c.operator || 'نامشخص',
+          topic: c.topic || 'سایر',
+        };
+      })
+    : [];
+
+  s.expenses = Array.isArray(s.expenses)
+    ? s.expenses.map((e) => {
+        if (!e || typeof e !== 'object') return e;
+        return {
+          ...e,
+          date: e.date || toJalaliISO(),
+          title: e.title || e.note || 'هزینه',
+          amount: Math.max(0, Math.round(Number(e.amount) || 0)),
+          category: e.category || e.type || 'سایر',
+          customerPhone: e.customerPhone || '',
+          orderId: e.orderId || '',
+        };
+      })
+    : [];
+
+  s.users = Array.isArray(s.users)
+    ? s.users.map((u) => ({
+        ...u,
+        active: u?.active !== false,
+      }))
+    : [];
+
+  s.settings = {
+    ...(s.settings || {}),
+    lapsedBuyerDays: Number(s.settings?.lapsedBuyerDays) >= 7 ? Number(s.settings.lapsedBuyerDays) : 60,
+  };
+
+  if (prevVer < 5) {
+    s.schemaVersion = 5;
+  }
+  return s;
 }
 
 class AppStore {
@@ -416,7 +494,7 @@ class AppStore {
           mergedTemplates.push(tpl);
         }
       });
-      return {
+      return migrateStateToV5({
         ...starter,
         ...parsed,
         templates: mergedTemplates,
@@ -444,9 +522,9 @@ class AppStore {
             : starter.supportChat.threads,
         },
         users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : starter.users,
-      };
+      });
     } catch {
-      return createStarterState();
+      return migrateStateToV5(createStarterState());
     }
   }
 
@@ -511,12 +589,11 @@ class AppStore {
 
   replaceAll(newState, auditAction = 'بازیابی نسخه پشتیبان') {
     const starter = createStarterState();
-    this.#state = {
+    this.#state = migrateStateToV5({
       ...starter,
       ...newState,
-      schemaVersion: 4,
       updatedAt: Date.now(),
-    };
+    });
     if (auditAction) {
       this.#state.auditLog.unshift({
         id: uid('log'),

@@ -247,37 +247,69 @@ export function mapRowsToPbxCalls(rows, defaultOperator = 'اپراتور خط')
   const cTime = findCol(['ساعت', 'time']);
   const cPhone = findCol(['شماره', 'مبدا', 'تماس گیرنده', 'caller', 'phone', 'src']);
   const cStatus = findCol(['وضعیت', 'نتیجه', 'disposition', 'status']);
+  const cDir = findCol(['جهت', 'نوع تماس', 'direction', 'type']);
   const cDur = findCol(['مدت', 'ثانیه', 'duration']);
+  const cOp = findCol(['اپراتور', 'داخلی', 'پاسخگو', 'operator', 'ext', 'agent']);
+  const cTopic = findCol(['موضوع', 'topic']);
   const cName = findCol(['نام', 'مشتری', 'name']);
+
+  const parseDuration = (raw) => {
+    const s = String(raw || '').trim();
+    const mmss = s.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (mmss) {
+      if (mmss[3] !== undefined) {
+        return Number(mmss[1]) * 3600 + Number(mmss[2]) * 60 + Number(mmss[3]);
+      }
+      return Number(mmss[1]) * 60 + Number(mmss[2]);
+    }
+    return Number(s.replace(/\D/g, '')) || 0;
+  };
 
   const list = [];
   for (let i = 1; i < rows.length; i += 1) {
     const r = rows[i];
     const phone = normalizePhone(r[cPhone >= 0 ? cPhone : 0]);
     if (!phone) continue;
+
+    const rawDateCell = cleanText(cDate >= 0 ? r[cDate] : '', 32);
+    const rawTimeCell = cleanText(cTime >= 0 ? r[cTime] : '', 16);
+    const timeMatch = (rawTimeCell || rawDateCell).match(/\b(\d{1,2}):(\d{2})(?::\d{2})?\b/);
+    const timeStr = timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : '';
+    const dateMatch = rawDateCell.replace(/-/g, '/').match(/(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+    const dateStr = dateMatch
+      ? `${dateMatch[1]}/${dateMatch[2].padStart(2, '0')}/${dateMatch[3].padStart(2, '0')}`
+      : toJalaliISO();
+
     const statusRaw = normalizePersian(cStatus >= 0 ? r[cStatus] : '');
-    const dur = Number(String(cDur >= 0 ? r[cDur] : '0').replace(/\D/g, '')) || 0;
+    const dirRaw = normalizePersian(cDir >= 0 ? r[cDir] : '');
+    const direction =
+      dirRaw.includes('خروجی') || dirRaw.includes('outbound') || dirRaw === 'out' ? 'outbound' : 'inbound';
+    const dur = parseDuration(cDur >= 0 ? r[cDur] : '0');
+    const operator = cleanText(cOp >= 0 ? r[cOp] : '', 50) || defaultOperator;
+    const topic = cleanText(cTopic >= 0 ? r[cTopic] : '', 80) || 'تماس خط تلفن (PBX)';
+
     const missed =
       statusRaw.includes('از دست') ||
       statusRaw.includes('بی پاسخ') ||
       statusRaw.includes('no answer') ||
       statusRaw.includes('missed') ||
       statusRaw.includes('busy') ||
-      (cDur >= 0 && dur === 0 && !statusRaw.includes('پاسخ'));
+      (direction === 'inbound' && cDur >= 0 && dur === 0 && !statusRaw.includes('پاسخ'));
 
     list.push({
       id: uid('pbx'),
-      date: cleanText(cDate >= 0 ? r[cDate] : '', 20) || toJalaliISO(),
-      time: cleanText(cTime >= 0 ? r[cTime] : '', 10) || '',
-      operator: defaultOperator,
+      date: dateStr,
+      time: timeStr,
+      ts: null,
+      operator,
       customerName: cleanText(cName >= 0 ? r[cName] : '', 80) || 'تماس ورودی خط تلفن',
       phone,
-      topic: 'تماس خط تلفن (PBX)',
-      result: missed ? 'عدم پاسخ' : 'پاسخ داد',
+      topic,
+      result: missed ? 'بی‌پاسخ' : 'پاسخ داده شد',
       followUpDate: missed ? toJalaliISO() : '',
       followUpDone: !missed,
       missed,
-      direction: 'inbound',
+      direction,
       durationSec: dur,
       summary: missed ? 'تماس از دست رفته ثبت‌شده از فایل PBX (نیازمند تماس مجدد)' : `مکالمه خط تلفن (${dur} ثانیه)`,
     });

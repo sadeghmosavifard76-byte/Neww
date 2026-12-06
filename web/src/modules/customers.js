@@ -28,6 +28,17 @@ import {
   exportCrm18Csv,
   OM_PAYMENT_LABELS,
 } from '../core/crmEngine.js';
+import {
+  collectUnifiedCalls,
+  filterCallsByRange,
+  buildHourlyDistribution,
+  buildWeekdayDistribution,
+  buildMissedCallsReport,
+  buildOperatorStats,
+  buildCallToOrderImpact,
+  renderCallAnalyticsDashboardHtml,
+  bindCallAnalyticsDashboardEvents,
+} from '../core/crmAnalytics.js';
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
 
@@ -41,6 +52,7 @@ const ui = {
   limit: 60,
   clubTier: 'all',
   clubLimit: 60,
+  callRange: { preset: '30d', from: '', to: '' },
 };
 
 let searchTimer = null;
@@ -53,6 +65,7 @@ const SEGMENT_CHIPS = [
   { key: 'VIP', label: 'VIP' },
   { key: 'big_spender', label: 'پرخرید' },
   { key: 'loyal', label: 'وفادار' },
+  { key: 'lapsed_buyer', label: 'خریدار قدیمی' },
   { key: 'churn', label: 'در خطر ریزش' },
   { key: 'new', label: 'جدید' },
   { key: 'ret_ex', label: 'مرجوعی/تعویض' },
@@ -165,6 +178,20 @@ export function renderCustomersView(root, ctx) {
     </div>
   `;
 
+  const crmData = crmRepo.getData();
+  const unifiedCalls = collectUnifiedCalls(state, crmData);
+  const filteredCalls = filterCallsByRange(unifiedCalls, ui.callRange);
+  const analyticsBundle = {
+    rangeState: ui.callRange,
+    hourly: buildHourlyDistribution(filteredCalls),
+    weekday: buildWeekdayDistribution(filteredCalls),
+    missedReport: buildMissedCallsReport(filteredCalls, unifiedCalls),
+    operatorStats: buildOperatorStats(filteredCalls),
+    impact: buildCallToOrderImpact(filteredCalls, state.orders, crmData.om || {}, 30),
+    totalFiltered: filteredCalls.length,
+    idPrefix: 'cusca',
+  };
+
   let bodyHtml = '';
   if (ui.subTab === 'list') bodyHtml = renderListTab(allProfiles, canEdit, canExportCsv);
   else if (ui.subTab === 'birthdays') bodyHtml = renderBirthdaysTab(allProfiles);
@@ -172,7 +199,7 @@ export function renderCustomersView(root, ctx) {
   else if (ui.subTab === 'sales') bodyHtml = renderSalesTab(allProfiles);
   else if (ui.subTab === 'report') bodyHtml = renderReportTab(allProfiles);
   else if (ui.subTab === 'notes') bodyHtml = renderNotesTab(allProfiles);
-  else bodyHtml = renderCallStatsTab(allProfiles);
+  else bodyHtml = renderCallStatsTab(filteredCalls, analyticsBundle);
 
   root.innerHTML = `
     ${shortcutBar}
@@ -204,7 +231,7 @@ export function renderCustomersView(root, ctx) {
     });
   });
 
-  bindSubTabEvents(root, ctx, allProfiles);
+  bindSubTabEvents(root, ctx, allProfiles, analyticsBundle);
 }
 
 function renderListTab(allProfiles, canEdit, canExportCsv) {
@@ -293,11 +320,12 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
                   </div>
                   <div class="toolbar">
                     ${p.tags
-                      .slice(0, 2)
+                      .slice(0, 3)
                       .map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`)
                       .join('')}
                     <span class="small muted">${faNumber(p.orderCount)} سفارش · ${formatToman(p.netSales)}</span>
                   </div>
+                  ${p.lapsedSubtitle ? `<div class="small pill pill-warn mt-1">🕰️ ${esc(p.lapsedSubtitle)}</div>` : ''}
                   ${p.lastOrderDate ? `<div class="small muted">آخرین خرید: ${displayJalali(p.lastOrderDate)}</div>` : ''}
                 </article>`
                 )
@@ -547,12 +575,9 @@ function renderNotesTab(allProfiles) {
   `;
 }
 
-function renderCallStatsTab(allProfiles) {
-  const allCalls = allProfiles.flatMap((p) => p.calls);
-  const answered = allCalls.filter((c) => c.result === 'پاسخ داده شد' || c.result === 'سفارش ثبت شد').length;
-  const missed = allCalls.filter((c) => c.result === 'بی‌پاسخ' || c.missed).length;
+function renderCallStatsTab(filteredCalls, analyticsBundle) {
   const topicMap = new Map();
-  for (const c of allCalls) {
+  for (const c of filteredCalls) {
     const t = c.topic || 'سایر';
     topicMap.set(t, (topicMap.get(t) || 0) + 1);
   }
@@ -561,20 +586,24 @@ function renderCallStatsTab(allProfiles) {
     .map(([label, value]) => ({ label, value, display: `${faNumber(value)} تماس` }));
 
   return `
-    <section class="kpi-grid">
-      <div class="kpi-card info"><span class="kpi-label">کل تماس‌ها</span><strong class="kpi-value">${faNumber(allCalls.length)}</strong></div>
-      <div class="kpi-card ok"><span class="kpi-label">پاسخ داده‌شده / منجر به سفارش</span><strong class="kpi-value">${faNumber(answered)}</strong></div>
-      <div class="kpi-card bad"><span class="kpi-label">بی‌پاسخ</span><strong class="kpi-value">${faNumber(missed)}</strong></div>
-    </section>
+    ${renderCallAnalyticsDashboardHtml({ ...analyticsBundle, mode: 'full' })}
     <section class="panel">
-      <h3>📞 فراوانی موضوع تماس‌ها</h3>
+      <h3>📞 فراوانی موضوع تماس‌های بازه</h3>
       ${renderBarList(topicBars)}
     </section>
   `;
 }
 
-function bindSubTabEvents(root, ctx, allProfiles) {
+function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
   attachJalaliPickers(root);
+  if (ui.subTab === 'calls') {
+    bindCallAnalyticsDashboardEvents(root, {
+      ...analyticsBundle,
+      onRerender: () => renderCustomersView(root, ctx),
+      onOpenProfile: (phone) => ctx.actions.openCustomerProfile?.(phone),
+      onRegisterCallback: (preset) => ctx.actions.openCallForm?.(preset),
+    });
+  }
 
   // جستجو با تأخیر ۲۰۰ms و حفظ مکان‌نما (بخش ۱۰)
   const searchEl = root.querySelector('#cus-search');

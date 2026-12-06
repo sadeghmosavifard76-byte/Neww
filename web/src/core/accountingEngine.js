@@ -35,15 +35,16 @@ export const PAYMENT_METHOD_KEYS = Object.freeze([
 export const INSTALLMENT_PLATFORMS = Object.freeze(['snap', 'digi', 'torob']);
 
 export const EXPENSE_CATEGORIES = Object.freeze([
+  { key: 'pack', label: 'بسته‌بندی', icon: '📦' },
+  { key: 'gift', label: 'هدیه و اشانتیون', icon: '🎁' },
+  { key: 'transport', label: 'حمل‌ونقل و پیک', icon: '🚚' },
   { key: 'ads', label: 'تبلیغات و بازاریابی', icon: '📣' },
   { key: 'pay', label: 'حقوق و دستمزد پرسنل', icon: '👥' },
   { key: 'rent', label: 'اجاره و قبوض', icon: '🏢' },
-  { key: 'pack', label: 'بسته‌بندی و ارسال کلی', icon: '📦' },
   { key: 'internet', label: 'اینترنت، نرم‌افزار و سرور', icon: '🌐' },
   { key: 'photo', label: 'عکاسی، مدل و تولید محتوا', icon: '📸' },
   { key: 'bankfee', label: 'کارمزد بانکی و شاپرک', icon: '🏦' },
   { key: 'repair', label: 'تعمیرات و نگهداری', icon: '🛠️' },
-  { key: 'transport', label: 'حمل‌ونقل و پیک شهری', icon: '🚚' },
   { key: 'consulting', label: 'حسابداری، حقوقی و مشاوره', icon: '⚖️' },
   { key: 'oth', label: 'سایر هزینه‌ها', icon: '🧾' },
 ]);
@@ -595,15 +596,21 @@ export const Calc = Object.freeze({
     const depositOnly = Boolean(om.depositOnly);
     const payKey = Validator.normalizePayMethod(om.payment || order.paymentMethod);
 
-    // مرجوعی یا تعویض دقیقاً طبق بخش ۴-۳
+    // مرجوعی یا تعویض دقیقاً طبق بخش ۴-۳ (و پشتیبانی از مرجوعی‌های جزئی ثبت‌شده روی order.returns)
     let returnAmount = 0;
     if (!cancelled) {
+      const orderReturnsSum = Array.isArray(order.returns)
+        ? order.returns.reduce((acc, ret) => acc + Money.roundMoney(ret?.refundAmount || 0), 0)
+        : 0;
       if (om.type === 'return') {
-        returnAmount = Money.roundMoney(Number(om.returnAmount) > 0 ? om.returnAmount : gross);
+        const omRet = Money.roundMoney(Number(om.returnAmount) > 0 ? om.returnAmount : gross);
+        returnAmount = orderReturnsSum > 0 ? Math.min(gross, Math.max(omRet, orderReturnsSum)) : omRet;
       } else if (om.type === 'exchange') {
         const oldVal = Money.roundMoney(Number(om.returnAmount) > 0 ? om.returnAmount : gross);
         const newVal = Money.roundMoney(Number(om.newPrice) || 0);
         returnAmount = oldVal - newVal;
+      } else if (orderReturnsSum > 0) {
+        returnAmount = Math.min(gross, orderReturnsSum);
       }
     }
 
@@ -1008,6 +1015,192 @@ export const Calc = Object.freeze({
         return { ...s, commission: comm };
       })
       .sort((a, b) => b.commission - a.commission);
+  },
+
+  /**
+   * محاسبه سود خالص ماهانه برای N ماه شمسی (پیش‌فرض ۱۲ ماه)
+   * فرمول پایه: Σ(فروش − خرید − مرجوعی و هزینه‌های سفارش) − Σ(هزینه‌های متفرقه و مشتری)
+   * با کلید جداگانه deductCommission برای کسر اختیاری پورسانت فروشندگان
+   */
+  calculateMonthlyNetProfit(
+    orders,
+    accData,
+    omMap = {},
+    cxMap = {},
+    { anchorYm = toJalaliISO().slice(0, 7), monthsCount = 12, deductCommission = false } = {}
+  ) {
+    const months = [];
+    for (let i = monthsCount - 1; i >= 0; i -= 1) {
+      const ym = Dates.shiftYM(anchorYm, -i);
+      const s = Calc.calculatePeriodSummary({ orders, accData, omMap, cxMap, filters: { month: ym } });
+      const sellerComms = Calc.calculateSellerCommissions(s.rows, accData.settings || {});
+      const sellerCommission = sellerComms.reduce((acc, c) => acc + c.commission, 0);
+      const confirmedRows = s.rows.filter((r) => !r.cancelled && !r.depositOnly && !r.missingBuy);
+      const confirmedProfitSum = confirmedRows.reduce((acc, r) => acc + r.profit, 0);
+      const avgProfitConfirmed =
+        confirmedRows.length > 0 ? Money.roundMoney(confirmedProfitSum / confirmedRows.length) : 0;
+
+      const netProfit = deductCommission ? s.finalProfit - sellerCommission : s.finalProfit;
+      months.push({
+        ym,
+        sales: s.netSales,
+        grossSales: s.grossSales,
+        buy: s.totalBuy,
+        returns: s.totalReturns,
+        expenses: s.expensesTotal + s.customerCostsTotal,
+        sellerCommission,
+        gatewayCommission: s.totalCommission,
+        baseProfit: s.finalProfit,
+        profit: netProfit,
+        netProfit,
+        missingBuyCount: s.missingBuyCount,
+        confirmedCount: confirmedRows.length,
+        avgProfitConfirmed,
+        isApprox: s.estimatedCount > 0 || s.missingBuyCount > 0,
+      });
+    }
+    const currentMonth = months[months.length - 1] || null;
+    const totalNetProfit = months.reduce((acc, m) => acc + m.netProfit, 0);
+    return {
+      months,
+      currentMonth,
+      totalNetProfit,
+      deductCommission: Boolean(deductCommission),
+      approxLabel: 'سود تقریبی است',
+    };
+  },
+
+  /**
+   * سودآوری در ۵ بُعد: فروشنده (seller)، تأمین‌کننده (supplier)، محصول (product)،
+   * روش پرداخت (payMethod) و ماه (month)
+   * تضمین ریاضی: جمع ستون سود در هر بُعد دقیقاً برابر جمع سود سفارش‌های فعال است.
+   */
+  buildProfitBreakdown(rows, dimension = 'seller') {
+    const payLabelMap = Object.fromEntries(PAYMENT_METHOD_KEYS.map((p) => [p.key, p.label]));
+    const map = new Map();
+    let totalProfit = 0;
+    let totalSales = 0;
+    let totalBuy = 0;
+
+    for (const r of rows || []) {
+      if (r.cancelled || r.depositOnly) continue;
+      let key = 'نامشخص';
+      if (dimension === 'seller') key = cleanText(r.order?.seller, 80) || 'نامشخص';
+      else if (dimension === 'supplier') key = normalizeSupplierName(r.order?.supplier);
+      else if (dimension === 'product') key = cleanText(r.order?.product, 90) || 'نامشخص';
+      else if (dimension === 'payMethod') key = payLabelMap[r.payKey] || r.payKey || 'سایر';
+      else if (dimension === 'month') key = String(r.order?.date || '').slice(0, 7) || 'نامشخص';
+
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          label: key,
+          orders: 0,
+          sales: 0,
+          buy: 0,
+          totalCosts: 0,
+          returns: 0,
+          profit: 0,
+          orderIds: [],
+        });
+      }
+      const g = map.get(key);
+      g.orders += 1;
+      g.sales += r.netSales;
+      g.buy += r.buy;
+      g.totalCosts += r.totalCosts;
+      g.returns += Math.max(0, r.returnAmount);
+      g.profit += r.profit;
+      g.orderIds.push(r.orderId);
+
+      totalProfit += r.profit;
+      totalSales += r.netSales;
+      totalBuy += r.buy;
+    }
+
+    const items = Array.from(map.values()).map((g) => ({
+      ...g,
+      marginBp: g.sales > 0 ? Math.round((g.profit / g.sales) * 10000) : 0,
+      marginPct: g.sales > 0 ? Math.round((g.profit / g.sales) * 1000) / 10 : 0,
+    }));
+
+    return {
+      dimension,
+      items,
+      totals: {
+        orders: items.reduce((a, x) => a + x.orders, 0),
+        sales: totalSales,
+        buy: totalBuy,
+        profit: totalProfit,
+        marginBp: totalSales > 0 ? Math.round((totalProfit / totalSales) * 10000) : 0,
+      },
+    };
+  },
+
+  /** تفکیک فروش و سفارش‌ها به تفکیک روش پرداخت با لیست سفارش‌ها برای کلیک و مشاهده */
+  buildPaymentMethodSplit(rows) {
+    const payLabelMap = Object.fromEntries(PAYMENT_METHOD_KEYS.map((p) => [p.key, p.label]));
+    const map = new Map();
+    let totalSales = 0;
+
+    for (const r of rows || []) {
+      if (r.cancelled || r.depositOnly) continue;
+      const pk = r.payKey || 'other';
+      if (!map.has(pk)) {
+        map.set(pk, {
+          payKey: pk,
+          label: payLabelMap[pk] || pk,
+          ordersCount: 0,
+          sales: 0,
+          profit: 0,
+          rows: [],
+        });
+      }
+      const g = map.get(pk);
+      g.ordersCount += 1;
+      g.sales += r.netSales;
+      g.profit += r.profit;
+      g.rows.push(r);
+      totalSales += r.netSales;
+    }
+
+    return Array.from(map.values())
+      .map((g) => ({
+        ...g,
+        sharePct: totalSales > 0 ? Math.round((g.sales / totalSales) * 100) : 0,
+      }))
+      .sort((a, b) => b.sales - a.sales);
+  },
+
+  /** گزارش مرجوعی‌ها بر اساس دلیل (پشتیبانی از order.returns و om.type='return') */
+  buildReturnReasonsReport(orders, accData, omMap = {}) {
+    const map = new Map();
+    const addEntry = (reason, refund, restocked, orderId) => {
+      const k = cleanText(reason, 80) || 'ثبت‌نشده';
+      if (!map.has(k)) {
+        map.set(k, { reason: k, count: 0, refundAmount: 0, restockedCount: 0, orderIds: [] });
+      }
+      const g = map.get(k);
+      g.count += 1;
+      g.refundAmount += Money.roundMoney(refund);
+      if (restocked) g.restockedCount += 1;
+      if (orderId && !g.orderIds.includes(orderId)) g.orderIds.push(orderId);
+    };
+
+    for (const o of (orders || []).filter((x) => !x.archived)) {
+      const om = omMap?.[o.id] || {};
+      const fin = accData?.orderFin?.[o.id] || {};
+      if (Array.isArray(o.returns) && o.returns.length > 0) {
+        for (const ret of o.returns) {
+          addEntry(ret.reason || fin.returnReason || 'سایر دلایل', ret.refundAmount || 0, Boolean(ret.restock || ret.restocked), o.id);
+        }
+      } else if (om.type === 'return' || om.type === 'exchange') {
+        const amt = Money.roundMoney(Number(om.returnAmount) > 0 ? om.returnAmount : orderAmountToman(o));
+        addEntry(fin.returnReason || om.returnReason || 'ثبت‌نشده', amt, false, o.id);
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || b.refundAmount - a.refundAmount);
   },
 });
 
@@ -1471,8 +1664,15 @@ export const Reports = Object.freeze({
     for (const [phone, cx] of Object.entries(cxMap || {})) {
       const totalCx = (cx.expenses || []).reduce((acc, x) => acc + Money.roundMoney(x.amount), 0);
       if (map.has(phone)) {
-        map.get(phone).cxCosts = totalCx;
+        map.get(phone).cxCosts += totalCx;
         if (cx.name) map.get(phone).name = cx.name;
+      }
+    }
+
+    for (const exp of (accData.expenses || []).filter((x) => !x.deletedAt && x.customerPhone)) {
+      const cPhone = toCanonicalPhone(exp.customerPhone);
+      if (cPhone && map.has(cPhone)) {
+        map.get(cPhone).cxCosts += Money.roundMoney(exp.amount);
       }
     }
 
@@ -1711,36 +1911,6 @@ export class PeriodLockedError extends Error {
   }
 }
 
-const isRecordMap = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-
-/** دو نسخه از یک ردیف: تازه‌تر برنده است و حذف نرم از بین نمی‌رود */
-function newerRow(local, remote) {
-  const win = Number(local?.updatedAt || 0) > Number(remote?.updatedAt || 0) ? local : remote;
-  const deletedAt = local?.deletedAt || remote?.deletedAt;
-  return deletedAt && isRecordMap(win) ? { ...win, deletedAt } : win;
-}
-
-/** ادغام حسابداری هنگام دریافت، تا ثبت‌های ارسال‌نشده‌ی همین دستگاه پاک نشوند */
-function mergeAccounting(local, remote) {
-  const out = { ...remote };
-  for (const [key, mine] of Object.entries(local)) {
-    const theirs = remote[key];
-    if (key === 'settings' || key === 'audit') continue;
-    if (Array.isArray(mine) && Array.isArray(theirs) && [...mine, ...theirs].every((r) => r?.id)) {
-      const map = new Map(theirs.map((r) => [r.id, r]));
-      for (const r of mine) map.set(r.id, map.has(r.id) ? newerRow(r, map.get(r.id)) : r);
-      out[key] = Array.from(map.values());
-    } else if (isRecordMap(mine) && isRecordMap(theirs)) {
-      const merged = { ...mine, ...theirs };
-      for (const k of Object.keys(mine)) {
-        if (k in theirs && isRecordMap(mine[k])) merged[k] = newerRow(mine[k], theirs[k]);
-      }
-      out[key] = merged;
-    }
-  }
-  return out;
-}
-
 class AccountingRepository {
   #data;
   #listeners = new Set();
@@ -1940,11 +2110,14 @@ class AccountingRepository {
     const record = {
       id: prev?.id || newUuid(),
       type: EXPENSE_CATEGORIES.some((c) => c.key === input.type) ? input.type : 'oth',
+      title: cleanText(input.title || input.note, 120),
       amount: amtCheck.value,
       date: parsedDate.iso,
-      note: cleanText(input.note, 220),
+      note: cleanText(input.note || input.title, 220),
       payMethod: Validator.normalizePayMethod(input.payMethod || 'cash'),
       accountId: cleanText(input.accountId || 'acc_bank_main', 60),
+      customerPhone: toCanonicalPhone(input.customerPhone) || '',
+      orderId: cleanText(input.orderId || '', 60),
       receiptImg: imgCheck.value,
       recur: {
         every: ['none', 'monthly', 'quarterly', 'yearly'].includes(input.recur?.every) ? input.recur.every : 'none',
@@ -2285,11 +2458,53 @@ class AccountingRepository {
     for (const a of snap.audit || []) {
       if (a?.id && !auditMap.has(a.id)) auditMap.set(a.id, a);
     }
-    this.#data = {
-      ...this.#data,
-      ...(keepLocal ? mergeAccounting(this.#data, snap) : snap),
-      audit: Array.from(auditMap.values()).sort((a, b) => (b.at || 0) - (a.at || 0)),
-    };
+    const mergedAudit = Array.from(auditMap.values()).sort((a, b) => (b.at || 0) - (a.at || 0));
+
+    if (!keepLocal) {
+      this.#data = {
+        ...this.#data,
+        ...snap,
+        audit: mergedAudit,
+      };
+    } else {
+      const mergeList = (localArr = [], remoteArr = []) => {
+        const map = new Map();
+        for (const item of localArr) {
+          if (item?.id) map.set(item.id, item);
+        }
+        for (const item of remoteArr) {
+          if (!item?.id) continue;
+          const prev = map.get(item.id);
+          if (!prev || (item.updatedAt || 0) >= (prev.updatedAt || 0) || (item.version || 0) > (prev.version || 0)) {
+            map.set(item.id, item);
+          }
+        }
+        return Array.from(map.values());
+      };
+
+      const mergedOrderFin = { ...(this.#data.orderFin || {}) };
+      for (const [k, v] of Object.entries(snap.orderFin || {})) {
+        const prev = mergedOrderFin[k];
+        if (!prev || (v?.updatedAt || 0) >= (prev?.updatedAt || 0) || (v?.version || 0) > (prev?.version || 0)) {
+          mergedOrderFin[k] = v;
+        }
+      }
+
+      this.#data = {
+        ...this.#data,
+        ...snap,
+        orderFin: mergedOrderFin,
+        expenses: mergeList(this.#data.expenses, snap.expenses),
+        suppliers: mergeList(this.#data.suppliers, snap.suppliers),
+        accounts: mergeList(this.#data.accounts, snap.accounts),
+        payments: mergeList(this.#data.payments, snap.payments),
+        cheques: mergeList(this.#data.cheques, snap.cheques),
+        journal: mergeList(this.#data.journal, snap.journal),
+        inventory: mergeList(this.#data.inventory, snap.inventory),
+        periods: { ...(this.#data.periods || {}), ...(snap.periods || {}) },
+        audit: mergedAudit,
+      };
+    }
     this.#persist(this.#data);
     this.#emit();
   }

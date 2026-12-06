@@ -145,6 +145,7 @@ function openUserPermsModal(ctx, user) {
           target.permissions = permissions;
           target.canViewPrivate = canViewPrivate;
         }, `به‌روزرسانی نقش و مجوزهای ریز همکار: ${user.name} (${roleKey})`);
+        getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
 
         close();
         showToast('مجوزهای همکار ذخیره شد.', 'ok');
@@ -358,7 +359,11 @@ export async function renderToolsView(root, ctx) {
               <option value="right" ${dial.side === 'right' ? 'selected' : ''}>پایین سمت راست</option>
             </select>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" id="save-ux-btn">ذخیره تنظیمات هشدار و دکمه سریع</button>
+          <div class="field">
+            <label for="lapsed-days-in">آستانه روز «خریدار قدیمی» (حداقل ۲ خرید و بدون خرید جدید)</label>
+            <input type="number" class="input ltr" id="lapsed-days-in" min="7" max="730" value="${esc(state.settings.lapsedBuyerDays || 60)}" />
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="save-ux-btn">ذخیره تنظیمات هشدار، CRM و دکمه سریع</button>
         </div>
       </section>
     </div>
@@ -381,13 +386,14 @@ export async function renderToolsView(root, ctx) {
             <div class="order-card">
               <div class="order-card-top">
                 <div>
-                  <strong>${esc(u.name)} ${isSelf ? '<span class="pill pill-info">شما (قفل ویرایش نقش)</span>' : ''}</strong>
+                  <strong>${esc(u.name)} ${isSelf ? '<span class="pill pill-info">شما (قفل ویرایش نقش)</span>' : ''} ${u.active === false ? '<span class="pill pill-bad">غیرفعال</span>' : '<span class="pill pill-ok">فعال</span>'}</strong>
                   <div class="small muted">نقش: ${esc(ROLE_PRESETS[u.roleKey]?.label || u.roleKey)} · ${faNumber(permCount)} مجوز · ${u.canViewPrivate ? 'محرمانه باز' : 'محدود عملیاتی'}</div>
                 </div>
                 ${
                   isAdmin
                     ? `<div class="toolbar">
                         <button type="button" class="btn btn-sm" data-usr-perms="${esc(u.id)}" ${isSelf ? 'disabled title="تغییر نقش خود مجاز نیست"' : ''}>🔐 مجوزها</button>
+                        <button type="button" class="btn btn-sm" data-usr-active="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>${u.active === false ? '▶ فعال‌سازی' : '⏸ غیرفعال'}</button>
                         <button type="button" class="btn btn-sm" data-usr-priv="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>${u.canViewPrivate ? '🔒 بستن محرمانه' : '🔓 محرمانه'}</button>
                         <button type="button" class="btn btn-sm btn-danger" data-usr-del="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>حذف</button>
                       </div>`
@@ -655,9 +661,11 @@ export async function renderToolsView(root, ctx) {
         enabled: root.querySelector('#dial-enabled').checked,
         side: root.querySelector('#dial-side').value === 'right' ? 'right' : 'left',
       };
-    }, 'به‌روزرسانی تنظیمات هشدار و دکمه دسترسی سریع');
+      const lapsedVal = Math.max(7, Math.min(730, Number(root.querySelector('#lapsed-days-in')?.value) || 60));
+      s.settings.lapsedBuyerDays = lapsedVal;
+    }, 'به‌روزرسانی تنظیمات هشدار، آستانه خریدار قدیمی و دکمه دسترسی سریع');
     ctx.actions.applyShellPreferences?.();
-    showToast('تنظیمات هشدارها و دکمه دسترسی سریع ذخیره شد.', 'ok');
+    showToast('تنظیمات ذخیره شد.', 'ok');
   });
 
   // Templates CRUD
@@ -765,6 +773,7 @@ export async function renderToolsView(root, ctx) {
             });
             if (!s.lists.sellers.includes(name)) s.lists.sellers.push(name);
           }, `افزودن همکار جدید: ${name}`);
+          getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
           close();
           showToast('عضو جدید به تیم اضافه شد.', 'ok');
         });
@@ -777,6 +786,25 @@ export async function renderToolsView(root, ctx) {
       if (!isAdmin) return;
       const u = (state.users || []).find((x) => x.id === btn.dataset.usrPerms);
       if (u) openUserPermsModal(ctx, u);
+    });
+  });
+
+  root.querySelectorAll('[data-usr-active]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!isAdmin) return;
+      const id = btn.dataset.usrActive;
+      const target = (state.users || []).find((x) => x.id === id);
+      if (!target || isSameOperatorUser(target, state)) {
+        showToast('غیرفعال کردن حساب خودتان مجاز نیست.', 'bad');
+        return;
+      }
+      const nextActive = target.active === false;
+      ctx.store.update((s) => {
+        const u = (s.users || []).find((x) => x.id === id);
+        if (u) u.active = nextActive;
+      }, `${nextActive ? 'فعال‌سازی' : 'غیرفعال‌سازی'} همکار: ${target.name}`);
+      getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
+      showToast(nextActive ? 'عضو تیم فعال شد.' : 'عضو تیم غیرفعال شد.', 'ok');
     });
   });
 
@@ -798,6 +826,7 @@ export async function renderToolsView(root, ctx) {
         else sec.delete('priv');
         u.sections = Array.from(sec);
       }, `تغییر سطح دسترسی محرمانه همکار: ${target.name}`);
+      getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
     });
   });
 
@@ -813,6 +842,7 @@ export async function renderToolsView(root, ctx) {
       ctx.store.update((s) => {
         s.users = (s.users || []).filter((x) => x.id !== id);
       }, `حذف عضو تیم: ${target.name}`);
+      getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
       showToast('کاربر از فهرست تیم حذف شد.', 'ok');
     });
   });

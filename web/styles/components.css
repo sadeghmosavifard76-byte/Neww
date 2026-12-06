@@ -865,23 +865,25 @@ button.kpi-card:hover {
   }
 }
 
-
 /* زیرتب‌های حسابداری */
 .subtabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
 .subtab-btn { flex: none; white-space: nowrap; min-height: 40px; padding: 8px 14px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--surface); color: var(--ink-secondary); font-size: 0.83rem; font-weight: 700; }
 .subtab-btn.active { background: var(--brand); border-color: var(--brand); color: #fff; }
 
 /* فیلتر جمع‌شونده حسابداری */
-.acc-filters { flex: 1 1 100%; }
+.acc-filters { flex: 1 100%; }
 .acc-filters > summary { display: inline-flex; list-style: none; cursor: pointer; }
 .acc-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .acc-filter-grid > * { width: 100%; min-width: 0; }
 
 /* جدول‌ها: به جای فشرده شدن، افقی کشیده شوند */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .table-wrap table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
 .table-wrap th, .table-wrap td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.sort-th { cursor: pointer; user-select: none; }
+.sort-th:hover { color: var(--brand); }
 
-/* چیدمان مرتب موبایل */
+/* چیدمان مرتب موبایل (۳۸۰px+) */
 @media (max-width: 780px) {
   #btn-link-orders, #btn-theme-toggle { display: none; }
   .brand-copy h1 { white-space: nowrap; font-size: 0.92rem; }
@@ -889,7 +891,7 @@ button.kpi-card:hover {
   .brand-badge { display: none; }
   #conn-label { display: block; max-width: 74px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .urgent-banner { flex-wrap: nowrap; padding: 6px 8px; gap: 6px; }
-  .urgent-chips { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .urgent-chips { flex: 1; min-width: 0; display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .urgent-chips > * { flex: none; white-space: nowrap; }
   #urg-dismiss { flex: none; font-size: 0; }
   #urg-dismiss::after { content: "✕"; font-size: 0.9rem; }
@@ -897,6 +899,10 @@ button.kpi-card:hover {
   .chip-bar > * { flex: none; white-space: nowrap; }
   .main-content { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
   .quick-dial-fab { width: 48px; height: 48px; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kpi-grid .kpi-card { padding: 12px; min-width: 0; }
+  .hero-banner .toolbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .hero-banner .toolbar .btn { padding-inline: 4px; font-size: 0.76rem; }
 }
 
 /* کاشی‌های رنگی پیام‌رسان‌ها */
@@ -909,6 +915,7 @@ button.kpi-card:hover {
 .msg-eitaa { background: #c2530f; }
 .msg-rubika { background: #6d2f86; }
 .msg-instagram { background: #b3244f; }
+.msg-sms { background: #2c5282; }
 .msg-copy { background: var(--brand); }
 
 /* گروه‌های جمع‌شونده بسته‌بندی */
@@ -917,12 +924,26 @@ button.kpi-card:hover {
 .pk-group[open] > summary::after { content: "▴"; }
 .pk-group > summary h3 { flex: 1; font-size: 0.95rem; }
 .pk-group[open] > summary { margin-bottom: 12px; }
-
-/* داشبورد امروز در موبایل: کاشی‌های دوتایی */
-@media (max-width: 780px) {
-  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .kpi-grid .kpi-card { padding: 12px; min-width: 0; }
-  .hero-banner .toolbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
-  .hero-banner .toolbar .btn { padding-inline: 4px; font-size: 0.76rem; }
-}
 .pk-group .card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+
+/* نمودارهای SVG تماس‌ها و هیستوگرام */
+.svg-bar-ans { fill: var(--ok); }
+.svg-bar-miss { fill: var(--bad); }
+.svg-bar-out { fill: var(--info); }
+.svg-bar-hist { fill: var(--gold); }
+.svg-clickable { cursor: pointer; }
+.svg-clickable:hover { opacity: 0.82; }
+.svg-chart-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.svg-chart-scroll svg { min-width: 520px; }
+
+/* تایم‌لاین رویدادهای مشتری */
+.timeline-list { display: flex; flex-direction: column; gap: 8px; border-inline-start: 2px solid var(--border-strong); padding-inline-start: 12px; }
+.timeline-item { background: var(--surface-tint); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+
+/* برچسب QR قابل چاپ و اسکنر دوربین */
+.qr-box { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: #fff; color: #111; }
+.qr-svg { width: 148px; height: 148px; display: block; shape-rendering: crispEdges; }
+.scan-video { width: 100%; max-height: 260px; border-radius: var(--radius-sm); background: #111; object-fit: cover; }
+.alert-warn-panel { border-color: var(--warn); background: var(--warn-soft); }
+
+

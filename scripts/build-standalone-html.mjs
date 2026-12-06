@@ -166,7 +166,7 @@ html = html.replace(
   /<meta\s+http-equiv="Content-Security-Policy"[\s\S]*?\/>/,
   `<meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-${scriptHash}'; style-src 'sha256-${styleHash}'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-${scriptHash}'; style-src 'sha256-${styleHash}'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />`
 );
 

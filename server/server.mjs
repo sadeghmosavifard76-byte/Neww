@@ -717,7 +717,7 @@ function serveStatic(req, res, pathname) {
   setCommonHeaders(req, res);
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; frame-ancestors 'self';"
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; frame-ancestors 'self';"
   );
   res.setHeader('Cache-Control', ext === '.html' ? 'no-cache' : 'public, max-age=3600');
   res.writeHead(200, { 'Content-Type': contentType });

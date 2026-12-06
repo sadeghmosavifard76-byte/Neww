@@ -33,7 +33,19 @@ import {
   TASTE_FIELDS,
 } from '../core/crmEngine.js';
 import { readSpreadsheetFile, mapRowsToPbxCalls } from '../services/xlsxService.js';
+import {
+  collectUnifiedCalls,
+  filterCallsByRange,
+  buildHourlyDistribution,
+  buildWeekdayDistribution,
+  buildMissedCallsReport,
+  buildOperatorStats,
+  buildCallToOrderImpact,
+  renderCallAnalyticsDashboardHtml,
+  bindCallAnalyticsDashboardEvents,
+} from '../core/crmAnalytics.js';
 import { isPrivateAccessAllowed } from './customers.js';
+import { attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
 
 const crmUi = {
@@ -45,6 +57,7 @@ const crmUi = {
   cardFilter: 'all', // 'all' | 'has_taste' | 'has_note' | 'no_answer' | 'next_call' | 'feedback' | 'bought' | 'bday_month'
   cardQuery: '',
   importDrafts: [],
+  callRange: { preset: '30d', from: '', to: '' },
 };
 
 const QUEUE_META = [
@@ -52,6 +65,7 @@ const QUEUE_META = [
   { key: 'reminder', label: '🔔 پیگیری امروز', tone: 'warn' },
   { key: 'unshipped', label: '📦 ارسال‌نشده بدون پیگیری', tone: 'info' },
   { key: 'churn', label: '⚠️ در خطر ریزش', tone: 'bad' },
+  { key: 'lapsed', label: '🕰️ خریدار قدیمی', tone: 'warn' },
   { key: 'post_purchase', label: '✨ پس از خرید', tone: 'ok' },
   { key: 'lead', label: '🎯 سرنخ', tone: 'gold' },
   { key: 'retry', label: '🔁 تماس مجدد', tone: 'warn' },
@@ -86,12 +100,26 @@ export function renderCrmView(root, ctx) {
   const queue = buildDailyCallQueue(profiles);
   const tasteStats = collectTasteAnalytics(profiles);
 
+  const crmData = crmRepo.getData();
+  const unifiedCalls = collectUnifiedCalls(state, crmData);
+  const filteredCalls = filterCallsByRange(unifiedCalls, crmUi.callRange);
+  const analyticsBundle = {
+    rangeState: crmUi.callRange,
+    hourly: buildHourlyDistribution(filteredCalls),
+    weekday: buildWeekdayDistribution(filteredCalls),
+    missedReport: buildMissedCallsReport(filteredCalls, unifiedCalls),
+    operatorStats: buildOperatorStats(filteredCalls),
+    impact: buildCallToOrderImpact(filteredCalls, state.orders, crmData.om || {}, 30),
+    totalFiltered: filteredCalls.length,
+    idPrefix: 'crmca',
+  };
+
   let tabBody = '';
   if (crmUi.subTab === 'calls') tabBody = renderCallsDeskTab(state, queue);
   else if (crmUi.subTab === 'tastes') tabBody = renderTastesTab(profiles, tasteStats);
   else if (crmUi.subTab === 'cards') tabBody = renderCrmCardsTab(profiles, role);
-  else if (crmUi.subTab === 'stats') tabBody = renderBirthdayAndCallStatsTab(profiles, state.calls);
-  else if (crmUi.subTab === 'sales_impact') tabBody = renderSalesImpactTab(profiles);
+  else if (crmUi.subTab === 'stats') tabBody = renderBirthdayAndCallStatsTab(profiles, filteredCalls, analyticsBundle);
+  else if (crmUi.subTab === 'sales_impact') tabBody = renderSalesImpactTab(profiles, analyticsBundle);
   else tabBody = renderImportTab();
 
   root.innerHTML = `
@@ -125,7 +153,7 @@ export function renderCrmView(root, ctx) {
     el.addEventListener('click', () => ctx.actions.openCustomerProfile?.(el.dataset.openProfile));
   });
 
-  bindCrmSubTabEvents(root, ctx, profiles);
+  bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle);
 }
 
 function renderCallsDeskTab(state, queue) {
@@ -378,7 +406,7 @@ function renderCrmCardsTab(profiles, role) {
   `;
 }
 
-function renderBirthdayAndCallStatsTab(profiles, calls) {
+function renderBirthdayAndCallStatsTab(profiles, calls, analyticsBundle) {
   const bdaysMonth = profiles.filter((p) => p.daysToBirthday !== null && p.daysToBirthday <= 30);
   const bdayCalled = bdaysMonth.filter((p) => p.birthdayCalledRecently).length;
   const resMap = new Map();
@@ -391,16 +419,17 @@ function renderBirthdayAndCallStatsTab(profiles, calls) {
     <section class="kpi-grid">
       <div class="kpi-card gold-bar"><span class="kpi-label">تولدهای ۳۰ روز آینده</span><strong class="kpi-value">${faNumber(bdaysMonth.length)}</strong></div>
       <div class="kpi-card ok"><span class="kpi-label">تماس تبریک انجام‌شده</span><strong class="kpi-value">${faNumber(bdayCalled)}</strong></div>
-      <div class="kpi-card info"><span class="kpi-label">کل گزارش‌های تماس</span><strong class="kpi-value">${faNumber(calls.length)}</strong></div>
+      <div class="kpi-card info"><span class="kpi-label">کل گزارش‌های تماس بازه</span><strong class="kpi-value">${faNumber(calls.length)}</strong></div>
     </section>
+    ${renderCallAnalyticsDashboardHtml({ ...analyticsBundle, mode: 'full' })}
     <section class="panel">
-      <h3>📊 توزیع نتایج تماس‌ها</h3>
+      <h3>📊 توزیع نتایج تماس‌های بازه</h3>
       ${renderBarList(resBars, 'ok')}
     </section>
   `;
 }
 
-function renderSalesImpactTab(profiles) {
+function renderSalesImpactTab(profiles, analyticsBundle) {
   let calledBuyers = 0;
   let attributedRevenue = 0;
   const rows = [];
@@ -414,9 +443,10 @@ function renderSalesImpactTab(profiles) {
   rows.sort((a, b) => b.value - a.value);
 
   return `
+    ${renderCallAnalyticsDashboardHtml({ ...analyticsBundle, mode: 'impact_only' })}
     <section class="kpi-grid">
-      <div class="kpi-card ok"><span class="kpi-label">مشتریان خریدار با سابقه تماس CRM</span><strong class="kpi-value">${faNumber(calledBuyers)} نفر</strong></div>
-      <div class="kpi-card gold-bar"><span class="kpi-label">فروش خالص مشتریان پیگیری‌شده</span><strong class="kpi-value">${formatToman(attributedRevenue)}</strong></div>
+      <div class="kpi-card ok"><span class="kpi-label">کل مشتریان خریدار با سابقه تماس CRM</span><strong class="kpi-value">${faNumber(calledBuyers)} نفر</strong></div>
+      <div class="kpi-card gold-bar"><span class="kpi-label">مجموع فروش خالص مشتریان پیگیری‌شده</span><strong class="kpi-value">${formatToman(attributedRevenue)}</strong></div>
     </section>
     <section class="panel">
       <h3>💰 بیشترین فروش در میان مشتریان پیگیری‌شده</h3>
@@ -480,7 +510,17 @@ function renderImportTab() {
   `;
 }
 
-function bindCrmSubTabEvents(root, ctx, profiles) {
+function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
+  attachJalaliPickers(root);
+  if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact') {
+    bindCallAnalyticsDashboardEvents(root, {
+      ...analyticsBundle,
+      onRerender: () => renderCrmView(root, ctx),
+      onOpenProfile: (phone) => ctx.actions.openCustomerProfile?.(phone),
+      onRegisterCallback: (preset) => openCallFormModal(ctx, preset),
+    });
+  }
+
   root.querySelectorAll('[data-qbuck]').forEach((btn) => {
     btn.addEventListener('click', () => {
       crmUi.queueBucket = btn.dataset.qbuck;
@@ -592,13 +632,18 @@ function bindCrmSubTabEvents(root, ctx, profiles) {
             phone: canon,
             date: c.date,
             time: c.time || '',
-            direction: 'inbound',
+            ts: c.ts || null,
+            direction: c.direction === 'outbound' ? 'outbound' : 'inbound',
             durationSec: c.durationSec || 0,
             missed: Boolean(c.missed),
+            result: c.result || (c.missed ? 'بی‌پاسخ' : 'پاسخ داده شد'),
+            topic: c.topic || 'تماس خط تلفن (PBX)',
+            operator: c.operator || 'خط فروش',
             extName: c.operator || 'خط فروش',
           });
         }
       });
+      ctx.store.update(() => {}, `ایمپورت ${faNumber(imported.length)} تماس خط تلفن (PBX)`);
       showToast(`${faNumber(imported.length)} تماس خط تلفن (PBX) وارد شد.`, 'ok');
       renderCrmView(root, ctx);
     } catch (err) {
@@ -613,9 +658,16 @@ function bindCrmSubTabEvents(root, ctx, profiles) {
  */
 export function openCallFormModal(ctx, preset = {}) {
   const state = ctx.store.getState();
+  const role = ctx.store.getRoleState();
   const allProfiles = buildAllCustomerProfiles(state);
   const tasteStats = collectTasteAnalytics(allProfiles);
-  const rememberedOp = localStorage.getItem('emperor_last_call_op') || state.settings.operatorName || '';
+  const activeOp = state.settings.operatorName || 'اپراتور';
+  const rememberedOp = role.isAdmin
+    ? localStorage.getItem('emperor_last_call_op') || activeOp
+    : activeOp;
+  const now = new Date();
+  const defaultTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const presetDir = preset.direction === 'inbound' ? 'inbound' : 'outbound';
 
   openDialog({
     title: '☎️ ثبت گزارش تماس (با جستجوی زنده مشتری و ویرایش سلیقه)',
@@ -625,8 +677,8 @@ export function openCallFormModal(ctx, preset = {}) {
           <div class="field">
             <label for="cf2-dir">جهت تماس</label>
             <select class="select" id="cf2-dir">
-              <option value="outbound">📞 خروجی (تماس ما با مشتری)</option>
-              <option value="inbound">📲 ورودی (تماس مشتری با ما)</option>
+              <option value="outbound" ${presetDir === 'outbound' ? 'selected' : ''}>📞 خروجی (تماس ما با مشتری)</option>
+              <option value="inbound" ${presetDir === 'inbound' ? 'selected' : ''}>📲 ورودی (تماس مشتری با ما)</option>
             </select>
           </div>
           <div class="field">
@@ -638,8 +690,16 @@ export function openCallFormModal(ctx, preset = {}) {
             <input class="input" id="cf2-name" required value="${esc(preset.name || '')}" />
           </div>
           <div class="field">
-            <label for="cf2-op">نام اپراتور (ذخیره خودکار)</label>
-            <input class="input" id="cf2-op" value="${esc(rememberedOp)}" />
+            <label for="cf2-op">نام اپراتور ${role.isAdmin ? '(قابل ویرایش برای مدیر)' : '(فقط خواندنی)'}</label>
+            <input class="input" id="cf2-op" value="${esc(rememberedOp)}" ${role.isAdmin ? '' : 'readonly'} />
+          </div>
+          <div class="field">
+            <label for="cf2-time">ساعت تماس (HH:MM)</label>
+            <input class="input ltr" id="cf2-time" value="${esc(preset.time || defaultTime)}" placeholder="14:30" />
+          </div>
+          <div class="field">
+            <label for="cf2-dur">مدت مکالمه (ثانیه)</label>
+            <input class="input ltr" id="cf2-dur" type="number" min="0" value="${esc(String(preset.durationSec ?? 0))}" />
           </div>
           <div class="field">
             <label for="cf2-topic">موضوع تماس</label>
@@ -742,14 +802,21 @@ export function openCallFormModal(ctx, preset = {}) {
           showToast('لطفاً شماره موبایل معتبر ایران وارد کنید.', 'bad');
           return;
         }
-        const now = new Date();
-        const today = toJalaliISO(now);
-        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-        const op = cleanText(body.querySelector('#cf2-op').value, 50) || state.settings.operatorName || 'اپراتور';
-        try {
-          localStorage.setItem('emperor_last_call_op', op);
-        } catch {
-          // ignore
+        const nowSave = new Date();
+        const today = toJalaliISO(nowSave);
+        const timeInput = cleanText(body.querySelector('#cf2-time')?.value, 10);
+        const timeStr =
+          timeInput || `${String(nowSave.getHours()).padStart(2, '0')}:${String(nowSave.getMinutes()).padStart(2, '0')}`;
+        const durationSec = Math.max(0, Math.round(Number(body.querySelector('#cf2-dur')?.value) || 0));
+        const op = role.isAdmin
+          ? cleanText(body.querySelector('#cf2-op').value, 50) || activeOp
+          : activeOp;
+        if (role.isAdmin) {
+          try {
+            localStorage.setItem('emperor_last_call_op', op);
+          } catch {
+            // ignore
+          }
         }
 
         const customerName = cleanText(nameEl.value, 80) || 'مخاطب جدید';
@@ -766,6 +833,7 @@ export function openCallFormModal(ctx, preset = {}) {
             id: uid('call'),
             date: today,
             time: timeStr,
+            ts: nowSave.getTime(),
             direction,
             operator: op,
             customerName,
@@ -774,6 +842,7 @@ export function openCallFormModal(ctx, preset = {}) {
             productAsked,
             orderId,
             result,
+            durationSec,
             followUpDate: remDays > 0 ? addDaysToJalali(today, remDays) : '',
             followUpDone: result === 'سفارش ثبت شد' || result === 'پاسخ داده شد',
             missed: result === 'بی‌پاسخ',

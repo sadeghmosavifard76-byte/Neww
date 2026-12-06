@@ -18,6 +18,7 @@ import { ordersMetaRepo } from '../core/ordersEngine.js';
 // آخرین نسخه‌ای که این دستگاه با هر سرور همگام کرده؛ بعد از بستن برنامه هم می‌ماند
 const REV_KEY = 'emperor_sync_rev:';
 const revMemory = new Map();
+
 function readRev(base) {
   if (revMemory.has(base)) return revMemory.get(base);
   try {
@@ -27,12 +28,14 @@ function readRev(base) {
     return null;
   }
 }
+
 function writeRev(base, rev) {
+  if (!Number.isInteger(rev) || rev <= 0) return;
   revMemory.set(base, rev);
   try {
     globalThis.localStorage?.setItem(REV_KEY + base, String(rev));
   } catch {
-    // فقط در حافظه می‌ماند
+    // ignore storage quota errors
   }
 }
 
@@ -124,6 +127,15 @@ class LocalAdapter {
   async push() {
     await store.saveSnapshot();
     return { ok: true, message: 'اسنپ‌شات محلی با موفقیت ثبت شد.' };
+  }
+  async getTeamUsers() {
+    return [...(store.getState().users || [])];
+  }
+  async saveTeamUsers(nextUsers, auditMessage = 'به‌روزرسانی فهرست اعضای تیم') {
+    store.update((s) => {
+      s.users = nextUsers;
+    }, auditMessage);
+    return { ok: true, localOnly: true };
   }
 }
 
@@ -228,7 +240,6 @@ class DockerRestAdapter {
     if (data?.privatePart?.accData) {
       accRepo.importSnapshot(data.privatePart.accData, { keepLocal: syncedBefore });
     }
-    // فقط پس از ادغام موفق ثبت می‌شود
     if (Number.isInteger(data?.rev)) {
       writeRev(this.baseUrl, data.rev);
     }
@@ -265,7 +276,6 @@ class DockerRestAdapter {
         };
       } catch (err) {
         if (err.status === 409 && attempt < maxRetries) {
-          // دریافت آخرین نسخه سرور، ادغام ایمن بدون بازگردانی بایگانی، و تلاش مجدد با تأخیر نمایی
           await this.pull();
           await sleep(250 * Math.pow(2, attempt - 1));
           continue;
@@ -274,6 +284,17 @@ class DockerRestAdapter {
       }
     }
     throw new Error('تداخل همزمانی پس از چند بار تلاش برطرف نشد.');
+  }
+
+  async getTeamUsers() {
+    return [...(store.getState().users || [])];
+  }
+
+  async saveTeamUsers(nextUsers, auditMessage = 'به‌روزرسانی فهرست اعضای تیم') {
+    store.update((s) => {
+      s.users = nextUsers;
+    }, auditMessage);
+    return { ok: true, localOnly: true };
   }
 
   async createServerBackup() {

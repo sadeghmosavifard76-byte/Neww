@@ -13,7 +13,7 @@
  */
 
 import { esc, safeUrl, cleanText, uid, can } from '../core/security.js';
-import { faNumber, formatToman, displayJalali, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatToman, parseAmount, displayJalali, toJalaliISO } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
 import {
   SHIP_STATUSES,
@@ -24,10 +24,13 @@ import {
   computeOrderDelayDays,
   validateOrderInput,
 } from '../core/ordersEngine.js';
-import { toCanonicalPhone } from '../core/crmEngine.js';
+import { toCanonicalPhone, crmRepo } from '../core/crmEngine.js';
+import { RETURN_REASONS, accRepo } from '../core/accountingEngine.js';
 import { getOrderPhotos, addOrderPhoto, deleteOrderPhoto, daysUntilPhotoExpiry } from '../services/photoStore.js';
 import { copyToClipboard } from '../services/messaging.js';
-import { attachJalaliPickers } from '../ui/jalaliPicker.js';
+import { openPrintableQrLabelDialog } from '../services/qrSvg.js';
+import { openCameraScannerModal } from '../services/cameraScanner.js';
+import { attachJalaliPickers, attachTomanFormatter } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { syncLinkOrderBack } from './ordersLinkModal.js';
 
@@ -82,6 +85,9 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
   const edits = ordersMetaRepo.getEdits(o.id);
+  const fieldHistory = Array.isArray(rawOrder.history) ? rawOrder.history : [];
+  const returnsList = Array.isArray(rawOrder.returns) ? rawOrder.returns : [];
+  const totalRefunded = returnsList.reduce((s, r) => s + (Number(r.refundAmount) || 0), 0);
 
   // سفارش‌های دیگر همین مشتری
   const otherOrders = o.canonicalPhone
@@ -198,7 +204,10 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
               ? `<div class="form-grid-2">
                    <div class="field">
                      <label for="od-barcode">کد رهگیری ۲۴ رقمی</label>
-                     <input class="input ltr mono" id="od-barcode" maxlength="30" placeholder="۲۴ رقم کد رهگیری پست" value="${esc(o.parcel?.barcode || '')}" />
+                     <div class="toolbar">
+                       <input class="input ltr mono flex-1" id="od-barcode" maxlength="30" placeholder="۲۴ رقم کد رهگیری پست" value="${esc(o.parcel?.barcode || '')}" />
+                       <button type="button" class="btn btn-sm" id="od-scan-barcode" title="اسکن با دوربین">📷 اسکن</button>
+                     </div>
                    </div>
                    <div class="field">
                      <label for="od-ship-date">تاریخ ارسال (شمسی)</label>
@@ -271,24 +280,107 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             : ''
         }
 
-        <!-- سابقه تغییرات سفارش -->
+        <!-- مرجوعی کامل و جزئی (فاز ۴.۵) -->
+        <details class="panel pad-sm stack" ${returnsList.length ? 'open' : ''}>
+          <summary class="toolbar justify-between">
+            <strong class="small">↩️ مرجوعی کامل / جزئی (${faNumber(returnsList.length)} ثبت · جمع بازپرداخت: ${formatToman(totalRefunded)})</strong>
+          </summary>
+          ${
+            returnsList.length
+              ? `<div class="stack mt-2">
+                  ${returnsList
+                    .map(
+                      (ret) => `
+                    <div class="order-card">
+                      <div class="order-card-top">
+                        <span class="pill ${ret.type === 'full' ? 'pill-bad' : 'pill-warn'}">${ret.type === 'full' ? 'مرجوعی کامل' : 'مرجوعی جزئی'}</span>
+                        <span class="small muted">${displayJalali(ret.date)} · ${esc(ret.by || 'کاربر')}</span>
+                      </div>
+                      <div class="small mt-1">
+                        <strong>دلیل:</strong> ${esc(ret.reason)} · <strong>بازپرداخت:</strong> ${formatToman(ret.refundAmount || 0)}
+                        ${ret.restocked ? '<span class="pill pill-ok">بازگشت به انبار ✔</span>' : ''}
+                      </div>
+                      ${ret.note ? `<div class="small muted">${esc(ret.note)}</div>` : ''}
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+              : '<p class="small muted mt-1">تاکنون مرجوعی برای این سفارش ثبت نشده است.</p>'
+          }
+          ${
+            canEdit || canPay || canAcc
+              ? `<form id="od-return-form" class="stack mt-2">
+                  <div class="form-grid-2">
+                    <div class="field">
+                      <label for="od-ret-type">نوع مرجوعی</label>
+                      <select class="select" id="od-ret-type">
+                        <option value="full">مرجوعی کامل (کل مبلغ سفارش)</option>
+                        <option value="partial">مرجوعی جزئی (بخشی از مبلغ / یک قلم)</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="od-ret-reason">دلیل مرجوعی *</label>
+                      <select class="select" id="od-ret-reason">
+                        ${RETURN_REASONS.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join('')}
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="od-ret-refund">مبلغ بازپرداخت به مشتری (تومان)</label>
+                      <input class="input ltr" id="od-ret-refund" data-toman-input inputmode="numeric" value="${esc(o.amountToman || 0)}" />
+                    </div>
+                    <div class="field">
+                      <label for="od-ret-note">توضیحات تکمیلی (اختیاری)</label>
+                      <input class="input" id="od-ret-note" placeholder="مثلاً برگشت کفش سایز ۴۲ و واریز به کارت مشتری" />
+                    </div>
+                  </div>
+                  <div class="toolbar justify-between">
+                    <label class="small"><input type="checkbox" id="od-ret-restock" checked /> 📦 بازگرداندن ۱ عدد کالا به موجودی انبار (Restock)</label>
+                    <button type="submit" class="btn btn-sm btn-danger">↩️ ثبت مرجوعی</button>
+                  </div>
+                </form>`
+              : ''
+          }
+        </details>
+
+        <!-- سابقه این سفارش (تغییرات فیلدی + سابقه ویرایش‌ها) -->
         ${
-          edits.length
-            ? `<div class="panel pad-sm stack">
-                 <strong class="small">📜 سابقه ویرایش‌ها (${faNumber(edits.length)})</strong>
-                 ${edits
-                   .slice(0, 5)
-                   .map(
-                     (ed) => `<div class="small muted">• ${esc(new Date(ed.at).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))} · <strong>${esc(ed.by)}</strong>: ${esc(ed.summary)}</div>`
-                   )
-                   .join('')}
-               </div>`
+          fieldHistory.length || edits.length
+            ? `<details class="panel pad-sm stack" ${fieldHistory.length ? 'open' : ''}>
+                 <summary><strong class="small">📜 سابقه این سفارش (${faNumber(fieldHistory.length + edits.length)} رویداد)</strong></summary>
+                 <div class="timeline-list mt-2">
+                   ${fieldHistory
+                     .slice(0, 20)
+                     .map(
+                       (h) => `<div class="timeline-item">
+                         <div class="timeline-meta">
+                           <span>${displayJalali(h.date || '')} · ${esc(new Date(h.at || Date.now()).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }))}</span>
+                           <strong>${esc(h.by || 'کاربر')}</strong>
+                         </div>
+                         <div class="small"><strong>${esc(h.field)}:</strong> <span class="muted">${esc(h.from || '—')}</span> ← <span>${esc(h.to || '—')}</span></div>
+                       </div>`
+                     )
+                     .join('')}
+                   ${edits
+                     .slice(0, 10)
+                     .map(
+                       (ed) => `<div class="timeline-item">
+                         <div class="timeline-meta">
+                           <span>${esc(new Date(ed.at).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
+                           <strong>${esc(ed.by)}</strong>
+                         </div>
+                         <div class="small muted">${esc(ed.summary)}</div>
+                       </div>`
+                     )
+                     .join('')}
+                 </div>
+               </details>`
             : ''
         }
 
         <!-- دکمه‌های پایانی -->
         <div class="toolbar">
           <button type="button" class="btn btn-sm btn-gold" id="od-customer-profile">👤 پروفایل مشتری</button>
+          <button type="button" class="btn btn-sm" id="od-qr-label">🖨️ برچسب QR سفارش</button>
           ${canAcc ? '<button type="button" class="btn btn-sm btn-primary" id="od-acc-edit">🧮 اعداد حسابداری</button>' : ''}
           ${canSms ? '<button type="button" class="btn btn-sm" id="od-msg-center">💬 مرکز پیام</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-sm" id="od-edit">✏️ ویرایش کامل</button>' : ''}
@@ -302,6 +394,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
     `,
     onMount(body, close) {
       attachJalaliPickers(body);
+      attachTomanFormatter(body);
 
       // کپی با fallback و پیام «کپی شد»
       body.querySelectorAll('[data-cp]').forEach((btn) => {
@@ -408,6 +501,109 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         showToast('بارکد ثبت و وضعیت سفارش «ارسال‌شده» شد.', 'ok');
         openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
       };
+
+      body.querySelector('#od-scan-barcode')?.addEventListener('click', () => {
+        openCameraScannerModal({
+          title: `📷 اسکن بارکد پستی سفارش #${faNumber(o.oc || o.code)}`,
+          onDetected: (code) => {
+            const inp = body.querySelector('#od-barcode');
+            if (inp) inp.value = code.replace(/^https?:\/\/tracking\.post\.ir\/\?id=/i, '').trim();
+          },
+        });
+      });
+
+      body.querySelector('#od-qr-label')?.addEventListener('click', () => {
+        openPrintableQrLabelDialog(o);
+      });
+
+      const retTypeSel = body.querySelector('#od-ret-type');
+      const retRefundInp = body.querySelector('#od-ret-refund');
+      retTypeSel?.addEventListener('change', () => {
+        if (retTypeSel.value === 'full' && retRefundInp) {
+          retRefundInp.value = String(o.amountToman || 0);
+        }
+      });
+
+      body.querySelector('#od-return-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const retType = retTypeSel?.value === 'partial' ? 'partial' : 'full';
+        const reason = cleanText(body.querySelector('#od-ret-reason')?.value || RETURN_REASONS[0], 80);
+        const refundAmount = parseAmount(retRefundInp?.value || 0);
+        const note = cleanText(body.querySelector('#od-ret-note')?.value || '', 240);
+        const restocked = Boolean(body.querySelector('#od-ret-restock')?.checked);
+        const actor = ctx.store.getState().settings.operatorName || 'کاربر';
+        const todayJ = toJalaliISO();
+
+        if (refundAmount < 0 || refundAmount > (o.amountToman || 0)) {
+          showToast('مبلغ بازپرداخت نمی‌تواند منفی یا بیشتر از کل مبلغ سفارش باشد.', 'bad');
+          return;
+        }
+
+        const returnRec = {
+          id: uid('ret'),
+          at: Date.now(),
+          date: todayJ,
+          by: actor,
+          type: retType,
+          reason,
+          refundAmount,
+          restocked,
+          note,
+        };
+
+        let cumRefund = 0;
+        ctx.store.update((s) => {
+          const target = s.orders.find((x) => x.id === o.id);
+          if (!target) return;
+          if (!Array.isArray(target.returns)) target.returns = [];
+          target.returns.unshift(returnRec);
+          cumRefund = target.returns.reduce((sum, r) => sum + (Number(r.refundAmount) || 0), 0);
+          if (!Array.isArray(target.history)) target.history = [];
+          target.history.unshift({
+            at: returnRec.at,
+            date: todayJ,
+            by: actor,
+            field: retType === 'full' ? 'ثبت مرجوعی کامل' : 'ثبت مرجوعی جزئی',
+            from: formatToman(o.amountToman || 0),
+            to: `${reason} · بازپرداخت ${formatToman(refundAmount)}${restocked ? ' · برگشت به انبار' : ''}`,
+          });
+          target.updatedAt = Date.now();
+        }, `ثبت ${retType === 'full' ? 'مرجوعی کامل' : 'مرجوعی جزئی'} سفارش #${o.oc || o.code} (${reason})`);
+
+        // همگام با متادیتای CRM (om) و حسابداری
+        crmRepo.mutate((d) => {
+          d.om[o.id] = {
+            ...(d.om[o.id] || {}),
+            type: 'return',
+            returnAmount: Math.min(o.amountToman || 0, cumRefund),
+            returnReason: reason,
+          };
+        });
+
+        try {
+          if (!accRepo.isPeriodClosed(o.date)) {
+            accRepo.saveOrderFin(o.id, o.date, { returnReason: reason }, { actor });
+          }
+          if (restocked) {
+            accRepo.adjustInventory(
+              {
+                name: o.product || 'محصول مرجوعی',
+                color: o.color || '',
+                size: String(o.size || ''),
+                qtyDelta: 1,
+                unitCost: Number(o.accounting?.buyCost) || 0,
+              },
+              actor
+            );
+          }
+        } catch {
+          // ignore if period closed
+        }
+
+        ordersMetaRepo.recordEdit(o.id, actor, `ثبت مرجوعی (${retType === 'full' ? 'کامل' : 'جزئی'}): ${reason}`);
+        showToast('مرجوعی ثبت شد و در محاسبات سود و انبار اعمال گردید ✔', 'ok');
+        openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
+      });
 
       body.querySelector('#od-save-barcode')?.addEventListener('click', () => {
         const rawBc = body.querySelector('#od-barcode')?.value.trim() || '';

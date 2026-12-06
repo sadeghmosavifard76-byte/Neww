@@ -927,10 +927,7 @@ export function renderReportsAuditTab(container, { ctx, state, summary, accData,
     const cs = detectColorAndSize(r.order.product, r.order.color, r.order.size);
     return `${cs.color || 'نامشخص'} · سایز ${cs.size || '—'}`;
   }).slice(0, 15);
-  const byReturnReason = Reports.groupBreakdown(
-    summary.rows.filter((r) => r.om?.type === 'return' || r.om?.type === 'exchange'),
-    (r) => r.fin?.returnReason || 'ثبت‌نشده'
-  );
+  const byReturnReason = Calc.buildReturnReasonsReport(state.orders, accData, omMap);
   const commissions = Calc.calculateSellerCommissions(summary.rows, accData.settings);
   const ltvList = Reports.computeCustomerLtv(state.orders, accData, omMap, cxMap).slice(0, 25);
   const canAudit = hasPermission(role, 'acc.audit');
@@ -963,6 +960,36 @@ export function renderReportsAuditTab(container, { ctx, state, summary, accData,
               </table>
             </div>`
           : '<div class="empty-state">داده‌ای برای این دوره ثبت نشده است.</div>'
+      }
+    </div>
+  `;
+
+  const renderReturnReasonsCard = `
+    <div class="panel">
+      <div class="panel-header">
+        <h3>↩️ مرجوعی‌ها بر اساس دلیل</h3>
+        <span class="pill pill-warn">${faNumber(byReturnReason.reduce((a, x) => a + x.count, 0))} مورد</span>
+      </div>
+      ${
+        byReturnReason.length
+          ? `<div class="table-wrap">
+              <table>
+                <thead><tr><th>دلیل مرجوعی</th><th>تعداد</th><th>جمع مبلغ استرداد</th><th>برگشت به موجودی</th></tr></thead>
+                <tbody>
+                  ${byReturnReason
+                    .map(
+                      (r) => `<tr>
+                        <td><strong>${esc(r.reason)}</strong></td>
+                        <td>${faNumber(r.count)}</td>
+                        <td class="bad-text">${esc(fmt(r.refundAmount, masked))}</td>
+                        <td>${faNumber(r.restockedCount)} مورد</td>
+                      </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>
+            </div>`
+          : '<div class="empty-state">مرجوعی ثبت نشده است.</div>'
       }
     </div>
   `;
@@ -1004,7 +1031,7 @@ export function renderReportsAuditTab(container, { ctx, state, summary, accData,
     </div>
     <div class="two-col">
       ${renderGroupTable('📍 سودآوری به تفکیک شهر', byCity)}
-      ${renderGroupTable('↩️ گزارش دلایل مرجوعی و تعویض', byReturnReason)}
+      ${renderReturnReasonsCard}
     </div>
     <div class="two-col">
       ${renderGroupTable('🥾 سودآوری به تفکیک محصول (۱۵ برتر)', byProd)}

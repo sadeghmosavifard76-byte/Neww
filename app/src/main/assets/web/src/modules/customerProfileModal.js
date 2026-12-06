@@ -28,12 +28,146 @@ import {
   TASTE_FIELDS,
 } from '../core/crmEngine.js';
 import { ORDER_STATUSES } from '../core/store.js';
+import { accRepo, EXPENSE_CATEGORIES } from '../core/accountingEngine.js';
 import { buildMessengerUrl } from '../services/messaging.js';
 import { attachTomanFormatter, attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { showToast } from '../ui/feedback.js';
 
 let activeProfileDialog = null;
 let activeProfilePhone = '';
+let timelineFilter = 'all';
+let timelineLimit = 50;
+
+function buildCustomerTimeline(p, state) {
+  const items = [];
+  const orderIds = new Set(p.orders.map((o) => String(o.id)));
+  const orderCodes = new Set(p.orders.map((o) => String(o.stableCode || o.code || '')));
+
+  for (const o of p.orders) {
+    items.push({
+      type: 'order',
+      icon: '🧾',
+      tone: o.om?.cancelled ? 'bad' : 'ok',
+      date: o.date || '',
+      time: '',
+      actor: o.seller || 'فروشگاه',
+      title: `سفارش #${faNumber(o.stableCode)} · ${o.product}`,
+      detail: `مبلغ: ${formatToman(o.amountToman)} · وضعیت: ${ORDER_STATUSES[o.status]?.label || o.status}`,
+    });
+    for (const h of Array.isArray(o.history) ? o.history : []) {
+      items.push({
+        type: 'edit',
+        icon: '✏️',
+        tone: 'info',
+        date: h.date || toJalaliISO(new Date(h.at || Date.now())),
+        time: h.at ? new Date(h.at).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }) : '',
+        actor: h.by || 'اپراتور',
+        title: `ویرایش سفارش #${faNumber(o.stableCode)} (${h.field})`,
+        detail: `از «${h.from || '—'}» به «${h.to || '—'}»`,
+      });
+    }
+    for (const ret of Array.isArray(o.returns) ? o.returns : []) {
+      items.push({
+        type: 'order',
+        icon: '↩️',
+        tone: 'warn',
+        date: ret.date || o.date || '',
+        time: '',
+        actor: ret.by || 'اپراتور',
+        title: `مرجوعی ${ret.partial ? 'جزئی' : 'کامل'} سفارش #${faNumber(o.stableCode)}`,
+        detail: `${ret.reason || '—'} · استرداد: ${formatToman(ret.refundAmount || 0)}${ret.note ? ` · ${ret.note}` : ''}`,
+      });
+    }
+  }
+
+  for (const c of p.calls || []) {
+    items.push({
+      type: 'call',
+      icon: c.direction === 'inbound' ? '📲' : '📞',
+      tone: c.missed ? 'bad' : 'ok',
+      date: c.date || '',
+      time: c.time || '',
+      actor: c.operator || 'اپراتور',
+      title: `تماس ${c.direction === 'inbound' ? 'ورودی' : 'خروجی'} · ${c.topic || 'تماس'}`,
+      detail: `${c.result || '—'}${c.summary ? ` — ${c.summary}` : ''}`,
+    });
+  }
+  for (const x of p.pbxCalls || []) {
+    if ((p.calls || []).some((c) => c.id === x.id)) continue;
+    items.push({
+      type: 'call',
+      icon: '☎️',
+      tone: x.missed ? 'bad' : 'info',
+      date: x.date || '',
+      time: x.time || '',
+      actor: x.extName || 'خط تلفن',
+      title: `تماس PBX (${x.direction === 'inbound' ? 'ورودی' : 'خروجی'})`,
+      detail: x.missed ? 'بی‌پاسخ' : `مدت: ${faNumber(x.durationSec || 0)} ثانیه`,
+    });
+  }
+
+  for (const m of state.messages || []) {
+    if (toCanonicalPhone(m.phone) !== p.phone) continue;
+    items.push({
+      type: 'message',
+      icon: '💬',
+      tone: 'gold',
+      date: m.date || toJalaliISO(new Date(m.at || Date.now())),
+      time: m.time || '',
+      actor: m.by || 'سیستم پیام',
+      title: `ارسال پیام (${m.channel || 'پیامک / واتساپ'})`,
+      detail: String(m.text || m.preview || '').slice(0, 140),
+    });
+  }
+
+  if (p.note) {
+    items.push({
+      type: 'note',
+      icon: '📝',
+      tone: 'muted',
+      date: p.lastOrderDate || toJalaliISO(),
+      time: '',
+      actor: 'پروفایل',
+      title: 'یادداشت اصلی پروفایل',
+      detail: p.note,
+    });
+  }
+  for (const n of p.expertNotes || []) {
+    items.push({
+      type: 'note',
+      icon: '📝',
+      tone: 'info',
+      date: n.date || '',
+      time: '',
+      actor: 'کارشناس CRM',
+      title: 'یادداشت کارشناس',
+      detail: n.text || '',
+    });
+  }
+
+  for (const lg of state.auditLog || []) {
+    const txt = String(lg.action || '');
+    const hit =
+      (p.hasRealName && p.name && txt.includes(p.name)) ||
+      txt.includes(p.displayPhone) ||
+      Array.from(orderCodes).some((c) => c && txt.includes(`#${c}`)) ||
+      Array.from(orderIds).some((id) => id && txt.includes(id));
+    if (!hit) continue;
+    const d = lg.at ? new Date(lg.at) : null;
+    items.push({
+      type: 'edit',
+      icon: '🛡️',
+      tone: 'muted',
+      date: d && !Number.isNaN(d.getTime()) ? toJalaliISO(d) : '',
+      time: d && !Number.isNaN(d.getTime()) ? d.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }) : '',
+      actor: lg.actor || 'سیستم',
+      title: 'رویداد لاگ سامانه',
+      detail: txt,
+    });
+  }
+
+  return items.sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`));
+}
 
 function classifyReminderGroup(remDate, today) {
   const diff = daysBetweenJalali(remDate, today);
@@ -95,6 +229,18 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   const openMap = crmRepo.getDetailsOpenState();
   const today = toJalaliISO();
   const unshippedCnt = p.orders.filter((o) => o.unshipped).length;
+
+  // هزینه‌های متفرقه حسابداری که به این مشتری وصل شده‌اند (فاز ۲.۵)
+  const accCustExpenses = (accRepo.getData().expenses || [])
+    .filter((e) => !e.deletedAt && toCanonicalPhone(e.customerPhone) === canonPhone);
+  const accCustCostsTotal = accCustExpenses.reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+  const combinedCustomerCosts = p.totalCosts + accCustCostsTotal;
+  const combinedNetProfit = p.netSales - combinedCustomerCosts;
+
+  const allTimeline = buildCustomerTimeline(p, state);
+  const filteredTimeline =
+    timelineFilter === 'all' ? allTimeline : allTimeline.filter((it) => it.type === timelineFilter);
+  const visibleTimeline = filteredTimeline.slice(0, timelineLimit);
 
   // گروه‌بندی یادآوری‌ها
   const remGroups = { overdue: [], today: [], week: [], later: [] };
@@ -167,13 +313,13 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           <strong class="kpi-value">${formatToman(p.netSales)}</strong>
         </div>
         <div class="kpi-card bad">
-          <span class="kpi-label">هزینه‌های ما</span>
-          <strong class="kpi-value">${formatToman(p.totalCosts)}</strong>
-          <span class="kpi-sub">سفارش: ${formatToman(p.orderCostsTotal)} · دستی: ${formatToman(p.manualCostsTotal)}</span>
+          <span class="kpi-label">هزینه‌های ما برای مشتری</span>
+          <strong class="kpi-value">${formatToman(combinedCustomerCosts)}</strong>
+          <span class="kpi-sub">سفارش: ${formatToman(p.orderCostsTotal)} · دستی/حسابداری: ${formatToman(p.manualCostsTotal + accCustCostsTotal)}</span>
         </div>
-        <div class="kpi-card ${p.netValue >= 0 ? 'ok' : 'bad'}">
-          <span class="kpi-label">ارزش خالص مشتری</span>
-          <strong class="kpi-value">${formatToman(p.netValue)}</strong>
+        <div class="kpi-card ${combinedNetProfit >= 0 ? 'ok' : 'bad'}">
+          <span class="kpi-label">سود خالص از این مشتری</span>
+          <strong class="kpi-value">${formatToman(combinedNetProfit)}</strong>
         </div>
       </section>
 
@@ -392,11 +538,11 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         </div>
       </details>
 
-      <!-- 11. هزینه‌های ما برای این مشتری -->
+      <!-- 11. هزینه‌هایی که برای این مشتری کرده‌ایم (فاز ۲.۵) -->
       <details class="prof-section" data-sec="expenses" ${openMap.expenses ? 'open' : ''}>
         <summary class="prof-summary">
-          <span>💸 هزینه‌های ما برای این مشتری (${faNumber(p.manualExpenses.length)})</span>
-          <span class="pill pill-muted">${formatToman(p.manualCostsTotal)}</span>
+          <span>💸 هزینه‌هایی که برای این مشتری کرده‌ایم (${faNumber(p.manualExpenses.length + accCustExpenses.length)})</span>
+          <span class="pill pill-muted">${formatToman(p.manualCostsTotal + accCustCostsTotal)}</span>
         </summary>
         <div class="prof-section-body stack">
           <form id="prof-exp-form" class="toolbar">
@@ -406,20 +552,77 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             <button type="submit" class="btn btn-primary btn-sm">＋ افزودن</button>
           </form>
           ${
-            p.manualExpenses.length
-              ? p.manualExpenses
-                  .map(
+            p.manualExpenses.length || accCustExpenses.length
+              ? [
+                  ...p.manualExpenses.map(
                     (ex) => `
                 <div class="toolbar justify-between item-check-row">
-                  <span><strong>${esc(ex.title)}</strong> <span class="small muted">(${displayJalali(ex.date)})</span></span>
+                  <span><strong>${esc(ex.title)}</strong> <span class="small muted">(${displayJalali(ex.date)}) · پروفایل</span></span>
                   <span class="toolbar">
                     <strong>${formatToman(ex.amount)}</strong>
                     <button type="button" class="btn btn-sm btn-danger" data-del-cxexp="${esc(ex.id)}">حذف</button>
                   </span>
                 </div>`
-                  )
-                  .join('')
-              : '<p class="muted small">هزینه دستی ثبت نشده است.</p>'
+                  ),
+                  ...accCustExpenses.map((ex) => {
+                    const cat = EXPENSE_CATEGORIES.find((c) => c.key === ex.type);
+                    return `
+                <div class="toolbar justify-between item-check-row">
+                  <span><strong>${esc(ex.title || ex.note)}</strong> <span class="small muted">(${displayJalali(ex.date)}) · حسابداری (${esc(cat?.label || ex.type)})</span></span>
+                  <strong>${formatToman(ex.amount)}</strong>
+                </div>`;
+                  }),
+                ].join('')
+              : '<p class="muted small">هزینه‌ای برای این مشتری ثبت نشده است.</p>'
+          }
+        </div>
+      </details>
+
+      <!-- 11.5. تایم‌لاین یکپارچه فعالیت‌های مشتری (فاز ۳.۲) -->
+      <details class="prof-section" data-sec="timeline" ${openMap.timeline ? 'open' : ''}>
+        <summary class="prof-summary">
+          <span>🕒 سابقه فعالیت مشتری (Timeline · ${faNumber(allTimeline.length)} رویداد)</span>
+        </summary>
+        <div class="prof-section-body stack">
+          <div class="chip-bar">
+            ${[
+              { k: 'all', l: 'همه' },
+              { k: 'order', l: '🧾 سفارش‌ها' },
+              { k: 'call', l: '📞 تماس‌ها' },
+              { k: 'message', l: '💬 پیام‌ها' },
+              { k: 'note', l: '📝 یادداشت‌ها' },
+              { k: 'edit', l: '✏️ ویرایش و لاگ' },
+            ]
+              .map(
+                (f) => `<button type="button" class="chip ${timelineFilter === f.k ? 'active' : ''}" data-tl-flt="${esc(f.k)}">${esc(f.l)}</button>`
+              )
+              .join('')}
+          </div>
+          ${
+            visibleTimeline.length
+              ? `<div class="timeline-list">
+                  ${visibleTimeline
+                    .map(
+                      (it) => `
+                    <div class="timeline-item">
+                      <div class="toolbar justify-between small">
+                        <strong>${esc(it.icon)} ${esc(it.title)}</strong>
+                        <span class="pill pill-${esc(it.tone)}">${displayJalali(it.date)} ${esc(it.time || '')}</span>
+                      </div>
+                      <div class="small">${esc(it.detail)}</div>
+                      <div class="small muted">توسط: ${esc(it.actor || 'سیستم')}</div>
+                    </div>`
+                    )
+                    .join('')}
+                </div>
+                ${
+                  filteredTimeline.length > visibleTimeline.length
+                    ? `<div class="toolbar justify-center mt-2">
+                         <button type="button" class="btn btn-sm" id="prof-tl-more">بیشتر (${faNumber(filteredTimeline.length - visibleTimeline.length)} رویداد دیگر)</button>
+                       </div>`
+                    : ''
+                }`
+              : '<p class="small muted">رویدادی در این فیلتر ثبت نشده است.</p>'
           }
         </div>
       </details>
@@ -636,6 +839,19 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       showToast('سفارش به بایگانی منتقل شد.', 'ok');
       renderProfileIntoDialog(dialog, canonPhone, ctx);
     });
+  });
+
+  // فیلتر و صفحه‌بندی تایم‌لاین مشتری
+  dialog.querySelectorAll('[data-tl-flt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      timelineFilter = btn.dataset.tlFlt;
+      timelineLimit = 50;
+      renderProfileIntoDialog(dialog, canonPhone, ctx);
+    });
+  });
+  dialog.querySelector('#prof-tl-more')?.addEventListener('click', () => {
+    timelineLimit += 50;
+    renderProfileIntoDialog(dialog, canonPhone, ctx);
   });
 
   // حذف نرم مخاطب غیرخریدار

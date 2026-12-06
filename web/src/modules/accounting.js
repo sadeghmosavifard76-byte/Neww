@@ -49,6 +49,26 @@ const SUB_TABS = Object.freeze([
 const PAY_LABEL = Object.fromEntries(PAYMENT_METHOD_KEYS.map((p) => [p.key, p.label]));
 const EXP_MAP = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c.key, c]));
 
+const JALALI_MONTH_NAMES = [
+  'فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور',
+  'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند',
+];
+
+function faMonth(ym) {
+  const parts = String(ym || '').split('/');
+  const mIdx = Number(parts[1]) - 1;
+  const mName = JALALI_MONTH_NAMES[mIdx] || parts[1] || '';
+  return `${mName} ${faNumber(parts[0] || '')}`.trim();
+}
+
+const BREAKDOWN_DIMS = Object.freeze([
+  { key: 'seller', label: '👤 فروشنده' },
+  { key: 'supplier', label: '🏭 تأمین‌کننده' },
+  { key: 'product', label: '🥾 محصول' },
+  { key: 'payMethod', label: '💳 روش پرداخت' },
+  { key: 'month', label: '📅 ماه' },
+]);
+
 const uiState = {
   subTab: 'summary',
   month: toJalaliISO().slice(0, 7),
@@ -63,6 +83,10 @@ const uiState = {
   masked: false,
   locked: false,
   lastActivityAt: Date.now(),
+  deductCommission: false,
+  breakdownDim: 'seller',
+  breakdownSortCol: 'profit',
+  breakdownSortDir: 'desc',
 };
 
 function fmt(n, masked, approx = false) {
@@ -106,16 +130,11 @@ function openInAppConfirm({ title, message, confirmLabel = 'تأیید', danger 
   });
 }
 
-/** نمایش ماه شمسی (۱۴۰۵/۰۹) بدون تبدیل آن به عدد */
-function faMonth(ym) {
-  return String(ym).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
-}
-
-/** نمودار ساده SVG روند ماهانه بدون کتابخانه خارجی و بدون inline style */
+/** نمودار ساده SVG روند ۱۲ ماهه بدون کتابخانه خارجی و بدون inline style */
 function buildSvgTrendChart(series, masked) {
   if (!series.length) return '<div class="empty-state">داده‌ای برای نمودار موجود نیست.</div>';
-  const W = 620;
-  const H = 200;
+  const W = Math.max(640, series.length * 64);
+  const H = 210;
   const padL = 16;
   const padR = 16;
   const padT = 20;
@@ -124,7 +143,7 @@ function buildSvgTrendChart(series, masked) {
   const plotH = H - padT - padB;
   const maxVal = Math.max(1, ...series.map((s) => Math.max(s.sales, Math.abs(s.profit), s.expenses)));
   const slotW = plotW / series.length;
-  const barW = Math.max(8, Math.min(18, Math.floor(slotW / 4)));
+  const barW = Math.max(7, Math.min(16, Math.floor(slotW / 4)));
 
   const bars = series
     .map((s, idx) => {
@@ -136,29 +155,29 @@ function buildSvgTrendChart(series, masked) {
       const yProfit = padT + plotH - hProfit;
       const yExp = padT + plotH - hExp;
       const titleText = masked
-        ? s.ym
-        : `${s.ym} | فروش: ${fmt(s.sales, false)} | سود: ${fmt(s.profit, false)} | هزینه: ${fmt(s.expenses, false)}`;
+        ? `${faMonth(s.ym)} (مبالغ مخفی)`
+        : `${faMonth(s.ym)} | فروش: ${fmt(s.sales, false)} | سود خالص: ${fmt(s.profit, false)} | هزینه: ${fmt(s.expenses, false)}`;
 
       return `<g>
         <title>${esc(titleText)}</title>
         <rect class="svg-bar-sales" x="${cx - barW * 1.5}" y="${ySales}" width="${barW - 1}" height="${hSales}" rx="3" />
         <rect class="svg-bar-profit" x="${cx - barW * 0.5}" y="${yProfit}" width="${barW - 1}" height="${hProfit}" rx="3" />
         <rect class="svg-bar-exp" x="${cx + barW * 0.5}" y="${yExp}" width="${barW - 1}" height="${hExp}" rx="3" />
-        <text class="svg-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${esc(faMonth(s.ym))}</text>
+        <text class="svg-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${esc(faNumber(s.ym.slice(2)))}</text>
       </g>`;
     })
     .join('');
 
   return `
-    <div class="svg-chart-wrap">
-      <svg class="acc-trend-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="نمودار روند ماهانه فروش، سود و هزینه">
+    <div class="svg-chart-wrap svg-chart-scroll">
+      <svg class="acc-trend-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="نمودار روند ماهانه فروش، سود و هزینه">
         <line class="svg-grid-line" x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" />
         <line class="svg-grid-line" x1="${padL}" y1="${padT + Math.round(plotH / 2)}" x2="${W - padR}" y2="${padT + Math.round(plotH / 2)}" />
         ${bars}
       </svg>
       <div class="toolbar small muted">
         <span class="pill pill-info">■ فروش خالص</span>
-        <span class="pill pill-ok">■ سود نهایی</span>
+        <span class="pill pill-ok">■ سود خالص ماهانه</span>
         <span class="pill pill-bad">■ هزینه‌ها</span>
       </div>
     </div>
@@ -433,7 +452,7 @@ export function renderAccountingView(root, ctx) {
         <div class="toolbar justify-between">
           <div class="toolbar">
             <h2 class="acc-title">🧮 حسابداری امپراطور چرم</h2>
-            <span class="pill ${isClosed ? 'pill-bad' : 'pill-ok'}">${isClosed ? `🔒 ماه ${faMonth(uiState.month)} بسته است` : `📂 دوره ${faMonth(uiState.month)} باز`}</span>
+            <span class="pill ${isClosed ? 'pill-bad' : 'pill-ok'}">${isClosed ? `🔒 ماه ${faNumber(uiState.month)} بسته است` : `📂 دوره ${faNumber(uiState.month)} باز`}</span>
           </div>
           <div class="toolbar">
             <button type="button" class="btn btn-sm ${masked ? 'btn-gold' : ''}" id="acc-mask-btn" aria-label="حالت نمایش عمومی">
@@ -458,39 +477,40 @@ export function renderAccountingView(root, ctx) {
             : ''
         }
 
-        <!-- نوار فیلتر سراسری دوره -->
-        <div class="toolbar mt-2">
+        <!-- نوار فیلتر سراسری دوره (جمع‌شونده در موبایل) -->
+        <div class="toolbar justify-between mt-2">
           <div class="toolbar">
             <button type="button" class="btn btn-sm" id="acc-prev-m" aria-label="ماه قبل">➡️</button>
             <input class="input ltr w-short" id="acc-month-inp" value="${esc(uiState.month)}" aria-label="ماه شمسی" />
             <button type="button" class="btn btn-sm" id="acc-next-m" aria-label="ماه بعد">⬅️</button>
+            <span class="small muted">${esc(faMonth(uiState.month))}</span>
           </div>
-          <details class="acc-filters" ${uiState.startDate || uiState.endDate || uiState.seller || uiState.category || uiState.supplier || uiState.payMethod ? 'open' : ''}>
-            <summary class="btn btn-sm">🔎 فیلترها</summary>
-            <div class="acc-filter-grid">
-          <input class="input ltr w-date" id="acc-start-inp" placeholder="از YYYY/MM/DD" value="${esc(uiState.startDate)}" aria-label="تاریخ شروع" />
-          <input class="input ltr w-date" id="acc-end-inp" placeholder="تا YYYY/MM/DD" value="${esc(uiState.endDate)}" aria-label="تاریخ پایان" />
-          <select class="select" id="acc-flt-seller" aria-label="فیلتر فروشنده">
-            <option value="">همه فروشندگان</option>
-            ${sellersList.map((s) => `<option value="${esc(s)}" ${uiState.seller === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
-          </select>
-          <select class="select" id="acc-flt-cat" aria-label="فیلتر دسته">
-            <option value="">همه دسته‌ها</option>
-            ${PRODUCT_CATEGORIES.map((c) => `<option value="${esc(c.key)}" ${uiState.category === c.key ? 'selected' : ''}>${esc(c.key)}</option>`).join('')}
-          </select>
-          <select class="select" id="acc-flt-sup" aria-label="فیلتر تأمین‌کننده">
-            <option value="">همه تأمین‌کننده‌ها</option>
-            ${suppliersList.map((s) => `<option value="${esc(s)}" ${uiState.supplier === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
-          </select>
-          <select class="select" id="acc-flt-pay" aria-label="فیلتر روش پرداخت">
-            <option value="">همه پرداخت‌ها</option>
-            ${PAYMENT_METHOD_KEYS.map((p) => `<option value="${esc(p.key)}" ${uiState.payMethod === p.key ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
-          </select>
-          <button type="button" class="btn btn-sm btn-primary" id="acc-apply-flt">اعمال فیلتر</button>
-          ${uiState.startDate || uiState.endDate || uiState.seller || uiState.category || uiState.supplier || uiState.payMethod ? '<button type="button" class="btn btn-sm" id="acc-clear-flt">پاک کردن</button>' : ''}
-            </div>
-          </details>
+          ${uiState.startDate || uiState.endDate || uiState.seller || uiState.category || uiState.supplier || uiState.payMethod ? '<button type="button" class="btn btn-sm" id="acc-clear-flt">پاک کردن فیلترها</button>' : ''}
         </div>
+        <details class="acc-filters mt-2" ${uiState.startDate || uiState.endDate || uiState.seller || uiState.category || uiState.supplier || uiState.payMethod ? 'open' : ''}>
+          <summary>🔍 فیلترهای پیشرفته (بازه تاریخ، فروشنده، دسته، تأمین‌کننده، پرداخت)</summary>
+          <div class="acc-filter-grid">
+            <input class="input ltr" id="acc-start-inp" placeholder="از YYYY/MM/DD" value="${esc(uiState.startDate)}" aria-label="تاریخ شروع" />
+            <input class="input ltr" id="acc-end-inp" placeholder="تا YYYY/MM/DD" value="${esc(uiState.endDate)}" aria-label="تاریخ پایان" />
+            <select class="select" id="acc-flt-seller" aria-label="فیلتر فروشنده">
+              <option value="">همه فروشندگان</option>
+              ${sellersList.map((s) => `<option value="${esc(s)}" ${uiState.seller === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+            </select>
+            <select class="select" id="acc-flt-cat" aria-label="فیلتر دسته">
+              <option value="">همه دسته‌ها</option>
+              ${PRODUCT_CATEGORIES.map((c) => `<option value="${esc(c.key)}" ${uiState.category === c.key ? 'selected' : ''}>${esc(c.key)}</option>`).join('')}
+            </select>
+            <select class="select" id="acc-flt-sup" aria-label="فیلتر تأمین‌کننده">
+              <option value="">همه تأمین‌کننده‌ها</option>
+              ${suppliersList.map((s) => `<option value="${esc(s)}" ${uiState.supplier === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+            </select>
+            <select class="select" id="acc-flt-pay" aria-label="فیلتر روش پرداخت">
+              <option value="">همه پرداخت‌ها</option>
+              ${PAYMENT_METHOD_KEYS.map((p) => `<option value="${esc(p.key)}" ${uiState.payMethod === p.key ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-sm btn-primary" id="acc-apply-flt">اعمال فیلتر</button>
+          </div>
+        </details>
 
         <!-- ۹ تب داخلی حسابداری -->
         <div class="subtabs mt-2" role="tablist">
@@ -582,12 +602,32 @@ export function renderAccountingView(root, ctx) {
  * زیرتب ۱: خلاصه و داشبورد سود و زیان + نمودار SVG + قفل دوره
  * ============================================================================ */
 
-function renderSummaryTab(container, { state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed }) {
+function renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed }) {
   const prevYm = Dates.shiftYM(uiState.month, -1);
   const yoyYm = Dates.shiftYM(uiState.month, -12);
   const prevSummary = Calc.calculatePeriodSummary({ orders: state.orders, accData, omMap, cxMap, filters: { month: prevYm } });
   const yoySummary = Calc.calculatePeriodSummary({ orders: state.orders, accData, omMap, cxMap, filters: { month: yoyYm } });
-  const trend = Reports.computeMonthlyTrend(state.orders, accData, omMap, cxMap, uiState.month, 6);
+  const monthly12 = Calc.calculateMonthlyNetProfit(state.orders, accData, omMap, cxMap, {
+    anchorYm: uiState.month,
+    monthsCount: 12,
+    deductCommission: uiState.deductCommission,
+  });
+  const curMonthly = monthly12.currentMonth || {
+    netProfit: summary.finalProfit,
+    sellerCommission: 0,
+    avgProfitConfirmed: 0,
+    confirmedCount: 0,
+    missingBuyCount: summary.missingBuyCount,
+  };
+  const breakdown = Calc.buildProfitBreakdown(summary.rows, uiState.breakdownDim);
+  const sortedBreakdown = [...breakdown.items].sort((a, b) => {
+    const col = uiState.breakdownSortCol;
+    const mul = uiState.breakdownSortDir === 'asc' ? 1 : -1;
+    if (col === 'label') return a.label.localeCompare(b.label, 'fa') * mul;
+    return ((a[col] || 0) - (b[col] || 0)) * mul;
+  });
+  const paySplit = Calc.buildPaymentMethodSplit(summary.rows);
+
   const canClose = hasPermission(role, 'acc.close');
   const canUnlock = hasPermission(role, 'acc.unlock');
 
@@ -596,12 +636,35 @@ function renderSummaryTab(container, { state, summary, accData, omMap, cxMap, ro
     const pct = Math.round(((cur - prev) / Math.abs(prev)) * 100);
     return `${pct >= 0 ? '+' : ''}${faNumber(pct)}٪`;
   };
+  const sortArrow = (col) =>
+    uiState.breakdownSortCol === col ? (uiState.breakdownSortDir === 'asc' ? ' ▲' : ' ▼') : '';
+
+  const periodSellerComm = Calc.calculateSellerCommissions(summary.rows, accData.settings).reduce(
+    (acc, c) => acc + c.commission,
+    0
+  );
+  const displayFinalProfit = uiState.deductCommission
+    ? summary.finalProfit - periodSellerComm
+    : summary.finalProfit;
 
   container.innerHTML = `
     <!-- سربرگ چاپ A4 -->
     <div class="print-only-header">
       <h1>گزارش سود و زیان «امپراطور چرم»</h1>
       <p>بازه گزارش: ${esc(summary.startIso)} تا ${esc(summary.endIso)} · تاریخ چاپ: ${esc(toJalaliISO())}</p>
+    </div>
+
+    <div class="panel pad-sm no-print">
+      <div class="toolbar justify-between">
+        <div class="toolbar">
+          <span class="pill pill-warn">ℹ️ سود تقریبی است</span>
+          <span class="small muted">میانگین سود قطعی (بدون سفارش‌های ناقص): <strong>${esc(fmt(curMonthly.avgProfitConfirmed, masked))}</strong> (${faNumber(curMonthly.confirmedCount)} سفارش قطعی)</span>
+        </div>
+        <label class="small toolbar">
+          <input type="checkbox" id="sum-deduct-comm" ${uiState.deductCommission ? 'checked' : ''} />
+          کسر پورسانت فروشندگان (${esc(fmt(periodSellerComm, masked))})
+        </label>
+      </div>
     </div>
 
     <div class="kpi-grid">
@@ -630,10 +693,10 @@ function renderSummaryTab(container, { state, summary, accData, omMap, cxMap, ro
         <strong class="kpi-value">${esc(fmt(summary.expensesTotal + summary.customerCostsTotal, masked))}</strong>
         <span class="kpi-sub">متفرقه: ${esc(fmt(summary.expensesTotal, masked))} · مشتریان: ${esc(fmt(summary.customerCostsTotal, masked))}</span>
       </div>
-      <div class="kpi-card ${summary.finalProfit >= 0 ? 'ok-bar' : 'bad-bar'}">
-        <span class="kpi-label">سود نهایی دوره</span>
-        <strong class="kpi-value ${summary.finalProfit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(summary.finalProfit, masked, summary.estimatedCount > 0))}</strong>
-        <span class="kpi-sub">حاشیه سود: <strong>${Money.formatPctFromBp(summary.marginBp)}</strong></span>
+      <div class="kpi-card ${displayFinalProfit >= 0 ? 'ok-bar' : 'bad-bar'}">
+        <span class="kpi-label">سود خالص دوره ${uiState.deductCommission ? '(پس از پورسانت)' : '(پیش از پورسانت)'}</span>
+        <strong class="kpi-value ${displayFinalProfit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(displayFinalProfit, masked, summary.estimatedCount > 0))}</strong>
+        <span class="kpi-sub">حاشیه سود: <strong>${Money.formatPctFromBp(summary.marginBp)}</strong> · سود تقریبی است</span>
       </div>
     </div>
 
@@ -649,7 +712,7 @@ function renderSummaryTab(container, { state, summary, accData, omMap, cxMap, ro
         <span class="kpi-sub">سود پیش‌بینی‌شده: ${esc(fmt(summary.forecastProfit, masked, true))}</span>
       </div>
       <div class="kpi-card">
-        <span class="kpi-label">مقایسه با ماه قبل (${esc(faNumber(prevYm))})</span>
+        <span class="kpi-label">مقایسه با ماه قبل (${esc(faMonth(prevYm))})</span>
         <strong class="kpi-value">${deltaLabel(summary.netSales, prevSummary.netSales)} فروش</strong>
         <span class="kpi-sub">سود: ${deltaLabel(summary.finalProfit, prevSummary.finalProfit)} · سال قبل (${esc(faNumber(yoyYm))}): ${deltaLabel(summary.netSales, yoySummary.netSales)}</span>
       </div>
@@ -660,56 +723,196 @@ function renderSummaryTab(container, { state, summary, accData, omMap, cxMap, ro
       </div>
     </div>
 
+    <!-- نمودار ۱۲ ماهه و تفکیک پرداخت -->
     <div class="two-col">
       <div class="panel">
-        <div class="panel-header"><h3>📈 روند ۶ ماهه (فروش، سود، هزینه)</h3></div>
-        ${buildSvgTrendChart(trend, masked)}
+        <div class="panel-header">
+          <h3>📈 سود خالص ۱۲ ماه اخیر (شمسی)</h3>
+          <span class="small muted">سود تقریبی است</span>
+        </div>
+        ${buildSvgTrendChart(monthly12.months, masked)}
       </div>
 
       <div class="panel">
         <div class="panel-header">
-          <h3>🧠 تحلیل کوتاه خودکار و قفل دوره</h3>
-          <div class="toolbar no-print">
-            ${
-              !isClosed && canClose
-                ? '<button type="button" class="btn btn-sm btn-danger" id="sum-close-period">🔒 بستن ماه</button>'
-                : isClosed && canUnlock
-                  ? '<button type="button" class="btn btn-sm btn-gold" id="sum-reopen-period">🔓 باز کردن ماه (با دلیل)</button>'
-                  : ''
-            }
-          </div>
+          <h3>💳 تفکیک فروش ماهانه بر اساس روش پرداخت</h3>
+          <span class="small muted">کلیک = مشاهده سفارش‌ها</span>
         </div>
         ${
-          insights.length
-            ? `<ul class="stack small">${insights.map((t) => `<li class="card">${esc(t)}</li>`).join('')}</ul>`
-            : '<div class="empty-state">با ثبت سفارش‌ها و هزینه‌ها، تحلیل‌های هوشمند اینجا نمایش داده می‌شوند.</div>'
+          paySplit.length
+            ? `<div class="stack">
+                ${paySplit
+                  .map(
+                    (ps) => `
+                  <button type="button" class="order-card clickable-card toolbar justify-between" data-pay-split="${esc(ps.payKey)}">
+                    <div>
+                      <strong>${esc(ps.label)}</strong>
+                      <div class="small muted">${faNumber(ps.ordersCount)} سفارش · سهم ${faNumber(ps.sharePct)}٪</div>
+                    </div>
+                    <div class="small">
+                      <strong>${esc(fmt(ps.sales, masked))}</strong>
+                      <div class="${ps.profit >= 0 ? 'ok-text' : 'bad-text'}">سود: ${esc(fmt(ps.profit, masked))}</div>
+                    </div>
+                  </button>`
+                  )
+                  .join('')}
+              </div>`
+            : '<div class="empty-state">فروشی در این دوره ثبت نشده است.</div>'
         }
       </div>
     </div>
+
+    <!-- جدول سودآوری ۵ بُعدی قابل مرتب‌سازی -->
+    <div class="panel">
+      <div class="panel-header">
+        <h3>📊 سودآوری ۵ بُعدی دوره (فروشنده، تأمین‌کننده، محصول، پرداخت، ماه)</h3>
+        <div class="chip-bar">
+          ${BREAKDOWN_DIMS.map(
+            (d) => `<button type="button" class="chip ${uiState.breakdownDim === d.key ? 'active' : ''}" data-bd-dim="${esc(d.key)}">${esc(d.label)}</button>`
+          ).join('')}
+        </div>
+      </div>
+      ${
+        sortedBreakdown.length
+          ? `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th><button type="button" class="sort-th" data-bd-sort="label">عنوان${sortArrow('label')}</button></th>
+                    <th><button type="button" class="sort-th" data-bd-sort="orders">سفارش${sortArrow('orders')}</button></th>
+                    <th><button type="button" class="sort-th" data-bd-sort="sales">فروش خالص${sortArrow('sales')}</button></th>
+                    <th><button type="button" class="sort-th" data-bd-sort="buy">بهای خرید${sortArrow('buy')}</button></th>
+                    <th><button type="button" class="sort-th" data-bd-sort="profit">سود${sortArrow('profit')}</button></th>
+                    <th><button type="button" class="sort-th" data-bd-sort="marginBp">حاشیه سود٪${sortArrow('marginBp')}</button></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${sortedBreakdown
+                    .map(
+                      (row) => `<tr>
+                        <td><strong>${esc(row.label)}</strong></td>
+                        <td>${faNumber(row.orders)}</td>
+                        <td>${esc(fmt(row.sales, masked))}</td>
+                        <td>${esc(fmt(row.buy, masked))}</td>
+                        <td class="${row.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(row.profit, masked))}</strong></td>
+                        <td>${Money.formatPctFromBp(row.marginBp)}</td>
+                      </tr>`
+                    )
+                    .join('')}
+                  <tr>
+                    <td><strong>جمع کل (تطابق ۱۰۰٪ با سود سفارش‌ها)</strong></td>
+                    <td><strong>${faNumber(breakdown.totals.orders)}</strong></td>
+                    <td><strong>${esc(fmt(breakdown.totals.sales, masked))}</strong></td>
+                    <td><strong>${esc(fmt(breakdown.totals.buy, masked))}</strong></td>
+                    <td class="${breakdown.totals.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(breakdown.totals.profit, masked))}</strong></td>
+                    <td><strong>${Money.formatPctFromBp(breakdown.totals.marginBp)}</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>`
+          : '<div class="empty-state">سفارشی برای تحلیل سودآوری در این بازه وجود ندارد.</div>'
+      }
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <h3>🧠 تحلیل کوتاه خودکار و قفل دوره</h3>
+        <div class="toolbar no-print">
+          ${
+            !isClosed && canClose
+              ? '<button type="button" class="btn btn-sm btn-danger" id="sum-close-period">🔒 بستن ماه</button>'
+              : isClosed && canUnlock
+                ? '<button type="button" class="btn btn-sm btn-gold" id="sum-reopen-period">🔓 باز کردن ماه (با دلیل)</button>'
+                : ''
+          }
+        </div>
+      </div>
+      ${
+        insights.length
+          ? `<ul class="stack small">${insights.map((t) => `<li class="card">${esc(t)}</li>`).join('')}</ul>`
+          : '<div class="empty-state">با ثبت سفارش‌ها و هزینه‌ها، تحلیل‌های هوشمند اینجا نمایش داده می‌شوند.</div>'
+      }
+    </div>
   `;
+
+  container.querySelector('#sum-deduct-comm')?.addEventListener('change', (e) => {
+    uiState.deductCommission = e.target.checked;
+    renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed });
+  });
+
+  container.querySelectorAll('[data-bd-dim]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      uiState.breakdownDim = btn.dataset.bdDim;
+      renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed });
+    });
+  });
+
+  container.querySelectorAll('[data-bd-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const col = btn.dataset.bdSort;
+      if (uiState.breakdownSortCol === col) {
+        uiState.breakdownSortDir = uiState.breakdownSortDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        uiState.breakdownSortCol = col;
+        uiState.breakdownSortDir = col === 'label' ? 'asc' : 'desc';
+      }
+      renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed });
+    });
+  });
+
+  container.querySelectorAll('[data-pay-split]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const group = paySplit.find((g) => g.payKey === btn.dataset.paySplit);
+      if (!group) return;
+      openDialog({
+        title: `سفارش‌های پرداخت «${group.label}» (${faNumber(group.ordersCount)} سفارش)`,
+        html: `
+          <div class="stack scroll-y-lg">
+            ${group.rows
+              .map(
+                (r) => `
+              <article class="order-card">
+                <div class="order-card-top">
+                  <div>
+                    <strong>#${faNumber(r.order.code || r.orderId)} · ${esc(r.order.customerName)}</strong>
+                    <div class="small muted">${esc(r.order.product)} · ${esc(r.order.date)}</div>
+                  </div>
+                  <div class="small">
+                    <strong>${esc(fmt(r.netSales, masked))}</strong>
+                    <div class="${r.profit >= 0 ? 'ok-text' : 'bad-text'}">سود: ${esc(fmt(r.profit, masked))}</div>
+                  </div>
+                </div>
+              </article>`
+              )
+              .join('')}
+          </div>
+        `,
+      });
+    });
+  });
 
   container.querySelector('#sum-close-period')?.addEventListener('click', () => {
     openInAppConfirm({
-      title: `بستن دوره مالی ${faMonth(uiState.month)}`,
-      message: `با بستن ماه ${faMonth(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
+      title: `بستن دوره مالی ${faNumber(uiState.month)}`,
+      message: `با بستن ماه ${faNumber(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
       confirmLabel: '🔒 بستن قطعی ماه',
       danger: true,
       onConfirm() {
         accRepo.closePeriod(uiState.month, actor, role);
-        showToast(`دوره مالی ${faMonth(uiState.month)} با موفقیت بسته شد.`, 'ok');
+        showToast(`دوره مالی ${faNumber(uiState.month)} با موفقیت بسته شد.`, 'ok');
       },
     });
   });
 
   container.querySelector('#sum-reopen-period')?.addEventListener('click', () => {
     openInAppConfirm({
-      title: `باز کردن دوره بسته‌شده ${faMonth(uiState.month)}`,
+      title: `باز کردن دوره بسته‌شده ${faNumber(uiState.month)}`,
       message: 'بازگشایی ماه بسته‌شده در لاگ ممیزی ثبت دائمی می‌شود.',
       confirmLabel: '🔓 بازگشایی دوره',
       requireReason: true,
       onConfirm(reason) {
         accRepo.reopenPeriod(uiState.month, reason, actor, role);
-        showToast(`دوره ${faMonth(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
+        showToast(`دوره ${faNumber(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
       },
     });
   });
@@ -727,6 +930,19 @@ function renderOrdersTab(container, { ctx, summary, role, actor, masked }) {
   const visibleRows = summary.rows.slice(0, uiState.ordersPageSize);
 
   container.innerHTML = `
+    ${
+      missingRows.length > 0
+        ? `<div class="panel alert-warn-panel no-print">
+             <div class="toolbar justify-between">
+               <div>
+                 <strong>⚠️ ${faNumber(missingRows.length)} سفارش بدون قیمت خرید در این دوره</strong>
+                 <div class="small muted">این سفارش‌ها از میانگین سود قطعی کنار گذاشته می‌شوند و با برآورد تقریبی نمایش داده شده‌اند.</div>
+               </div>
+               ${canMiss ? '<button type="button" class="btn btn-gold btn-sm" id="ord-warn-bulk-miss">⚡ ورود سریع قیمت خرید</button>' : ''}
+             </div>
+           </div>`
+        : ''
+    }
     <div class="panel">
       <div class="panel-header">
         <h3>🧾 سفارش‌های دوره (${faNumber(summary.rows.length)} سفارش · ${faNumber(missingRows.length)} ناقص)</h3>
@@ -794,6 +1010,9 @@ function renderOrdersTab(container, { ctx, summary, role, actor, masked }) {
   }
 
   container.querySelector('#ord-bulk-miss')?.addEventListener('click', () => {
+    openBulkMissingBuyModal(ctx, missingRows, actor);
+  });
+  container.querySelector('#ord-warn-bulk-miss')?.addEventListener('click', () => {
     openBulkMissingBuyModal(ctx, missingRows, actor);
   });
 
@@ -906,7 +1125,13 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked })
                       return `<tr>
                         <td class="small">${esc(e.effectiveDate)}</td>
                         <td>${esc(cat.icon)} ${esc(cat.label)}</td>
-                        <td>${esc(e.note)}${e.prorated ? ` <span class="pill pill-info">به‌نسبت ${faNumber(e.overlapDays)} روز</span>` : ''}</td>
+                        <td>
+                          <strong>${esc(e.title || e.note)}</strong>
+                          ${e.title && e.note && e.title !== e.note ? `<div class="small muted">${esc(e.note)}</div>` : ''}
+                          ${e.customerPhone ? `<span class="pill pill-info">👤 ${esc(e.customerPhone)}</span>` : ''}
+                          ${e.orderId ? `<span class="pill pill-muted">🧾 ${esc(e.orderId)}</span>` : ''}
+                          ${e.prorated ? ` <span class="pill pill-info">به‌نسبت ${faNumber(e.overlapDays)} روز</span>` : ''}
+                        </td>
                         <td><span class="pill ${e.recur?.every && e.recur.every !== 'none' ? 'pill-gold' : 'pill-info'}">${esc(recLbl)}</span></td>
                         <td><strong>${esc(fmt(e.effectiveAmount, masked))}</strong></td>
                         <td>${e.receiptImg ? `<button type="button" class="btn btn-sm" data-exp-img="${esc(e.id)}">🖼️ رسید</button>` : '—'}</td>
@@ -1011,9 +1236,12 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked })
                 <option value="yearly">سالانه</option>
               </select>
             </div>
+            <div class="field"><label for="ex-title">عنوان هزینه *</label><input class="input" id="ex-title" placeholder="مثلاً خرید جعبه کادویی / پیک مشتری" required /></div>
             <div class="field"><label for="ex-until">تاریخ پایان تکرار (اختیاری)</label><input class="input ltr" id="ex-until" placeholder="YYYY/MM/DD" /></div>
+            <div class="field"><label for="ex-cust-phone">شماره موبایل مشتری مرتبط (اختیاری)</label><input class="input ltr" id="ex-cust-phone" placeholder="0912... (در پروفایل مشتری هم ثبت می‌شود)" /></div>
+            <div class="field"><label for="ex-order-id">شناسه سفارش مرتبط (اختیاری)</label><input class="input ltr" id="ex-order-id" placeholder="مثلاً ord_1001" /></div>
           </div>
-          <div class="field"><label for="ex-note">توضیح هزینه *</label><input class="input" id="ex-note" required /></div>
+          <div class="field"><label for="ex-note">توضیح تکمیلی</label><input class="input" id="ex-note" /></div>
           <div class="field">
             <label for="ex-img">تصویر رسید (JPG/PNG/WebP · حداکثر ۱.۵ مگابایت)</label>
             <input type="file" id="ex-img" accept="image/jpeg,image/png,image/webp" />
@@ -1049,12 +1277,17 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked })
         body.querySelector('#exp-new-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
           try {
+            const titleVal = body.querySelector('#ex-title').value.trim();
+            const noteVal = body.querySelector('#ex-note').value.trim();
             accRepo.saveExpense({
               type: body.querySelector('#ex-type').value,
+              title: titleVal,
               amount: body.querySelector('#ex-amt').value,
               date: body.querySelector('#ex-date').value,
               accountId: body.querySelector('#ex-acc').value,
-              note: body.querySelector('#ex-note').value,
+              customerPhone: body.querySelector('#ex-cust-phone').value.trim(),
+              orderId: body.querySelector('#ex-order-id').value.trim(),
+              note: noteVal || titleVal,
               receiptImg: receiptDataUrl,
               recur: {
                 every: body.querySelector('#ex-recur').value,
