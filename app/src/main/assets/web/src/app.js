@@ -39,6 +39,7 @@ import { renderToolsView } from './modules/tools.js';
 import { openTeamChatModal } from './modules/teamChat.js';
 import { openBulkMessagingModal } from './modules/bulkMessaging.js';
 import { openSupportChatModal } from './modules/supportChat.js';
+import { openCommsAddModal } from './modules/commsInbox.js';
 
 const ROUTES = Object.freeze({
   today: { permission: 'today.view', render: renderTodayView, title: 'امروز' },
@@ -79,6 +80,10 @@ const ctx = {
     },
     openCrmImportTab: () => {
       setCrmInitialState('import', 'all');
+      navigate('crm');
+    },
+    openCrmInbox: () => {
+      setCrmInitialState('inbox', 'all');
       navigate('crm');
     },
     openReceiptImport: () => openReceiptImportModal(ctx),
@@ -376,6 +381,16 @@ function bootstrap() {
   // ذخیره خودکار اسنپ‌شات روزانه و پاک‌سازی عکس‌های بالای ۹۰ روز در پس‌زمینه
   store.saveSnapshot().catch(() => {});
   purgeExpiredOrderPhotos().catch(() => {});
+
+  // پشتیبانی از اشتراک‌گذاری مستقیم متن پیامک از اپلیکیشن پیامک اندروید به «امپراطور چرم»
+  window.__onAndroidSharedText = (sharedText) => {
+    if (!sharedText) return;
+    setCrmInitialState('inbox', 'all');
+    navigate('crm');
+    openCommsAddModal(ctx, { kind: 'sms', direction: 'inbound', body: String(sharedText), source: 'share' }, () => {
+      renderCurrentView();
+    });
+  };
 }
 
 bootstrap();

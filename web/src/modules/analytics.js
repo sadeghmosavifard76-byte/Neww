@@ -97,7 +97,7 @@ export function renderAnalyticsView(root, ctx) {
     </section>
 
     <section class="kpi-grid">
-      <button type="button" class="kpi-card info" data-go="all">
+      <button type="button" class="kpi-card hero-kpi" data-go="all">
         <span class="kpi-label">فروش ناخالص بازه</span>
         <strong class="kpi-value">${formatToman(grossSales)}</strong>
         <span class="kpi-sub">${faNumber(validOrders.length)} سفارش مؤثر</span>
@@ -156,7 +156,7 @@ export function renderAnalyticsView(root, ctx) {
                 <strong>${esc(seller)}</strong>
                 <span class="small">${formatToman(amt)}</span>
               </div>
-              <progress class="progress-bar" value="${pct}" max="100"></progress>
+              <progress class="bar-progress" value="${pct}" max="100"></progress>
             </button>`;
             })
             .join('')}

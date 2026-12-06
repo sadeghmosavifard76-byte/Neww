@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Design Tokens — امپراطور چرم (Luxury Leather & Warm Ivory System)
+   Design Tokens — امپراطور چرم (Luxury Minimal: Burgundy, Ivory & Matte Gold)
    ========================================================================== */
 
 :root {
@@ -7,46 +7,64 @@
   --font-sans: 'Vazirmatn', 'IRANSansX', 'Segoe UI', Tahoma, system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, 'Cascadia Code', 'Fira Code', monospace;
 
-  /* Brand & Leather Palette (Light Theme) */
-  --bg: #f7f1e8;
-  --bg-subtle: #efe5d7;
-  --surface: #fffdf9;
+  /* Core Brand Palette (EMPERATOR CHARM) */
+  --burgundy: #500719;
+  --wine: #750d27;
+  --leather-red: #a52a42;
+  --gold: #c5a15b;
+  --ivory: #f5efe6;
+  --warm-white: #fffcf8;
+
+  /* Semantic Surfaces (Light Theme — Clean Warm Ivory & Warm White) */
+  --bg: #f5efe6;
+  --bg-subtle: #ebe1d4;
+  --surface: #fffcf8;
   --surface-elevated: #ffffff;
-  --surface-tint: #f8f0e4;
+  --surface-tint: #f8f2ea;
 
-  --ink: #27180e;
-  --ink-secondary: #5c4636;
-  --ink-muted: #846f60;
+  /* Ink Hierarchy */
+  --ink: #2a0d14;
+  --ink-secondary: #5c3a43;
+  --ink-muted: #8a6c73;
 
-  --brand: #6f3518;
-  --brand-strong: #4d220d;
-  --brand-soft: #f5e1cc;
-  --gold: #b8842d;
-  --gold-soft: #faf0d8;
+  /* Interactive Brand Mapping */
+  --brand: #750d27;
+  --brand-strong: #500719;
+  --brand-accent: #a52a42;
+  --brand-soft: #f5e2e7;
+  --gold-soft: #f7efe0;
 
-  --border: #e1d2bf;
-  --border-strong: #cbb59c;
+  /* Refined Hairline Borders */
+  --border: #e5d8c8;
+  --border-strong: #d3bfa9;
 
   /* Semantic Status Colors */
-  --ok: #1f7a53;
-  --ok-soft: #e3f5ec;
-  --warn: #b5650d;
-  --warn-soft: #fdf0dd;
-  --bad: #b42d2d;
-  --bad-soft: #fde8e8;
-  --info: #1f5fa8;
-  --info-soft: #e6f0fc;
+  --ok: #1d7a52;
+  --ok-soft: #e3f4ec;
+  --warn: #b06716;
+  --warn-soft: #fbf0de;
+  --bad: #a52a42;
+  --bad-soft: #fae5ea;
+  --info: #2e5d8e;
+  --info-soft: #e7f0fa;
 
-  /* Elevation & Radii */
-  --radius-xs: 8px;
-  --radius-sm: 12px;
-  --radius-md: 16px;
-  --radius-lg: 22px;
+  /* Radii & Luxury Elevation */
+  --radius-xs: 10px;
+  --radius-sm: 14px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
   --radius-pill: 999px;
 
-  --shadow-sm: 0 2px 8px rgba(39, 24, 14, 0.05);
-  --shadow-md: 0 10px 28px rgba(39, 24, 14, 0.09);
-  --shadow-lg: 0 20px 48px rgba(39, 24, 14, 0.16);
+  --shadow-sm: 0 2px 10px rgba(80, 7, 25, 0.05);
+  --shadow-md: 0 10px 28px rgba(80, 7, 25, 0.10);
+  --shadow-lg: 0 22px 52px rgba(80, 7, 25, 0.18);
+  --shadow-brand: 0 8px 22px rgba(80, 7, 25, 0.24);
+
+  /* Motion */
+  --ease-lux: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-base: 220ms;
+  --dur-slow: 320ms;
 
   /* Spacing Grid (8px base) */
   --space-1: 4px;
@@ -65,35 +83,37 @@
 }
 
 [data-theme="dark"] {
-  --bg: #16100c;
-  --bg-subtle: #201711;
-  --surface: #241913;
-  --surface-elevated: #2e2018;
-  --surface-tint: #35251c;
+  --bg: #16070c;
+  --bg-subtle: #220b13;
+  --surface: #270e17;
+  --surface-elevated: #33131f;
+  --surface-tint: #391724;
 
-  --ink: #f5ece1;
-  --ink-secondary: #d4c1ae;
-  --ink-muted: #9f8a77;
+  --ink: #faf3eb;
+  --ink-secondary: #dcc7cc;
+  --ink-muted: #a68890;
 
-  --brand: #d99957;
-  --brand-strong: #f0b775;
-  --brand-soft: #3d2818;
-  --gold: #dfb15b;
-  --gold-soft: #3a2d16;
+  --brand: #b93652;
+  --brand-strong: #d4526d;
+  --brand-accent: #e06a82;
+  --brand-soft: #431524;
+  --gold: #d4b16a;
+  --gold-soft: #3a2c16;
 
-  --border: #3d2d22;
-  --border-strong: #574132;
+  --border: #471c2b;
+  --border-strong: #63283d;
 
   --ok: #48c28d;
-  --ok-soft: #173528;
-  --warn: #f0a443;
-  --warn-soft: #3b2811;
-  --bad: #f06d6d;
-  --bad-soft: #3c1818;
-  --info: #68a8f2;
-  --info-soft: #172b45;
+  --ok-soft: #153326;
+  --warn: #eba146;
+  --warn-soft: #3b2610;
+  --bad: #f06d83;
+  --bad-soft: #431521;
+  --info: #73aee8;
+  --info-soft: #172a42;
 
-  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.5);
+  --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.56);
+  --shadow-brand: 0 10px 26px rgba(0, 0, 0, 0.45);
 }

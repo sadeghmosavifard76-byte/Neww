@@ -311,10 +311,16 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
                   (p) => `
                 <article class="order-card clickable-card" data-open-profile="${esc(p.phone)}">
                   <div class="order-card-top">
-                    <div>
-                      <strong>${esc(p.name)}</strong>
-                      <span class="small muted">(#${faNumber(p.code)})</span>
-                      <div class="small muted ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
+                    <div class="row-head-flex">
+                      <div class="avatar-badge ${p.tier === 'VIP' || p.tier === 'Gold' || p.orderCount >= 3 ? 'vip' : ''}">
+                        ${esc((p.name || 'م').trim().charAt(0) || 'م')}
+                        ${p.tier === 'VIP' || p.tier === 'Gold' || p.orderCount >= 3 ? '<span class="avatar-crown" title="مشتری ویژه">👑</span>' : ''}
+                      </div>
+                      <div>
+                        <strong>${esc(p.name)}</strong>
+                        <span class="small muted">(#${faNumber(p.code)})</span>
+                        <div class="small muted ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
+                      </div>
                     </div>
                     ${p.orderCount >= 3 ? '<span class="pill pill-gold">⭐ وفادار</span>' : ''}
                   </div>

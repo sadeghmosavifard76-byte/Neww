@@ -2,8 +2,10 @@ package com.example.ui
 
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +32,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -59,13 +62,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.ConnectionMode
-import com.example.ui.theme.BrushedGold
-import com.example.ui.theme.LeatherDarkSurface
-import com.example.ui.theme.LeatherEspresso
-import com.example.ui.theme.ParchmentBg
+import com.example.ui.theme.BurgundyDeep
+import com.example.ui.theme.MatteGold
+import com.example.ui.theme.WarmWhite
+import com.example.ui.theme.WineRed
 
 @Composable
 fun EmperorLeatherApp(
+    sharedText: String? = null,
+    onSharedTextConsumed: () -> Unit = {},
     viewModel: EmperorViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -98,6 +103,8 @@ fun EmperorLeatherApp(
                 targetUrl = state.config.activeUrl,
                 reloadSignal = state.reloadSignal,
                 homeSignal = state.homeSignal,
+                sharedText = sharedText,
+                onSharedTextConsumed = onSharedTextConsumed,
                 onWebViewReady = { webView = it },
                 onPageStarted = { viewModel.onPageStarted() },
                 onPageFinished = { viewModel.onPageFinished(it) },
@@ -144,15 +151,15 @@ private fun EmperorTopBar(
             .fillMaxWidth()
             .background(
                 Brush.horizontalGradient(
-                    colors = listOf(LeatherEspresso, LeatherDarkSurface)
-                )
+                    colors = listOf(BurgundyDeep, WineRed),
+                ),
             )
             .statusBarsPadding(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (canGoBack) {
@@ -163,7 +170,7 @@ private fun EmperorTopBar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.back_btn_cd),
-                        tint = ParchmentBg,
+                        tint = WarmWhite,
                     )
                 }
             }
@@ -173,8 +180,9 @@ private fun EmperorTopBar(
                 contentDescription = stringResource(R.string.app_name),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape),
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .border(BorderStroke(1.2.dp, MatteGold.copy(alpha = 0.75f)), CircleShape),
             )
 
             Spacer(Modifier.width(10.dp))
@@ -183,7 +191,7 @@ private fun EmperorTopBar(
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.titleSmall,
-                    color = ParchmentBg,
+                    color = WarmWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -194,7 +202,7 @@ private fun EmperorTopBar(
                         stringResource(R.string.mode_offline_label)
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = BrushedGold,
+                    color = MatteGold,
                     maxLines = 1,
                 )
             }
@@ -206,18 +214,18 @@ private fun EmperorTopBar(
                 Icon(
                     imageVector = Icons.Filled.Refresh,
                     contentDescription = stringResource(R.string.reload_btn_cd),
-                    tint = ParchmentBg,
+                    tint = WarmWhite,
                 )
             }
 
             Button(
                 onClick = onOpenServerSettings,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = BrushedGold,
-                    contentColor = LeatherEspresso,
+                    containerColor = MatteGold,
+                    contentColor = BurgundyDeep,
                 ),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 6.dp),
                 modifier = Modifier
                     .height(40.dp)
                     .testTag("open_server_settings_btn"),
@@ -241,8 +249,13 @@ private fun EmperorTopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(3.dp),
-                color = BrushedGold,
+                color = MatteGold,
                 trackColor = Color.Transparent,
+            )
+        } else {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MatteGold.copy(alpha = 0.28f),
             )
         }
     }
@@ -268,7 +281,8 @@ private fun ConnectionErrorOverlay(
         ) {
             Card(
                 shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(

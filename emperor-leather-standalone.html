@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-iPhOuLkC6eFXCAaWh9l0m80aIxFpEFNAdDRWDIB6yTQ='; style-src 'sha256-ChqXHHAZDutJ32xF06pKZpmyM3Z2NqESNr3KWHRAZmE='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-UF9cMikHWbpDV/SNqjk1cmyj+DrXSzduywz1afRHE68='; style-src 'sha256-8p4HAMHMmyqj/9iNFP5lccy7NPFWZwexmqFGKmZMRiY='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
-  <meta name="theme-color" content="#27180E" />
+  <meta name="theme-color" content="#500719" />
   <title>امپراطور چرم | سامانه استاندارد مدیریت و پیگیری سفارش‌ها</title>
   <style>/* ===== tokens.css ===== */
 /* ==========================================================================
-   Design Tokens — امپراطور چرم (Luxury Leather & Warm Ivory System)
+   Design Tokens — امپراطور چرم (Luxury Minimal: Burgundy, Ivory & Matte Gold)
    ========================================================================== */
 
 :root {
@@ -20,46 +20,64 @@
   --font-sans: 'Vazirmatn', 'IRANSansX', 'Segoe UI', Tahoma, system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, 'Cascadia Code', 'Fira Code', monospace;
 
-  /* Brand & Leather Palette (Light Theme) */
-  --bg: #f7f1e8;
-  --bg-subtle: #efe5d7;
-  --surface: #fffdf9;
+  /* Core Brand Palette (EMPERATOR CHARM) */
+  --burgundy: #500719;
+  --wine: #750d27;
+  --leather-red: #a52a42;
+  --gold: #c5a15b;
+  --ivory: #f5efe6;
+  --warm-white: #fffcf8;
+
+  /* Semantic Surfaces (Light Theme — Clean Warm Ivory & Warm White) */
+  --bg: #f5efe6;
+  --bg-subtle: #ebe1d4;
+  --surface: #fffcf8;
   --surface-elevated: #ffffff;
-  --surface-tint: #f8f0e4;
+  --surface-tint: #f8f2ea;
 
-  --ink: #27180e;
-  --ink-secondary: #5c4636;
-  --ink-muted: #846f60;
+  /* Ink Hierarchy */
+  --ink: #2a0d14;
+  --ink-secondary: #5c3a43;
+  --ink-muted: #8a6c73;
 
-  --brand: #6f3518;
-  --brand-strong: #4d220d;
-  --brand-soft: #f5e1cc;
-  --gold: #b8842d;
-  --gold-soft: #faf0d8;
+  /* Interactive Brand Mapping */
+  --brand: #750d27;
+  --brand-strong: #500719;
+  --brand-accent: #a52a42;
+  --brand-soft: #f5e2e7;
+  --gold-soft: #f7efe0;
 
-  --border: #e1d2bf;
-  --border-strong: #cbb59c;
+  /* Refined Hairline Borders */
+  --border: #e5d8c8;
+  --border-strong: #d3bfa9;
 
   /* Semantic Status Colors */
-  --ok: #1f7a53;
-  --ok-soft: #e3f5ec;
-  --warn: #b5650d;
-  --warn-soft: #fdf0dd;
-  --bad: #b42d2d;
-  --bad-soft: #fde8e8;
-  --info: #1f5fa8;
-  --info-soft: #e6f0fc;
+  --ok: #1d7a52;
+  --ok-soft: #e3f4ec;
+  --warn: #b06716;
+  --warn-soft: #fbf0de;
+  --bad: #a52a42;
+  --bad-soft: #fae5ea;
+  --info: #2e5d8e;
+  --info-soft: #e7f0fa;
 
-  /* Elevation & Radii */
-  --radius-xs: 8px;
-  --radius-sm: 12px;
-  --radius-md: 16px;
-  --radius-lg: 22px;
+  /* Radii & Luxury Elevation */
+  --radius-xs: 10px;
+  --radius-sm: 14px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
   --radius-pill: 999px;
 
-  --shadow-sm: 0 2px 8px rgba(39, 24, 14, 0.05);
-  --shadow-md: 0 10px 28px rgba(39, 24, 14, 0.09);
-  --shadow-lg: 0 20px 48px rgba(39, 24, 14, 0.16);
+  --shadow-sm: 0 2px 10px rgba(80, 7, 25, 0.05);
+  --shadow-md: 0 10px 28px rgba(80, 7, 25, 0.10);
+  --shadow-lg: 0 22px 52px rgba(80, 7, 25, 0.18);
+  --shadow-brand: 0 8px 22px rgba(80, 7, 25, 0.24);
+
+  /* Motion */
+  --ease-lux: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-base: 220ms;
+  --dur-slow: 320ms;
 
   /* Spacing Grid (8px base) */
   --space-1: 4px;
@@ -78,43 +96,45 @@
 }
 
 [data-theme="dark"] {
-  --bg: #16100c;
-  --bg-subtle: #201711;
-  --surface: #241913;
-  --surface-elevated: #2e2018;
-  --surface-tint: #35251c;
+  --bg: #16070c;
+  --bg-subtle: #220b13;
+  --surface: #270e17;
+  --surface-elevated: #33131f;
+  --surface-tint: #391724;
 
-  --ink: #f5ece1;
-  --ink-secondary: #d4c1ae;
-  --ink-muted: #9f8a77;
+  --ink: #faf3eb;
+  --ink-secondary: #dcc7cc;
+  --ink-muted: #a68890;
 
-  --brand: #d99957;
-  --brand-strong: #f0b775;
-  --brand-soft: #3d2818;
-  --gold: #dfb15b;
-  --gold-soft: #3a2d16;
+  --brand: #b93652;
+  --brand-strong: #d4526d;
+  --brand-accent: #e06a82;
+  --brand-soft: #431524;
+  --gold: #d4b16a;
+  --gold-soft: #3a2c16;
 
-  --border: #3d2d22;
-  --border-strong: #574132;
+  --border: #471c2b;
+  --border-strong: #63283d;
 
   --ok: #48c28d;
-  --ok-soft: #173528;
-  --warn: #f0a443;
-  --warn-soft: #3b2811;
-  --bad: #f06d6d;
-  --bad-soft: #3c1818;
-  --info: #68a8f2;
-  --info-soft: #172b45;
+  --ok-soft: #153326;
+  --warn: #eba146;
+  --warn-soft: #3b2610;
+  --bad: #f06d83;
+  --bad-soft: #431521;
+  --info: #73aee8;
+  --info-soft: #172a42;
 
-  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.5);
+  --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.56);
+  --shadow-brand: 0 10px 26px rgba(0, 0, 0, 0.45);
 }
 
 
 /* ===== base.css ===== */
 /* ==========================================================================
-   Base Reset, RTL Typography & Accessibility
+   Base Reset, Persian RTL Typography, Motion & Accessibility
    ========================================================================== */
 
 *, *::before, *::after {
@@ -136,18 +156,25 @@ body {
   min-height: 100dvh;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
 }
 
 h1, h2, h3, h4, p {
   margin: 0;
 }
 
+h1, h2, h3 {
+  letter-spacing: -0.015em;
+}
+
 a {
   color: var(--brand);
   text-decoration: none;
+  transition: color var(--dur-fast) ease;
 }
 
 a:hover {
+  color: var(--brand-strong);
   text-decoration: underline;
 }
 
@@ -170,8 +197,8 @@ button {
   position: absolute;
   top: -100px;
   right: 16px;
-  background: var(--brand);
-  color: #fff;
+  background: var(--burgundy);
+  color: var(--warm-white);
   padding: 10px 16px;
   border-radius: var(--radius-sm);
   z-index: 100;
@@ -209,6 +236,49 @@ button {
   font-size: 0.82rem;
 }
 
+/* Subtle Luxury Micro-Animations */
+@keyframes luxViewIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes luxDialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes luxToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 @media print {
   .topbar, .primary-nav, .bottom-nav, .quick-dial-wrap, .no-print {
     display: none !important;
@@ -222,7 +292,7 @@ button {
 
 /* ===== layout.css ===== */
 /* ==========================================================================
-   Application Shell Layout (Responsive Desktop & Mobile)
+   Application Shell Layout — EMPERATOR CHARM (Burgundy & Ivory Luxury Shell)
    ========================================================================== */
 
 .app-shell {
@@ -231,7 +301,7 @@ button {
   min-height: 100dvh;
 }
 
-/* Header */
+/* Luxury Deep Burgundy Top Header */
 .topbar {
   position: sticky;
   top: 0;
@@ -240,10 +310,14 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-5);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
+  padding: 12px var(--space-5);
+  background:
+    radial-gradient(circle at 12% 15%, rgba(197, 161, 91, 0.14), transparent 44%),
+    radial-gradient(circle at 86% 85%, rgba(165, 42, 66, 0.34), transparent 48%),
+    linear-gradient(125deg, var(--burgundy) 0%, #640a20 55%, var(--wine) 100%);
+  color: var(--warm-white);
+  border-bottom: 1px solid rgba(197, 161, 91, 0.28);
+  box-shadow: 0 6px 24px rgba(80, 7, 25, 0.22);
 }
 
 .topbar-start {
@@ -254,26 +328,28 @@ button {
 }
 
 .brand-badge {
-  width: 42px;
-  height: 42px;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, #27180e, #7c3f1d);
-  color: #f4cf86;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(197, 161, 91, 0.22), rgba(80, 7, 25, 0.72));
+  border: 1.5px solid rgba(197, 161, 91, 0.62);
+  color: var(--gold);
   display: grid;
   place-items: center;
   flex: none;
-  box-shadow: var(--shadow-sm);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
 }
 
 .brand-copy h1 {
-  font-size: 1.05rem;
+  font-size: 1.08rem;
   font-weight: 800;
+  color: var(--warm-white);
   letter-spacing: -0.01em;
 }
 
 .brand-sub {
-  font-size: 0.76rem;
-  color: var(--ink-muted);
+  font-size: 0.75rem;
+  color: rgba(255, 252, 248, 0.78);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -282,20 +358,60 @@ button {
 .topbar-end {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 8px;
   flex-wrap: nowrap;
+}
+
+/* Frosted Controls inside Deep Burgundy Topbar */
+.topbar .icon-btn {
+  background: rgba(255, 252, 248, 0.11);
+  border-color: rgba(255, 252, 248, 0.20);
+  color: var(--warm-white);
+  backdrop-filter: blur(8px);
+}
+
+.topbar .icon-btn:hover {
+  background: rgba(255, 252, 248, 0.20);
+  border-color: var(--gold);
+}
+
+.topbar .conn-pill {
+  background: rgba(255, 252, 248, 0.12);
+  border-color: rgba(255, 252, 248, 0.22);
+  color: var(--warm-white);
+  backdrop-filter: blur(8px);
+}
+
+.topbar .conn-pill:hover {
+  background: rgba(255, 252, 248, 0.20);
+  border-color: rgba(197, 161, 91, 0.6);
+}
+
+.topbar .btn-primary {
+  background: linear-gradient(135deg, #c5a15b, #d8ba7c);
+  border-color: rgba(255, 252, 248, 0.35);
+  color: #2a0d14;
+  font-weight: 800;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.20);
+}
+
+.topbar .btn-primary:hover {
+  background: linear-gradient(135deg, #d5b36d, #e4ca90);
+  border-color: var(--warm-white);
+  color: #2a0d14;
 }
 
 /* Primary Horizontal Navigation */
 .primary-nav {
   position: sticky;
-  top: 67px;
+  top: 69px;
   z-index: var(--z-nav);
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-5);
-  background: var(--surface);
+  gap: 6px;
+  padding: 10px var(--space-5);
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
@@ -309,35 +425,43 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 9px 14px;
+  padding: 8px 15px;
   min-height: 40px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 0.87rem;
-  font-weight: 600;
+  font-size: 0.86rem;
+  font-weight: 700;
   white-space: nowrap;
-  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  transition: background var(--dur-fast) var(--ease-lux), color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
 
 .nav-item:hover {
   background: var(--surface-tint);
+  color: var(--burgundy);
+  border-color: var(--border);
+}
+
+[data-theme="dark"] .nav-item:hover {
   color: var(--ink);
 }
 
 .nav-item.active {
-  background: var(--brand);
-  color: #fffdf9;
+  background: linear-gradient(135deg, var(--burgundy), var(--wine));
+  color: var(--warm-white);
+  border-color: rgba(197, 161, 91, 0.35);
+  box-shadow: 0 4px 14px rgba(80, 7, 25, 0.22);
 }
 
 .nav-item.active .nav-count {
-  background: rgba(255, 255, 255, 0.22);
-  color: #fff;
+  background: rgba(255, 252, 248, 0.22);
+  color: var(--warm-white);
 }
 
 .nav-count {
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
   background: var(--bg-subtle);
@@ -367,6 +491,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+  animation: luxViewIn var(--dur-base) var(--ease-lux);
 }
 
 /* Footer */
@@ -389,11 +514,11 @@ button {
   display: none;
 }
 
-/* Dialog */
+/* Luxury Modal Dialog */
 .app-dialog {
-  width: min(680px, calc(100vw - 24px));
+  width: min(700px, calc(100vw - 24px));
   max-height: 90dvh;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(197, 161, 91, 0.32);
   border-radius: var(--radius-lg);
   padding: 0;
   background: var(--surface);
@@ -402,9 +527,13 @@ button {
   overflow: hidden;
 }
 
+.app-dialog[open] {
+  animation: luxDialogIn var(--dur-base) var(--ease-lux);
+}
+
 .app-dialog::backdrop {
-  background: rgba(20, 12, 6, 0.56);
-  backdrop-filter: blur(4px);
+  background: rgba(34, 4, 12, 0.62);
+  backdrop-filter: blur(5px);
 }
 
 .dialog-header {
@@ -412,14 +541,27 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-tint);
+  padding: 14px var(--space-5);
+  border-bottom: 1px solid rgba(197, 161, 91, 0.28);
+  background: linear-gradient(125deg, var(--burgundy) 0%, var(--wine) 100%);
+  color: var(--warm-white);
 }
 
 .dialog-header h2 {
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   font-weight: 800;
+  color: var(--warm-white);
+}
+
+.dialog-header .icon-btn {
+  background: rgba(255, 252, 248, 0.14);
+  border-color: rgba(255, 252, 248, 0.24);
+  color: var(--warm-white);
+}
+
+.dialog-header .icon-btn:hover {
+  background: rgba(255, 252, 248, 0.25);
+  border-color: var(--gold);
 }
 
 .dialog-body {
@@ -429,6 +571,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  background: var(--surface);
 }
 
 /* Non-intrusive Urgent Alert Banner */
@@ -436,8 +579,8 @@ button {
   margin-bottom: var(--space-4);
   padding: 10px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--warn);
-  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--gold) 55%, var(--border));
+  background: linear-gradient(135deg, var(--gold-soft), var(--surface));
   color: var(--ink);
   display: flex;
   align-items: center;
@@ -445,6 +588,7 @@ button {
   gap: var(--space-3);
   flex-wrap: wrap;
   font-size: 0.86rem;
+  box-shadow: var(--shadow-sm);
 }
 
 .urgent-banner[hidden] {
@@ -474,32 +618,34 @@ button {
 }
 
 .quick-dial-fab {
-  width: 54px;
-  height: 54px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
-  border: none;
-  background: linear-gradient(135deg, var(--brand), var(--brand-strong));
-  color: #fffdf9;
+  border: 1.5px solid rgba(197, 161, 91, 0.65);
+  background: linear-gradient(145deg, var(--burgundy), var(--wine));
+  color: var(--warm-white);
   font-size: 1.5rem;
   font-weight: 700;
-  box-shadow: var(--shadow-md);
-  transition: transform 0.2s ease;
+  box-shadow: var(--shadow-brand);
+  transition: transform var(--dur-fast) var(--ease-lux), box-shadow var(--dur-fast) ease;
 }
 
 .quick-dial-fab:hover {
-  transform: scale(1.05);
+  transform: translateY(-2px) scale(1.04);
+  box-shadow: 0 12px 28px rgba(80, 7, 25, 0.34);
 }
 
 .quick-dial-menu {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 8px;
   box-shadow: var(--shadow-lg);
-  min-width: 185px;
+  min-width: 196px;
+  animation: luxDialogIn var(--dur-fast) var(--ease-lux);
 }
 
 .quick-dial-menu[hidden] {
@@ -512,13 +658,15 @@ button {
   border: none;
   border-radius: var(--radius-xs);
   background: transparent;
-  font-size: 0.88rem;
-  font-weight: 600;
+  font-size: 0.87rem;
+  font-weight: 700;
+  color: var(--ink);
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .dial-action:hover {
-  background: var(--surface-tint);
-  color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-strong);
 }
 
 /* Toast Notifications */
@@ -534,24 +682,26 @@ button {
 }
 
 .toast {
-  background: var(--ink);
-  color: var(--bg);
-  padding: 11px 16px;
+  background: var(--burgundy);
+  color: var(--warm-white);
+  border: 1px solid rgba(197, 161, 91, 0.38);
+  padding: 12px 18px;
   border-radius: var(--radius-sm);
-  font-size: 0.88rem;
-  font-weight: 600;
+  font-size: 0.87rem;
+  font-weight: 700;
   box-shadow: var(--shadow-md);
   max-width: min(360px, calc(100vw - 40px));
+  animation: luxToastIn var(--dur-base) var(--ease-lux);
 }
 
-.toast.ok { background: var(--ok); color: #fff; }
-.toast.warn { background: var(--warn); color: #fff; }
-.toast.bad { background: var(--bad); color: #fff; }
+.toast.ok { background: var(--ok); color: #fff; border-color: transparent; }
+.toast.warn { background: var(--warn); color: #fff; border-color: transparent; }
+.toast.bad { background: var(--bad); color: #fff; border-color: transparent; }
 
 /* Responsive Breakpoints */
 @media (max-width: 780px) {
   .topbar {
-    padding: var(--space-3);
+    padding: 10px var(--space-3);
   }
   .brand-sub, #btn-quick-new-order {
     display: none;
@@ -561,10 +711,10 @@ button {
   }
   .main-content {
     padding: var(--space-3);
-    padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
   }
   .app-footer {
-    padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
   }
   .bottom-nav {
     position: fixed;
@@ -575,9 +725,13 @@ button {
     grid-template-columns: repeat(5, 1fr);
     background: var(--surface);
     border-top: 1px solid var(--border);
-    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+    border-top-left-radius: 22px;
+    border-top-right-radius: 22px;
+    box-shadow: 0 -8px 26px rgba(80, 7, 25, 0.10);
+    padding: 7px 6px calc(7px + env(safe-area-inset-bottom, 0px));
   }
   .bnav-item {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -588,7 +742,8 @@ button {
     background: transparent;
     color: var(--ink-muted);
     font-size: 1.05rem;
-    border-radius: var(--radius-xs);
+    border-radius: 14px;
+    transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
   }
   .bnav-item small {
     font-size: 0.7rem;
@@ -598,12 +753,21 @@ button {
     color: var(--brand);
     background: var(--brand-soft);
   }
+  .bnav-item.active::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    width: 24px;
+    height: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--burgundy);
+  }
   .quick-dial-wrap {
-    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
     left: 14px;
   }
   .toast-stack {
-    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
     right: 14px;
   }
 }
@@ -611,7 +775,7 @@ button {
 
 /* ===== components.css ===== */
 /* ==========================================================================
-   Reusable UI Components — Cards, KPIs, Tables, Forms, Charts, Chat
+   Reusable UI Components — EMPERATOR CHARM Luxury Minimal System
    ========================================================================== */
 
 /* Buttons */
@@ -626,9 +790,10 @@ button {
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--ink);
-  font-size: 0.88rem;
+  font-size: 0.87rem;
   font-weight: 700;
-  transition: transform 0.12s ease, background 0.16s ease, border-color 0.16s ease;
+  transition: transform var(--dur-fast) var(--ease-lux), background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
 
 .btn:hover {
@@ -642,44 +807,72 @@ button {
 
 .btn-sm {
   min-height: 36px;
-  padding: 6px 12px;
-  font-size: 0.82rem;
+  padding: 6px 13px;
+  font-size: 0.81rem;
+  border-radius: 12px;
 }
 
 .btn-primary {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: #fffdf9;
+  background: linear-gradient(135deg, var(--burgundy), var(--wine));
+  border-color: var(--burgundy);
+  color: var(--warm-white);
+  box-shadow: 0 4px 12px rgba(80, 7, 25, 0.18);
 }
 
 .btn-primary:hover {
-  background: var(--brand-strong);
-  border-color: var(--brand-strong);
-  color: #fffdf9;
+  background: linear-gradient(135deg, #620a20, var(--leather-red));
+  border-color: var(--wine);
+  color: var(--warm-white);
+  box-shadow: 0 6px 16px rgba(80, 7, 25, 0.26);
 }
 
 .btn-gold {
-  background: var(--gold);
+  background: linear-gradient(135deg, var(--gold), #d6b676);
   border-color: var(--gold);
-  color: #1f1308;
+  color: #2a0d14;
+}
+
+.btn-gold:hover {
+  background: linear-gradient(135deg, #d1af68, #e0c489);
+  border-color: #b79046;
+  color: #2a0d14;
 }
 
 .btn-danger {
   background: var(--bad-soft);
-  border-color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 55%, transparent);
   color: var(--bad);
+}
+
+.btn-danger:hover {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--warm-white);
+}
+
+.btn-soft {
+  background: var(--brand-soft);
+  border-color: color-mix(in srgb, var(--brand) 24%, transparent);
+  color: var(--brand-strong);
+}
+
+.btn-soft:hover {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--warm-white);
 }
 
 .icon-btn {
   position: relative;
   width: 40px;
   height: 40px;
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
   display: grid;
   place-items: center;
   font-size: 1rem;
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, transform var(--dur-fast) ease;
 }
 
 .icon-btn:hover {
@@ -695,9 +888,10 @@ button {
   height: 18px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
-  background: var(--bad);
+  background: var(--leather-red);
+  border: 1.5px solid var(--warm-white);
   color: #fff;
-  font-size: 0.7rem;
+  font-size: 0.69rem;
   font-weight: 800;
   display: grid;
   place-items: center;
@@ -709,12 +903,13 @@ button {
   align-items: center;
   gap: 8px;
   min-height: 38px;
-  padding: 6px 12px;
+  padding: 6px 13px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--surface-tint);
-  font-size: 0.8rem;
+  font-size: 0.79rem;
   font-weight: 700;
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 
 .conn-dot {
@@ -722,16 +917,22 @@ button {
   height: 9px;
   border-radius: 50%;
   background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(29, 122, 82, 0.22);
 }
 
-.conn-dot.warn { background: var(--warn); }
-.conn-dot.bad { background: var(--bad); }
-.conn-dot.info { background: var(--info); }
+.conn-dot.warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(176, 103, 22, 0.22); }
+.conn-dot.bad { background: var(--bad); box-shadow: 0 0 0 3px rgba(165, 42, 66, 0.22); }
+.conn-dot.info { background: var(--info); box-shadow: 0 0 0 3px rgba(46, 93, 142, 0.22); }
 
-/* Hero & Panels */
+/* Luxury Burgundy Hero Banner & Quick Actions */
 .hero-banner {
-  background: linear-gradient(125deg, #27180e 0%, #5b2b13 58%, #8d4b23 100%);
-  color: #fff8ee;
+  position: relative;
+  background:
+    radial-gradient(circle at 14% 20%, rgba(197, 161, 91, 0.18), transparent 46%),
+    radial-gradient(circle at 88% 82%, rgba(165, 42, 66, 0.42), transparent 52%),
+    linear-gradient(125deg, var(--burgundy) 0%, var(--wine) 62%, #8e1b35 100%);
+  color: var(--warm-white);
+  border: 1px solid rgba(197, 161, 91, 0.34);
   border-radius: var(--radius-lg);
   padding: var(--space-5) var(--space-6);
   box-shadow: var(--shadow-md);
@@ -740,19 +941,89 @@ button {
   justify-content: space-between;
   gap: var(--space-4);
   flex-wrap: wrap;
+  overflow: hidden;
 }
 
 .hero-banner h2 {
-  font-size: 1.3rem;
+  font-size: 1.32rem;
   font-weight: 800;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
+  color: var(--warm-white);
 }
 
 .hero-banner p {
   font-size: 0.9rem;
-  color: rgba(255, 248, 238, 0.84);
+  color: rgba(255, 252, 248, 0.84);
 }
 
+.hero-banner .btn:not(.btn-gold):not(.btn-primary) {
+  background: rgba(255, 252, 248, 0.13);
+  border-color: rgba(255, 252, 248, 0.24);
+  color: var(--warm-white);
+  backdrop-filter: blur(8px);
+}
+
+.hero-banner .btn:not(.btn-gold):not(.btn-primary):hover {
+  background: rgba(255, 252, 248, 0.23);
+  border-color: var(--gold);
+}
+
+/* Quick Action Tile Strip (Home & Dashboards) */
+.quick-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 10px;
+}
+
+.quick-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 84px;
+  padding: 12px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.81rem;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-fast) var(--ease-lux), border-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+.quick-tile-ic {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--brand-soft);
+  color: var(--burgundy);
+  display: grid;
+  place-items: center;
+  font-size: 1.12rem;
+}
+
+.quick-tile:hover {
+  transform: translateY(-2px);
+  border-color: var(--brand);
+  box-shadow: var(--shadow-md);
+}
+
+.quick-tile.accent {
+  background: linear-gradient(135deg, var(--burgundy), var(--wine));
+  border-color: rgba(197, 161, 91, 0.45);
+  color: var(--warm-white);
+}
+
+.quick-tile.accent .quick-tile-ic {
+  background: rgba(197, 161, 91, 0.22);
+  color: var(--gold);
+}
+
+/* Clean Panels */
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -775,9 +1046,10 @@ button {
 .panel-header h3 {
   font-size: 1.02rem;
   font-weight: 800;
+  color: var(--ink);
 }
 
-/* Grids */
+/* KPI Grids & Luxury Highlight Card */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
@@ -793,29 +1065,32 @@ button {
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  transition: border-color 0.16s ease, transform 0.12s ease;
+  gap: 5px;
+  transition: border-color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-lux),
+    box-shadow var(--dur-fast) ease;
 }
 
 button.kpi-card:hover {
   border-color: var(--brand);
   transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 
 .kpi-label {
-  font-size: 0.8rem;
+  font-size: 0.79rem;
   color: var(--ink-muted);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .kpi-value {
-  font-size: 1.45rem;
+  font-size: 1.44rem;
   font-weight: 800;
   color: var(--ink);
+  line-height: 1.3;
 }
 
 .kpi-sub {
-  font-size: 0.78rem;
+  font-size: 0.77rem;
   color: var(--ink-secondary);
 }
 
@@ -823,6 +1098,26 @@ button.kpi-card:hover {
 .kpi-card.warn { border-inline-start: 4px solid var(--warn); }
 .kpi-card.bad { border-inline-start: 4px solid var(--bad); }
 .kpi-card.info { border-inline-start: 4px solid var(--info); }
+.kpi-card.brand { border-inline-start: 4px solid var(--brand); }
+
+/* Featured Burgundy KPI Card (matches reference Reports highlight card) */
+.kpi-card.hero-kpi {
+  background:
+    radial-gradient(circle at 12% 20%, rgba(197, 161, 91, 0.22), transparent 52%),
+    linear-gradient(135deg, var(--burgundy) 0%, var(--wine) 100%);
+  border: 1px solid rgba(197, 161, 91, 0.42);
+  color: var(--warm-white);
+  box-shadow: var(--shadow-brand);
+}
+
+.kpi-card.hero-kpi .kpi-label,
+.kpi-card.hero-kpi .kpi-sub {
+  color: rgba(255, 252, 248, 0.80);
+}
+
+.kpi-card.hero-kpi .kpi-value {
+  color: var(--warm-white);
+}
 
 .two-col {
   display: grid;
@@ -841,9 +1136,9 @@ button.kpi-card:hover {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 10px;
+  padding: 4px 11px;
   border-radius: var(--radius-pill);
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -852,8 +1147,50 @@ button.kpi-card:hover {
 .pill-warn { background: var(--warn-soft); color: var(--warn); }
 .pill-bad { background: var(--bad-soft); color: var(--bad); }
 .pill-info { background: var(--info-soft); color: var(--info); }
-.pill-gold { background: var(--gold-soft); color: var(--brand-strong); }
+.pill-gold { background: var(--gold-soft); color: #7a581c; border: 1px solid rgba(197, 161, 91, 0.4); }
+.pill-brand { background: var(--brand-soft); color: var(--brand-strong); }
 .pill-muted { background: var(--bg-subtle); color: var(--ink-secondary); }
+
+[data-theme="dark"] .pill-gold {
+  color: var(--gold);
+}
+
+/* Avatar Monogram Circle (Customers & Contacts) */
+.avatar-badge {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, var(--brand-soft), var(--bg-subtle));
+  border: 1.5px solid var(--border-strong);
+  color: var(--burgundy);
+  font-weight: 800;
+  font-size: 0.95rem;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.avatar-badge.vip {
+  background: linear-gradient(145deg, var(--burgundy), var(--wine));
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.avatar-crown {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--burgundy);
+  font-size: 0.65rem;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--warm-white);
+}
 
 /* Filters & Toolbar */
 .toolbar {
@@ -888,12 +1225,13 @@ button.kpi-card:hover {
 .input, .select, .textarea {
   width: 100%;
   min-height: 42px;
-  padding: 8px 12px;
-  border-radius: var(--radius-xs);
+  padding: 9px 13px;
+  border-radius: 12px;
   border: 1px solid var(--border-strong);
   background: var(--surface-elevated);
   color: var(--ink);
   font-size: 0.9rem;
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
 
 .textarea {
@@ -914,36 +1252,60 @@ button.kpi-card:hover {
 }
 
 .chip {
-  padding: 7px 13px;
+  padding: 7px 14px;
+  min-height: 36px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-tint);
   color: var(--ink-secondary);
-  font-size: 0.83rem;
+  font-size: 0.82rem;
   font-weight: 700;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+
+.chip:hover {
+  border-color: var(--brand);
+  color: var(--brand-strong);
 }
 
 .chip.active {
-  background: var(--brand);
-  color: #fff;
-  border-color: var(--brand);
+  background: linear-gradient(135deg, var(--burgundy), var(--wine));
+  color: var(--warm-white);
+  border-color: var(--burgundy);
+  box-shadow: 0 4px 12px rgba(80, 7, 25, 0.20);
 }
 
-/* Order / Entity Cards */
+/* Order / Entity Cards — Clean Luxury Minimal */
 .order-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: var(--space-4);
+  padding: 15px var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 11px;
   box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-lux);
+}
+
+.order-card:hover {
+  border-color: color-mix(in srgb, var(--brand) 36%, var(--border));
+  box-shadow: var(--shadow-md);
 }
 
 .order-card.flagged {
   border-color: var(--gold);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 25%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 28%, transparent);
+}
+
+.order-card.personal-card {
+  border-inline-start: 4px solid var(--info);
+}
+
+.order-card.work-card {
+  border-inline-start: 4px solid var(--burgundy);
 }
 
 .order-card-top {
@@ -957,10 +1319,11 @@ button.kpi-card:hover {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 12px;
-  font-size: 0.83rem;
-  padding: 10px;
-  border-radius: var(--radius-xs);
+  font-size: 0.82rem;
+  padding: 10px 12px;
+  border-radius: 12px;
   background: var(--surface-tint);
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
 }
 
 .order-actions {
@@ -968,20 +1331,42 @@ button.kpi-card:hover {
   gap: 6px;
   flex-wrap: wrap;
   margin-top: auto;
+  padding-top: 2px;
+}
+
+/* Comms Organizer Message Preview Box */
+.comms-body-preview {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.row-head-flex {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 /* Tables */
 .table-wrap {
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  background: var(--surface);
 }
 
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.86rem;
+  font-size: 0.85rem;
 }
 
 .data-table th, .data-table td {
@@ -1003,7 +1388,7 @@ button.kpi-card:hover {
 }
 
 .data-table tbody tr:hover {
-  background: color-mix(in srgb, var(--surface-tint) 60%, transparent);
+  background: color-mix(in srgb, var(--brand-soft) 36%, transparent);
 }
 
 /* Simple Bar Charts */
@@ -1016,14 +1401,14 @@ button.kpi-card:hover {
 .bar-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .bar-row-head {
   display: flex;
   justify-content: space-between;
   font-size: 0.84rem;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .bar-track {
@@ -1036,11 +1421,11 @@ button.kpi-card:hover {
 .bar-fill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, var(--brand), var(--gold));
+  background: linear-gradient(90deg, var(--burgundy), var(--leather-red), var(--gold));
 }
 
-.bar-fill.ok { background: var(--ok); }
-.bar-fill.bad { background: var(--bad); }
+.bar-fill.ok { background: linear-gradient(90deg, #1d7a52, #32a876); }
+.bar-fill.bad { background: linear-gradient(90deg, var(--burgundy), var(--leather-red)); }
 
 /* Chat Bubbles */
 .chat-layout {
@@ -1073,23 +1458,25 @@ button.kpi-card:hover {
   padding: var(--space-3);
   background: var(--bg);
   border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
 }
 
 .chat-bubble {
   max-width: 82%;
-  padding: 10px 13px;
-  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  border-radius: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
   align-self: flex-start;
   font-size: 0.88rem;
 }
 
-.chat-bubble.mine {
+.chat-bubble.mine,
+.chat-bubble.self {
   align-self: flex-end;
-  background: var(--brand);
-  color: #fffdf9;
-  border-color: var(--brand);
+  background: linear-gradient(135deg, var(--burgundy), var(--wine));
+  color: var(--warm-white);
+  border-color: var(--burgundy);
 }
 
 .empty-state {
@@ -1133,7 +1520,7 @@ button.kpi-card:hover {
 }
 
 .bar-progress::-webkit-progress-value {
-  background: linear-gradient(90deg, var(--brand), var(--gold));
+  background: linear-gradient(90deg, var(--burgundy), var(--leather-red), var(--gold));
   border-radius: var(--radius-pill);
 }
 
@@ -1141,7 +1528,7 @@ button.kpi-card:hover {
 .bar-progress.bad::-webkit-progress-value { background: var(--bad); }
 
 .bar-progress::-moz-progress-bar {
-  background: linear-gradient(90deg, var(--brand), var(--gold));
+  background: linear-gradient(90deg, var(--burgundy), var(--leather-red), var(--gold));
   border-radius: var(--radius-pill);
 }
 
@@ -1156,6 +1543,7 @@ button.kpi-card:hover {
 .justify-end { justify-content: flex-end; }
 .justify-between { justify-content: space-between; }
 .justify-start { justify-content: flex-start; }
+.justify-center { justify-content: center; }
 .gap-sm { gap: 10px; }
 .gap-md { gap: 14px; }
 .mb-2 { margin-bottom: 8px; }
@@ -1174,16 +1562,16 @@ button.kpi-card:hover {
   width: 100%;
   min-height: 40px;
   padding: 8px 12px;
-  border-radius: var(--radius-xs);
+  border-radius: 12px;
   border: 1px solid var(--border-strong);
   background: var(--surface-elevated);
   color: var(--ink);
   font-size: 0.9rem;
 }
-.item-check-row { padding: 6px 8px; border-radius: var(--radius-xs); background: var(--surface); border: 1px solid var(--border); }
-.chat-bubble.self { align-self: flex-end; background: var(--brand); color: #fffdf9; border-color: var(--brand); }
+.item-check-row { padding: 8px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
 .task-done { text-decoration: line-through; }
 .alert-panel { border-color: var(--bad); background: var(--bad-soft); }
+.alert-warn-panel { border-color: var(--warn); background: var(--warn-soft); }
 
 /* Jalali Date Picker */
 .picker-dialog { width: min(360px, calc(100vw - 24px)); }
@@ -1194,16 +1582,17 @@ button.kpi-card:hover {
 }
 .cal-day {
   min-height: 38px;
-  border-radius: var(--radius-xs);
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-elevated);
   color: var(--ink);
   font-weight: 700;
   font-size: 0.85rem;
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
-.cal-day:hover { border-color: var(--brand); background: var(--surface-tint); }
-.cal-day.today { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
-.cal-day.selected { background: var(--brand); color: #fff; border-color: var(--brand); }
+.cal-day:hover { border-color: var(--brand); background: var(--brand-soft); }
+.cal-day.today { border-color: var(--gold); box-shadow: inset 0 0 0 1.5px var(--gold); }
+.cal-day.selected { background: var(--burgundy); color: var(--warm-white); border-color: var(--burgundy); }
 
 /* Order Photos & Promo Photos Gallery + Lightbox */
 .photo-grid {
@@ -1322,7 +1711,7 @@ button.kpi-card:hover {
 .prof-summary {
   list-style: none;
   cursor: pointer;
-  padding: 12px 14px;
+  padding: 12px 15px;
   background: var(--surface-tint);
   display: flex;
   align-items: center;
@@ -1330,7 +1719,7 @@ button.kpi-card:hover {
   gap: 8px;
   flex-wrap: wrap;
   font-weight: 800;
-  font-size: 0.92rem;
+  font-size: 0.91rem;
 }
 .prof-summary::-webkit-details-marker {
   display: none;
@@ -1348,7 +1737,7 @@ button.kpi-card:hover {
   background: var(--info-soft);
 }
 .smart-note-box {
-  border-inline-start: 4px solid var(--brand);
+  border-inline-start: 4px solid var(--burgundy);
 }
 .taste-summary-box {
   padding: 10px 12px;
@@ -1358,11 +1747,13 @@ button.kpi-card:hover {
 }
 .clickable-card {
   cursor: pointer;
-  transition: border-color 0.16s ease, transform 0.12s ease;
+  transition: border-color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-lux),
+    box-shadow var(--dur-fast) ease;
 }
 .clickable-card:hover {
   border-color: var(--brand);
   transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 .kpi-card.gold-bar {
   border-inline-start: 4px solid var(--gold);
@@ -1380,7 +1771,7 @@ button.kpi-card:hover {
   cursor: pointer;
 }
 .acc-clickable-row:hover td {
-  background: var(--surface-tint);
+  background: var(--brand-soft);
 }
 .acc-lock-card {
   max-width: 440px;
@@ -1391,21 +1782,12 @@ button.kpi-card:hover {
   gap: 12px;
   align-items: center;
 }
-.ok-text {
-  color: var(--ok);
-}
-.bad-text {
-  color: var(--bad);
-}
-.kpi-card.ok-bar {
-  border-inline-start: 4px solid var(--ok);
-}
-.kpi-card.bad-bar {
-  border-inline-start: 4px solid var(--bad);
-}
-.kpi-card.warn-bar {
-  border-inline-start: 4px solid var(--warn);
-}
+.ok-text { color: var(--ok); }
+.bad-text { color: var(--bad); }
+.kpi-card.ok-bar { border-inline-start: 4px solid var(--ok); }
+.kpi-card.bad-bar { border-inline-start: 4px solid var(--bad); }
+.kpi-card.warn-bar { border-inline-start: 4px solid var(--warn); }
+
 .svg-chart-wrap {
   display: flex;
   flex-direction: column;
@@ -1421,15 +1803,9 @@ button.kpi-card:hover {
   stroke-width: 1;
   stroke-dasharray: 3 3;
 }
-.svg-bar-sales {
-  fill: var(--info);
-}
-.svg-bar-profit {
-  fill: var(--ok);
-}
-.svg-bar-exp {
-  fill: var(--bad);
-}
+.svg-bar-sales { fill: var(--wine); }
+.svg-bar-profit { fill: var(--gold); }
+.svg-bar-exp { fill: var(--leather-red); }
 .svg-axis-label {
   fill: var(--ink-muted);
   font-size: 11px;
@@ -1445,9 +1821,6 @@ button.kpi-card:hover {
 }
 .budget-progress.over {
   accent-color: var(--bad);
-}
-.justify-center {
-  justify-content: center;
 }
 .print-only-header {
   display: none;
@@ -1477,30 +1850,56 @@ button.kpi-card:hover {
   }
 }
 
-/* زیرتب‌های حسابداری */
-.subtabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
-.subtab-btn { flex: none; white-space: nowrap; min-height: 40px; padding: 8px 14px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--surface); color: var(--ink-secondary); font-size: 0.83rem; font-weight: 700; }
-.subtab-btn.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+/* Subtabs */
+.subtabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+.subtab-btn {
+  flex: none;
+  white-space: nowrap;
+  min-height: 40px;
+  padding: 8px 15px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-tint);
+  color: var(--ink-secondary);
+  font-size: 0.83rem;
+  font-weight: 700;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.subtab-btn:hover {
+  border-color: var(--brand);
+  color: var(--brand-strong);
+}
+.subtab-btn.active {
+  background: linear-gradient(135deg, var(--burgundy), var(--wine));
+  border-color: var(--burgundy);
+  color: var(--warm-white);
+  box-shadow: 0 4px 12px rgba(80, 7, 25, 0.20);
+}
 
-/* فیلتر جمع‌شونده حسابداری */
+/* Collapsible Accounting Filters */
 .acc-filters { flex: 1 100%; }
 .acc-filters > summary { display: inline-flex; list-style: none; cursor: pointer; }
 .acc-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .acc-filter-grid > * { width: 100%; min-width: 0; }
 
-/* جدول‌ها: به جای فشرده شدن، افقی کشیده شوند */
-.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+/* Tables horizontal scroll */
 .table-wrap table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
 .table-wrap th, .table-wrap td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .sort-th { cursor: pointer; user-select: none; }
 .sort-th:hover { color: var(--brand); }
 
-/* چیدمان مرتب موبایل (۳۸۰px+) */
+/* Mobile Responsive Refinements (380px+) */
 @media (max-width: 780px) {
   #btn-link-orders, #btn-theme-toggle { display: none; }
-  .brand-copy h1 { white-space: nowrap; font-size: 0.92rem; }
+  .brand-copy h1 { white-space: nowrap; font-size: 0.96rem; }
   .topbar { gap: 6px; }
-  .brand-badge { display: none; }
+  .brand-badge { width: 34px; height: 34px; border-radius: 10px; }
   #conn-label { display: block; max-width: 74px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .urgent-banner { flex-wrap: nowrap; padding: 6px 8px; gap: 6px; }
   .urgent-chips { flex: 1; min-width: 0; display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
@@ -1513,13 +1912,18 @@ button.kpi-card:hover {
   .quick-dial-fab { width: 48px; height: 48px; }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .kpi-grid .kpi-card { padding: 12px; min-width: 0; }
+  .kpi-grid .kpi-card.hero-kpi { grid-column: 1 / -1; }
+  .quick-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .quick-tile { min-height: 76px; padding: 10px 6px; font-size: 0.75rem; }
+  .hero-banner { padding: var(--space-4); }
   .hero-banner .toolbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .hero-banner .toolbar .btn { padding-inline: 4px; font-size: 0.76rem; }
 }
 
-/* کاشی‌های رنگی پیام‌رسان‌ها */
+/* Messenger Tiles */
 .msg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
-.msg-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 66px; border: none; border-radius: var(--radius-sm); color: #fff; font-size: 0.8rem; font-weight: 800; background: #5b514a; }
+.msg-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 66px; border: none; border-radius: var(--radius-sm); color: #fff; font-size: 0.8rem; font-weight: 800; background: #5b514a; transition: transform var(--dur-fast) ease, opacity var(--dur-fast) ease; }
+.msg-tile:hover { transform: translateY(-1px); opacity: 0.94; }
 .msg-tile span { font-size: 1.25rem; }
 .msg-whatsapp { background: #1f7a3d; }
 .msg-telegram { background: #1d6f93; }
@@ -1528,9 +1932,9 @@ button.kpi-card:hover {
 .msg-rubika { background: #6d2f86; }
 .msg-instagram { background: #b3244f; }
 .msg-sms { background: #2c5282; }
-.msg-copy { background: var(--brand); }
+.msg-copy { background: var(--burgundy); }
 
-/* گروه‌های جمع‌شونده بسته‌بندی */
+/* Collapsible Packing Groups */
 .pk-group > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; min-height: 32px; }
 .pk-group > summary::after { content: "▾"; color: var(--ink-muted); }
 .pk-group[open] > summary::after { content: "▴"; }
@@ -1538,27 +1942,24 @@ button.kpi-card:hover {
 .pk-group[open] > summary { margin-bottom: 12px; }
 .pk-group .card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
 
-/* نمودارهای SVG تماس‌ها و هیستوگرام */
+/* SVG Call Analytics & Histograms */
 .svg-bar-ans { fill: var(--ok); }
-.svg-bar-miss { fill: var(--bad); }
-.svg-bar-out { fill: var(--info); }
+.svg-bar-miss { fill: var(--leather-red); }
+.svg-bar-out { fill: var(--wine); }
 .svg-bar-hist { fill: var(--gold); }
 .svg-clickable { cursor: pointer; }
-.svg-clickable:hover { opacity: 0.82; }
+.svg-clickable:hover { opacity: 0.84; }
 .svg-chart-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .svg-chart-scroll svg { min-width: 520px; }
 
-/* تایم‌لاین رویدادهای مشتری */
-.timeline-list { display: flex; flex-direction: column; gap: 8px; border-inline-start: 2px solid var(--border-strong); padding-inline-start: 12px; }
-.timeline-item { background: var(--surface-tint); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+/* Customer Timeline */
+.timeline-list { display: flex; flex-direction: column; gap: 8px; border-inline-start: 2px solid var(--gold); padding-inline-start: 12px; }
+.timeline-item { background: var(--surface-tint); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 9px 12px; display: flex; flex-direction: column; gap: 4px; }
 
-/* برچسب QR قابل چاپ و اسکنر دوربین */
+/* Printable QR Label & Camera Scanner */
 .qr-box { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: #fff; color: #111; }
 .qr-svg { width: 148px; height: 148px; display: block; shape-rendering: crispEdges; }
 .scan-video { width: 100%; max-height: 260px; border-radius: var(--radius-sm); background: #111; object-fit: cover; }
-.alert-warn-panel { border-color: var(--warn); background: var(--warn-soft); }
-
-
 </style>
 </head>
 <body>
@@ -1570,8 +1971,8 @@ button.kpi-card:hover {
       <div class="topbar-start">
         <div class="brand-badge" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
-            <path d="M3 18.5h18l1-10.2-4.9 4.1L12 5.2 6.9 12.4 2 8.3z"></path>
-            <rect x="3.4" y="19.8" width="17.2" height="2" rx="1"></rect>
+            <path d="M4 9.5L7.6 12.2L12 5.2L16.4 12.2L20 9.5L18.4 17.5H5.6L4 9.5Z"></path>
+            <rect x="5.4" y="18.8" width="13.2" height="2" rx="1"></rect>
           </svg>
         </div>
         <div class="brand-copy">
@@ -1859,6 +2260,7 @@ const { renderToolsView } = __require("./src/modules/tools.js");
 const { openTeamChatModal } = __require("./src/modules/teamChat.js");
 const { openBulkMessagingModal } = __require("./src/modules/bulkMessaging.js");
 const { openSupportChatModal } = __require("./src/modules/supportChat.js");
+const { openCommsAddModal } = __require("./src/modules/commsInbox.js");
 
 const ROUTES = Object.freeze({
   today: { permission: 'today.view', render: renderTodayView, title: 'امروز' },
@@ -1899,6 +2301,10 @@ const ctx = {
     },
     openCrmImportTab: () => {
       setCrmInitialState('import', 'all');
+      navigate('crm');
+    },
+    openCrmInbox: () => {
+      setCrmInitialState('inbox', 'all');
       navigate('crm');
     },
     openReceiptImport: () => openReceiptImportModal(ctx),
@@ -2196,6 +2602,16 @@ function bootstrap() {
   // ذخیره خودکار اسنپ‌شات روزانه و پاک‌سازی عکس‌های بالای ۹۰ روز در پس‌زمینه
   store.saveSnapshot().catch(() => {});
   purgeExpiredOrderPhotos().catch(() => {});
+
+  // پشتیبانی از اشتراک‌گذاری مستقیم متن پیامک از اپلیکیشن پیامک اندروید به «امپراطور چرم»
+  window.__onAndroidSharedText = (sharedText) => {
+    if (!sharedText) return;
+    setCrmInitialState('inbox', 'all');
+    navigate('crm');
+    openCommsAddModal(ctx, { kind: 'sms', direction: 'inbound', body: String(sharedText), source: 'share' }, () => {
+      renderCurrentView();
+    });
+  };
 }
 
 bootstrap();
@@ -4748,6 +5164,700 @@ __exports.Ledger = Ledger;
 __exports.Reports = Reports;
 __exports.BackupCrypto = BackupCrypto;
 __exports.accRepo = accRepo;
+
+});
+
+__define("./src/core/commsOrganizer.js", function(__require, __exports) {
+/**
+ * موتور سازماندهی هوشمند تماس‌های ورودی/خروجی و پیامک‌ها (شخصی و بخش‌های کاری)
+ *
+ * ویژگی‌ها:
+ * - تفکیک یک‌کلیکی «شخصی» و «کاری» با یادگیری خودکار شماره مخاطب
+ * - تقسیم‌بندی پیام‌ها و تماس‌های کاری به بخش‌های قابل تنظیم (فروش، ارسال، تأمین، مالی، پشتیبانی + بخش‌های سفارشی)
+ * - خواندن و تطبیق نام مخاطب از دفترچه مخاطبین واردشده (vCard/CSV/انتخابگر مخاطب اندروید) + مشتریان CRM
+ * - ورود گروهی تماس‌ها و پیامک‌ها از CSV/اکسل یا فایل XML پشتیبان پیامک و تماس
+ */
+
+const { cleanText, safeJsonParse, uid } = __require("./src/core/security.js");
+const { toLatinDigits, toJalaliISO, normalizePersian } = __require("./src/core/jalali.js");
+const { toCanonicalPhone, formatDisplayPhone } = __require("./src/core/crmEngine.js");
+
+const COMMS_STORAGE_KEY = 'emperor_comms_organizer_v1';
+
+const DEFAULT_WORK_SECTIONS = Object.freeze([
+  { id: 'sales', label: 'فروش و سفارش‌ها', icon: '🛍️', builtIn: true },
+  { id: 'shipping', label: 'ارسال و پست', icon: '📦', builtIn: true },
+  { id: 'suppliers', label: 'تأمین و کارگاه', icon: '🧵', builtIn: true },
+  { id: 'finance', label: 'مالی و حسابداری', icon: '💰', builtIn: true },
+  { id: 'support', label: 'پشتیبانی و VIP', icon: '👑', builtIn: true },
+]);
+
+function readStorageRaw(key) {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorageRaw(key, value) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function createDefaultCommsState() {
+  return {
+    version: 1,
+    workSections: DEFAULT_WORK_SECTIONS.map((s) => ({ ...s })),
+    contactBook: {}, // { [canonPhone]: { name, scope: 'work'|'personal', workSection, source, updatedAt } }
+    items: [], // [{ id, kind:'sms'|'call', direction:'inbound'|'outbound', phone, contactName, body, date, time, ts, durationSec, missed, scope, workSection, source, archived }]
+    callOverrides: {}, // { [externalCallId]: { scope, workSection, contactName } }
+  };
+}
+
+let memoryFallback = null;
+
+function normalizeCommsState(raw) {
+  const base = createDefaultCommsState();
+  if (!raw || typeof raw !== 'object') return base;
+  const sections =
+    Array.isArray(raw.workSections) && raw.workSections.length
+      ? raw.workSections
+          .filter((s) => s && s.id && s.label)
+          .map((s) => ({
+            id: cleanText(s.id, 40),
+            label: cleanText(s.label, 50),
+            icon: cleanText(s.icon || '📁', 8) || '📁',
+            builtIn: Boolean(s.builtIn),
+          }))
+      : base.workSections;
+
+  return {
+    version: 1,
+    workSections: sections,
+    contactBook: raw.contactBook && typeof raw.contactBook === 'object' ? raw.contactBook : {},
+    items: Array.isArray(raw.items) ? raw.items : [],
+    callOverrides: raw.callOverrides && typeof raw.callOverrides === 'object' ? raw.callOverrides : {},
+  };
+}
+
+const commsRepo = {
+  getData() {
+    const raw = readStorageRaw(COMMS_STORAGE_KEY);
+    if (raw) {
+      const parsed = safeJsonParse(raw, null);
+      memoryFallback = normalizeCommsState(parsed);
+      return memoryFallback;
+    }
+    if (!memoryFallback) memoryFallback = createDefaultCommsState();
+    return memoryFallback;
+  },
+
+  save(data) {
+    memoryFallback = normalizeCommsState(data);
+    writeStorageRaw(COMMS_STORAGE_KEY, JSON.stringify(memoryFallback));
+    return memoryFallback;
+  },
+
+  mutate(mutator) {
+    const data = this.getData();
+    mutator(data);
+    return this.save(data);
+  },
+
+  reset() {
+    memoryFallback = createDefaultCommsState();
+    writeStorageRaw(COMMS_STORAGE_KEY, JSON.stringify(memoryFallback));
+    return memoryFallback;
+  },
+};
+
+/**
+ * تشخیص خودکار بخش کاری پیشنهادی بر اساس متن پیامک یا خلاصه تماس
+ */
+function suggestWorkSection(text = '', sections = DEFAULT_WORK_SECTIONS) {
+  const norm = normalizePersian(text);
+  const has = (id) => sections.some((s) => s.id === id);
+  if (/(کد رهگیری|رهگیری|بارکد|پست|تیپاکس|ارسال|بسته|تحویل|پیک)/.test(norm) && has('shipping')) {
+    return 'shipping';
+  }
+  if (/(واریز|کارت به کارت|بیعانه|فاکتور|مبلغ|حساب|تومان|ریال|تسویه|اسنپ پی)/.test(norm) && has('finance')) {
+    return 'finance';
+  }
+  if (/(کارگاه|چرم|تامین|زیره|دوخت|قالب|تولید|سفارش کارگاه)/.test(norm) && has('suppliers')) {
+    return 'suppliers';
+  }
+  if (/(تعویض|مرجوعی|شکایت|ناراضی|پشتیبانی|گارانتی|تعمیر|سایز بزرگ|سایز کوچک)/.test(norm) && has('support')) {
+    return 'support';
+  }
+  return sections[0]?.id || 'sales';
+}
+
+/**
+ * جستجو و خواندن نام و وضعیت مخاطب از:
+ * ۱) دفترچه مخاطبین واردشده یا انتخاب‌شده از گوشی
+ * ۲) مشتریان و سفارش‌های CRM امپراطور چرم
+ */
+function resolveContactInfo(rawPhone, storeState, crmData, commsData) {
+  const canon = toCanonicalPhone(rawPhone);
+  const displayPhone = canon ? formatDisplayPhone(canon) : cleanText(String(rawPhone || ''), 24);
+  if (!canon) {
+    return {
+      canon: '',
+      displayPhone: displayPhone || 'ناشناس',
+      name: displayPhone || 'مخاطب ناشناس',
+      hasContactName: false,
+      isCustomer: false,
+      scope: 'work',
+      workSection: commsData?.workSections?.[0]?.id || 'sales',
+      sourceLabel: 'ناشناس',
+    };
+  }
+
+  const bookEntry = commsData?.contactBook?.[canon] || null;
+  let customerName = '';
+  let isCustomer = false;
+
+  const cx = crmData?.cx?.[canon];
+  if (cx && cx.name) {
+    customerName = cx.name;
+    isCustomer = true;
+  }
+  if (!customerName && storeState?.customers) {
+    const cus = storeState.customers.find((c) => toCanonicalPhone(c.phone) === canon);
+    if (cus) {
+      isCustomer = true;
+      if (cus.name) customerName = cus.name;
+    }
+  }
+  if (!customerName && storeState?.orders) {
+    const ord = storeState.orders.find((o) => !o.archived && toCanonicalPhone(o.phone) === canon);
+    if (ord) {
+      isCustomer = true;
+      if (ord.customerName) customerName = ord.customerName;
+    }
+  }
+
+  const resolvedName = cleanText(bookEntry?.name || customerName, 80);
+  const defaultSection = commsData?.workSections?.[0]?.id || 'sales';
+
+  return {
+    canon,
+    displayPhone,
+    name: resolvedName || displayPhone,
+    hasContactName: Boolean(resolvedName),
+    isCustomer,
+    scope: bookEntry?.scope === 'personal' ? 'personal' : 'work',
+    workSection: bookEntry?.workSection || defaultSection,
+    sourceLabel: bookEntry?.name
+      ? isCustomer
+        ? 'مخاطب گوشی + مشتری'
+        : 'مخاطب گوشی'
+      : isCustomer
+        ? 'مشتری CRM'
+        : 'شماره جدید',
+  };
+}
+
+/**
+ * ذخیره/به‌روزرسانی مخاطب در دفترچه هوشمند (همراه با قانون شخصی یا کاری)
+ */
+function upsertContactRule(rawPhone, { name, scope, workSection, source = 'manual' } = {}) {
+  const canon = toCanonicalPhone(rawPhone);
+  if (!canon) return null;
+  let saved = null;
+  commsRepo.mutate((d) => {
+    const prev = d.contactBook[canon] || {};
+    saved = {
+      name: cleanText(name || prev.name || '', 80),
+      scope: scope === 'personal' ? 'personal' : scope === 'work' ? 'work' : prev.scope || 'work',
+      workSection: cleanText(workSection || prev.workSection || d.workSections[0]?.id || 'sales', 40),
+      source: source || prev.source || 'manual',
+      updatedAt: Date.now(),
+    };
+    d.contactBook[canon] = saved;
+  });
+  return { canon, ...saved };
+}
+
+/**
+ * ثبت یک تماس یا پیامک جدید در سازمان‌دهنده
+ */
+function addCommsItem(payload, storeState = null, crmData = null) {
+  const data = commsRepo.getData();
+  const canon = toCanonicalPhone(payload.phone);
+  const rawPhone = cleanText(String(payload.phone || ''), 28);
+  const contactInfo = resolveContactInfo(canon || rawPhone, storeState, crmData, data);
+  const now = new Date();
+  const body = cleanText(payload.body || '', 1200);
+  const contactName = cleanText(payload.contactName || (contactInfo.hasContactName ? contactInfo.name : ''), 80);
+
+  const scope =
+    payload.scope === 'personal' || payload.scope === 'work'
+      ? payload.scope
+      : contactInfo.scope;
+  const workSection =
+    cleanText(payload.workSection || '', 40) ||
+    (contactInfo.scope === 'work' && data.contactBook[canon]?.workSection
+      ? data.contactBook[canon].workSection
+      : suggestWorkSection(body, data.workSections));
+
+  const item = {
+    id: uid('comm'),
+    kind: payload.kind === 'call' ? 'call' : 'sms',
+    direction: payload.direction === 'outbound' ? 'outbound' : 'inbound',
+    phone: canon || rawPhone,
+    displayPhone: canon ? formatDisplayPhone(canon) : rawPhone || 'نامشخص',
+    contactName: contactName || contactInfo.displayPhone,
+    body,
+    date: cleanText(payload.date || toJalaliISO(now), 16),
+    time:
+      cleanText(payload.time || '', 10) ||
+      `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+    ts: Number(payload.ts) || now.getTime(),
+    durationSec: Math.max(0, Math.round(Number(payload.durationSec) || 0)),
+    missed: Boolean(payload.missed),
+    scope,
+    workSection,
+    source: cleanText(payload.source || 'manual', 24),
+    archived: false,
+  };
+
+  commsRepo.mutate((d) => {
+    d.items.unshift(item);
+    if (canon && contactName && !d.contactBook[canon]?.name) {
+      d.contactBook[canon] = {
+        name: contactName,
+        scope,
+        workSection,
+        source: item.source,
+        updatedAt: Date.now(),
+      };
+    }
+  });
+  return item;
+}
+
+/**
+ * تفکیک یک‌کلیکی:
+ * - انتقال به «شخصی‌ها» یا نگه‌داشتن/انتقال به «کاری» + انتخاب بخش کاری
+ * - وقتی rememberContact = true باشد، تمام پیام‌ها و تماس‌های همان مخاطب نیز یکجا مرتب می‌شوند
+ */
+function classifyCommsItem(itemId, { scope, workSection, rememberContact = true, phone = '', contactName = '' } = {}) {
+  const canon = toCanonicalPhone(phone);
+  commsRepo.mutate((d) => {
+    const targetScope = scope === 'personal' ? 'personal' : 'work';
+    const validSection =
+      cleanText(workSection || '', 40) || d.workSections[0]?.id || 'sales';
+
+    // ۱) به‌روزرسانی خود آیتم در لیست پیامک/تماس
+    const direct = d.items.find((x) => x.id === itemId);
+    const resolvedCanon = canon || (direct ? toCanonicalPhone(direct.phone) : '');
+    if (direct) {
+      direct.scope = targetScope;
+      if (targetScope === 'work') direct.workSection = validSection;
+      if (contactName) direct.contactName = cleanText(contactName, 80);
+    } else if (itemId) {
+      // تماس موجود در CRM یا PBX که از طریق callOverrides مدیریت می‌شود
+      d.callOverrides[itemId] = {
+        ...(d.callOverrides[itemId] || {}),
+        scope: targetScope,
+        workSection: validSection,
+        contactName: contactName ? cleanText(contactName, 80) : d.callOverrides[itemId]?.contactName || '',
+      };
+    }
+
+    // ۲) یادگیری قانون مخاطب برای دفعات بعد و مرتب‌سازی هم‌زمان آیتم‌های همان شماره
+    if (rememberContact && resolvedCanon) {
+      const prev = d.contactBook[resolvedCanon] || {};
+      d.contactBook[resolvedCanon] = {
+        name: cleanText(contactName || direct?.contactName || prev.name || '', 80),
+        scope: targetScope,
+        workSection: targetScope === 'work' ? validSection : prev.workSection || validSection,
+        source: prev.source || 'rule',
+        updatedAt: Date.now(),
+      };
+      for (const row of d.items) {
+        if (toCanonicalPhone(row.phone) === resolvedCanon) {
+          row.scope = targetScope;
+          if (targetScope === 'work') row.workSection = validSection;
+        }
+      }
+    }
+  });
+}
+
+/**
+ * افزودن بخش کاری جدید (مثلاً «تبلیغات»، «سفارش عمده»، «همکاران»)
+ */
+function addWorkSection(label, icon = '📁') {
+  const cleanLabel = cleanText(label, 40);
+  if (!cleanLabel) return null;
+  let created = null;
+  commsRepo.mutate((d) => {
+    const exists = d.workSections.find((s) => normalizePersian(s.label) === normalizePersian(cleanLabel));
+    if (exists) {
+      created = exists;
+      return;
+    }
+    created = {
+      id: `ws_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      label: cleanLabel,
+      icon: cleanText(icon || '📁', 8) || '📁',
+      builtIn: false,
+    };
+    d.workSections.push(created);
+  });
+  return created;
+}
+
+/**
+ * حذف بخش کاری سفارشی (آیتم‌های آن به اولین بخش کاری منتقل می‌شوند تا هیچ داده‌ای گم نشود)
+ */
+function removeWorkSection(sectionId) {
+  let removed = false;
+  commsRepo.mutate((d) => {
+    const target = d.workSections.find((s) => s.id === sectionId);
+    if (!target || target.builtIn || d.workSections.length <= 1) return;
+    d.workSections = d.workSections.filter((s) => s.id !== sectionId);
+    const fallbackId = d.workSections[0].id;
+    for (const item of d.items) {
+      if (item.workSection === sectionId) item.workSection = fallbackId;
+    }
+    for (const key of Object.keys(d.contactBook)) {
+      if (d.contactBook[key].workSection === sectionId) d.contactBook[key].workSection = fallbackId;
+    }
+    for (const key of Object.keys(d.callOverrides)) {
+      if (d.callOverrides[key].workSection === sectionId) d.callOverrides[key].workSection = fallbackId;
+    }
+    removed = true;
+  });
+  return removed;
+}
+
+/**
+ * ساخت فید یکپارچه همه تماس‌های ورودی/خروجی و پیامک‌ها با نام دقیق مخاطب
+ */
+function buildUnifiedCommsFeed(storeState, crmData, commsData = commsRepo.getData()) {
+  const out = [];
+  const defaultSection = commsData.workSections[0]?.id || 'sales';
+
+  // ۱) پیامک‌ها و تماس‌های ثبت‌شده در سازمان‌دهنده
+  for (const item of commsData.items) {
+    if (item.archived) continue;
+    const info = resolveContactInfo(item.phone, storeState, crmData, commsData);
+    const book = info.canon ? commsData.contactBook[info.canon] : null;
+    const effectiveScope = item.scope || book?.scope || 'work';
+    const effectiveSection = item.workSection || book?.workSection || defaultSection;
+    out.push({
+      ...item,
+      canonPhone: info.canon,
+      displayPhone: info.displayPhone,
+      resolvedName: info.hasContactName ? info.name : item.contactName || info.displayPhone,
+      hasContactName: info.hasContactName || Boolean(item.contactName && item.contactName !== info.displayPhone),
+      isCustomer: info.isCustomer,
+      sourceLabel: info.sourceLabel,
+      scope: effectiveScope,
+      workSection: effectiveSection,
+      origin: 'organizer',
+    });
+  }
+
+  // ۲) تماس‌های ثبت‌شده در CRM (سفارش/اپراتور)
+  for (const c of storeState?.calls || []) {
+    const info = resolveContactInfo(c.phone, storeState, crmData, commsData);
+    const ov = commsData.callOverrides[c.id];
+    const book = info.canon ? commsData.contactBook[info.canon] : null;
+    const scope = ov?.scope || book?.scope || 'work';
+    const workSection = ov?.workSection || book?.workSection || suggestWorkSection(`${c.topic || ''} ${c.summary || ''}`, commsData.workSections);
+    out.push({
+      id: c.id,
+      kind: 'call',
+      direction: c.direction === 'inbound' ? 'inbound' : 'outbound',
+      phone: info.canon || c.phone,
+      canonPhone: info.canon,
+      displayPhone: info.displayPhone,
+      contactName: ov?.contactName || c.customerName || info.name,
+      resolvedName: info.hasContactName ? info.name : c.customerName || info.displayPhone,
+      hasContactName: info.hasContactName || Boolean(c.customerName),
+      isCustomer: info.isCustomer,
+      sourceLabel: info.sourceLabel,
+      body: [c.topic, c.summary || c.result].filter(Boolean).join(' — '),
+      date: c.date || '',
+      time: c.time || '',
+      ts: Number(c.ts) || 0,
+      durationSec: Number(c.durationSec) || 0,
+      missed: Boolean(c.missed),
+      scope,
+      workSection,
+      origin: 'crm_call',
+    });
+  }
+
+  // ۳) تماس‌های واردشده از مرکز تلفن (PBX)
+  for (const p of crmData?.pbxCalls || []) {
+    const info = resolveContactInfo(p.phone, storeState, crmData, commsData);
+    const ov = commsData.callOverrides[p.id];
+    const book = info.canon ? commsData.contactBook[info.canon] : null;
+    const scope = ov?.scope || book?.scope || 'work';
+    const workSection = ov?.workSection || book?.workSection || defaultSection;
+    out.push({
+      id: p.id,
+      kind: 'call',
+      direction: p.direction === 'outbound' ? 'outbound' : 'inbound',
+      phone: info.canon || p.phone,
+      canonPhone: info.canon,
+      displayPhone: info.displayPhone,
+      contactName: ov?.contactName || info.name,
+      resolvedName: info.name,
+      hasContactName: info.hasContactName,
+      isCustomer: info.isCustomer,
+      sourceLabel: info.sourceLabel,
+      body: p.missed ? 'تماس بی‌پاسخ خط تلفن (PBX)' : `${p.topic || 'تماس خط تلفن'} · ${p.operator || ''}`.trim(),
+      date: p.date || '',
+      time: p.time || '',
+      ts: Number(p.ts) || 0,
+      durationSec: Number(p.durationSec) || 0,
+      missed: Boolean(p.missed),
+      scope,
+      workSection,
+      origin: 'pbx_call',
+    });
+  }
+
+  out.sort((a, b) => (b.ts || 0) - (a.ts || 0) || String(b.date).localeCompare(String(a.date)));
+  return out;
+}
+
+/* ---------- پارسرهای استاندارد مخاطبین (vCard) و پیامک/تماس (CSV/XML) ---------- */
+
+function decodeQuotedPrintableUtf8(str) {
+  try {
+    const cleaned = String(str || '').replace(/=\r?\n/g, '');
+    const bytes = [];
+    for (let i = 0; i < cleaned.length; i += 1) {
+      if (cleaned[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(cleaned.slice(i + 1, i + 3))) {
+        bytes.push(parseInt(cleaned.slice(i + 1, i + 3), 16));
+        i += 2;
+      } else {
+        bytes.push(cleaned.charCodeAt(i));
+      }
+    }
+    return new TextDecoder('utf-8').decode(new Uint8Array(bytes));
+  } catch {
+    return str;
+  }
+}
+
+/**
+ * خواندن فایل مخاطبین گوشی (.vcf / vCard 2.1 / 3.0 / 4.0) شامل نام‌های فارسی Quoted-Printable
+ */
+function parseVCardText(vcfText) {
+  const unfolded = String(vcfText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n[ \t]/g, '');
+  const cards = unfolded.split(/BEGIN:VCARD/i).slice(1);
+  const contacts = [];
+
+  for (const card of cards) {
+    const lines = card.split('\n');
+    let fn = '';
+    const phones = [];
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || /^END:VCARD/i.test(line)) continue;
+      const sep = line.indexOf(':');
+      if (sep < 0) continue;
+      const meta = line.slice(0, sep).toUpperCase();
+      let val = line.slice(sep + 1).trim();
+
+      if (meta.startsWith('FN')) {
+        if (meta.includes('QUOTED-PRINTABLE')) val = decodeQuotedPrintableUtf8(val);
+        fn = cleanText(val, 80);
+      } else if (meta.startsWith('TEL')) {
+        const canon = toCanonicalPhone(val);
+        if (canon && !phones.includes(canon)) phones.push(canon);
+      }
+    }
+
+    if (fn && phones.length) {
+      for (const phone of phones) {
+        contacts.push({ phone, name: fn });
+      }
+    }
+  }
+  return contacts;
+}
+
+function importContactsList(contacts, defaultScope = null) {
+  let count = 0;
+  commsRepo.mutate((d) => {
+    for (const c of contacts) {
+      const canon = toCanonicalPhone(c.phone);
+      const name = cleanText(c.name, 80);
+      if (!canon || !name) continue;
+      const prev = d.contactBook[canon] || {};
+      d.contactBook[canon] = {
+        name,
+        scope: defaultScope || prev.scope || 'work',
+        workSection: prev.workSection || d.workSections[0]?.id || 'sales',
+        source: 'vcard',
+        updatedAt: Date.now(),
+      };
+      count += 1;
+    }
+  });
+  return count;
+}
+
+/**
+ * خواندن فایل XML خروجی «SMS Backup & Restore» (پیامک‌ها و تماس‌های اندروید)
+ */
+function parseSmsBackupXml(xmlText) {
+  const text = String(xmlText || '');
+  const entries = [];
+
+  const readAttr = (tag, attr) => {
+    const re = new RegExp(`\\b${attr}="([^"]*)"`, 'i');
+    const m = tag.match(re);
+    if (!m) return '';
+    return m[1]
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  };
+
+  const smsTags = text.match(/<sms\b[^>]*>/gi) || [];
+  for (const tag of smsTags) {
+    const address = readAttr(tag, 'address');
+    const body = readAttr(tag, 'body');
+    const type = readAttr(tag, 'type'); // 1=inbox, 2=sent
+    const ts = Number(readAttr(tag, 'date')) || Date.now();
+    const contactName = readAttr(tag, 'contact_name');
+    const dt = new Date(ts);
+    entries.push({
+      kind: 'sms',
+      direction: type === '2' ? 'outbound' : 'inbound',
+      phone: address,
+      contactName: contactName && contactName !== '(Unknown)' ? contactName : '',
+      body,
+      date: toJalaliISO(dt),
+      time: `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`,
+      ts,
+      durationSec: 0,
+      missed: false,
+      source: 'import',
+    });
+  }
+
+  const callTags = text.match(/<call\b[^>]*>/gi) || [];
+  for (const tag of callTags) {
+    const number = readAttr(tag, 'number');
+    const type = readAttr(tag, 'type'); // 1=incoming, 2=outgoing, 3=missed
+    const duration = Number(readAttr(tag, 'duration')) || 0;
+    const ts = Number(readAttr(tag, 'date')) || Date.now();
+    const contactName = readAttr(tag, 'contact_name');
+    const dt = new Date(ts);
+    entries.push({
+      kind: 'call',
+      direction: type === '2' ? 'outbound' : 'inbound',
+      phone: number,
+      contactName: contactName && contactName !== '(Unknown)' ? contactName : '',
+      body: type === '3' ? 'تماس بی‌پاسخ' : type === '2' ? 'تماس خروجی' : 'تماس ورودی',
+      date: toJalaliISO(dt),
+      time: `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`,
+      ts,
+      durationSec: duration,
+      missed: type === '3',
+      source: 'import',
+    });
+  }
+
+  return entries;
+}
+
+/**
+ * تبدیل ردیف‌های اکسل/CSV به تماس و پیامک قابل سازماندهی
+ */
+function mapSpreadsheetRowsToComms(rows) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const entries = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const get = (patterns) => {
+      for (const [k, v] of Object.entries(row)) {
+        const nk = normalizePersian(k).toLowerCase();
+        if (patterns.some((p) => nk.includes(p)) && v !== undefined && v !== null && String(v).trim() !== '') {
+          return String(v).trim();
+        }
+      }
+      return '';
+    };
+
+    const phone = get(['شماره', 'موبایل', 'تلفن', 'phone', 'number', 'address', 'mobile']);
+    if (!phone) continue;
+    const contactName = get(['نام', 'مخاطب', 'مشتری', 'name', 'contact']);
+    const body = get(['متن', 'پیام', 'توضیح', 'خلاصه', 'body', 'message', 'text', 'summary']);
+    const kindRaw = normalizePersian(get(['نوع', 'kind', 'channel'])).toLowerCase();
+    const dirRaw = normalizePersian(get(['جهت', 'direction', 'type'])).toLowerCase();
+    const dateRaw = get(['تاریخ', 'date']);
+    const timeRaw = get(['ساعت', 'زمان', 'time']);
+    const durRaw = Number(toLatinDigits(get(['مدت', 'duration'])) || 0);
+    const scopeRaw = normalizePersian(get(['دسته', 'بخش', 'scope', 'category'])).toLowerCase();
+
+    const kind =
+      kindRaw.includes('تماس') || kindRaw.includes('call')
+        ? 'call'
+        : kindRaw.includes('پیام') || kindRaw.includes('sms') || body
+          ? 'sms'
+          : 'call';
+    const direction =
+      dirRaw.includes('خروجی') || dirRaw.includes('ارسال') || dirRaw.includes('out') || dirRaw.includes('sent')
+        ? 'outbound'
+        : 'inbound';
+
+    entries.push({
+      kind,
+      direction,
+      phone,
+      contactName,
+      body,
+      date: dateRaw ? toLatinDigits(dateRaw).replace(/-/g, '/') : toJalaliISO(),
+      time: toLatinDigits(timeRaw),
+      ts: Date.now() - entries.length * 1000,
+      durationSec: Number.isFinite(durRaw) ? Math.max(0, Math.round(durRaw)) : 0,
+      missed: dirRaw.includes('بی پاسخ') || dirRaw.includes('missed') || dirRaw.includes('از دست'),
+      scope: scopeRaw.includes('شخصی') || scopeRaw.includes('personal') ? 'personal' : undefined,
+      source: 'import',
+    });
+  }
+  return entries;
+}
+
+__exports.createDefaultCommsState = createDefaultCommsState;
+__exports.suggestWorkSection = suggestWorkSection;
+__exports.resolveContactInfo = resolveContactInfo;
+__exports.upsertContactRule = upsertContactRule;
+__exports.addCommsItem = addCommsItem;
+__exports.classifyCommsItem = classifyCommsItem;
+__exports.addWorkSection = addWorkSection;
+__exports.removeWorkSection = removeWorkSection;
+__exports.buildUnifiedCommsFeed = buildUnifiedCommsFeed;
+__exports.parseVCardText = parseVCardText;
+__exports.importContactsList = importContactsList;
+__exports.parseSmsBackupXml = parseSmsBackupXml;
+__exports.mapSpreadsheetRowsToComms = mapSpreadsheetRowsToComms;
+__exports.COMMS_STORAGE_KEY = COMMS_STORAGE_KEY;
+__exports.DEFAULT_WORK_SECTIONS = DEFAULT_WORK_SECTIONS;
+__exports.commsRepo = commsRepo;
 
 });
 
@@ -12160,7 +13270,7 @@ function renderAnalyticsView(root, ctx) {
     </section>
 
     <section class="kpi-grid">
-      <button type="button" class="kpi-card info" data-go="all">
+      <button type="button" class="kpi-card hero-kpi" data-go="all">
         <span class="kpi-label">فروش ناخالص بازه</span>
         <strong class="kpi-value">${formatToman(grossSales)}</strong>
         <span class="kpi-sub">${faNumber(validOrders.length)} سفارش مؤثر</span>
@@ -12219,7 +13329,7 @@ function renderAnalyticsView(root, ctx) {
                 <strong>${esc(seller)}</strong>
                 <span class="small">${formatToman(amt)}</span>
               </div>
-              <progress class="progress-bar" value="${pct}" max="100"></progress>
+              <progress class="bar-progress" value="${pct}" max="100"></progress>
             </button>`;
             })
             .join('')}
@@ -12903,6 +14013,650 @@ __exports.openBulkMessagingModal = openBulkMessagingModal;
 
 });
 
+__define("./src/modules/commsInbox.js", function(__require, __exports) {
+/**
+ * ماژول «صندوق تماس و پیامک (تفکیک یک‌کلیکی شخصی و بخش‌های کاری)»
+ *
+ * - خواندن و نمایش خودکار نام مخاطب از دفترچه مخاطبین واردشده (vCard/CSV/انتخابگر اندروید) + CRM
+ * - تفکیک یک‌کلیکی به «شخصی‌ها» (با یادگیری خودکار شماره) یا نگه‌داشتن در «کاری»
+ * - تقسیم‌بندی بخش «کاری» به پوشه‌های قابل سفارشی‌سازی (فروش، ارسال، تأمین، مالی، پشتیبانی + دلخواه)
+ */
+
+const { esc, cleanText, safeUrl } = __require("./src/core/security.js");
+const { faNumber, normalizePersian, displayJalali, toJalaliISO } = __require("./src/core/jalali.js");
+const { crmRepo, formatDisplayPhone, toCanonicalPhone } = __require("./src/core/crmEngine.js");
+const { commsRepo, buildUnifiedCommsFeed, resolveContactInfo, addCommsItem, classifyCommsItem, addWorkSection, removeWorkSection, parseVCardText, importContactsList, parseSmsBackupXml, mapSpreadsheetRowsToComms, suggestWorkSection } = __require("./src/core/commsOrganizer.js");
+const { readSpreadsheetFile } = __require("./src/services/xlsxService.js");
+const { openDialog, showToast } = __require("./src/ui/feedback.js");
+
+const inboxUi = {
+  scope: 'work', // 'work' | 'personal' | 'all'
+  workSection: 'all',
+  kind: 'all', // 'all' | 'sms' | 'call'
+  direction: 'all', // 'all' | 'inbound' | 'outbound'
+  query: '',
+};
+
+let pendingContactCallback = null;
+
+// اتصال امن برای دریافت مخاطب انتخاب‌شده از Android Contact Picker (بدون نیاز به مجوز خاص)
+if (typeof window !== 'undefined') {
+  window.__onAndroidContactPicked = (name, phone) => {
+    if (typeof pendingContactCallback === 'function') {
+      const cb = pendingContactCallback;
+      pendingContactCallback = null;
+      cb(cleanText(name || '', 80), cleanText(phone || '', 32));
+    }
+  };
+}
+
+function getInitial(name = '') {
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return '؟';
+  return trimmed.charAt(0);
+}
+
+function kindDirBadge(item) {
+  if (item.kind === 'sms') {
+    return item.direction === 'outbound'
+      ? { label: '📤 پیامک خروجی', tone: 'info' }
+      : { label: '💬 پیامک ورودی', tone: 'brand' };
+  }
+  if (item.missed) return { label: '📵 تماس بی‌پاسخ', tone: 'bad' };
+  return item.direction === 'outbound'
+    ? { label: '📞 تماس خروجی', tone: 'ok' }
+    : { label: '📲 تماس ورودی', tone: 'warn' };
+}
+
+function renderCommsInboxHtml(storeState) {
+  const crmData = crmRepo.getData();
+  const commsData = commsRepo.getData();
+  const feed = buildUnifiedCommsFeed(storeState, crmData, commsData);
+  const sections = commsData.workSections;
+  const sectionMap = new Map(sections.map((s) => [s.id, s]));
+
+  const workItems = feed.filter((x) => x.scope !== 'personal');
+  const personalItems = feed.filter((x) => x.scope === 'personal');
+  const contactCount = Object.keys(commsData.contactBook || {}).length;
+
+  const q = normalizePersian(inboxUi.query);
+  const visible = feed.filter((item) => {
+    if (inboxUi.scope === 'work' && item.scope === 'personal') return false;
+    if (inboxUi.scope === 'personal' && item.scope !== 'personal') return false;
+    if (inboxUi.scope !== 'personal' && inboxUi.workSection !== 'all' && item.workSection !== inboxUi.workSection) {
+      return false;
+    }
+    if (inboxUi.kind !== 'all' && item.kind !== inboxUi.kind) return false;
+    if (inboxUi.direction !== 'all' && item.direction !== inboxUi.direction) return false;
+    if (q) {
+      const hay = normalizePersian(`${item.resolvedName} ${item.displayPhone} ${item.body}`);
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const hasAndroidContactPicker =
+    typeof window !== 'undefined' && typeof window.EmperorAndroid?.pickContact === 'function';
+
+  return `
+    <section class="kpi-grid">
+      <button type="button" class="kpi-card hero-kpi" data-cm-scope="work">
+        <span class="kpi-label">💼 تماس‌ها و پیامک‌های کاری</span>
+        <strong class="kpi-value">${faNumber(workItems.length)} مورد</strong>
+        <span class="kpi-sub">تقسیم‌شده در ${faNumber(sections.length)} بخش کاری</span>
+      </button>
+      <button type="button" class="kpi-card info" data-cm-scope="personal">
+        <span class="kpi-label">👤 بایگانی شخصی‌ها</span>
+        <strong class="kpi-value">${faNumber(personalItems.length)} مورد</strong>
+        <span class="kpi-sub">جداشده با یک کلیک</span>
+      </button>
+      <div class="kpi-card gold-bar">
+        <span class="kpi-label">📇 دفترچه مخاطبین شناسایی‌شده</span>
+        <strong class="kpi-value">${faNumber(contactCount)} مخاطب</strong>
+        <span class="kpi-sub">تطبیق خودکار نام مخاطب و CRM</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h3>📨 سازماندهی تماس‌های ورودی/خروجی و پیامک‌ها</h3>
+        <div class="toolbar">
+          <button type="button" class="btn btn-primary btn-sm" id="cm-add-btn">＋ ثبت پیامک / تماس</button>
+          <button type="button" class="btn btn-gold btn-sm" id="cm-manage-sec-btn">🗂️ بخش‌های کاری</button>
+          <label class="btn btn-sm">
+            📇 ورود مخاطبین (.vcf / CSV)
+            <input type="file" id="cm-import-vcf" accept=".vcf,.csv,.xlsx,.txt" hidden />
+          </label>
+          <label class="btn btn-sm">
+            📥 ورود پیامک/تماس (XML / اکسل)
+            <input type="file" id="cm-import-comms" accept=".xml,.csv,.xlsx,.txt" hidden />
+          </label>
+          ${
+            hasAndroidContactPicker
+              ? '<button type="button" class="btn btn-soft btn-sm" id="cm-pick-android-contact">📱 افزودن مخاطب گوشی</button>'
+              : ''
+          }
+        </div>
+      </div>
+
+      <!-- تفکیک اصلی: کاری در برابر شخصی -->
+      <div class="chip-bar">
+        <button type="button" class="chip ${inboxUi.scope === 'work' ? 'active' : ''}" data-cm-scope="work">
+          💼 کاری (${faNumber(workItems.length)})
+        </button>
+        <button type="button" class="chip ${inboxUi.scope === 'personal' ? 'active' : ''}" data-cm-scope="personal">
+          👤 شخصی‌ها (${faNumber(personalItems.length)})
+        </button>
+        <button type="button" class="chip ${inboxUi.scope === 'all' ? 'active' : ''}" data-cm-scope="all">
+          همه (${faNumber(feed.length)})
+        </button>
+      </div>
+
+      <!-- زیربخش‌های کاری -->
+      ${
+        inboxUi.scope !== 'personal'
+          ? `<div class="chip-bar">
+              <button type="button" class="chip ${inboxUi.workSection === 'all' ? 'active' : ''}" data-cm-wsec="all">
+                همه بخش‌های کاری (${faNumber(workItems.length)})
+              </button>
+              ${sections
+                .map((sec) => {
+                  const cnt = workItems.filter((x) => x.workSection === sec.id).length;
+                  return `<button type="button" class="chip ${inboxUi.workSection === sec.id ? 'active' : ''}" data-cm-wsec="${esc(sec.id)}">
+                    ${esc(sec.icon)} ${esc(sec.label)} (${faNumber(cnt)})
+                  </button>`;
+                })
+                .join('')}
+            </div>`
+          : ''
+      }
+
+      <!-- فیلتر نوع، جهت و جستجو -->
+      <div class="toolbar">
+        <input
+          type="search"
+          class="input search-grow"
+          id="cm-search"
+          placeholder="جستجو در نام مخاطب، شماره موبایل یا متن پیامک..."
+          value="${esc(inboxUi.query)}"
+        />
+        <select class="select w-date" id="cm-kind-sel" aria-label="فیلتر نوع">
+          <option value="all" ${inboxUi.kind === 'all' ? 'selected' : ''}>پیامک و تماس</option>
+          <option value="sms" ${inboxUi.kind === 'sms' ? 'selected' : ''}>💬 فقط پیامک‌ها</option>
+          <option value="call" ${inboxUi.kind === 'call' ? 'selected' : ''}>📞 فقط تماس‌ها</option>
+        </select>
+        <select class="select w-date" id="cm-dir-sel" aria-label="فیلتر جهت">
+          <option value="all" ${inboxUi.direction === 'all' ? 'selected' : ''}>ورودی و خروجی</option>
+          <option value="inbound" ${inboxUi.direction === 'inbound' ? 'selected' : ''}>📲 فقط ورودی</option>
+          <option value="outbound" ${inboxUi.direction === 'outbound' ? 'selected' : ''}>📤 فقط خروجی</option>
+        </select>
+      </div>
+
+      ${
+        visible.length
+          ? `<div class="card-grid">
+              ${visible
+                .slice(0, 80)
+                .map((item) => {
+                  const badge = kindDirBadge(item);
+                  const secObj = sectionMap.get(item.workSection) || sections[0];
+                  const isPersonal = item.scope === 'personal';
+                  return `
+                    <article class="order-card ${isPersonal ? 'personal-card' : 'work-card'}">
+                      <div class="order-card-top">
+                        <div class="row-head-flex">
+                          <div class="avatar-badge ${item.isCustomer ? 'vip' : ''}">
+                            ${esc(getInitial(item.resolvedName))}
+                            ${item.isCustomer ? '<span class="avatar-crown" title="مشتری CRM">★</span>' : ''}
+                          </div>
+                          <div>
+                            <strong>${esc(item.resolvedName)}</strong>
+                            <div class="small muted">
+                              <span class="ltr">${esc(item.displayPhone)}</span> · ${esc(item.sourceLabel)}
+                            </div>
+                          </div>
+                        </div>
+                        <span class="pill pill-${esc(badge.tone)}">${esc(badge.label)}</span>
+                      </div>
+
+                      <div class="toolbar">
+                        ${
+                          isPersonal
+                            ? '<span class="pill pill-info">👤 شخصی</span>'
+                            : `<span class="pill pill-brand">${esc(secObj?.icon || '💼')} ${esc(secObj?.label || 'کاری')}</span>`
+                        }
+                        <span class="small muted">${item.date ? displayJalali(item.date) : ''} ${esc(item.time || '')}</span>
+                        ${item.durationSec ? `<span class="small muted">(${faNumber(item.durationSec)} ثانیه)</span>` : ''}
+                      </div>
+
+                      ${item.body ? `<div class="comms-body-preview">${esc(item.body)}</div>` : ''}
+
+                      <div class="order-actions">
+                        ${
+                          isPersonal
+                            ? `<button type="button" class="btn btn-sm btn-primary" data-cm-to-work="${esc(item.id)}" data-cm-phone="${esc(item.phone)}" data-cm-name="${esc(item.resolvedName)}">💼 انتقال به کاری</button>`
+                            : `<button type="button" class="btn btn-sm" data-cm-to-personal="${esc(item.id)}" data-cm-phone="${esc(item.phone)}" data-cm-name="${esc(item.resolvedName)}">👤 انتقال به شخصی</button>
+                               <select class="select w-date" data-cm-move-sec="${esc(item.id)}" data-cm-phone="${esc(item.phone)}" data-cm-name="${esc(item.resolvedName)}" aria-label="تغییر بخش کاری">
+                                 ${sections
+                                   .map(
+                                     (s) =>
+                                       `<option value="${esc(s.id)}" ${item.workSection === s.id ? 'selected' : ''}>${esc(s.icon)} ${esc(s.label)}</option>`
+                                   )
+                                   .join('')}
+                               </select>`
+                        }
+                        ${
+                          item.displayPhone && item.displayPhone !== 'ناشناس'
+                            ? `<a class="btn btn-sm" href="${safeUrl(`tel:${item.displayPhone}`)}">📞 تماس</a>
+                               <a class="btn btn-sm" href="${safeUrl(`sms:${item.displayPhone}`)}">💬 پیامک</a>`
+                            : ''
+                        }
+                        ${
+                          item.canonPhone
+                            ? `<button type="button" class="btn btn-sm btn-soft" data-open-profile="${esc(item.canonPhone)}">پروفایل</button>`
+                            : ''
+                        }
+                      </div>
+                    </article>
+                  `;
+                })
+                .join('')}
+            </div>`
+          : `<div class="empty-state">
+              <strong>${inboxUi.scope === 'personal' ? 'بخش شخصی‌ها خالی است' : 'موردی در این فیلتر یافت نشد'}</strong>
+              <p class="small muted">می‌توانید پیامک یا تماس جدید ثبت کنید، فایل مخاطبین گوشی (.vcf) را وارد کنید تا نام‌ها خودکار خوانده شوند، یا از خروجی SMS/اکسل ورود گروهی بزنید.</p>
+            </div>`
+      }
+    </section>
+  `;
+}
+
+function bindCommsInboxEvents(root, ctx, onRerender) {
+  root.querySelectorAll('[data-cm-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      inboxUi.scope = btn.dataset.cmScope;
+      if (inboxUi.scope === 'personal') inboxUi.workSection = 'all';
+      onRerender();
+    });
+  });
+
+  root.querySelectorAll('[data-cm-wsec]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      inboxUi.workSection = btn.dataset.cmWsec;
+      onRerender();
+    });
+  });
+
+  root.querySelector('#cm-kind-sel')?.addEventListener('change', (e) => {
+    inboxUi.kind = e.target.value;
+    onRerender();
+  });
+
+  root.querySelector('#cm-dir-sel')?.addEventListener('change', (e) => {
+    inboxUi.direction = e.target.value;
+    onRerender();
+  });
+
+  root.querySelector('#cm-search')?.addEventListener('input', (e) => {
+    inboxUi.query = e.target.value;
+    const pos = e.target.selectionStart ?? e.target.value.length;
+    onRerender();
+    const next = root.querySelector('#cm-search');
+    if (next) {
+      next.focus();
+      next.setSelectionRange(pos, pos);
+    }
+  });
+
+  // یک کلیک → انتقال به شخصی‌ها (و یادگیری مخاطب)
+  root.querySelectorAll('[data-cm-to-personal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      classifyCommsItem(btn.dataset.cmToPersonal, {
+        scope: 'personal',
+        rememberContact: true,
+        phone: btn.dataset.cmPhone,
+        contactName: btn.dataset.cmName,
+      });
+      showToast(`«${btn.dataset.cmName || 'مخاطب'}» با یک کلیک به بخش شخصی‌ها منتقل شد.`, 'ok');
+      onRerender();
+    });
+  });
+
+  // یک کلیک → برگشت به کاری
+  root.querySelectorAll('[data-cm-to-work]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const firstSec = commsRepo.getData().workSections[0]?.id || 'sales';
+      classifyCommsItem(btn.dataset.cmToWork, {
+        scope: 'work',
+        workSection: firstSec,
+        rememberContact: true,
+        phone: btn.dataset.cmPhone,
+        contactName: btn.dataset.cmName,
+      });
+      showToast(`«${btn.dataset.cmName || 'مخاطب'}» به بخش کاری منتقل شد.`, 'ok');
+      onRerender();
+    });
+  });
+
+  // تغییر بخش کاری
+  root.querySelectorAll('[data-cm-move-sec]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      classifyCommsItem(sel.dataset.cmMoveSec, {
+        scope: 'work',
+        workSection: sel.value,
+        rememberContact: true,
+        phone: sel.dataset.cmPhone,
+        contactName: sel.dataset.cmName,
+      });
+      showToast('بخش کاری این مخاطب به‌روزرسانی شد.', 'ok');
+      onRerender();
+    });
+  });
+
+  root.querySelector('#cm-add-btn')?.addEventListener('click', () => {
+    openCommsAddModal(ctx, {}, onRerender);
+  });
+
+  root.querySelector('#cm-manage-sec-btn')?.addEventListener('click', () => {
+    openWorkSectionsModal(onRerender);
+  });
+
+  root.querySelector('#cm-pick-android-contact')?.addEventListener('click', () => {
+    if (typeof window.EmperorAndroid?.pickContact !== 'function') return;
+    pendingContactCallback = (name, phone) => {
+      if (!phone) {
+        showToast('شماره معتبری از مخاطب دریافت نشد.', 'warn');
+        return;
+      }
+      openCommsAddModal(ctx, { contactName: name, phone }, onRerender);
+    };
+    window.EmperorAndroid.pickContact();
+  });
+
+  // ورود مخاطبین گوشی (.vcf / CSV / اکسل)
+  root.querySelector('#cm-import-vcf')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      let contacts = [];
+      if (file.name.toLowerCase().endsWith('.vcf')) {
+        const text = await file.text();
+        contacts = parseVCardText(text);
+      } else {
+        const rows = await readSpreadsheetFile(file);
+        contacts = rows
+          .map((r) => {
+            const vals = Object.entries(r);
+            const nameEntry = vals.find(([k]) => /نام|name|contact|مخاطب/i.test(k));
+            const phoneEntry = vals.find(([k]) => /شماره|موبایل|تلفن|phone|mobile|tel/i.test(k));
+            return { name: nameEntry?.[1] || '', phone: phoneEntry?.[1] || '' };
+          })
+          .filter((c) => c.name && c.phone);
+      }
+      const added = importContactsList(contacts);
+      showToast(`${faNumber(added)} مخاطب در دفترچه هوشمند ثبت شد — نام تماس‌ها و پیامک‌ها خودکار نمایش داده می‌شود.`, added ? 'ok' : 'warn');
+      onRerender();
+    } catch (err) {
+      showToast(err.message || 'خطا در خواندن فایل مخاطبین', 'bad');
+    }
+    e.target.value = '';
+  });
+
+  // ورود گروهی پیامک/تماس (XML / CSV / Excel)
+  root.querySelector('#cm-import-comms')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const storeState = ctx.store.getState();
+      const crmData = crmRepo.getData();
+      let entries = [];
+      if (file.name.toLowerCase().endsWith('.xml')) {
+        const text = await file.text();
+        entries = parseSmsBackupXml(text);
+      } else {
+        const rows = await readSpreadsheetFile(file);
+        entries = mapSpreadsheetRowsToComms(rows);
+      }
+      let added = 0;
+      for (const entry of entries.slice(0, 500)) {
+        addCommsItem(entry, storeState, crmData);
+        added += 1;
+      }
+      showToast(`${faNumber(added)} پیامک و تماس وارد و خودکار دسته‌بندی شد.`, added ? 'ok' : 'warn');
+      onRerender();
+    } catch (err) {
+      showToast(err.message || 'خطا در خواندن فایل پیامک/تماس', 'bad');
+    }
+    e.target.value = '';
+  });
+}
+
+function openCommsAddModal(ctx, preset = {}, onSaved = null) {
+  const storeState = ctx.store.getState();
+  const crmData = crmRepo.getData();
+  const commsData = commsRepo.getData();
+  const sections = commsData.workSections;
+  const hasAndroidContactPicker =
+    typeof window !== 'undefined' && typeof window.EmperorAndroid?.pickContact === 'function';
+
+  openDialog({
+    title: '📨 ثبت و دسته‌بندی پیامک یا تماس',
+    html: `
+      <form id="cm-add-form" class="stack">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="cmf-kind">نوع ارتباط</label>
+            <select class="select" id="cmf-kind">
+              <option value="sms" ${preset.kind !== 'call' ? 'selected' : ''}>💬 پیامک (SMS)</option>
+              <option value="call" ${preset.kind === 'call' ? 'selected' : ''}>📞 تماس تلفنی</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cmf-dir">جهت</label>
+            <select class="select" id="cmf-dir">
+              <option value="inbound" ${preset.direction !== 'outbound' ? 'selected' : ''}>📲 ورودی (دریافتی)</option>
+              <option value="outbound" ${preset.direction === 'outbound' ? 'selected' : ''}>📤 خروجی (ارسالی)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cmf-phone">شماره مخاطب *</label>
+            <input class="input ltr" id="cmf-phone" required placeholder="0912..." value="${esc(preset.phone || '')}" />
+          </div>
+          <div class="field">
+            <label for="cmf-name">نام مخاطب</label>
+            <input class="input" id="cmf-name" placeholder="تشخیص خودکار یا ورود دستی" value="${esc(preset.contactName || '')}" />
+          </div>
+          <div class="field">
+            <label for="cmf-scope">دسته‌بندی اصلی</label>
+            <select class="select" id="cmf-scope">
+              <option value="work" ${preset.scope !== 'personal' ? 'selected' : ''}>💼 کاری (در پنل بماند)</option>
+              <option value="personal" ${preset.scope === 'personal' ? 'selected' : ''}>👤 شخصی (انتقال به شخصی‌ها)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cmf-wsec">بخش کاری</label>
+            <select class="select" id="cmf-wsec">
+              ${sections
+                .map((s) => `<option value="${esc(s.id)}">${esc(s.icon)} ${esc(s.label)}</option>`)
+                .join('')}
+            </select>
+          </div>
+        </div>
+
+        ${
+          hasAndroidContactPicker
+            ? '<button type="button" class="btn btn-soft btn-sm" id="cmf-pick-contact">📱 انتخاب مستقیم از مخاطبین گوشی</button>'
+            : ''
+        }
+
+        <div id="cmf-contact-hint" class="card small muted">شماره را وارد کنید تا نام مخاطب و سابقه شخصی/کاری او خودکار خوانده شود.</div>
+
+        <div class="field">
+          <label for="cmf-body">متن پیامک یا خلاصه مکالمه</label>
+          <textarea class="textarea" id="cmf-body" rows="3" placeholder="متن پیامک یا خلاصه تماس...">${esc(preset.body || '')}</textarea>
+        </div>
+
+        <div class="toolbar justify-end">
+          <button type="button" class="btn" id="cmf-cancel">انصراف</button>
+          <button type="submit" class="btn btn-primary">ذخیره و سازماندهی</button>
+        </div>
+      </form>
+    `,
+    onMount(body, close) {
+      const phoneEl = body.querySelector('#cmf-phone');
+      const nameEl = body.querySelector('#cmf-name');
+      const scopeEl = body.querySelector('#cmf-scope');
+      const wsecEl = body.querySelector('#cmf-wsec');
+      const bodyEl = body.querySelector('#cmf-body');
+      const hintEl = body.querySelector('#cmf-contact-hint');
+
+      const updateHint = () => {
+        const info = resolveContactInfo(phoneEl.value, storeState, crmData, commsRepo.getData());
+        if (!info.canon) {
+          hintEl.textContent = 'شماره را وارد کنید تا نام مخاطب از دفترچه گوشی یا CRM خوانده شود.';
+          return;
+        }
+        if (!nameEl.value.trim() && info.hasContactName) nameEl.value = info.name;
+        scopeEl.value = info.scope;
+        if (info.workSection) wsecEl.value = info.workSection;
+        hintEl.innerHTML = `<strong>${esc(info.name)}</strong> · ${esc(info.sourceLabel)} · وضعیت فعلی: <strong>${
+          info.scope === 'personal' ? '👤 شخصی' : '💼 کاری'
+        }</strong>`;
+      };
+
+      phoneEl.addEventListener('input', updateHint);
+      bodyEl.addEventListener('blur', () => {
+        if (scopeEl.value === 'work' && bodyEl.value.trim()) {
+          wsecEl.value = suggestWorkSection(bodyEl.value, commsRepo.getData().workSections);
+        }
+      });
+      updateHint();
+
+      body.querySelector('#cmf-pick-contact')?.addEventListener('click', () => {
+        if (typeof window.EmperorAndroid?.pickContact !== 'function') return;
+        pendingContactCallback = (name, phone) => {
+          if (phone) phoneEl.value = formatDisplayPhone(phone);
+          if (name) nameEl.value = name;
+          updateHint();
+        };
+        window.EmperorAndroid.pickContact();
+      });
+
+      body.querySelector('#cmf-cancel')?.addEventListener('click', close);
+      body.querySelector('#cm-add-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const rawPhone = cleanText(phoneEl.value, 28);
+        if (!rawPhone) {
+          showToast('لطفاً شماره تماس را وارد کنید.', 'bad');
+          return;
+        }
+        const scope = scopeEl.value === 'personal' ? 'personal' : 'work';
+        const workSection = wsecEl.value;
+        const contactName = cleanText(nameEl.value, 80);
+
+        addCommsItem(
+          {
+            kind: body.querySelector('#cmf-kind').value,
+            direction: body.querySelector('#cmf-dir').value,
+            phone: rawPhone,
+            contactName,
+            body: bodyEl.value,
+            date: toJalaliISO(),
+            scope,
+            workSection,
+            source: preset.source || 'manual',
+          },
+          storeState,
+          crmData
+        );
+
+        // ذخیره قانون مخاطب اگر شخصی یا کاری مشخص شد
+        const canon = toCanonicalPhone(rawPhone);
+        if (canon) {
+          commsRepo.mutate((d) => {
+            const prev = d.contactBook[canon] || {};
+            d.contactBook[canon] = {
+              name: contactName || prev.name || '',
+              scope,
+              workSection,
+              source: prev.source || 'manual',
+              updatedAt: Date.now(),
+            };
+          });
+        }
+
+        close();
+        showToast(
+          scope === 'personal' ? 'در بخش شخصی‌ها ذخیره شد.' : 'در بخش کاری سازماندهی شد.',
+          'ok'
+        );
+        if (typeof onSaved === 'function') onSaved();
+      });
+    },
+  });
+}
+
+function openWorkSectionsModal(onChanged) {
+  const renderModal = () => {
+    const sections = commsRepo.getData().workSections;
+    openDialog({
+      title: '🗂️ مدیریت بخش‌های کاری پیامک و تماس',
+      html: `
+        <div class="stack">
+          <p class="small muted">بخش‌های کاری دلخواه بسازید تا تماس‌ها و پیامک‌های کاری دقیق‌تر دسته‌بندی شوند.</p>
+          <form id="cm-add-sec-form" class="toolbar">
+            <input class="input w-short" id="cms-icon" value="📁" maxlength="4" aria-label="آیکون بخش" />
+            <input class="input search-grow" id="cms-label" required placeholder="نام بخش کاری جدید (مثلاً سفارش عمده، تبلیغات، همکاران...)" />
+            <button type="submit" class="btn btn-primary btn-sm">＋ افزودن</button>
+          </form>
+          <div class="stack">
+            ${sections
+              .map(
+                (s) => `
+              <div class="item-check-row toolbar justify-between">
+                <strong>${esc(s.icon)} ${esc(s.label)}</strong>
+                ${
+                  s.builtIn
+                    ? '<span class="pill pill-muted">پیش‌فرض</span>'
+                    : `<button type="button" class="btn btn-danger btn-sm" data-del-sec="${esc(s.id)}">حذف</button>`
+                }
+              </div>`
+              )
+              .join('')}
+          </div>
+        </div>
+      `,
+      onMount(body) {
+        body.querySelector('#cm-add-sec-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const label = body.querySelector('#cms-label').value;
+          const icon = body.querySelector('#cms-icon').value || '📁';
+          if (!cleanText(label, 40)) return;
+          addWorkSection(label, icon);
+          showToast('بخش کاری جدید اضافه شد.', 'ok');
+          if (typeof onChanged === 'function') onChanged();
+          renderModal();
+        });
+        body.querySelectorAll('[data-del-sec]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            removeWorkSection(btn.dataset.delSec);
+            showToast('بخش سفارشی حذف و موارد آن به بخش اول منتقل شد.', 'ok');
+            if (typeof onChanged === 'function') onChanged();
+            renderModal();
+          });
+        });
+      },
+    });
+  };
+  renderModal();
+}
+
+__exports.renderCommsInboxHtml = renderCommsInboxHtml;
+__exports.bindCommsInboxEvents = bindCommsInboxEvents;
+__exports.openCommsAddModal = openCommsAddModal;
+
+});
+
 __define("./src/modules/crm.js", function(__require, __exports) {
 /**
  * ماژول «CRM (عملیات روزانه اپراتور، صف تماس ۸گانه، سلیقه‌ها، کارت‌های CRM و ایمپورت ۱۸ ستونی)»
@@ -12921,9 +14675,10 @@ const { collectUnifiedCalls, filterCallsByRange, buildHourlyDistribution, buildW
 const { isPrivateAccessAllowed } = __require("./src/modules/customers.js");
 const { attachJalaliPickers } = __require("./src/ui/jalaliPicker.js");
 const { openDialog, showToast, renderBarList } = __require("./src/ui/feedback.js");
+const { renderCommsInboxHtml, bindCommsInboxEvents } = __require("./src/modules/commsInbox.js");
 
 const crmUi = {
-  subTab: 'calls', // 'calls' | 'tastes' | 'cards' | 'stats' | 'sales_impact' | 'import'
+  subTab: 'calls', // 'calls' | 'inbox' | 'tastes' | 'cards' | 'stats' | 'sales_impact' | 'import'
   queueBucket: 'all',
   tasteField: 'favProduct',
   tasteSelectedVal: '',
@@ -12990,6 +14745,7 @@ function renderCrmView(root, ctx) {
 
   let tabBody = '';
   if (crmUi.subTab === 'calls') tabBody = renderCallsDeskTab(state, queue);
+  else if (crmUi.subTab === 'inbox') tabBody = renderCommsInboxHtml(state);
   else if (crmUi.subTab === 'tastes') tabBody = renderTastesTab(profiles, tasteStats);
   else if (crmUi.subTab === 'cards') tabBody = renderCrmCardsTab(profiles, role);
   else if (crmUi.subTab === 'stats') tabBody = renderBirthdayAndCallStatsTab(profiles, filteredCalls, analyticsBundle);
@@ -13004,6 +14760,7 @@ function renderCrmView(root, ctx) {
       </div>
       <div class="chip-bar">
         <button type="button" class="chip ${crmUi.subTab === 'calls' ? 'active' : ''}" data-ksub="calls">📞 تماس‌ها و صف روزانه</button>
+        <button type="button" class="chip ${crmUi.subTab === 'inbox' ? 'active' : ''}" data-ksub="inbox">📨 صندوق پیامک و تماس</button>
         <button type="button" class="chip ${crmUi.subTab === 'tastes' ? 'active' : ''}" data-ksub="tastes">🎨 سلیقه‌ها</button>
         <button type="button" class="chip ${crmUi.subTab === 'cards' ? 'active' : ''}" data-ksub="cards">📇 مشتریان CRM</button>
         <button type="button" class="chip ${crmUi.subTab === 'stats' ? 'active' : ''}" data-ksub="stats">📊 آمار تولد و تماس</button>
@@ -13386,6 +15143,9 @@ function renderImportTab() {
 
 function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
   attachJalaliPickers(root);
+  if (crmUi.subTab === 'inbox') {
+    bindCommsInboxEvents(root, ctx, () => renderCrmView(root, ctx));
+  }
   if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact') {
     bindCallAnalyticsDashboardEvents(root, {
       ...analyticsBundle,
@@ -15027,10 +16787,16 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
                   (p) => `
                 <article class="order-card clickable-card" data-open-profile="${esc(p.phone)}">
                   <div class="order-card-top">
-                    <div>
-                      <strong>${esc(p.name)}</strong>
-                      <span class="small muted">(#${faNumber(p.code)})</span>
-                      <div class="small muted ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
+                    <div class="row-head-flex">
+                      <div class="avatar-badge ${p.tier === 'VIP' || p.tier === 'Gold' || p.orderCount >= 3 ? 'vip' : ''}">
+                        ${esc((p.name || 'م').trim().charAt(0) || 'م')}
+                        ${p.tier === 'VIP' || p.tier === 'Gold' || p.orderCount >= 3 ? '<span class="avatar-crown" title="مشتری ویژه">👑</span>' : ''}
+                      </div>
+                      <div>
+                        <strong>${esc(p.name)}</strong>
+                        <span class="small muted">(#${faNumber(p.code)})</span>
+                        <div class="small muted ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
+                      </div>
                     </div>
                     ${p.orderCount >= 3 ? '<span class="pill pill-gold">⭐ وفادار</span>' : ''}
                   </div>
@@ -19757,7 +21523,7 @@ __exports.openTeamChatModal = openTeamChatModal;
 
 __define("./src/modules/today.js", function(__require, __exports) {
 /**
- * ماژول «امروز» (میز کار روزانه و هشدارهای فوری)
+ * ماژول «امروز» (میز کار روزانه لوکس، عملیات سریع و هشدارهای فوری)
  */
 
 const { esc } = __require("./src/core/security.js");
@@ -19771,6 +21537,7 @@ function renderTodayView(root, ctx) {
   const unnotifiedBarcodes = activeOrders.filter((o) => o.barcode && !o.barcodeNotified);
   const openFollowUps = state.calls.filter((c) => !c.followUpDone && (c.followUpDate || c.missed));
   const newLinkOrders = state.linkOrders.filter((l) => l.status === 'new');
+  const openTasksCount = (state.teamChat?.tasks || []).filter((t) => !t.done).length;
   const upcomingBirthdays = state.customers
     .filter((c) => !c.archived && c.birthday)
     .map((c) => ({ ...c, daysLeft: daysUntilJalaliBirthday(c.birthday) }))
@@ -19784,20 +21551,23 @@ function renderTodayView(root, ctx) {
   root.innerHTML = `
     <section class="hero-banner">
       <div>
-        <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} ☀️</h2>
-        <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} سفارش منتظر ارسال و ${faNumber(openFollowUps.length)} پیگیری باز دارید.</p>
+        <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} 👑</h2>
+        <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} سفارش در صف ارسال و ${faNumber(openFollowUps.length)} پیگیری باز</p>
       </div>
       <div class="toolbar">
         <button type="button" class="btn btn-gold" data-today-act="new-order">＋ ثبت سفارش</button>
-        <button type="button" class="btn" data-today-act="import-excel">📥 ورود اکسل</button>
-        <button type="button" class="btn" data-today-act="bulk-msg">💬 پیام انبوه</button>
-        <button type="button" class="btn" data-today-act="support-chat">🎧 پشتیبانی</button>
-        <button type="button" class="btn" data-today-act="team-tasks">✅ وظایف تیم (${faNumber((state.teamChat?.tasks || []).filter((t) => !t.done).length)})</button>
+        <button type="button" class="btn" data-today-act="go-comms">📨 پیامک و تماس</button>
         <button type="button" class="btn" data-today-act="go-packing">📦 بسته‌بندی (${faNumber(unshipped.length)})</button>
       </div>
     </section>
 
     <section class="kpi-grid">
+      <button type="button" class="kpi-card hero-kpi" data-today-act="go-analytics">
+        <span class="kpi-label">فروش فعال ثبت‌شده</span>
+        <strong class="kpi-value">${formatToman(totalSales)}</strong>
+        <span class="kpi-sub">${faNumber(activeOrders.length)} سفارش فعال · مشاهده تحلیل</span>
+      </button>
+
       <button type="button" class="kpi-card warn" data-today-act="go-packing">
         <span class="kpi-label">سفارش‌های ارسال‌نشده</span>
         <strong class="kpi-value">${faNumber(unshipped.length)}</strong>
@@ -19815,12 +21585,43 @@ function renderTodayView(root, ctx) {
         <strong class="kpi-value">${faNumber(openFollowUps.length)}</strong>
         <span class="kpi-sub">نیازمند تماس اپراتور</span>
       </button>
+    </section>
 
-      <button type="button" class="kpi-card ok" data-today-act="go-analytics">
-        <span class="kpi-label">فروش فعال ثبت‌شده</span>
-        <strong class="kpi-value">${faNumber(Math.round(totalSales / 1000000))} میلیون</strong>
-        <span class="kpi-sub">${faNumber(activeOrders.length)} سفارش فعال</span>
-      </button>
+    <section class="panel">
+      <div class="panel-header">
+        <h3>⚡ عملیات سریع</h3>
+        <span class="small muted">دسترسی فوری به بخش‌های پرکاربرد</span>
+      </div>
+      <div class="quick-tiles">
+        <button type="button" class="quick-tile accent" data-today-act="new-order">
+          <span class="quick-tile-ic">＋</span>
+          <span>ثبت سفارش</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="go-comms">
+          <span class="quick-tile-ic">📨</span>
+          <span>پیامک و تماس</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="go-packing">
+          <span class="quick-tile-ic">📦</span>
+          <span>بسته‌بندی (${faNumber(unshipped.length)})</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="import-excel">
+          <span class="quick-tile-ic">📥</span>
+          <span>ورود اکسل</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="bulk-msg">
+          <span class="quick-tile-ic">💬</span>
+          <span>پیام انبوه</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="support-chat">
+          <span class="quick-tile-ic">🎧</span>
+          <span>پشتیبانی</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="team-tasks">
+          <span class="quick-tile-ic">✅</span>
+          <span>وظایف (${faNumber(openTasksCount)})</span>
+        </button>
+      </div>
     </section>
 
     <div class="two-col">
@@ -19846,9 +21647,9 @@ function renderTodayView(root, ctx) {
                         ${esc(ORDER_STATUSES[o.status]?.label || o.status)}
                       </span>
                     </div>
-                    <div class="toolbar">
+                    <div class="toolbar justify-between">
                       <span class="small muted">${esc(o.city)} · ${displayJalali(o.date)}</span>
-                      <button type="button" class="btn btn-sm btn-primary" data-today-open-order="${esc(o.id)}">باز کردن سفارش</button>
+                      <button type="button" class="btn btn-sm btn-soft" data-today-open-order="${esc(o.id)}">جزئیات سفارش</button>
                     </div>
                   </div>`
                   )
@@ -19860,7 +21661,7 @@ function renderTodayView(root, ctx) {
 
       <section class="panel">
         <div class="panel-header">
-          <h3>🎂 تولدها، لینک سفارش و پیگیری‌های امروز</h3>
+          <h3>🎂 تولدها و پیگیری‌های امروز</h3>
           ${
             newLinkOrders.length
               ? `<button type="button" class="btn btn-sm btn-gold" data-today-act="open-links">🔗 ${faNumber(newLinkOrders.length)} سفارش لینک جدید</button>`
@@ -19879,9 +21680,9 @@ function renderTodayView(root, ctx) {
                   <div class="order-card-top">
                     <div>
                       <strong>🎂 ${esc(c.name)}</strong>
-                      <div class="small muted">${c.daysLeft === 0 ? 'امروز تولد مشتری است!' : `${faNumber(c.daysLeft)} روز دیگر`} · ${esc(c.phone)}</div>
+                      <div class="small muted">${c.daysLeft === 0 ? 'امروز تولد مشتری است!' : `${faNumber(c.daysLeft)} روز دیگر`} · <span class="ltr">${esc(c.phone)}</span></div>
                     </div>
-                    <button type="button" class="btn btn-sm" data-today-bday="${esc(c.id)}">ارسال تبریک</button>
+                    <button type="button" class="btn btn-sm btn-gold" data-today-bday="${esc(c.id)}">ارسال تبریک</button>
                   </div>
                 </div>`
                   )
@@ -19926,6 +21727,7 @@ function renderTodayView(root, ctx) {
       else if (act === 'bulk-msg') ctx.actions.openBulkMessaging?.();
       else if (act === 'support-chat') ctx.actions.openSupportChat?.();
       else if (act === 'team-tasks') ctx.actions.openTeamTasks?.();
+      else if (act === 'go-comms') ctx.actions.openCrmInbox ? ctx.actions.openCrmInbox() : ctx.navigate('crm');
       else if (act === 'go-packing') ctx.navigate('packing');
       else if (act === 'go-parcels') ctx.navigate('parcels');
       else if (act === 'go-orders') ctx.actions.openOrdersFiltered ? ctx.actions.openOrdersFiltered({}) : ctx.navigate('orders');
@@ -21646,6 +23448,8 @@ const MESSENGERS = Object.freeze([
   { id: 'telegram', label: 'تلگرام', icon: '✈️' },
   { id: 'bale', label: 'بله', icon: '💚' },
   { id: 'eitaa', label: 'ایتا', icon: '🟠' },
+  { id: 'rubika', label: 'روبیکا', icon: '🟣' },
+  { id: 'instagram', label: 'اینستاگرام', icon: '📷' },
 ]);
 
 /**
@@ -21709,6 +23513,10 @@ function buildMessengerUrl(channel, phone, text) {
       return safeUrl(`https://web.bale.ai/`);
     case 'eitaa':
       return safeUrl(`https://web.eitaa.com/`);
+    case 'rubika':
+      return safeUrl(`https://web.rubika.ir/`);
+    case 'instagram':
+      return safeUrl(`https://www.instagram.com/`);
     default:
       return '#';
   }

@@ -47,9 +47,10 @@ import {
 import { isPrivateAccessAllowed } from './customers.js';
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
+import { renderCommsInboxHtml, bindCommsInboxEvents } from './commsInbox.js';
 
 const crmUi = {
-  subTab: 'calls', // 'calls' | 'tastes' | 'cards' | 'stats' | 'sales_impact' | 'import'
+  subTab: 'calls', // 'calls' | 'inbox' | 'tastes' | 'cards' | 'stats' | 'sales_impact' | 'import'
   queueBucket: 'all',
   tasteField: 'favProduct',
   tasteSelectedVal: '',
@@ -116,6 +117,7 @@ export function renderCrmView(root, ctx) {
 
   let tabBody = '';
   if (crmUi.subTab === 'calls') tabBody = renderCallsDeskTab(state, queue);
+  else if (crmUi.subTab === 'inbox') tabBody = renderCommsInboxHtml(state);
   else if (crmUi.subTab === 'tastes') tabBody = renderTastesTab(profiles, tasteStats);
   else if (crmUi.subTab === 'cards') tabBody = renderCrmCardsTab(profiles, role);
   else if (crmUi.subTab === 'stats') tabBody = renderBirthdayAndCallStatsTab(profiles, filteredCalls, analyticsBundle);
@@ -130,6 +132,7 @@ export function renderCrmView(root, ctx) {
       </div>
       <div class="chip-bar">
         <button type="button" class="chip ${crmUi.subTab === 'calls' ? 'active' : ''}" data-ksub="calls">📞 تماس‌ها و صف روزانه</button>
+        <button type="button" class="chip ${crmUi.subTab === 'inbox' ? 'active' : ''}" data-ksub="inbox">📨 صندوق پیامک و تماس</button>
         <button type="button" class="chip ${crmUi.subTab === 'tastes' ? 'active' : ''}" data-ksub="tastes">🎨 سلیقه‌ها</button>
         <button type="button" class="chip ${crmUi.subTab === 'cards' ? 'active' : ''}" data-ksub="cards">📇 مشتریان CRM</button>
         <button type="button" class="chip ${crmUi.subTab === 'stats' ? 'active' : ''}" data-ksub="stats">📊 آمار تولد و تماس</button>
@@ -512,6 +515,9 @@ function renderImportTab() {
 
 function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
   attachJalaliPickers(root);
+  if (crmUi.subTab === 'inbox') {
+    bindCommsInboxEvents(root, ctx, () => renderCrmView(root, ctx));
+  }
   if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact') {
     bindCallAnalyticsDashboardEvents(root, {
       ...analyticsBundle,

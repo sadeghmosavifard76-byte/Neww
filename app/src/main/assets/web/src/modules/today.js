@@ -1,5 +1,5 @@
 /**
- * ماژول «امروز» (میز کار روزانه و هشدارهای فوری)
+ * ماژول «امروز» (میز کار روزانه لوکس، عملیات سریع و هشدارهای فوری)
  */
 
 import { esc } from '../core/security.js';
@@ -13,6 +13,7 @@ export function renderTodayView(root, ctx) {
   const unnotifiedBarcodes = activeOrders.filter((o) => o.barcode && !o.barcodeNotified);
   const openFollowUps = state.calls.filter((c) => !c.followUpDone && (c.followUpDate || c.missed));
   const newLinkOrders = state.linkOrders.filter((l) => l.status === 'new');
+  const openTasksCount = (state.teamChat?.tasks || []).filter((t) => !t.done).length;
   const upcomingBirthdays = state.customers
     .filter((c) => !c.archived && c.birthday)
     .map((c) => ({ ...c, daysLeft: daysUntilJalaliBirthday(c.birthday) }))
@@ -26,20 +27,23 @@ export function renderTodayView(root, ctx) {
   root.innerHTML = `
     <section class="hero-banner">
       <div>
-        <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} ☀️</h2>
-        <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} سفارش منتظر ارسال و ${faNumber(openFollowUps.length)} پیگیری باز دارید.</p>
+        <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} 👑</h2>
+        <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} سفارش در صف ارسال و ${faNumber(openFollowUps.length)} پیگیری باز</p>
       </div>
       <div class="toolbar">
         <button type="button" class="btn btn-gold" data-today-act="new-order">＋ ثبت سفارش</button>
-        <button type="button" class="btn" data-today-act="import-excel">📥 ورود اکسل</button>
-        <button type="button" class="btn" data-today-act="bulk-msg">💬 پیام انبوه</button>
-        <button type="button" class="btn" data-today-act="support-chat">🎧 پشتیبانی</button>
-        <button type="button" class="btn" data-today-act="team-tasks">✅ وظایف تیم (${faNumber((state.teamChat?.tasks || []).filter((t) => !t.done).length)})</button>
+        <button type="button" class="btn" data-today-act="go-comms">📨 پیامک و تماس</button>
         <button type="button" class="btn" data-today-act="go-packing">📦 بسته‌بندی (${faNumber(unshipped.length)})</button>
       </div>
     </section>
 
     <section class="kpi-grid">
+      <button type="button" class="kpi-card hero-kpi" data-today-act="go-analytics">
+        <span class="kpi-label">فروش فعال ثبت‌شده</span>
+        <strong class="kpi-value">${formatToman(totalSales)}</strong>
+        <span class="kpi-sub">${faNumber(activeOrders.length)} سفارش فعال · مشاهده تحلیل</span>
+      </button>
+
       <button type="button" class="kpi-card warn" data-today-act="go-packing">
         <span class="kpi-label">سفارش‌های ارسال‌نشده</span>
         <strong class="kpi-value">${faNumber(unshipped.length)}</strong>
@@ -57,12 +61,43 @@ export function renderTodayView(root, ctx) {
         <strong class="kpi-value">${faNumber(openFollowUps.length)}</strong>
         <span class="kpi-sub">نیازمند تماس اپراتور</span>
       </button>
+    </section>
 
-      <button type="button" class="kpi-card ok" data-today-act="go-analytics">
-        <span class="kpi-label">فروش فعال ثبت‌شده</span>
-        <strong class="kpi-value">${faNumber(Math.round(totalSales / 1000000))} میلیون</strong>
-        <span class="kpi-sub">${faNumber(activeOrders.length)} سفارش فعال</span>
-      </button>
+    <section class="panel">
+      <div class="panel-header">
+        <h3>⚡ عملیات سریع</h3>
+        <span class="small muted">دسترسی فوری به بخش‌های پرکاربرد</span>
+      </div>
+      <div class="quick-tiles">
+        <button type="button" class="quick-tile accent" data-today-act="new-order">
+          <span class="quick-tile-ic">＋</span>
+          <span>ثبت سفارش</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="go-comms">
+          <span class="quick-tile-ic">📨</span>
+          <span>پیامک و تماس</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="go-packing">
+          <span class="quick-tile-ic">📦</span>
+          <span>بسته‌بندی (${faNumber(unshipped.length)})</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="import-excel">
+          <span class="quick-tile-ic">📥</span>
+          <span>ورود اکسل</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="bulk-msg">
+          <span class="quick-tile-ic">💬</span>
+          <span>پیام انبوه</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="support-chat">
+          <span class="quick-tile-ic">🎧</span>
+          <span>پشتیبانی</span>
+        </button>
+        <button type="button" class="quick-tile" data-today-act="team-tasks">
+          <span class="quick-tile-ic">✅</span>
+          <span>وظایف (${faNumber(openTasksCount)})</span>
+        </button>
+      </div>
     </section>
 
     <div class="two-col">
@@ -88,9 +123,9 @@ export function renderTodayView(root, ctx) {
                         ${esc(ORDER_STATUSES[o.status]?.label || o.status)}
                       </span>
                     </div>
-                    <div class="toolbar">
+                    <div class="toolbar justify-between">
                       <span class="small muted">${esc(o.city)} · ${displayJalali(o.date)}</span>
-                      <button type="button" class="btn btn-sm btn-primary" data-today-open-order="${esc(o.id)}">باز کردن سفارش</button>
+                      <button type="button" class="btn btn-sm btn-soft" data-today-open-order="${esc(o.id)}">جزئیات سفارش</button>
                     </div>
                   </div>`
                   )
@@ -102,7 +137,7 @@ export function renderTodayView(root, ctx) {
 
       <section class="panel">
         <div class="panel-header">
-          <h3>🎂 تولدها، لینک سفارش و پیگیری‌های امروز</h3>
+          <h3>🎂 تولدها و پیگیری‌های امروز</h3>
           ${
             newLinkOrders.length
               ? `<button type="button" class="btn btn-sm btn-gold" data-today-act="open-links">🔗 ${faNumber(newLinkOrders.length)} سفارش لینک جدید</button>`
@@ -121,9 +156,9 @@ export function renderTodayView(root, ctx) {
                   <div class="order-card-top">
                     <div>
                       <strong>🎂 ${esc(c.name)}</strong>
-                      <div class="small muted">${c.daysLeft === 0 ? 'امروز تولد مشتری است!' : `${faNumber(c.daysLeft)} روز دیگر`} · ${esc(c.phone)}</div>
+                      <div class="small muted">${c.daysLeft === 0 ? 'امروز تولد مشتری است!' : `${faNumber(c.daysLeft)} روز دیگر`} · <span class="ltr">${esc(c.phone)}</span></div>
                     </div>
-                    <button type="button" class="btn btn-sm" data-today-bday="${esc(c.id)}">ارسال تبریک</button>
+                    <button type="button" class="btn btn-sm btn-gold" data-today-bday="${esc(c.id)}">ارسال تبریک</button>
                   </div>
                 </div>`
                   )
@@ -168,6 +203,7 @@ export function renderTodayView(root, ctx) {
       else if (act === 'bulk-msg') ctx.actions.openBulkMessaging?.();
       else if (act === 'support-chat') ctx.actions.openSupportChat?.();
       else if (act === 'team-tasks') ctx.actions.openTeamTasks?.();
+      else if (act === 'go-comms') ctx.actions.openCrmInbox ? ctx.actions.openCrmInbox() : ctx.navigate('crm');
       else if (act === 'go-packing') ctx.navigate('packing');
       else if (act === 'go-parcels') ctx.navigate('parcels');
       else if (act === 'go-orders') ctx.actions.openOrdersFiltered ? ctx.actions.openOrdersFiltered({}) : ctx.navigate('orders');

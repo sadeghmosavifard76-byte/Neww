@@ -2,23 +2,29 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Luxury Handcrafted Leather & Brushed Gold Palette
-val LeatherEspresso = Color(0xFF21130A)
-val LeatherDarkSurface = Color(0xFF2B1810)
-val LeatherCardDark = Color(0xFF382016)
-val LeatherWalnut = Color(0xFF5C3A21)
+// EMPERATOR CHARM — Luxury Minimal Burgundy, Ivory & Matte Gold Palette
+val BurgundyDeep = Color(0xFF500719)
+val WineRed = Color(0xFF750D27)
+val LeatherRed = Color(0xFFA52A42)
+val MatteGold = Color(0xFFC5A15B)
+val IvoryBg = Color(0xFFF5EFE6)
+val WarmWhite = Color(0xFFFFFCF8)
 
-val BrushedGold = Color(0xFFD4A44C)
-val WarmGold = Color(0xFFB8862E)
-val GoldContainerLight = Color(0xFFF6E7C8)
-val GoldContainerDark = Color(0xFF4E3814)
+// Supporting Light & Dark Tones
+val IvorySurfaceTint = Color(0xFFEBE1D4)
+val BurgundySoftLight = Color(0xFFF5E2E7)
+val GoldContainerLight = Color(0xFFF7EFE0)
+val InkBurgundy = Color(0xFF2A0D14)
+val InkMuted = Color(0xFF6B4C54)
 
-val ParchmentBg = Color(0xFFFAF6F0)
-val ParchmentSurface = Color(0xFFF3ECE2)
-val InkEspresso = Color(0xFF1F140D)
-val InkMuted = Color(0xFF6E5B4E)
+val DarkVelvetBg = Color(0xFF16070C)
+val DarkVelvetSurface = Color(0xFF270E17)
+val DarkVelvetCard = Color(0xFF33131F)
+val DarkRoseAccent = Color(0xFFC94662)
+val GoldContainerDark = Color(0xFF3E2D14)
 
-val StatusOk = Color(0xFF2E7D4F)
-val StatusOkBg = Color(0xFFE4F4EA)
-val StatusErr = Color(0xFFB83A2D)
-val StatusErrBg = Color(0xFFFCE8E6)
+// Semantic Status Colors
+val StatusOk = Color(0xFF1D7A52)
+val StatusOkBg = Color(0xFFE3F4EC)
+val StatusErr = Color(0xFFA52A42)
+val StatusErrBg = Color(0xFFFAE5EA)
