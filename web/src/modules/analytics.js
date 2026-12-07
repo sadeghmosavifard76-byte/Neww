@@ -177,7 +177,7 @@ export function renderAnalyticsView(root, ctx) {
                       <span>${displayJalali(day)}</span>
                       <span class="pill pill-info">${faNumber(count)} سفارش</span>
                     </div>
-                    <progress class="progress-bar" value="${pct}" max="100"></progress>
+                    <progress class="bar-progress" value="${pct}" max="100"></progress>
                   </button>`;
                   })
                   .join('')
