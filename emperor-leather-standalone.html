@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-UF9cMikHWbpDV/SNqjk1cmyj+DrXSzduywz1afRHE68='; style-src 'sha256-8p4HAMHMmyqj/9iNFP5lccy7NPFWZwexmqFGKmZMRiY='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-bR25X/Cge8husRJWYCtVUUZAYrVPMvk+toLfOmPUQFc='; style-src 'sha256-8p4HAMHMmyqj/9iNFP5lccy7NPFWZwexmqFGKmZMRiY='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="theme-color" content="#500719" />
-  <title>امپراطور چرم | سامانه استاندارد مدیریت و پیگیری سفارش‌ها</title>
+  <title>Ecrm | سامانه مدیریت سفارش‌ها، ارسال و CRM</title>
   <style>/* ===== tokens.css ===== */
 /* ==========================================================================
    Design Tokens — امپراطور چرم (Luxury Minimal: Burgundy, Ivory & Matte Gold)
@@ -1976,7 +1976,7 @@ button.kpi-card:hover {
           </svg>
         </div>
         <div class="brand-copy">
-          <h1>امپراطور چرم</h1>
+          <h1>Ecrm</h1>
           <p class="brand-sub" id="brand-date">سامانه مدیریت سفارش، ارسال، CRM و حسابداری</p>
         </div>
       </div>
@@ -2115,7 +2115,7 @@ button.kpi-card:hover {
 
     <!-- Footer -->
     <footer class="app-footer">
-      <span>امپراطور چرم · معماری ماژولار استاندارد (آماده برای GitHub Pages و سرور داخلی)</span>
+      <span>Ecrm · سامانه مدیریت سفارش، CRM و حسابداری · <a href="./privacy.html">حریم خصوصی</a></span>
       <span id="footer-role-pill" class="pill pill-muted">نقش: مدیر کل</span>
     </footer>
   </div>
@@ -13350,7 +13350,7 @@ function renderAnalyticsView(root, ctx) {
                       <span>${displayJalali(day)}</span>
                       <span class="pill pill-info">${faNumber(count)} سفارش</span>
                     </div>
-                    <progress class="progress-bar" value="${pct}" max="100"></progress>
+                    <progress class="bar-progress" value="${pct}" max="100"></progress>
                   </button>`;
                   })
                   .join('')

@@ -40,7 +40,6 @@ import { openTeamChatModal } from './modules/teamChat.js';
 import { openBulkMessagingModal } from './modules/bulkMessaging.js';
 import { openSupportChatModal } from './modules/supportChat.js';
 import { openCommsAddModal } from './modules/commsInbox.js';
-import { openCommsAddModal } from './modules/commsInbox.js';
 
 const ROUTES = Object.freeze({
   today: { permission: 'today.view', render: renderTodayView, title: 'امروز' },
@@ -81,10 +80,6 @@ const ctx = {
     },
     openCrmImportTab: () => {
       setCrmInitialState('import', 'all');
-      navigate('crm');
-    },
-    openCrmInbox: () => {
-      setCrmInitialState('inbox', 'all');
       navigate('crm');
     },
     openCrmInbox: () => {

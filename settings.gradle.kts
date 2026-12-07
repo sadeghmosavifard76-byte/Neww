@@ -24,6 +24,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "EmperorLeather"
+rootProject.name = "Ecrm"
 
 include(":app")

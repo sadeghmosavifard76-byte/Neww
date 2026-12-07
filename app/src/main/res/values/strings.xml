@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">امپراطور چرم</string>
+    <string name="app_name">Ecrm</string>
     <string name="app_subtitle">سامانه مدیریت سفارش‌ها و CRM</string>
 
     <!-- Top Bar & Connection -->
@@ -11,7 +11,7 @@
     <string name="back_btn_cd">بازگشت</string>
 
     <!-- Server Connection Sheet -->
-    <string name="sheet_title">اتصال اپلیکیشن به سرور امپراطور چرم</string>
+    <string name="sheet_title">اتصال اپلیکیشن به سرور Ecrm</string>
     <string name="sheet_subtitle">اپلیکیشن به صورت پیش‌فرض با تمام امکانات روی گوشی کار می‌کند. برای همگام‌سازی با سایت و سرور داکر خود، آدرس سرور را وارد کنید.</string>
     <string name="mode_local_title">حالت داخلی (آفلاین و آماده)</string>
     <string name="mode_local_desc">اجرای مستقیم و سریع تمام بخش‌های CRM، سفارش‌ها و حسابداری روی گوشی</string>
@@ -23,12 +23,12 @@
     <string name="test_connection_btn">تست اتصال سرور</string>
     <string name="save_and_apply_btn">ذخیره و اعمال</string>
     <string name="testing_connection">در حال بررسی ارتباط با سرور…</string>
-    <string name="connection_ok">سرور امپراطور چرم در دسترس و آماده است</string>
+    <string name="connection_ok">سرور Ecrm در دسترس و آماده است</string>
     <string name="connection_fail">سرور پاسخ نداد؛ آدرس یا روشن بودن داکر را بررسی کنید</string>
     <string name="invalid_url_msg">آدرس باید با http:// یا https:// شروع شود</string>
 
     <!-- Error / Loading States -->
-    <string name="loading_panel">در حال بارگذاری سامانه امپراطور چرم…</string>
+    <string name="loading_panel">در حال بارگذاری سامانه Ecrm…</string>
     <string name="error_title">ارتباط با سرور برقرار نشد</string>
     <string name="error_desc">لطفاً اتصال اینترنت یا آدرس سرور داکر خود را بررسی کنید، یا موقتاً به حالت داخلی آفلاین بروید.</string>
     <string name="retry_btn">تلاش مجدد</string>
