@@ -69,8 +69,6 @@ import com.example.ui.theme.WineRed
 
 @Composable
 fun EmperorLeatherApp(
-    sharedText: String? = null,
-    onSharedTextConsumed: () -> Unit = {},
     viewModel: EmperorViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -103,8 +101,6 @@ fun EmperorLeatherApp(
                 targetUrl = state.config.activeUrl,
                 reloadSignal = state.reloadSignal,
                 homeSignal = state.homeSignal,
-                sharedText = sharedText,
-                onSharedTextConsumed = onSharedTextConsumed,
                 onWebViewReady = { webView = it },
                 onPageStarted = { viewModel.onPageStarted() },
                 onPageFinished = { viewModel.onPageFinished(it) },

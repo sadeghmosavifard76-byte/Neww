@@ -51,11 +51,16 @@ import {
 import { listPromoPhotos, copyDataUrlImageToClipboard } from '../services/photoStore.js';
 import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
-import { toCanonicalPhone } from '../core/crmEngine.js';
+import { toCanonicalPhone, buildAllCustomerProfiles } from '../core/crmEngine.js';
 import { attachJalaliPickers, attachTomanFormatter, playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { openOrderDetailModalUnified } from './ordersDetailModal.js';
 import { openLinkOrdersModal as openLinkOrdersModalImpl, syncLinkOrderBack } from './ordersLinkModal.js';
+import {
+  findProfilesByPhoneOrQuery,
+  renderCallerPreviewCardHtml,
+  bindCallerPreviewEvents,
+} from './phoneLookup.js';
 
 const BC_QUEUE_STORAGE_KEY = 'emperor_bc_queue_v1';
 
@@ -714,22 +719,23 @@ export function openOrderDetailModal(ctx, orderId) {
 /**
  * فرم ثبت دستی و ویرایش کامل سفارش (مرحله ۴ + پیش‌پر شدن از سفارش لینکی در مرحله ۷)
  */
-export function openOrderFormModal(ctx, editId = null, { linkOrder = null } = {}) {
+export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefill = null } = {}) {
   const state = ctx.store.getState();
   const existingRaw = editId ? state.orders.find((o) => o.id === editId) : null;
   const existing = existingRaw ? ordersMetaRepo.enrichOrder(existingRaw) : null;
   const accFin = existing ? accRepo.getData()?.orderFin?.[existing.id] : null;
+  const allProfiles = buildAllCustomerProfiles(state);
 
   const o = existing || {
     date: toJalaliISO(),
-    customerName: linkOrder?.name || '',
-    phone: linkOrder?.phone || '',
-    city: linkOrder?.city || '',
+    customerName: linkOrder?.name || prefill?.customerName || '',
+    phone: linkOrder?.phone || prefill?.phone || '',
+    city: linkOrder?.city || prefill?.city || '',
     postal_code: linkOrder?.postal_code || '',
     address: linkOrder?.address || '',
     product: linkOrder?.product || '',
-    color: state.lists.colors[0] || '',
-    size: state.lists.sizes[4] || '',
+    color: prefill?.color || state.lists.colors[0] || '',
+    size: prefill?.size || state.lists.sizes[4] || '',
     amountToman: linkOrder?.amount || '',
     deposit: linkOrder?.amount || '',
     paymentMethod: linkOrder ? 'gateway' : 'card',
@@ -777,6 +783,8 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null } = {}
             <input class="input" id="of-product" required value="${esc(o.product)}" />
           </div>
         </div>
+
+        <div id="of-live-profile"></div>
 
         <div class="field">
           <label for="of-address">آدرس پستی کامل</label>
@@ -865,6 +873,40 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null } = {}
     onMount(body, close) {
       attachJalaliPickers(body);
       attachTomanFormatter(body);
+
+      // پیش‌نمایش فوری پروفایل مشتری هنگام تایپ شماره تلفن در فرم سفارش
+      const phoneInp = body.querySelector('#of-phone');
+      const nameInp = body.querySelector('#of-name');
+      const cityInp = body.querySelector('#of-city');
+      const liveProfEl = body.querySelector('#of-live-profile');
+      if (phoneInp && liveProfEl) {
+        const updateLiveProfile = () => {
+          const raw = phoneInp.value.trim();
+          if (!raw || raw.replace(/\D/g, '').length < 4) {
+            liveProfEl.innerHTML = '';
+            return;
+          }
+          const canon = toCanonicalPhone(raw);
+          let found = canon ? allProfiles.find((p) => p.phone === canon) : null;
+          if (!found) {
+            const matches = findProfilesByPhoneOrQuery(allProfiles, raw, 1);
+            if (matches.length === 1) found = matches[0];
+          }
+          if (!found) {
+            liveProfEl.innerHTML = canon
+              ? '<div class="small muted card">مشتری جدید — پس از ثبت سفارش، پروفایل او خودکار ایجاد می‌شود.</div>'
+              : '';
+            return;
+          }
+          if (nameInp && !nameInp.value.trim() && found.hasRealName) nameInp.value = found.name;
+          if (cityInp && !cityInp.value.trim() && found.city) cityInp.value = found.city;
+          liveProfEl.innerHTML = renderCallerPreviewCardHtml(found, { compact: true });
+          bindCallerPreviewEvents(liveProfEl, ctx);
+        };
+        phoneInp.addEventListener('input', updateLiveProfile);
+        updateLiveProfile();
+      }
+
       body.querySelector('#of-cancel')?.addEventListener('click', close);
       body.querySelector('#of-scan-barcode')?.addEventListener('click', () => {
         openCameraScannerModal({

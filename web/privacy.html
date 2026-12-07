@@ -46,7 +46,7 @@
         <section class="panel">
           <h3>۱. ذخیره محلی و مالکیت کامل داده‌ها</h3>
           <p>
-            اپلیکیشن <strong>Ecrm</strong> برای مدیریت سفارش‌ها، بسته‌بندی، کد رهگیری پست، باشگاه مشتریان، سازماندهی تماس‌ها و پیامک‌ها و حسابداری فروشگاه طراحی شده است. به‌صورت پیش‌فرض تمام اطلاعات واردشده توسط کاربر صرفاً روی حافظه محلی دستگاه ذخیره می‌شود و هیچ داده‌ای بدون اقدام مستقیم کاربر به سرور خارجی ارسال نمی‌گردد.
+            اپلیکیشن <strong>Ecrm</strong> برای مدیریت سفارش‌ها، بسته‌بندی، کد رهگیری پست، استعلام سریع پروفایل مشتریان، CRM و حسابداری فروشگاه طراحی شده است. به‌صورت پیش‌فرض تمام اطلاعات واردشده توسط کاربر صرفاً روی حافظه محلی دستگاه ذخیره می‌شود و هیچ داده‌ای بدون اقدام مستقیم کاربر به سرور خارجی ارسال نمی‌گردد.
           </p>
           <p>
             در صورت اتصال داوطلبانه کاربر به سرور اختصاصی خود (Docker / REST)، داده‌ها فقط بین دستگاه کاربر و سرور شخصی معرفی‌شده توسط خود کاربر همگام‌سازی می‌شوند.
@@ -56,7 +56,7 @@
 
           <h3>۲. مجوزهای اندروید و دسترسی‌ها</h3>
           <p>
-            Ecrm صرفاً از حداقل مجوزهای ضروری (<code>INTERNET</code> و <code>ACCESS_NETWORK_STATE</code>) استفاده می‌کند. این برنامه در پس‌زمینه به تاریخچه تماس‌ها یا صندوق پیامک دستگاه دسترسی ندارد و برای انتخاب مخاطب یا فایل صرفاً از انتخابگر استاندارد سیستم اندروید (با انتخاب مستقیم کاربر) استفاده می‌کند.
+            Ecrm صرفاً از حداقل مجوزهای ضروری (<code>INTERNET</code> و <code>ACCESS_NETWORK_STATE</code>) استفاده می‌کند. این برنامه به مخاطبین، تاریخچه تماس‌ها یا صندوق پیامک دستگاه دسترسی ندارد و برای انتخاب فایل صرفاً از انتخابگر استاندارد سیستم اندروید (با انتخاب مستقیم کاربر) استفاده می‌کند.
           </p>
 
           <hr class="divider" />
@@ -91,7 +91,7 @@
             <strong>Optional Self-Hosted Sync:</strong> If the user explicitly configures their own private server URL inside Server Settings, data is synced exclusively between the user's device and their own server.
           </p>
           <p>
-            <strong>Permissions:</strong> Ecrm requests only <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code>. Contact selection and document import use standard Android system pickers initiated directly by the user. Ecrm does not read SMS or Call Logs in the background.
+            <strong>Permissions:</strong> Ecrm requests only <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code>. Document import uses the standard Android system file picker initiated directly by the user. Ecrm does not access device contacts, SMS, or call logs.
           </p>
           <p>
             <strong>Data Control &amp; Deletion:</strong> Users can export encrypted backups at any time and can delete all local data by clearing app storage or uninstalling the app.

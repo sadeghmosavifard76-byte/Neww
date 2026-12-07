@@ -5,6 +5,8 @@
 import { esc } from '../core/security.js';
 import { faNumber, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali } from '../core/jalali.js';
 import { ORDER_STATUSES } from '../core/store.js';
+import { buildAllCustomerProfiles } from '../core/crmEngine.js';
+import { renderPhoneLookupResults } from './phoneLookup.js';
 
 export function renderTodayView(root, ctx) {
   const state = ctx.store.getState();
@@ -32,9 +34,27 @@ export function renderTodayView(root, ctx) {
       </div>
       <div class="toolbar">
         <button type="button" class="btn btn-gold" data-today-act="new-order">＋ ثبت سفارش</button>
-        <button type="button" class="btn" data-today-act="go-comms">📨 پیامک و تماس</button>
+        <button type="button" class="btn" data-today-act="phone-lookup">🔍 استعلام شماره</button>
         <button type="button" class="btn" data-today-act="go-packing">📦 بسته‌بندی (${faNumber(unshipped.length)})</button>
       </div>
+    </section>
+
+    <section class="panel phone-lookup-panel">
+      <div class="panel-header">
+        <h3>🔍 استعلام سریع شماره و پروفایل مشتری</h3>
+        <span class="small muted">شماره کامل، ۴ رقم آخر یا نام مشتری را وارد کنید</span>
+      </div>
+      <div class="phone-lookup-row">
+        <input
+          type="search"
+          class="input ltr flex-1"
+          id="today-phone-lookup"
+          placeholder="مثلاً 09123456789 یا 6789 یا نام مشتری..."
+          autocomplete="off"
+        />
+        <button type="button" class="btn btn-primary btn-sm" id="today-phone-lookup-clear" hidden>پاک کردن</button>
+      </div>
+      <div id="today-phone-lookup-results"></div>
     </section>
 
     <section class="kpi-grid">
@@ -73,9 +93,9 @@ export function renderTodayView(root, ctx) {
           <span class="quick-tile-ic">＋</span>
           <span>ثبت سفارش</span>
         </button>
-        <button type="button" class="quick-tile" data-today-act="go-comms">
-          <span class="quick-tile-ic">📨</span>
-          <span>پیامک و تماس</span>
+        <button type="button" class="quick-tile" data-today-act="phone-lookup">
+          <span class="quick-tile-ic">🔍</span>
+          <span>استعلام شماره</span>
         </button>
         <button type="button" class="quick-tile" data-today-act="go-packing">
           <span class="quick-tile-ic">📦</span>
@@ -203,7 +223,15 @@ export function renderTodayView(root, ctx) {
       else if (act === 'bulk-msg') ctx.actions.openBulkMessaging?.();
       else if (act === 'support-chat') ctx.actions.openSupportChat?.();
       else if (act === 'team-tasks') ctx.actions.openTeamTasks?.();
-      else if (act === 'go-comms') ctx.actions.openCrmInbox ? ctx.actions.openCrmInbox() : ctx.navigate('crm');
+      else if (act === 'phone-lookup') {
+        const inp = root.querySelector('#today-phone-lookup');
+        if (inp) {
+          inp.focus();
+          inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+          ctx.actions.openPhoneLookup?.();
+        }
+      }
       else if (act === 'go-packing') ctx.navigate('packing');
       else if (act === 'go-parcels') ctx.navigate('parcels');
       else if (act === 'go-orders') ctx.actions.openOrdersFiltered ? ctx.actions.openOrdersFiltered({}) : ctx.navigate('orders');
@@ -214,6 +242,37 @@ export function renderTodayView(root, ctx) {
       else if (act === 'notify-barcodes') ctx.actions.openBarcodeQueue();
     });
   });
+
+  // استعلام زنده شماره و پروفایل مشتری روی میز کار امروز
+  const lookupInput = root.querySelector('#today-phone-lookup');
+  const lookupResults = root.querySelector('#today-phone-lookup-results');
+  const lookupClear = root.querySelector('#today-phone-lookup-clear');
+  if (lookupInput && lookupResults) {
+    let cachedProfiles = null;
+    const runLookup = () => {
+      const val = lookupInput.value;
+      if (lookupClear) lookupClear.hidden = !val.trim();
+      if (!val.trim()) {
+        lookupResults.innerHTML = '';
+        return;
+      }
+      if (!cachedProfiles) cachedProfiles = buildAllCustomerProfiles(ctx.store.getState());
+      renderPhoneLookupResults(lookupResults, val, cachedProfiles, ctx);
+    };
+    lookupInput.addEventListener('input', runLookup);
+    lookupInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const firstOpen = lookupResults.querySelector('[data-lookup-open]');
+        if (firstOpen) firstOpen.click();
+      }
+    });
+    lookupClear?.addEventListener('click', () => {
+      lookupInput.value = '';
+      runLookup();
+      lookupInput.focus();
+    });
+  }
 
   root.querySelectorAll('[data-today-open-order]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.actions.openOrderDetail(btn.dataset.todayOpenOrder));

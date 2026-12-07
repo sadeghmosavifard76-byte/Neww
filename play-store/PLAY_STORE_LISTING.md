@@ -34,14 +34,14 @@ Ecrm یک سامانه یکپارچه و کاربردی برای مدیریت ر
 • مدیریت کامل سفارش‌ها: ثبت سریع سفارش با کد یکتا، فیلترهای پیشرفته بر اساس وضعیت کاری و ارسال، رنگ، سایز، فروشنده و روش پرداخت.
 • صف بسته‌بندی و کد رهگیری پست: مدیریت مرسوله‌های آماده ارسال، ثبت و تطبیق هوشمند بارکدهای ۲۴ رقمی پست، چاپ برچسب پستی و اطلاع‌رسانی سریع به مشتری.
 • CRM و باشگاه مشتریان: پروفایل جامع هر مشتری، ثبت سلیقه و سابقه خرید، یادآوری تولد و پیگیری تماس‌های روزانه اپراتور.
-• صندوق سازماندهی پیامک و تماس: تفکیک یک‌کلیکی ارتباطات شخصی و کاری، تقسیم بخش کاری به پوشه‌های دلخواه (فروش، ارسال، تأمین، مالی، پشتیبانی) و تطبیق خودکار نام مخاطب.
+• استعلام فوری شماره و پروفایل مشتری: با تایپ شماره کامل یا ۴ رقم آخر، هویت مشتری، سطح باشگاه، آخرین سفارش، سایز و رنگ پرتکرار، هشدارها و دکمه‌های ثبت سفارش و تماس فوراً نمایش داده می‌شود.
 • حسابداری و گزارش‌های تحلیلی: محاسبه سود و زیان ماهانه، مدیریت هزینه‌ها و تسویه تأمین‌کنندگان، بودجه‌بندی، نمودار روند فروش و پشتیبان‌گیری رمزنگاری‌شده.
 • کار آفلاین و اتصال اختیاری به سرور اختصاصی: اجرای سریع و کامل روی گوشی بدون نیاز به اینترنت و امکان همگام‌سازی چنددستگاهی با سرور اختصاصی شما.
 ```
 
 ### یادداشت انتشار نسخه ۱.۰ (Release Notes — فارسی):
 ```
-انتشار اولیه Ecrm با طراحی جدید، مدیریت یکپارچه سفارش‌ها، صف بسته‌بندی و کد رهگیری پست، CRM و باشگاه مشتریان، صندوق تفکیک پیامک و تماس (شخصی و کاری) و حسابداری فروشگاهی.
+انتشار اولیه Ecrm با طراحی جدید، مدیریت یکپارچه سفارش‌ها، صف بسته‌بندی و کد رهگیری پست، استعلام فوری شماره و پروفایل جامع مشتری، CRM و باشگاه مشتریان و حسابداری فروشگاهی.
 ```
 
 ---
@@ -61,14 +61,14 @@ Key Features:
 • Order Management: Create and track orders with unique order codes, workflow statuses, payment methods, deposits, and advanced filters.
 • Packing & Postal Tracking: Organize packing queues, match postal tracking barcodes, print shipping labels, and notify customers quickly.
 • Customer Profiles & CRM: Unified customer directory, purchase history, preferences, loyalty club tiers, birthday reminders, and daily follow-up queues.
-• Call & SMS Organizer: Separate personal and work messages with one tap, organize work communications into custom sections, and match contact names cleanly.
+• Instant Phone Lookup & Caller Profile: Type a full phone number or the last 4 digits to immediately view customer tier, net sales, last order, preferred size/color, alerts, and one-tap order or call actions.
 • Store Accounting & Reports: Monthly revenue and net profit breakdown, supplier settlements, recurring expenses, budgets, and encrypted backups.
 • Offline-First with Optional Self-Hosted Sync: Works locally on your device out of the box, with optional sync to your own private server.
 ```
 
 ### Release Notes (v1.0 — English):
 ```
-Initial release of Ecrm featuring order management, packing and parcel tracking, CRM and customer loyalty club, personal/work communication organizer, and store accounting.
+Initial release of Ecrm featuring order management, packing and parcel tracking, instant phone lookup and customer profiles, CRM loyalty club, and store accounting.
 ```
 
 ---

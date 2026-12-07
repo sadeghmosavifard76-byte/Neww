@@ -29,7 +29,7 @@ import {
 } from '../core/crmEngine.js';
 import { ORDER_STATUSES } from '../core/store.js';
 import { accRepo, EXPENSE_CATEGORIES } from '../core/accountingEngine.js';
-import { buildMessengerUrl } from '../services/messaging.js';
+import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { attachTomanFormatter, attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { showToast } from '../ui/feedback.js';
 
@@ -273,44 +273,90 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         ? `${faNumber(p.nextTier.remaining)} امتیاز تا سطح ${p.nextTier.name}`
         : 'در بالاترین سطح باشگاه (Gold) قرار دارد 👑';
 
+  const isVip = p.tier === 'Gold' || p.orderCount >= 3;
+  const initial = (p.name || 'م').trim().charAt(0) || 'م';
+  const lastOrder = p.orders?.[0] || null;
+  const topSize = p.topSizes?.[0]?.[0] || '';
+  const topColor = p.topColors?.[0]?.[0] || p.taste?.color || '';
+  const favProduct = p.taste?.favProduct || p.topProducts?.[0]?.[0] || '';
+
   dialog.innerHTML = `
     <div class="dialog-header">
-      <div class="stack">
-        <div class="toolbar">
-          <h2>${esc(p.name)}</h2>
-          <span class="pill pill-muted">کد مشتری: ${faNumber(p.code)}</span>
-          <span class="mono ltr small">${esc(p.displayPhone)}</span>
+      <div class="row-head-flex">
+        <div class="avatar-badge ${isVip ? 'vip' : ''}">
+          ${esc(initial)}
+          ${isVip ? '<span class="avatar-crown" title="مشتری ویژه">👑</span>' : ''}
         </div>
-        <div class="toolbar">
-          ${p.tags.map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('')}
-          ${p.city ? `<span class="small muted">📍 ${esc(p.city)}</span>` : ''}
-          ${p.instagram ? `<span class="small muted ltr">@${esc(p.instagram)}</span>` : ''}
+        <div class="stack">
+          <div class="toolbar">
+            <h2>${esc(p.name)}</h2>
+            <span class="prof-header-pill">#${faNumber(p.code)}</span>
+            <span class="prof-header-pill">🏅 سطح ${esc(p.tier)}</span>
+          </div>
+          <div class="toolbar prof-header-meta">
+            <span class="mono ltr">${esc(p.displayPhone)}</span>
+            ${p.city ? `<span>· 📍 ${esc(p.city)}</span>` : ''}
+            ${p.instagram ? `<span class="ltr">· @${esc(p.instagram)}</span>` : ''}
+            ${p.orders.length ? `<span>· ${faNumber(p.orderCount)} سفارش</span>` : '<span>· سرنخ / بدون سفارش</span>'}
+          </div>
         </div>
       </div>
-      <div class="toolbar">
+      <div class="prof-header-actions">
+        <button type="button" class="btn btn-sm btn-gold" id="prof-new-order">＋ سفارش جدید</button>
+        <button type="button" class="btn btn-sm" id="prof-copy-phone" title="کپی شماره موبایل">📋 کپی</button>
         <a class="btn btn-sm" href="${safeUrl(`tel:${p.displayPhone}`)}" title="تماس مستقیم">📞 تماس</a>
         <a class="btn btn-sm" href="${safeUrl(buildMessengerUrl('sms', p.displayPhone, ''))}" title="پیامک">💬 پیامک</a>
-        <a class="btn btn-sm btn-primary" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>
+        <a class="btn btn-sm" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>
         <button type="button" class="icon-btn" id="prof-close-x" aria-label="بستن پروفایل">✕</button>
       </div>
     </div>
 
     <div class="dialog-body">
+      ${
+        p.tags.length
+          ? `<div class="toolbar">
+              ${p.tags.map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('')}
+            </div>`
+          : ''
+      }
+
+      <!-- 1.5. خلاصه سریع مکالمه (همه‌چیز در یک نگاه بدون نیاز به اسکرول) -->
+      <section class="card">
+        <div class="prof-glance-grid">
+          <div class="prof-glance-item">
+            <span class="small muted">🛍️ آخرین خرید</span>
+            <strong>${lastOrder ? esc(lastOrder.product) : 'هنوز خرید ثبت نشده'}</strong>
+            <span class="small muted">${lastOrder ? `${displayJalali(lastOrder.date)} · ${esc(ORDER_STATUSES[lastOrder.status]?.label || lastOrder.status)}` : 'مخاطب / سرنخ CRM'}</span>
+          </div>
+          <div class="prof-glance-item">
+            <span class="small muted">🎨 سایز و رنگ پرتکرار</span>
+            <strong>${esc([topColor, topSize ? `سایز ${topSize}` : ''].filter(Boolean).join(' · ') || 'ثبت‌نشده')}</strong>
+            <span class="small muted">${favProduct ? `علاقه: ${esc(favProduct)}` : 'سلیقه از پایین قابل تکمیل است'}</span>
+          </div>
+          <div class="prof-glance-item">
+            <span class="small muted">📦 وضعیت ارسال و پیگیری</span>
+            <strong>${unshippedCnt ? `${faNumber(unshippedCnt)} سفارش ارسال‌نشده` : 'ارسال‌ها تکمیل است'}</strong>
+            <span class="small muted">${p.openReminders.length ? `${faNumber(p.openReminders.length)} یادآوری باز` : `${faNumber(p.callsStats.total)} تماس ثبت‌شده`}</span>
+          </div>
+        </div>
+      </section>
+
       <!-- 2. پنج کارت KPI مالی -->
       <section class="kpi-grid">
+        <div class="kpi-card hero-kpi">
+          <span class="kpi-label">فروش خالص</span>
+          <strong class="kpi-value">${formatToman(p.netSales)}</strong>
+          <span class="kpi-sub">${faNumber(p.orderCount)} سفارش غیرکنسل${p.cancelCount ? ` · ${faNumber(p.cancelCount)} کنسلی` : ''}</span>
+        </div>
         <div class="kpi-card info">
           <span class="kpi-label">خرید ناخالص</span>
           <strong class="kpi-value">${formatToman(p.grossSales)}</strong>
-          <span class="kpi-sub">${faNumber(p.orderCount)} سفارش غیرکنسل${p.cancelCount ? ` · ${faNumber(p.cancelCount)} کنسلی` : ''}</span>
+          <span class="kpi-sub">میانگین: ${formatToman(p.orderCount ? Math.round(p.grossSales / p.orderCount) : 0)}</span>
         </div>
         <div class="kpi-card warn">
           <span class="kpi-label">مرجوعی / تعویض</span>
           <strong class="kpi-value">${formatToman(p.totalReturns)}</strong>
           <span class="kpi-sub">${faNumber(p.returnCount)} مرجوعی · ${faNumber(p.exchangeCount)} تعویض</span>
-        </div>
-        <div class="kpi-card ok">
-          <span class="kpi-label">فروش خالص</span>
-          <strong class="kpi-value">${formatToman(p.netSales)}</strong>
         </div>
         <div class="kpi-card bad">
           <span class="kpi-label">هزینه‌های ما برای مشتری</span>
@@ -680,6 +726,24 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
 
   dialog.querySelector('#prof-close-x')?.addEventListener('click', () => dialog.close());
   dialog.querySelector('#prof-close-btn')?.addEventListener('click', () => dialog.close());
+
+  dialog.querySelector('#prof-copy-phone')?.addEventListener('click', async () => {
+    const ok = await copyToClipboard(p.displayPhone);
+    showToast(ok ? `شماره ${p.displayPhone} کپی شد.` : 'کپی شماره انجام نشد.', ok ? 'ok' : 'warn');
+  });
+
+  dialog.querySelector('#prof-new-order')?.addEventListener('click', () => {
+    dialog.close();
+    ctx.actions.openOrderForm?.(null, {
+      prefill: {
+        phone: p.displayPhone,
+        customerName: p.hasRealName ? p.name : '',
+        city: p.city || '',
+        color: topColor || '',
+        size: topSize || '',
+      },
+    });
+  });
 
   // ارسال پیام امتیاز و جایگاه باشگاه
   dialog.querySelector('#prof-club-msg')?.addEventListener('click', () => {

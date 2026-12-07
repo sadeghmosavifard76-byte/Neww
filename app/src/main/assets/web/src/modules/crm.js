@@ -47,10 +47,14 @@ import {
 import { isPrivateAccessAllowed } from './customers.js';
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
-import { renderCommsInboxHtml, bindCommsInboxEvents } from './commsInbox.js';
+import {
+  findProfilesByPhoneOrQuery,
+  renderCallerPreviewCardHtml,
+  bindCallerPreviewEvents,
+} from './phoneLookup.js';
 
 const crmUi = {
-  subTab: 'calls', // 'calls' | 'inbox' | 'tastes' | 'cards' | 'stats' | 'sales_impact' | 'import'
+  subTab: 'calls', // 'calls' | 'tastes' | 'cards' | 'stats' | 'sales_impact' | 'import'
   queueBucket: 'all',
   tasteField: 'favProduct',
   tasteSelectedVal: '',
@@ -117,7 +121,6 @@ export function renderCrmView(root, ctx) {
 
   let tabBody = '';
   if (crmUi.subTab === 'calls') tabBody = renderCallsDeskTab(state, queue);
-  else if (crmUi.subTab === 'inbox') tabBody = renderCommsInboxHtml(state);
   else if (crmUi.subTab === 'tastes') tabBody = renderTastesTab(profiles, tasteStats);
   else if (crmUi.subTab === 'cards') tabBody = renderCrmCardsTab(profiles, role);
   else if (crmUi.subTab === 'stats') tabBody = renderBirthdayAndCallStatsTab(profiles, filteredCalls, analyticsBundle);
@@ -132,7 +135,6 @@ export function renderCrmView(root, ctx) {
       </div>
       <div class="chip-bar">
         <button type="button" class="chip ${crmUi.subTab === 'calls' ? 'active' : ''}" data-ksub="calls">📞 تماس‌ها و صف روزانه</button>
-        <button type="button" class="chip ${crmUi.subTab === 'inbox' ? 'active' : ''}" data-ksub="inbox">📨 صندوق پیامک و تماس</button>
         <button type="button" class="chip ${crmUi.subTab === 'tastes' ? 'active' : ''}" data-ksub="tastes">🎨 سلیقه‌ها</button>
         <button type="button" class="chip ${crmUi.subTab === 'cards' ? 'active' : ''}" data-ksub="cards">📇 مشتریان CRM</button>
         <button type="button" class="chip ${crmUi.subTab === 'stats' ? 'active' : ''}" data-ksub="stats">📊 آمار تولد و تماس</button>
@@ -515,9 +517,6 @@ function renderImportTab() {
 
 function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
   attachJalaliPickers(root);
-  if (crmUi.subTab === 'inbox') {
-    bindCommsInboxEvents(root, ctx, () => renderCrmView(root, ctx));
-  }
   if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact') {
     bindCallAnalyticsDashboardEvents(root, {
       ...analyticsBundle,
@@ -774,20 +773,25 @@ export function openCallFormModal(ctx, preset = {}) {
       const histBox = body.querySelector('#cf2-live-history');
 
       const lookupLive = () => {
-        const canon = toCanonicalPhone(phoneEl.value);
-        const found = canon ? allProfiles.find((x) => x.phone === canon) : null;
+        const raw = phoneEl.value.trim();
+        const canon = toCanonicalPhone(raw);
+        let found = canon ? allProfiles.find((x) => x.phone === canon) : null;
+        if (!found && raw.replace(/\D/g, '').length >= 4) {
+          const partialMatches = findProfilesByPhoneOrQuery(allProfiles, raw, 1);
+          if (partialMatches.length === 1) found = partialMatches[0];
+        }
         if (!found) {
+          histBox.className = 'card small muted';
           histBox.textContent = canon
             ? 'شماره جدید است — با ثبت تماس، پروفایل مخاطب جدید خودکار ساخته می‌شود.'
-            : 'شماره موبایل را وارد کنید تا سابقه مشتری نمایش داده شود.';
+            : 'شماره موبایل (یا ۴ رقم آخر) را وارد کنید تا پروفایل، خریدها و سلیقه مشتری فوراً نمایش داده شود.';
           ordSel.innerHTML = '<option value="">— انتخاب سفارش —</option>';
           return;
         }
         if (!nameEl.value.trim() && found.hasRealName) nameEl.value = found.name;
-        histBox.innerHTML = `
-          <strong>${esc(found.name)} (#${faNumber(found.code)})</strong> · ${faNumber(found.orderCount)} سفارش (${formatToman(found.netSales)}) · سطح ${esc(found.tier)}
-          <div class="muted mt-1">${esc(found.smartNote)}</div>
-        `;
+        histBox.className = '';
+        histBox.innerHTML = renderCallerPreviewCardHtml(found, { compact: true });
+        bindCallerPreviewEvents(histBox, ctx);
         ordSel.innerHTML = `<option value="">— انتخاب سفارش —</option>${found.orders
           .map((o) => `<option value="${esc(o.id)}">#${faNumber(o.stableCode)} · ${esc(o.product)} (${displayJalali(o.date)})</option>`)
           .join('')}`;

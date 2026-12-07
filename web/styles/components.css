@@ -558,16 +558,132 @@ button.kpi-card:hover {
   padding-top: 2px;
 }
 
-/* Comms Organizer Message Preview Box */
-.comms-body-preview {
-  padding: 10px 12px;
-  border-radius: 12px;
+/* Instant Phone Lookup & Caller Dossier Card */
+.phone-lookup-panel {
+  border-inline-start: 4px solid var(--gold);
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface-tint) 100%);
+}
+.phone-lookup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.caller-card {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+.caller-card.caller-vip {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, var(--surface) 0%, color-mix(in srgb, var(--gold-soft) 55%, var(--surface)) 100%);
+}
+.caller-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.caller-name {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+.caller-stats-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.caller-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
   background: var(--surface-tint);
   border: 1px solid var(--border);
+  min-width: 0;
+}
+.caller-stat strong {
   font-size: 0.86rem;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  word-break: break-word;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.caller-note-strip {
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-tint);
+  border-inline-start: 3px solid var(--burgundy);
+  line-height: 1.6;
+}
+@media (max-width: 640px) {
+  .caller-stats-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Upgraded Luxury Burgundy Customer Profile Header & Executive Glance */
+.prof-header-meta {
+  color: rgba(255, 252, 248, 0.84);
+  font-size: 0.82rem;
+}
+.prof-header-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(255, 252, 248, 0.14);
+  color: var(--warm-white);
+  border: 1px solid rgba(197, 161, 91, 0.45);
+}
+.prof-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.prof-header-actions .btn {
+  background: rgba(255, 252, 248, 0.13);
+  border-color: rgba(255, 252, 248, 0.28);
+  color: var(--warm-white);
+}
+.prof-header-actions .btn:hover {
+  background: rgba(255, 252, 248, 0.22);
+}
+.prof-header-actions .btn-gold {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--burgundy);
+}
+.prof-glance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+.prof-glance-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.prof-glance-item strong {
+  font-size: 0.88rem;
+  color: var(--ink);
 }
 
 .row-head-flex {

@@ -39,7 +39,7 @@ import { renderToolsView } from './modules/tools.js';
 import { openTeamChatModal } from './modules/teamChat.js';
 import { openBulkMessagingModal } from './modules/bulkMessaging.js';
 import { openSupportChatModal } from './modules/supportChat.js';
-import { openCommsAddModal } from './modules/commsInbox.js';
+import { openQuickPhoneLookupModal } from './modules/phoneLookup.js';
 
 const ROUTES = Object.freeze({
   today: { permission: 'today.view', render: renderTodayView, title: 'امروز' },
@@ -82,10 +82,7 @@ const ctx = {
       setCrmInitialState('import', 'all');
       navigate('crm');
     },
-    openCrmInbox: () => {
-      setCrmInitialState('inbox', 'all');
-      navigate('crm');
-    },
+    openPhoneLookup: (q) => openQuickPhoneLookupModal(ctx, q),
     openReceiptImport: () => openReceiptImportModal(ctx),
     openTeamChat: () => openTeamChatModal(ctx, 'channels'),
     openTeamTasks: () => openTeamChatModal(ctx, 'tasks'),
@@ -300,6 +297,7 @@ function bindGlobalEvents() {
   });
 
   document.getElementById('bnav-more-btn')?.addEventListener('click', openMobileMoreSheet);
+  document.getElementById('btn-phone-lookup')?.addEventListener('click', () => ctx.actions.openPhoneLookup());
   document.getElementById('btn-quick-new-order')?.addEventListener('click', () => ctx.actions.openOrderForm());
   document.getElementById('btn-team-chat')?.addEventListener('click', () => ctx.actions.openTeamChat());
   document.getElementById('btn-support-chat')?.addEventListener('click', () => ctx.actions.openSupportChat());
@@ -334,7 +332,8 @@ function bindGlobalEvents() {
     menu.hidden = true;
     fab?.setAttribute('aria-expanded', 'false');
     const act = btn.dataset.dial;
-    if (act === 'new-order') ctx.actions.openOrderForm();
+    if (act === 'phone-lookup') ctx.actions.openPhoneLookup();
+    else if (act === 'new-order') ctx.actions.openOrderForm();
     else if (act === 'import-excel') ctx.actions.openExcelImport();
     else if (act === 'new-call') ctx.actions.openCallForm();
     else if (act === 'import-receipt') ctx.actions.openReceiptImport();
@@ -381,16 +380,6 @@ function bootstrap() {
   // ذخیره خودکار اسنپ‌شات روزانه و پاک‌سازی عکس‌های بالای ۹۰ روز در پس‌زمینه
   store.saveSnapshot().catch(() => {});
   purgeExpiredOrderPhotos().catch(() => {});
-
-  // پشتیبانی از اشتراک‌گذاری مستقیم متن پیامک از اپلیکیشن پیامک اندروید به «امپراطور چرم»
-  window.__onAndroidSharedText = (sharedText) => {
-    if (!sharedText) return;
-    setCrmInitialState('inbox', 'all');
-    navigate('crm');
-    openCommsAddModal(ctx, { kind: 'sms', direction: 'inbound', body: String(sharedText), source: 'share' }, () => {
-      renderCurrentView();
-    });
-  };
 }
 
 bootstrap();

@@ -9,7 +9,7 @@
   />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="theme-color" content="#500719" />
-  <title>امپراطور چرم | سامانه استاندارد مدیریت و پیگیری سفارش‌ها</title>
+  <title>Ecrm | سامانه مدیریت سفارش‌ها، ارسال و CRM</title>
 
   <link rel="stylesheet" href="./styles/tokens.css" />
   <link rel="stylesheet" href="./styles/base.css" />
@@ -30,7 +30,7 @@
           </svg>
         </div>
         <div class="brand-copy">
-          <h1>امپراطور چرم</h1>
+          <h1>Ecrm</h1>
           <p class="brand-sub" id="brand-date">سامانه مدیریت سفارش، ارسال، CRM و حسابداری</p>
         </div>
       </div>
@@ -44,6 +44,16 @@
         >
           <span class="conn-dot" id="conn-dot"></span>
           <span id="conn-label">حالت محلی امن</span>
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn"
+          id="btn-phone-lookup"
+          title="استعلام فوری شماره و پروفایل مشتری"
+          aria-label="استعلام فوری شماره مشتری"
+        >
+          <span>🔍</span>
         </button>
 
         <button
@@ -169,7 +179,7 @@
 
     <!-- Footer -->
     <footer class="app-footer">
-      <span>امپراطور چرم · معماری ماژولار استاندارد (آماده برای GitHub Pages و سرور داخلی)</span>
+      <span>Ecrm · سامانه مدیریت سفارش، CRM و حسابداری · <a href="./privacy.html">حریم خصوصی</a></span>
       <span id="footer-role-pill" class="pill pill-muted">نقش: مدیر کل</span>
     </footer>
   </div>
@@ -186,6 +196,7 @@
   <!-- Floating Quick Dial -->
   <div class="quick-dial-wrap" id="quick-dial-wrap">
     <div class="quick-dial-menu" id="quick-dial-menu" hidden>
+      <button type="button" class="dial-action" data-dial="phone-lookup">🔍 استعلام شماره مشتری</button>
       <button type="button" class="dial-action" data-dial="new-order">＋ ثبت سفارش</button>
       <button type="button" class="dial-action" data-dial="import-excel">📥 ورود اکسل سفارش</button>
       <button type="button" class="dial-action" data-dial="new-call">☎️ ثبت تماس CRM</button>

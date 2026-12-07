@@ -1,13 +1,9 @@
 package com.example.ui
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import android.provider.ContactsContract
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -34,20 +30,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
 import com.example.R
-import org.json.JSONObject
 import java.io.File
 
 private class EmperorJsBridge(
     private val context: Context,
-    private val onPickContactRequest: () -> Unit,
 ) {
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    @JavascriptInterface
-    fun pickContact() {
-        mainHandler.post { onPickContactRequest() }
-    }
-
     @JavascriptInterface
     fun saveTextFile(filename: String, content: String, mimeType: String) {
         try {
@@ -84,8 +71,6 @@ fun EmperorWebView(
     targetUrl: String,
     reloadSignal: Int,
     homeSignal: Int,
-    sharedText: String? = null,
-    onSharedTextConsumed: () -> Unit = {},
     onWebViewReady: (WebView) -> Unit,
     onPageStarted: () -> Unit,
     onPageFinished: (Boolean) -> Unit,
@@ -97,30 +82,12 @@ fun EmperorWebView(
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var lastLoadedUrl by remember { mutableStateOf("") }
-    var pageReady by remember { mutableStateOf(false) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         pendingFileCallback?.onReceiveValue(uris.toTypedArray())
         pendingFileCallback = null
-    }
-
-    // Zero-permission Android Contact Picker (Creator Program compliant — reads only user-selected contact)
-    val contactPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val contactUri = result.data?.data ?: return@rememberLauncherForActivityResult
-        val (name, phone) = queryPickedPhoneContact(context, contactUri)
-        if (name.isNotBlank() || phone.isNotBlank()) {
-            val jsName = JSONObject.quote(name)
-            val jsPhone = JSONObject.quote(phone)
-            webViewRef?.evaluateJavascript(
-                "window.__onAndroidContactPicked && window.__onAndroidContactPicked($jsName, $jsPhone);",
-                null,
-            )
-        }
     }
 
     val assetLoader = remember(context) {
@@ -132,7 +99,6 @@ fun EmperorWebView(
     LaunchedEffect(targetUrl, homeSignal) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (targetUrl != lastLoadedUrl || homeSignal > 0) {
-            pageReady = false
             lastLoadedUrl = targetUrl
             wv.loadUrl(targetUrl)
         }
@@ -140,21 +106,7 @@ fun EmperorWebView(
 
     LaunchedEffect(reloadSignal) {
         if (reloadSignal > 0) {
-            pageReady = false
             webViewRef?.reload()
-        }
-    }
-
-    LaunchedEffect(sharedText, pageReady) {
-        val text = sharedText?.trim().orEmpty()
-        val wv = webViewRef
-        if (text.isNotEmpty() && pageReady && wv != null) {
-            val jsText = JSONObject.quote(text)
-            wv.evaluateJavascript(
-                "window.__onAndroidSharedText && window.__onAndroidSharedText($jsText);",
-                null,
-            )
-            onSharedTextConsumed()
         }
     }
 
@@ -187,23 +139,7 @@ fun EmperorWebView(
                     loadWithOverviewMode = true
                 }
 
-                addJavascriptInterface(
-                    EmperorJsBridge(
-                        context = ctx,
-                        onPickContactRequest = {
-                            try {
-                                val pickIntent = Intent(
-                                    Intent.ACTION_PICK,
-                                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                                )
-                                contactPickerLauncher.launch(pickIntent)
-                            } catch (_: Exception) {
-                                // Contact picker unavailable
-                            }
-                        },
-                    ),
-                    "EmperorAndroid",
-                )
+                addJavascriptInterface(EmperorJsBridge(ctx), "EmperorAndroid")
 
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(
@@ -246,12 +182,10 @@ fun EmperorWebView(
                     }
 
                     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                        pageReady = false
                         onPageStarted()
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
-                        pageReady = true
                         onPageFinished(view?.canGoBack() == true)
                     }
 
@@ -300,28 +234,6 @@ fun EmperorWebView(
             }
         },
     )
-}
-
-private fun queryPickedPhoneContact(context: Context, uri: Uri): Pair<String, String> {
-    var name = ""
-    var phone = ""
-    try {
-        val projection = arrayOf(
-            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-            ContactsContract.CommonDataKinds.Phone.NUMBER,
-        )
-        context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-                val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                if (nameIdx >= 0) name = cursor.getString(nameIdx).orEmpty()
-                if (numIdx >= 0) phone = cursor.getString(numIdx).orEmpty()
-            }
-        }
-    } catch (_: Exception) {
-        // Ignore query error
-    }
-    return name to phone
 }
 
 private fun safeStartIntent(context: Context, intent: Intent) {
