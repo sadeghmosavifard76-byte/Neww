@@ -10,7 +10,7 @@
  * - ذخیره کامل تنظیمات و موقعیت در localStorage و کاملاً سازگار با CSP سخت‌گیرانه (بدون تزریق <style> یا style=)
  */
 
-import { esc } from '../core/security.js';
+import { esc, safeJsonParse } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 
 const STORAGE_SEL = 'hc_dial';
@@ -65,7 +65,7 @@ function readStorage(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
     if (raw == null) return fallback;
-    return JSON.parse(raw);
+    return safeJsonParse(raw, fallback);
   } catch {
     return fallback;
   }

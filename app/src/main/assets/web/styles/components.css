@@ -257,6 +257,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .panel-header {
@@ -345,14 +347,25 @@ button.kpi-card:hover {
 
 .two-col {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: var(--space-4);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.two-col > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
   gap: var(--space-3);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* Pills & Badges */
@@ -683,7 +696,10 @@ button.kpi-card:hover {
 
 /* Tables */
 .table-wrap {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border);
@@ -4167,5 +4183,539 @@ button.kpi-card:hover {
     padding: 6px 4px;
   }
 }
+
+/* ==========================================================================
+   Responsive Accounting Guards + Payment/Deposit Summary + Unified Card & List
+   ========================================================================== */
+
+.acc-root,
+.acc-root > *,
+.kpi-grid,
+.kpi-grid > *,
+.svg-chart-wrap,
+.svg-chart-scroll {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.acc-root .panel,
+.acc-root .toolbar,
+.acc-root .panel-header,
+.acc-root .subtabs {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.acc-root .acc-title {
+  font-size: 1.04rem;
+  font-weight: 800;
+}
+
+.pad-xs {
+  padding: 10px 12px;
+}
+
+.text-bad {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+.text-ok {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.clickable-row {
+  cursor: pointer;
+}
+
+.clickable-row:hover {
+  background: color-mix(in srgb, var(--brand-soft) 52%, transparent);
+}
+
+/* Payment / Deposit / Remaining Summary Banner (Customer Profile & Order Detail) */
+.pay-summary-banner {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-tint);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pay-summary-banner.pay-summary-warn {
+  background: color-mix(in srgb, var(--warn-soft) 65%, var(--surface));
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--border));
+  border-inline-start: 4px solid var(--warn);
+}
+
+.pay-summary-banner.pay-summary-ok {
+  background: color-mix(in srgb, var(--ok-soft) 55%, var(--surface));
+  border-color: color-mix(in srgb, var(--ok) 36%, var(--border));
+  border-inline-start: 4px solid var(--ok);
+}
+
+.pay-summary-banner.pay-summary-bad {
+  background: color-mix(in srgb, var(--bad-soft) 55%, var(--surface));
+  border-color: color-mix(in srgb, var(--bad) 40%, var(--border));
+  border-inline-start: 4px solid var(--bad);
+}
+
+.pay-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.pay-summary-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.pay-summary-cell strong {
+  font-size: 0.92rem;
+  word-break: break-word;
+}
+
+.pay-inline-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+}
+
+.pay-rem-pill {
+  font-weight: 800;
+}
+
+.order-card-rem {
+  border-inline-start: 4px solid var(--warn);
+}
+
+/* Unified View Toggle (کارت / فهرست) */
+.u-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-tint);
+  flex: none;
+}
+
+.u-vt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+
+.u-vt-btn:hover {
+  color: var(--brand-strong);
+}
+
+.u-vt-btn.active {
+  background: linear-gradient(135deg, var(--burgundy), var(--wine));
+  color: var(--warm-white);
+  box-shadow: 0 3px 10px rgba(80, 7, 25, 0.22);
+}
+
+/* Unified Entity Card Grid & Card (inspired by old .oc luxury card) */
+.u-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.u-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 13px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--brand);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-fast) var(--ease-lux), box-shadow var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.u-card.clickable-card {
+  cursor: pointer;
+}
+
+.u-card:hover {
+  border-color: color-mix(in srgb, var(--brand) 48%, var(--border));
+  box-shadow: var(--shadow-md);
+}
+
+.u-card.tone-ok { border-inline-start-color: var(--ok); }
+.u-card.tone-warn { border-inline-start-color: var(--warn); }
+.u-card.tone-bad { border-inline-start-color: var(--bad); }
+.u-card.tone-info { border-inline-start-color: var(--info); }
+.u-card.tone-gold { border-inline-start-color: var(--gold); }
+.u-card.tone-muted { border-inline-start-color: var(--ink-muted); }
+
+.u-card.is-flagged {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--gold-soft) 42%, var(--surface)) 0%, var(--surface) 45%);
+  border-color: color-mix(in srgb, var(--gold) 58%, var(--border));
+}
+
+.u-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.u-card-head-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.u-code-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--burgundy) 11%, var(--surface-tint));
+  border: 1px solid color-mix(in srgb, var(--burgundy) 22%, var(--border));
+  color: var(--burgundy);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+[data-theme="dark"] .u-code-pill {
+  background: rgba(197, 161, 91, 0.16);
+  border-color: rgba(197, 161, 91, 0.34);
+  color: var(--gold);
+}
+
+.u-code-muted {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--ink-secondary);
+}
+
+.u-card-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.u-card-title {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.u-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.u-star-mark {
+  color: var(--gold);
+  font-size: 0.9rem;
+}
+
+.u-flag-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 4px 8px;
+}
+
+.u-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.u-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.u-meta-dot {
+  color: var(--ink-muted);
+  opacity: 0.55;
+  user-select: none;
+}
+
+/* Highlighted Product / Summary Bar (matches old .oc-prod) */
+.u-card-highlight {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.u-ord-product {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--brand-soft) 52%, var(--surface-tint));
+  border: 1px solid color-mix(in srgb, var(--gold) 28%, var(--border));
+}
+
+.u-ord-prod-name {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--ink);
+  word-break: break-word;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Financial / Deposit / Remaining Strip */
+.u-card-fin {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.u-ord-amount-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.u-ord-amount {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--burgundy);
+}
+
+[data-theme="dark"] .u-ord-amount {
+  color: var(--gold);
+}
+
+.u-ord-pay-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+/* Copyable Parcel / Barcode Strip (matches old .oc-pbar) */
+.u-card-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.u-parcel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 0.77rem;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-tint);
+}
+
+.u-parcel-bar.is-ok {
+  background: color-mix(in srgb, var(--ok-soft) 60%, var(--surface));
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.u-parcel-bar.is-warn {
+  background: color-mix(in srgb, var(--warn-soft) 65%, var(--surface));
+  border-color: color-mix(in srgb, var(--warn) 48%, var(--border));
+}
+
+.u-bc-copy {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 0.78rem;
+  cursor: pointer;
+  border-radius: 6px;
+  word-break: break-all;
+}
+
+.u-bc-copy:hover {
+  background: rgba(80, 7, 25, 0.08);
+  color: var(--burgundy);
+}
+
+.u-track-link {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--info);
+  white-space: nowrap;
+}
+
+.u-note-line {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+/* Card Action Row (matches old .oc-acts) */
+.u-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.u-ord-act-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.u-ord-act-row .btn-sm {
+  min-height: 34px;
+  padding: 4px 9px;
+  font-size: 0.76rem;
+}
+
+.u-ws-select {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 0.76rem;
+  min-width: 120px;
+  max-width: 100%;
+  flex: 1 1 130px;
+}
+
+/* Responsive Compact List Table (.u-list-table) */
+.u-list-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.u-list-table th,
+.u-list-table td {
+  padding: 9px 10px;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.u-list-table th {
+  background: var(--surface-tint);
+  color: var(--ink-secondary);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.u-list-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.show-sm-only {
+  display: none;
+}
+
+@media (max-width: 680px) {
+  .col-hide-sm {
+    display: none !important;
+  }
+  .show-sm-only {
+    display: block;
+    margin-top: 2px;
+  }
+  .u-list-table th,
+  .u-list-table td {
+    padding: 8px 7px;
+    font-size: 0.77rem;
+    white-space: normal;
+  }
+  .u-card-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .u-card {
+    padding: 11px 12px;
+    gap: 8px;
+  }
+  .pay-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 380px) {
+  .subtabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .subtab-btn {
+    font-size: 0.72rem;
+    padding: 6px 4px;
+  }
+  .u-vt-btn {
+    padding: 4px 9px;
+    font-size: 0.74rem;
+  }
+}
+
 
 

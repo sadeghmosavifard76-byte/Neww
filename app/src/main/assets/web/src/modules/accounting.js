@@ -9,6 +9,13 @@ import { esc, cleanText, hasPermission } from '../core/security.js';
 import { faNumber, toJalaliISO } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import {
+  getSavedViewMode,
+  renderViewToggleHtml,
+  bindViewToggleEvents,
+  renderEntityCard,
+} from '../ui/listCards.js';
+import { renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
 import { crmRepo, normalizeSupplierName } from '../core/crmEngine.js';
 import {
   accRepo,
@@ -444,6 +451,8 @@ export function renderAccountingView(root, ctx) {
     ...state.orders.map((o) => normalizeSupplierName(o.supplier)),
   ].filter(Boolean)));
 
+  const viewMode = getSavedViewMode('accounting', 'r');
+
   root.innerHTML = `
     <div class="view-container acc-root">
       <!-- نوار ابزار اصلی حسابداری -->
@@ -454,6 +463,7 @@ export function renderAccountingView(root, ctx) {
             <span class="pill ${isClosed ? 'pill-bad' : 'pill-ok'}">${isClosed ? `🔒 ماه ${faNumber(uiState.month)} بسته است` : `📂 دوره ${faNumber(uiState.month)} باز`}</span>
           </div>
           <div class="toolbar">
+            ${renderViewToggleHtml('accounting', viewMode)}
             <button type="button" class="btn btn-sm ${masked ? 'btn-gold' : ''}" id="acc-mask-btn" aria-label="حالت نمایش عمومی">
               ${masked ? '👁️ نمایش مبالغ' : '🙈 حالت نمایش عمومی'}
             </button>
@@ -576,6 +586,8 @@ export function renderAccountingView(root, ctx) {
     renderAccountingView(root, ctx);
   });
 
+  bindViewToggleEvents(root, 'accounting', () => renderAccountingView(root, ctx));
+
   root.querySelectorAll('[data-acc-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       uiState.subTab = btn.dataset.accTab;
@@ -584,7 +596,7 @@ export function renderAccountingView(root, ctx) {
   });
 
   const bodyEl = root.querySelector('#acc-tab-body');
-  const shared = { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed };
+  const shared = { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed, viewMode };
 
   if (uiState.subTab === 'summary') renderSummaryTab(bodyEl, shared);
   else if (uiState.subTab === 'orders') renderOrdersTab(bodyEl, shared);
@@ -957,7 +969,7 @@ function renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMa
  * زیرتب ۲: سفارش‌ها (ویرایش سریع + تکمیل گروهی قیمت خرید + صفحه‌بندی)
  * ============================================================================ */
 
-function renderOrdersTab(container, { ctx, summary, role, actor, masked }) {
+function renderOrdersTab(container, { ctx, summary, role, actor, masked, viewMode = 'r' }) {
   const canEdit = hasPermission(role, 'acc.edit');
   const canMiss = hasPermission(role, 'acc.miss');
   const canCsv = hasPermission(role, 'acc.csv');
@@ -989,42 +1001,83 @@ function renderOrdersTab(container, { ctx, summary, role, actor, masked }) {
 
       ${
         visibleRows.length
-          ? `<div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>سفارش</th><th>مشتری / محصول</th><th>پرداخت</th>
-                    <th>فروش خالص</th><th>خرید + ارسال</th><th>کمیسیون / مالیات</th><th>سود سفارش</th><th>وضعیت</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${visibleRows
-                    .map((r) => {
-                      const statusPill = r.cancelled
-                        ? '<span class="pill pill-bad">کنسل</span>'
-                        : r.depositOnly
-                          ? '<span class="pill pill-warn">فقط بیعانه</span>'
-                          : r.missingBuy
-                            ? '<span class="pill pill-warn">⚠ ناقص · ≈ تخمینی</span>'
-                            : '<span class="pill pill-ok">قطعی</span>';
-                      return `<tr class="${canEdit ? 'acc-clickable-row' : ''}" data-of-id="${esc(r.orderId)}">
-                        <td><strong>#${faNumber(r.order.code || r.orderId)}</strong><div class="small muted">${esc(r.order.date)}</div></td>
-                        <td>
-                          <strong>${esc(r.order.customerName)}</strong>
-                          <div class="small muted">${esc(r.order.product)}</div>
-                        </td>
-                        <td class="small">${esc(PAY_LABEL[r.payKey] || r.payKey)}</td>
-                        <td>${esc(fmt(r.netSales, masked))}</td>
-                        <td>${esc(fmt(r.totalCosts, masked, r.isEstimated))}</td>
-                        <td class="small muted">${esc(fmt(r.commission + r.tax + r.vat, masked))}</td>
-                        <td class="${r.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(r.profit, masked, r.isEstimated))}</strong></td>
-                        <td>${statusPill}</td>
-                      </tr>`;
-                    })
-                    .join('')}
-                </tbody>
-              </table>
-            </div>`
+          ? viewMode === 'c'
+            ? `<div class="u-card-grid">
+                ${visibleRows
+                  .map((r) => {
+                    const pay = r.paymentStatus;
+                    const statusPill = r.cancelled
+                      ? '<span class="pill pill-bad">کنسل</span>'
+                      : r.depositOnly
+                        ? '<span class="pill pill-warn">فقط بیعانه</span>'
+                        : r.missingBuy
+                          ? '<span class="pill pill-warn">⚠ ناقص · ≈ تخمینی</span>'
+                          : '<span class="pill pill-ok">قطعی</span>';
+                    const tone = r.cancelled ? 'bad' : pay?.hasRemaining || r.missingBuy ? 'warn' : r.profit >= 0 ? 'ok' : 'bad';
+                    return renderEntityCard({
+                      tone,
+                      classes: canEdit ? 'clickable-card' : '',
+                      attrs: `data-of-id="${esc(r.orderId)}"`,
+                      codeHtml: `<span class="u-code-pill">#${faNumber(r.order.code || r.orderId)}</span>`,
+                      titleHtml: esc(r.order.customerName),
+                      statusHtml: statusPill,
+                      metaItems: [
+                        `<span>📅 ${esc(r.order.date)}</span>`,
+                        `<span>💳 ${esc(PAY_LABEL[r.payKey] || r.payKey)}</span>`,
+                      ],
+                      highlightHtml: `<span>👞 ${esc(r.order.product)}</span>`,
+                      financeHtml: `
+                        <div class="pay-inline-grid small">
+                          <span>فروش خالص: <strong>${esc(fmt(r.netSales || r.gross, masked))}</strong></span>
+                          <span>خرید + ارسال: <strong>${esc(fmt(r.totalCosts, masked, r.isEstimated))}</strong></span>
+                          <span>سود: <strong class="${r.profit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(r.profit, masked, r.isEstimated))}</strong></span>
+                        </div>
+                        ${pay ? `<div class="toolbar gap-xs mt-1">${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: true })}</div>` : ''}
+                      `,
+                    });
+                  })
+                  .join('')}
+              </div>`
+            : `<div class="table-wrap">
+                <table class="u-list-table">
+                  <thead>
+                    <tr>
+                      <th>سفارش</th><th>مشتری / محصول</th><th class="col-hide-sm">پرداخت</th>
+                      <th>فروش / تسویه</th><th class="col-hide-sm">خرید + ارسال</th><th class="col-hide-sm">کمیسیون / مالیات</th><th>سود سفارش</th><th>وضعیت</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${visibleRows
+                      .map((r) => {
+                        const pay = r.paymentStatus;
+                        const statusPill = r.cancelled
+                          ? '<span class="pill pill-bad">کنسل</span>'
+                          : r.depositOnly
+                            ? '<span class="pill pill-warn">فقط بیعانه</span>'
+                            : r.missingBuy
+                              ? '<span class="pill pill-warn">⚠ ناقص · ≈ تخمینی</span>'
+                              : '<span class="pill pill-ok">قطعی</span>';
+                        return `<tr class="${canEdit ? 'acc-clickable-row' : ''}" data-of-id="${esc(r.orderId)}">
+                          <td><strong>#${faNumber(r.order.code || r.orderId)}</strong><div class="small muted">${esc(r.order.date)}</div></td>
+                          <td>
+                            <strong>${esc(r.order.customerName)}</strong>
+                            <div class="small muted">${esc(r.order.product)}</div>
+                          </td>
+                          <td class="col-hide-sm small">${esc(PAY_LABEL[r.payKey] || r.payKey)}</td>
+                          <td>
+                            <strong>${esc(fmt(r.netSales || r.gross, masked))}</strong>
+                            ${pay?.hasRemaining ? `<div class="small bad-text">مانده: ${esc(fmt(pay.remaining, masked))}</div>` : ''}
+                          </td>
+                          <td class="col-hide-sm">${esc(fmt(r.totalCosts, masked, r.isEstimated))}</td>
+                          <td class="col-hide-sm small muted">${esc(fmt(r.commission + r.tax + r.vat, masked))}</td>
+                          <td class="${r.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(r.profit, masked, r.isEstimated))}</strong></td>
+                          <td>${statusPill}</td>
+                        </tr>`;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
           : '<div class="empty-state">سفارشی در این دوره و فیلتر وجود ندارد.</div>'
       }
 
@@ -1053,7 +1106,7 @@ function renderOrdersTab(container, { ctx, summary, role, actor, masked }) {
 
   container.querySelector('#ord-load-more')?.addEventListener('click', () => {
     uiState.ordersPageSize += 50;
-    renderOrdersTab(container, { ctx, summary, role, actor, masked });
+    renderOrdersTab(container, { ctx, summary, role, actor, masked, viewMode });
   });
 
   container.querySelector('#ord-csv-btn')?.addEventListener('click', () => {
@@ -1072,7 +1125,7 @@ function renderOrdersTab(container, { ctx, summary, role, actor, masked }) {
  * زیرتب ۳: هزینه‌های متفرقه + بودجه دسته‌ها + تکرار و استثنا + سطل بازیافت
  * ============================================================================ */
 
-function renderExpensesTab(container, { summary, accData, role, actor, masked }) {
+function renderExpensesTab(container, { summary, accData, role, actor, masked, viewMode = 'r' }) {
   const canView = hasPermission(role, 'acc.exp');
   const canAdd = hasPermission(role, 'acc.add');
   const canCsv = hasPermission(role, 'acc.csv');
@@ -1122,7 +1175,7 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked })
             ${
               deletedList.length
                 ? `<div class="table-wrap">
-                    <table>
+                    <table class="u-list-table">
                       <thead><tr><th>تاریخ</th><th>دسته</th><th>توضیح</th><th>مبلغ</th><th>بازیابی</th></tr></thead>
                       <tbody>
                         ${deletedList
@@ -1149,39 +1202,68 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked })
       </div>
       ${
         summary.expenseItems.length
-          ? `<div class="table-wrap">
-              <table>
-                <thead><tr><th>تاریخ</th><th>دسته</th><th>شرح</th><th>تکرار</th><th>مبلغ مؤثر</th><th>رسید</th><th class="no-print">عملیات</th></tr></thead>
-                <tbody>
-                  ${summary.expenseItems
-                    .map((e) => {
-                      const cat = EXP_MAP[e.type] || { label: e.type, icon: '🧾' };
-                      const recLbl = e.recur?.every === 'monthly' ? 'ماهانه' : e.recur?.every === 'quarterly' ? 'فصلی' : e.recur?.every === 'yearly' ? 'سالانه' : 'یک‌بار';
-                      return `<tr>
-                        <td class="small">${esc(e.effectiveDate)}</td>
-                        <td>${esc(cat.icon)} ${esc(cat.label)}</td>
-                        <td>
-                          <strong>${esc(e.title || e.note)}</strong>
-                          ${e.title && e.note && e.title !== e.note ? `<div class="small muted">${esc(e.note)}</div>` : ''}
-                          ${e.customerPhone ? `<span class="pill pill-info">👤 ${esc(e.customerPhone)}</span>` : ''}
-                          ${e.orderId ? `<span class="pill pill-muted">🧾 ${esc(e.orderId)}</span>` : ''}
-                          ${e.prorated ? ` <span class="pill pill-info">به‌نسبت ${faNumber(e.overlapDays)} روز</span>` : ''}
-                        </td>
-                        <td><span class="pill ${e.recur?.every && e.recur.every !== 'none' ? 'pill-gold' : 'pill-info'}">${esc(recLbl)}</span></td>
-                        <td><strong>${esc(fmt(e.effectiveAmount, masked))}</strong></td>
-                        <td>${e.receiptImg ? `<button type="button" class="btn btn-sm" data-exp-img="${esc(e.id)}">🖼️ رسید</button>` : '—'}</td>
-                        <td class="no-print">
-                          <div class="toolbar">
-                            ${canAdd && e.recur?.every && e.recur.every !== 'none' ? `<button type="button" class="btn btn-sm" data-exp-skip="${esc(e.id)}" data-exp-ym="${esc(e.effectiveYm)}">استثنای این ماه</button>` : ''}
-                            ${canAdd ? `<button type="button" class="btn btn-sm btn-danger" data-exp-del="${esc(e.id)}">حذف</button>` : ''}
-                          </div>
-                        </td>
-                      </tr>`;
-                    })
-                    .join('')}
-                </tbody>
-              </table>
-            </div>`
+          ? viewMode === 'c'
+            ? `<div class="u-card-grid">
+                ${summary.expenseItems
+                  .map((e) => {
+                    const cat = EXP_MAP[e.type] || { label: e.type, icon: '🧾' };
+                    const recLbl = e.recur?.every === 'monthly' ? 'ماهانه' : e.recur?.every === 'quarterly' ? 'فصلی' : e.recur?.every === 'yearly' ? 'سالانه' : 'یک‌بار';
+                    return renderEntityCard({
+                      tone: e.recur?.every && e.recur.every !== 'none' ? 'gold' : 'warn',
+                      titleHtml: `${esc(cat.icon)} ${esc(e.title || e.note || cat.label)}`,
+                      statusHtml: `<span class="pill ${e.recur?.every && e.recur.every !== 'none' ? 'pill-gold' : 'pill-info'}">${esc(recLbl)}</span>`,
+                      metaItems: [
+                        `<span>📅 ${esc(e.effectiveDate)}</span>`,
+                        `<span>${esc(cat.label)}</span>`,
+                        e.customerPhone ? `<span>👤 ${esc(e.customerPhone)}</span>` : '',
+                        e.prorated ? `<span class="pill pill-info">به‌نسبت ${faNumber(e.overlapDays)} روز</span>` : '',
+                      ],
+                      highlightHtml: e.title && e.note && e.title !== e.note ? `<span class="small">${esc(e.note)}</span>` : '',
+                      financeHtml: `<strong class="u-ord-amount">${esc(fmt(e.effectiveAmount, masked))}</strong>`,
+                      actionsHtml: `
+                        <div class="toolbar gap-xs no-print">
+                          ${e.receiptImg ? `<button type="button" class="btn btn-sm" data-exp-img="${esc(e.id)}">🖼️ رسید</button>` : ''}
+                          ${canAdd && e.recur?.every && e.recur.every !== 'none' ? `<button type="button" class="btn btn-sm" data-exp-skip="${esc(e.id)}" data-exp-ym="${esc(e.effectiveYm)}">استثنای این ماه</button>` : ''}
+                          ${canAdd ? `<button type="button" class="btn btn-sm btn-danger" data-exp-del="${esc(e.id)}">حذف</button>` : ''}
+                        </div>
+                      `,
+                    });
+                  })
+                  .join('')}
+              </div>`
+            : `<div class="table-wrap">
+                <table class="u-list-table">
+                  <thead><tr><th>تاریخ</th><th>دسته</th><th>شرح</th><th class="col-hide-sm">تکرار</th><th>مبلغ مؤثر</th><th class="col-hide-sm">رسید</th><th class="no-print">عملیات</th></tr></thead>
+                  <tbody>
+                    ${summary.expenseItems
+                      .map((e) => {
+                        const cat = EXP_MAP[e.type] || { label: e.type, icon: '🧾' };
+                        const recLbl = e.recur?.every === 'monthly' ? 'ماهانه' : e.recur?.every === 'quarterly' ? 'فصلی' : e.recur?.every === 'yearly' ? 'سالانه' : 'یک‌بار';
+                        return `<tr>
+                          <td class="small">${esc(e.effectiveDate)}</td>
+                          <td>${esc(cat.icon)} ${esc(cat.label)}</td>
+                          <td>
+                            <strong>${esc(e.title || e.note)}</strong>
+                            ${e.title && e.note && e.title !== e.note ? `<div class="small muted">${esc(e.note)}</div>` : ''}
+                            ${e.customerPhone ? `<span class="pill pill-info">👤 ${esc(e.customerPhone)}</span>` : ''}
+                            ${e.orderId ? `<span class="pill pill-muted">🧾 ${esc(e.orderId)}</span>` : ''}
+                            ${e.prorated ? ` <span class="pill pill-info">به‌نسبت ${faNumber(e.overlapDays)} روز</span>` : ''}
+                          </td>
+                          <td class="col-hide-sm"><span class="pill ${e.recur?.every && e.recur.every !== 'none' ? 'pill-gold' : 'pill-info'}">${esc(recLbl)}</span></td>
+                          <td><strong>${esc(fmt(e.effectiveAmount, masked))}</strong></td>
+                          <td class="col-hide-sm">${e.receiptImg ? `<button type="button" class="btn btn-sm" data-exp-img="${esc(e.id)}">🖼️ رسید</button>` : '—'}</td>
+                          <td class="no-print">
+                            <div class="toolbar gap-xs">
+                              ${canAdd && e.recur?.every && e.recur.every !== 'none' ? `<button type="button" class="btn btn-sm" data-exp-skip="${esc(e.id)}" data-exp-ym="${esc(e.effectiveYm)}">استثنای این ماه</button>` : ''}
+                              ${canAdd ? `<button type="button" class="btn btn-sm btn-danger" data-exp-del="${esc(e.id)}">حذف</button>` : ''}
+                            </div>
+                          </td>
+                        </tr>`;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
           : '<div class="empty-state">هزینه‌ای برای این دوره ثبت نشده است.</div>'
       }
     </div>
@@ -1189,7 +1271,7 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked })
 
   container.querySelector('#exp-bin-btn')?.addEventListener('click', () => {
     uiState.showRecycleBin = !uiState.showRecycleBin;
-    renderExpensesTab(container, { summary, accData, role, actor, masked });
+    renderExpensesTab(container, { summary, accData, role, actor, masked, viewMode });
   });
 
   container.querySelectorAll('[data-exp-restore]').forEach((btn) => {

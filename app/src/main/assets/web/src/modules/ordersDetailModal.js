@@ -12,7 +12,7 @@
  * - لینک مستقیم به پروفایل مشتری و لیست سفارش‌های دیگر او، اتصال به اعداد حسابداری و بایگانی/بازگردانی با تأیید
  */
 
-import { esc, safeUrl, cleanText, uid, can } from '../core/security.js';
+import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can } from '../core/security.js';
 import { faNumber, formatToman, parseAmount, displayJalali, toJalaliISO } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
 import {
@@ -26,6 +26,7 @@ import {
 } from '../core/ordersEngine.js';
 import { toCanonicalPhone, crmRepo } from '../core/crmEngine.js';
 import { RETURN_REASONS, accRepo } from '../core/accountingEngine.js';
+import { calculateOrderPaymentStatus } from '../core/paymentStatus.js';
 import { getOrderPhotos, addOrderPhoto, deleteOrderPhoto, daysUntilPhotoExpiry } from '../services/photoStore.js';
 import { copyToClipboard } from '../services/messaging.js';
 import { openPrintableQrLabelDialog } from '../services/qrSvg.js';
@@ -84,6 +85,9 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
   const canAcc = can(role, 'accounting.view');
 
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
+  const crmOm = crmRepo.getData().om?.[o.id] || {};
+  const orderFinRec = accRepo.getData().orderFin?.[o.id] || null;
+  const payStatus = calculateOrderPaymentStatus(rawOrder, crmOm, orderFinRec);
   const edits = ordersMetaRepo.getEdits(o.id);
   const fieldHistory = Array.isArray(rawOrder.history) ? rawOrder.history : [];
   const returnsList = Array.isArray(rawOrder.returns) ? rawOrder.returns : [];
@@ -104,6 +108,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         <div class="toolbar justify-between">
           <div class="toolbar">
             <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
+            <span class="pill pill-${esc(payStatus.tone)}">${esc(payStatus.label)}</span>
             <span class="pill pill-info">کد سفارش: #${faNumber(o.oc || o.code)}</span>
             ${o.cc ? `<span class="pill pill-gold">کد مشتری: #${faNumber(o.cc)}</span>` : ''}
             ${o.rt === 'x' ? '<span class="pill pill-bad">🔄 نیاز به تعویض</span>' : ''}
@@ -147,13 +152,36 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             : ''
         }
 
+        <div class="pay-summary-banner ${payStatus.hasRemaining ? 'pay-summary-warn' : payStatus.cancelled ? 'pay-summary-bad' : 'pay-summary-ok'}">
+          <div class="toolbar justify-between">
+            <strong>💳 وضعیت پرداخت، بیعانه و تسویه</strong>
+            <span class="pill pill-${esc(payStatus.tone)}">${esc(payStatus.label)}</span>
+          </div>
+          <div class="pay-summary-grid">
+            <div class="pay-summary-cell">
+              <span class="small muted">مبلغ کل سفارش</span>
+              <strong>${formatToman(payStatus.gross)}</strong>
+            </div>
+            <div class="pay-summary-cell">
+              <span class="small muted">بیعانه / پرداختی</span>
+              <strong>${formatToman(payStatus.deposit > 0 ? payStatus.deposit : payStatus.paid)}</strong>
+            </div>
+            <div class="pay-summary-cell">
+              <span class="small muted">مانده قابل پرداخت</span>
+              <strong class="${payStatus.hasRemaining ? 'text-bad' : 'text-ok'}">${formatToman(payStatus.remaining)}</strong>
+            </div>
+            <div class="pay-summary-cell">
+              <span class="small muted">روش پرداخت</span>
+              <strong>${esc(PAYMENT_METHODS[o.paymentMethod] || o.paymentMethod || '—')}</strong>
+            </div>
+          </div>
+        </div>
+
         <div class="order-meta">
           <span><strong>موبایل:</strong> <span class="ltr mono">${esc(o.displayPhone || o.phone || '—')}</span></span>
           <span><strong>شهر:</strong> ${esc(o.city || 'نامشخص')}</span>
           <span><strong>محصول:</strong> ${esc(o.product)}</span>
           <span><strong>رنگ / سایز:</strong> ${esc(o.color || '—')} / ${esc(o.size || '—')}</span>
-          <span><strong>مبلغ کل:</strong> ${formatToman(o.amountToman)}</span>
-          <span><strong>دریافتی / روش:</strong> ${formatToman(o.deposit || 0)} (${esc(PAYMENT_METHODS[o.paymentMethod] || o.paymentMethod || '—')})</span>
           <span><strong>تأمین‌کننده:</strong> ${esc(o.sups.join(' + ') || o.supplier)}</span>
           <span><strong>کدپستی:</strong> <span class="ltr mono">${esc(o.postal_code || 'ثبت نشده')}</span></span>
         </div>
@@ -257,7 +285,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             <strong>📷 گالری عکس‌های سفارش (حداکثر ۸ عکس · نگهداری ۹۰ روزه روی دستگاه)</strong>
             ${
               canImg
-                ? `<label class="btn btn-sm">＋ افزودن عکس<input type="file" id="od-photo-input" accept="image/*" hidden /></label>`
+                ? `<label class="btn btn-sm">＋ افزودن عکس<input type="file" id="od-photo-input" accept="image/jpeg,image/png,image/webp" hidden /></label>`
                 : ''
             }
           </div>
@@ -681,23 +709,26 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         }
         photosArea.innerHTML = `<div class="photo-grid">
           ${photos
-            .map(
-              (p) => `
+            .map((p) => {
+              const safeSrc = safeImageDataUrl(p.dataUrl);
+              if (!safeSrc) return '';
+              return `
             <div class="photo-thumb">
-              <img src="${esc(p.dataUrl)}" alt="عکس سفارش" data-view-photo="${esc(p.id)}" />
+              <img src="${esc(safeSrc)}" alt="عکس سفارش" data-view-photo="${esc(p.id)}" />
               <div class="photo-thumb-bar">
                 <span class="small muted">${faNumber(daysUntilPhotoExpiry(p.createdAt))} روز</span>
                 ${canImg ? `<button type="button" class="btn btn-sm btn-danger" data-del-photo="${esc(p.id)}" aria-label="حذف عکس">✕</button>` : ''}
               </div>
-            </div>`
-            )
+            </div>`;
+            })
             .join('')}
         </div>`;
 
         photosArea.querySelectorAll('[data-view-photo]').forEach((img) => {
           img.addEventListener('click', () => {
             const found = photos.find((x) => x.id === img.dataset.viewPhoto);
-            if (!found) return;
+            const safeSrc = found ? safeImageDataUrl(found.dataUrl) : '';
+            if (!found || !safeSrc) return;
             const lb = document.createElement('dialog');
             lb.className = 'app-dialog lightbox-dialog';
             lb.innerHTML = `
@@ -706,7 +737,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                 <button type="button" class="icon-btn" data-lb-close aria-label="بستن">✕</button>
               </div>
               <div class="dialog-body">
-                <img src="${esc(found.dataUrl)}" alt="نمای کامل عکس سفارش" class="lightbox-img" />
+                <img src="${esc(safeSrc)}" alt="نمای کامل عکس سفارش" class="lightbox-img" />
               </div>
             `;
             lb.querySelector('[data-lb-close]')?.addEventListener('click', () => lb.close());

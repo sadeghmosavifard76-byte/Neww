@@ -13,6 +13,7 @@ import { esc, hasPermission } from '../core/security.js';
 import { faNumber, toJalaliISO } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { renderEntityCard } from '../ui/listCards.js';
 import {
   accRepo,
   Money,
@@ -38,7 +39,7 @@ function fmt(n, masked, approx = false) {
  * ۱. تب مطالبات اقساطی و بیعانه‌های باز (Receivables & Deposits)
  * ============================================================================ */
 
-export function renderReceivablesTab(container, { ctx, state, accData, omMap, role, actor, masked }) {
+export function renderReceivablesTab(container, { ctx, state, accData, omMap, role, actor, masked, viewMode = 'r' }) {
   const rec = Reports.computeReceivables(state.orders, accData, omMap);
   const canSettle = hasPermission(role, 'acc.settle');
   const canCsv = hasPermission(role, 'acc.csv');
@@ -82,34 +83,61 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
       </div>
       ${
         rec.pending.length
-          ? `<div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    ${canSettle ? '<th><input type="checkbox" id="rec-chk-all" aria-label="انتخاب همه" /></th>' : ''}
-                    <th>سفارش</th><th>تاریخ</th><th>مشتری</th><th>پلتفرم</th>
-                    <th>فروش خالص</th><th>کمیسیون تخمینی</th><th>خالص قابل دریافت</th><th>سن</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${rec.pending
-                    .map(
-                      (r) => `<tr>
-                        ${canSettle ? `<td><input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" /></td>` : ''}
-                        <td>#${faNumber(r.code || r.orderId)}</td>
-                        <td class="small">${esc(r.date)}</td>
-                        <td>${esc(r.customerName)}</td>
-                        <td><span class="pill pill-info">${esc(PAY_LABEL[r.payKey] || r.payKey)}</span></td>
-                        <td>${esc(fmt(r.netSales, masked))}</td>
-                        <td class="muted">${esc(fmt(r.estimatedFee, masked))}</td>
-                        <td><strong>${esc(fmt(r.expectedNet, masked))}</strong></td>
-                        <td><span class="pill ${r.ageDays > 30 ? 'pill-bad' : r.ageDays > 7 ? 'pill-warn' : 'pill-ok'}">${faNumber(r.ageDays)} روز</span></td>
-                      </tr>`
-                    )
-                    .join('')}
-                </tbody>
-              </table>
-            </div>`
+          ? viewMode === 'c'
+            ? `<div class="u-card-grid">
+                ${rec.pending
+                  .map((r) =>
+                    renderEntityCard({
+                      tone: r.ageDays > 30 ? 'bad' : r.ageDays > 7 ? 'warn' : 'info',
+                      leadingHtml: canSettle
+                        ? `<input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" />`
+                        : '',
+                      codeHtml: `<span class="u-code-pill">#${faNumber(r.code || r.orderId)}</span>`,
+                      titleHtml: esc(r.customerName),
+                      statusHtml: `<span class="pill ${r.ageDays > 30 ? 'pill-bad' : r.ageDays > 7 ? 'pill-warn' : 'pill-ok'}">${faNumber(r.ageDays)} روز</span>`,
+                      metaItems: [
+                        `<span>📅 ${esc(r.date)}</span>`,
+                        `<span class="pill pill-info">${esc(PAY_LABEL[r.payKey] || r.payKey)}</span>`,
+                      ],
+                      financeHtml: `
+                        <div class="pay-inline-grid small">
+                          <span>فروش خالص: <strong>${esc(fmt(r.netSales, masked))}</strong></span>
+                          <span>کمیسیون تخمینی: <span class="muted">${esc(fmt(r.estimatedFee, masked))}</span></span>
+                          <span>قابل دریافت: <strong>${esc(fmt(r.expectedNet, masked))}</strong></span>
+                        </div>
+                      `,
+                    })
+                  )
+                  .join('')}
+              </div>`
+            : `<div class="table-wrap">
+                <table class="u-list-table">
+                  <thead>
+                    <tr>
+                      ${canSettle ? '<th><input type="checkbox" id="rec-chk-all" aria-label="انتخاب همه" /></th>' : ''}
+                      <th>سفارش</th><th>تاریخ</th><th>مشتری</th><th>پلتفرم</th>
+                      <th>فروش خالص</th><th class="col-hide-sm">کمیسیون تخمینی</th><th>خالص قابل دریافت</th><th>سن</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${rec.pending
+                      .map(
+                        (r) => `<tr>
+                          ${canSettle ? `<td><input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" /></td>` : ''}
+                          <td>#${faNumber(r.code || r.orderId)}</td>
+                          <td class="small">${esc(r.date)}</td>
+                          <td>${esc(r.customerName)}</td>
+                          <td><span class="pill pill-info">${esc(PAY_LABEL[r.payKey] || r.payKey)}</span></td>
+                          <td>${esc(fmt(r.netSales, masked))}</td>
+                          <td class="col-hide-sm muted">${esc(fmt(r.estimatedFee, masked))}</td>
+                          <td><strong>${esc(fmt(r.expectedNet, masked))}</strong></td>
+                          <td><span class="pill ${r.ageDays > 30 ? 'pill-bad' : r.ageDays > 7 ? 'pill-warn' : 'pill-ok'}">${faNumber(r.ageDays)} روز</span></td>
+                        </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
           : '<div class="empty-state">همه‌ی مطالبات اقساطی تسویه شده‌اند 🎉</div>'
       }
     </div>
@@ -117,31 +145,56 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
     <div class="two-col">
       <div class="panel">
         <div class="panel-header">
-          <h3>🧾 بیعانه‌های باز (در سود محاسبه نشده‌اند)</h3>
+          <h3>🧾 بیعانه‌ها و سفارش‌های مانده‌دار مشتریان</h3>
           <span class="pill pill-warn">${faNumber(rec.deposits.length)} مورد</span>
         </div>
         ${
           rec.deposits.length
-            ? `<div class="table-wrap">
-                <table>
-                  <thead><tr><th>سفارش</th><th>مشتری</th><th>کل سفارش</th><th>بیعانه</th><th>مانده</th><th>عملیات</th></tr></thead>
-                  <tbody>
-                    ${rec.deposits
-                      .map(
-                        (d) => `<tr>
-                          <td>#${faNumber(d.code || d.orderId)}</td>
-                          <td>${esc(d.customerName)}</td>
-                          <td>${esc(fmt(d.gross, masked))}</td>
-                          <td class="ok-text">${esc(fmt(d.deposit, masked))}</td>
-                          <td class="bad-text"><strong>${esc(fmt(d.remaining, masked))}</strong></td>
-                          <td><button type="button" class="btn btn-sm" data-open-prof="${esc(d.phone)}">👤 پروفایل و یادآوری</button></td>
-                        </tr>`
-                      )
-                      .join('')}
-                  </tbody>
-                </table>
-              </div>`
-            : '<div class="empty-state">بیعانه باز ثبت نشده است.</div>'
+            ? viewMode === 'c'
+              ? `<div class="u-card-grid">
+                  ${rec.deposits
+                    .map((d) =>
+                      renderEntityCard({
+                        tone: d.remaining > 0 ? 'bad' : 'ok',
+                        codeHtml: `<span class="u-code-pill">#${faNumber(d.code || d.orderId)}</span>`,
+                        titleHtml: esc(d.customerName),
+                        statusHtml: `<span class="pill ${d.remaining > 0 ? 'pill-bad' : 'pill-ok'}">${d.remaining > 0 ? 'مانده‌دار' : 'تسویه'}</span>`,
+                        metaItems: [
+                          d.date ? `<span>📅 ${esc(d.date)}</span>` : '',
+                          d.product ? `<span>👞 ${esc(d.product)}</span>` : '',
+                        ],
+                        financeHtml: `
+                          <div class="pay-inline-grid small">
+                            <span>کل: <strong>${esc(fmt(d.gross, masked))}</strong></span>
+                            <span>بیعانه: <strong class="ok-text">${esc(fmt(d.deposit, masked))}</strong></span>
+                            <span>مانده: <strong class="bad-text">${esc(fmt(d.remaining, masked))}</strong></span>
+                          </div>
+                        `,
+                        actionsHtml: `<button type="button" class="btn btn-sm btn-primary" data-open-prof="${esc(d.phone)}">👤 پروفایل و یادآوری</button>`,
+                      })
+                    )
+                    .join('')}
+                </div>`
+              : `<div class="table-wrap">
+                  <table class="u-list-table">
+                    <thead><tr><th>سفارش</th><th>مشتری</th><th>کل سفارش</th><th>بیعانه</th><th>مانده</th><th>عملیات</th></tr></thead>
+                    <tbody>
+                      ${rec.deposits
+                        .map(
+                          (d) => `<tr>
+                            <td>#${faNumber(d.code || d.orderId)}</td>
+                            <td>${esc(d.customerName)}</td>
+                            <td>${esc(fmt(d.gross, masked))}</td>
+                            <td class="ok-text">${esc(fmt(d.deposit, masked))}</td>
+                            <td class="bad-text"><strong>${esc(fmt(d.remaining, masked))}</strong></td>
+                            <td><button type="button" class="btn btn-sm" data-open-prof="${esc(d.phone)}">👤 پروفایل و یادآوری</button></td>
+                          </tr>`
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>`
+            : '<div class="empty-state">بیعانه یا سفارش مانده‌داری ثبت نشده است.</div>'
         }
       </div>
 
@@ -152,26 +205,47 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
         </div>
         ${
           rec.settled.length
-            ? `<div class="table-wrap">
-                <table>
-                  <thead><tr><th>سفارش</th><th>پلتفرم</th><th>تاریخ تسویه</th><th>واریز واقعی</th><th>کمیسیون واقعی</th><th>اختلاف</th></tr></thead>
-                  <tbody>
-                    ${rec.settled
-                      .slice(0, 20)
-                      .map(
-                        (s) => `<tr>
-                          <td>#${faNumber(s.code || s.orderId)}</td>
-                          <td>${esc(PAY_LABEL[s.payKey] || s.payKey)}</td>
-                          <td class="small">${esc(s.settledAt)}</td>
-                          <td>${esc(fmt(s.settledAmount, masked))}</td>
-                          <td>${esc(fmt(s.realFee, masked))}</td>
-                          <td class="${s.feeVariance > 0 ? 'bad-text' : 'ok-text'}">${esc(fmt(s.feeVariance, masked))}</td>
-                        </tr>`
-                      )
-                      .join('')}
-                  </tbody>
-                </table>
-              </div>`
+            ? viewMode === 'c'
+              ? `<div class="u-card-grid">
+                  ${rec.settled
+                    .slice(0, 20)
+                    .map((s) =>
+                      renderEntityCard({
+                        tone: 'ok',
+                        codeHtml: `<span class="u-code-pill">#${faNumber(s.code || s.orderId)}</span>`,
+                        titleHtml: esc(PAY_LABEL[s.payKey] || s.payKey),
+                        statusHtml: `<span class="pill pill-ok">${esc(s.settledAt || 'تسویه')}</span>`,
+                        financeHtml: `
+                          <div class="pay-inline-grid small">
+                            <span>واریز واقعی: <strong>${esc(fmt(s.settledAmount, masked))}</strong></span>
+                            <span>کمیسیون: <strong>${esc(fmt(s.realFee, masked))}</strong></span>
+                            <span>اختلاف: <strong class="${s.feeVariance > 0 ? 'bad-text' : 'ok-text'}">${esc(fmt(s.feeVariance, masked))}</strong></span>
+                          </div>
+                        `,
+                      })
+                    )
+                    .join('')}
+                </div>`
+              : `<div class="table-wrap">
+                  <table class="u-list-table">
+                    <thead><tr><th>سفارش</th><th>پلتفرم</th><th>تاریخ تسویه</th><th>واریز واقعی</th><th>کمیسیون واقعی</th><th>اختلاف</th></tr></thead>
+                    <tbody>
+                      ${rec.settled
+                        .slice(0, 20)
+                        .map(
+                          (s) => `<tr>
+                            <td>#${faNumber(s.code || s.orderId)}</td>
+                            <td>${esc(PAY_LABEL[s.payKey] || s.payKey)}</td>
+                            <td class="small">${esc(s.settledAt)}</td>
+                            <td>${esc(fmt(s.settledAmount, masked))}</td>
+                            <td>${esc(fmt(s.realFee, masked))}</td>
+                            <td class="${s.feeVariance > 0 ? 'bad-text' : 'ok-text'}">${esc(fmt(s.feeVariance, masked))}</td>
+                          </tr>`
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>`
             : '<div class="empty-state">هنوز تسویه‌ای ثبت نشده است.</div>'
         }
       </div>
@@ -265,7 +339,7 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
  * ۲. تب تأمین‌کننده‌ها و حساب پرداختنی (Suppliers AP)
  * ============================================================================ */
 
-export function renderSuppliersTab(container, { state, accData, omMap, role, actor, masked }) {
+export function renderSuppliersTab(container, { state, accData, omMap, role, actor, masked, viewMode = 'r' }) {
   const suppliers = Reports.computeSupplierLedgers(state.orders, accData, omMap);
   const canEdit = hasPermission(role, 'acc.supplier');
   const totalDebt = suppliers.reduce((a, s) => a + Math.max(0, s.balance), 0);
@@ -297,31 +371,57 @@ export function renderSuppliersTab(container, { state, accData, omMap, role, act
             : ''
         }
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>نام تأمین‌کننده</th><th>تعداد سفارش</th><th>جمع خرید</th><th>پرداختی</th>
-              <th>مانده بدهی</th><th>سود ایجادشده</th><th>نرخ مرجوعی</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${suppliers
-              .map(
-                (s) => `<tr>
-                  <td><strong>${esc(s.name)}</strong>${s.phone ? `<div class="small muted ltr">${esc(s.phone)}</div>` : ''}</td>
-                  <td>${faNumber(s.ordersCount)}</td>
-                  <td>${esc(fmt(s.totalPurchases, masked))}</td>
-                  <td class="ok-text">${esc(fmt(s.totalPaid, masked))}</td>
-                  <td class="${s.balance > 0 ? 'bad-text' : 'ok-text'}"><strong>${esc(fmt(s.balance, masked))}</strong></td>
-                  <td class="${s.profit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(s.profit, masked))}</td>
-                  <td><span class="pill ${s.returnRateBp >= warnRateBp ? 'pill-bad' : 'pill-ok'}">${Money.formatPctFromBp(s.returnRateBp)}</span></td>
-                </tr>`
-              )
-              .join('')}
-          </tbody>
-        </table>
-      </div>
+      ${
+        viewMode === 'c'
+          ? `<div class="u-card-grid">
+              ${suppliers
+                .map((s) =>
+                  renderEntityCard({
+                    tone: s.balance > 0 ? 'bad' : 'ok',
+                    titleHtml: esc(s.name),
+                    statusHtml: `<span class="pill ${s.returnRateBp >= warnRateBp ? 'pill-bad' : 'pill-ok'}">مرجوعی ${Money.formatPctFromBp(s.returnRateBp)}</span>`,
+                    metaItems: [
+                      s.phone ? `<span class="ltr mono">${esc(s.phone)}</span>` : '',
+                      `<span>${faNumber(s.ordersCount)} سفارش</span>`,
+                    ],
+                    financeHtml: `
+                      <div class="pay-inline-grid small">
+                        <span>خرید: <strong>${esc(fmt(s.totalPurchases, masked))}</strong></span>
+                        <span>پرداختی: <strong class="ok-text">${esc(fmt(s.totalPaid, masked))}</strong></span>
+                        <span>مانده بدهی: <strong class="${s.balance > 0 ? 'bad-text' : 'ok-text'}">${esc(fmt(s.balance, masked))}</strong></span>
+                        <span>سود: <strong class="${s.profit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(s.profit, masked))}</strong></span>
+                      </div>
+                    `,
+                  })
+                )
+                .join('')}
+            </div>`
+          : `<div class="table-wrap">
+              <table class="u-list-table">
+                <thead>
+                  <tr>
+                    <th>نام تأمین‌کننده</th><th>تعداد سفارش</th><th>جمع خرید</th><th>پرداختی</th>
+                    <th>مانده بدهی</th><th class="col-hide-sm">سود ایجادشده</th><th class="col-hide-sm">نرخ مرجوعی</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${suppliers
+                    .map(
+                      (s) => `<tr>
+                        <td><strong>${esc(s.name)}</strong>${s.phone ? `<div class="small muted ltr">${esc(s.phone)}</div>` : ''}</td>
+                        <td>${faNumber(s.ordersCount)}</td>
+                        <td>${esc(fmt(s.totalPurchases, masked))}</td>
+                        <td class="ok-text">${esc(fmt(s.totalPaid, masked))}</td>
+                        <td class="${s.balance > 0 ? 'bad-text' : 'ok-text'}"><strong>${esc(fmt(s.balance, masked))}</strong></td>
+                        <td class="col-hide-sm ${s.profit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(s.profit, masked))}</td>
+                        <td class="col-hide-sm"><span class="pill ${s.returnRateBp >= warnRateBp ? 'pill-bad' : 'pill-ok'}">${Money.formatPctFromBp(s.returnRateBp)}</span></td>
+                      </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>
+            </div>`
+      }
     </div>
   `;
 
@@ -448,7 +548,7 @@ export function renderSuppliersTab(container, { state, accData, omMap, role, act
  * ۳. تب صندوق، بانک، چک‌ها و موجودی کالا (Cash, Bank, Cheques & Inventory)
  * ============================================================================ */
 
-export function renderBankChequeTab(container, { state, accData, omMap, role, actor, masked }) {
+export function renderBankChequeTab(container, { state, accData, omMap, role, actor, masked, viewMode = 'r' }) {
   const balances = Reports.computeAccountBalances(state.orders, accData, omMap);
   const cheques = (accData.cheques || []).filter((c) => !c.deletedAt);
   const inventory = accData.inventory || [];
@@ -496,35 +596,59 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
         </div>
         ${
           cheques.length
-            ? `<div class="table-wrap">
-                <table>
-                  <thead><tr><th>نوع</th><th>شماره / بانک</th><th>طرف حساب</th><th>مبلغ</th><th>سررسید</th><th>وضعیت</th></tr></thead>
-                  <tbody>
-                    ${cheques
-                      .map(
-                        (c) => `<tr>
-                          <td><span class="pill ${c.dir === 'in' ? 'pill-ok' : 'pill-warn'}">${c.dir === 'in' ? 'دریافتی' : 'پرداختی'}</span></td>
-                          <td class="small">${esc(c.no)} · ${esc(c.bank)}</td>
-                          <td>${esc(c.partyName)}</td>
-                          <td><strong>${esc(fmt(c.amount, masked))}</strong></td>
-                          <td class="small">${esc(c.due)}</td>
-                          <td>
-                            ${
-                              canCheque
-                                ? `<select class="select small" data-chq-status="${esc(c.id)}" aria-label="وضعیت چک">
-                                     <option value="pending" ${c.status === 'pending' ? 'selected' : ''}>در جریان</option>
-                                     <option value="cleared" ${c.status === 'cleared' ? 'selected' : ''}>وصول‌شده</option>
-                                     <option value="bounced" ${c.status === 'bounced' ? 'selected' : ''}>برگشتی</option>
-                                   </select>`
-                                : esc(c.status)
-                            }
-                          </td>
-                        </tr>`
-                      )
-                      .join('')}
-                  </tbody>
-                </table>
-              </div>`
+            ? viewMode === 'c'
+              ? `<div class="u-card-grid">
+                  ${cheques
+                    .map((c) =>
+                      renderEntityCard({
+                        tone: c.status === 'bounced' ? 'bad' : c.status === 'cleared' ? 'ok' : c.dir === 'in' ? 'info' : 'warn',
+                        titleHtml: esc(c.partyName || 'طرف حساب'),
+                        statusHtml: `<span class="pill ${c.dir === 'in' ? 'pill-ok' : 'pill-warn'}">${c.dir === 'in' ? 'دریافتی' : 'پرداختی'}</span>`,
+                        metaItems: [
+                          `<span>شماره ${esc(c.no)} · ${esc(c.bank)}</span>`,
+                          `<span>سررسید: ${esc(c.due)}</span>`,
+                        ],
+                        financeHtml: `<strong class="u-ord-amount">${esc(fmt(c.amount, masked))}</strong>`,
+                        actionsHtml: canCheque
+                          ? `<select class="select small" data-chq-status="${esc(c.id)}" aria-label="وضعیت چک">
+                               <option value="pending" ${c.status === 'pending' ? 'selected' : ''}>در جریان</option>
+                               <option value="cleared" ${c.status === 'cleared' ? 'selected' : ''}>وصول‌شده</option>
+                               <option value="bounced" ${c.status === 'bounced' ? 'selected' : ''}>برگشتی</option>
+                             </select>`
+                          : `<span class="pill pill-muted">${esc(c.status)}</span>`,
+                      })
+                    )
+                    .join('')}
+                </div>`
+              : `<div class="table-wrap">
+                  <table class="u-list-table">
+                    <thead><tr><th>نوع</th><th>شماره / بانک</th><th>طرف حساب</th><th>مبلغ</th><th>سررسید</th><th>وضعیت</th></tr></thead>
+                    <tbody>
+                      ${cheques
+                        .map(
+                          (c) => `<tr>
+                            <td><span class="pill ${c.dir === 'in' ? 'pill-ok' : 'pill-warn'}">${c.dir === 'in' ? 'دریافتی' : 'پرداختی'}</span></td>
+                            <td class="small">${esc(c.no)} · ${esc(c.bank)}</td>
+                            <td>${esc(c.partyName)}</td>
+                            <td><strong>${esc(fmt(c.amount, masked))}</strong></td>
+                            <td class="small">${esc(c.due)}</td>
+                            <td>
+                              ${
+                                canCheque
+                                  ? `<select class="select small" data-chq-status="${esc(c.id)}" aria-label="وضعیت چک">
+                                       <option value="pending" ${c.status === 'pending' ? 'selected' : ''}>در جریان</option>
+                                       <option value="cleared" ${c.status === 'cleared' ? 'selected' : ''}>وصول‌شده</option>
+                                       <option value="bounced" ${c.status === 'bounced' ? 'selected' : ''}>برگشتی</option>
+                                     </select>`
+                                  : esc(c.status)
+                              }
+                            </td>
+                          </tr>`
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>`
             : '<div class="empty-state">چکی ثبت نشده است.</div>'
         }
       </div>
@@ -534,28 +658,58 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
           <h3>📦 موجودی کالا (میانگین موزون)</h3>
           ${canCheque ? '<button type="button" class="btn btn-sm" id="inv-add-btn">＋ ورود / تعدیل موجودی</button>' : ''}
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>کد / محصول</th><th>رنگ / سایز</th><th>موجودی</th><th>بهای میانگین موزون</th><th>وضعیت</th></tr></thead>
-            <tbody>
-              ${inventory
-                .map((it) => {
-                  const low = it.qty <= it.minQty;
-                  const slow = (Dates.toEpochDay(today) - (Dates.toEpochDay(it.lastMovedDate) || 0)) >= 45;
-                  return `<tr>
-                    <td><strong>${esc(it.name)}</strong><div class="small muted">${esc(it.sku)}</div></td>
-                    <td class="small">${esc(it.color)} / ${esc(it.size)}</td>
-                    <td><strong>${faNumber(it.qty)}</strong></td>
-                    <td>${esc(fmt(it.avgCost, masked))}</td>
-                    <td>
-                      ${low ? '<span class="pill pill-bad">موجودی کم</span>' : slow ? '<span class="pill pill-warn">کم‌گردش</span>' : '<span class="pill pill-ok">مناسب</span>'}
-                    </td>
-                  </tr>`;
-                })
-                .join('')}
-            </tbody>
-          </table>
-        </div>
+        ${
+          viewMode === 'c'
+            ? `<div class="u-card-grid">
+                ${inventory
+                  .map((it) => {
+                    const low = it.qty <= it.minQty;
+                    const slow = (Dates.toEpochDay(today) - (Dates.toEpochDay(it.lastMovedDate) || 0)) >= 45;
+                    return renderEntityCard({
+                      tone: low ? 'bad' : slow ? 'warn' : 'ok',
+                      codeHtml: it.sku ? `<span class="u-code-pill">${esc(it.sku)}</span>` : '',
+                      titleHtml: esc(it.name),
+                      statusHtml: low
+                        ? '<span class="pill pill-bad">موجودی کم</span>'
+                        : slow
+                          ? '<span class="pill pill-warn">کم‌گردش</span>'
+                          : '<span class="pill pill-ok">مناسب</span>',
+                      metaItems: [
+                        `<span>${esc(it.color || '—')} / سایز ${esc(it.size || '—')}</span>`,
+                      ],
+                      financeHtml: `
+                        <div class="pay-inline-grid small">
+                          <span>موجودی: <strong>${faNumber(it.qty)} عدد</strong></span>
+                          <span>بهای میانگین: <strong>${esc(fmt(it.avgCost, masked))}</strong></span>
+                        </div>
+                      `,
+                    });
+                  })
+                  .join('')}
+              </div>`
+            : `<div class="table-wrap">
+                <table class="u-list-table">
+                  <thead><tr><th>کد / محصول</th><th>رنگ / سایز</th><th>موجودی</th><th>بهای میانگین موزون</th><th>وضعیت</th></tr></thead>
+                  <tbody>
+                    ${inventory
+                      .map((it) => {
+                        const low = it.qty <= it.minQty;
+                        const slow = (Dates.toEpochDay(today) - (Dates.toEpochDay(it.lastMovedDate) || 0)) >= 45;
+                        return `<tr>
+                          <td><strong>${esc(it.name)}</strong><div class="small muted">${esc(it.sku)}</div></td>
+                          <td class="small">${esc(it.color)} / ${esc(it.size)}</td>
+                          <td><strong>${faNumber(it.qty)}</strong></td>
+                          <td>${esc(fmt(it.avgCost, masked))}</td>
+                          <td>
+                            ${low ? '<span class="pill pill-bad">موجودی کم</span>' : slow ? '<span class="pill pill-warn">کم‌گردش</span>' : '<span class="pill pill-ok">مناسب</span>'}
+                          </td>
+                        </tr>`;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
+        }
       </div>
     </div>
   `;

@@ -48,6 +48,12 @@ import { isPrivateAccessAllowed } from './customers.js';
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
 import {
+  getSavedViewMode,
+  renderViewToggleHtml,
+  bindViewToggleEvents,
+  renderEntityCard,
+} from '../ui/listCards.js';
+import {
   findProfilesByPhoneOrQuery,
   renderCallerPreviewCardHtml,
   bindCallerPreviewEvents,
@@ -167,11 +173,13 @@ function renderCallsDeskTab(state, queue) {
     crmUi.queueBucket === 'all'
       ? allRows
       : allRows.filter((r) => r.type === crmUi.queueBucket);
+  const viewMode = getSavedViewMode('crm', 'c');
 
   return `
     <section class="panel">
       <div class="panel-header">
         <h3>📋 صف تماس روزانه خودکار اپراتور (${faNumber(allRows.length)} مورد)</h3>
+        ${renderViewToggleHtml('crm', viewMode)}
       </div>
 
       <div class="chip-bar">
@@ -187,28 +195,67 @@ function renderCallsDeskTab(state, queue) {
 
       ${
         visibleRows.length
-          ? `<div class="stack">
-              ${visibleRows
-                .map(
-                  (row) => `
-                <article class="order-card queue-row">
-                  <div class="order-card-top">
-                    <div>
-                      <strong>${esc(row.name)}</strong>
-                      <span class="pill pill-${esc(row.meta.tone)}">${esc(row.meta.label)}</span>
-                      <div class="small muted">${esc(row.reason)}</div>
-                      <div class="small">موضوع پیشنهادی: <strong>${esc(row.suggestedTopic)}</strong></div>
-                    </div>
-                    <div class="toolbar">
-                      <a class="btn btn-sm" href="${safeUrl(`tel:${formatDisplayPhone(row.phone)}`)}">📞 تماس</a>
-                      <button type="button" class="btn btn-sm btn-gold" data-q-log="${esc(row.phone)}" data-q-name="${esc(row.name)}" data-q-topic="${esc(row.suggestedTopic)}">✍️ ثبت گزارش</button>
-                      <button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(row.phone)}">پروفایل</button>
-                    </div>
-                  </div>
-                </article>`
-                )
-                .join('')}
-            </div>`
+          ? viewMode === 'c'
+            ? `<div class="u-card-grid">
+                ${visibleRows
+                  .map((row) =>
+                    renderEntityCard({
+                      tone: row.meta.tone === 'bad' ? 'bad' : row.meta.tone === 'warn' ? 'warn' : row.meta.tone === 'gold' ? 'gold' : row.meta.tone === 'ok' ? 'ok' : 'info',
+                      classes: 'queue-row',
+                      titleHtml: esc(row.name),
+                      statusHtml: `<span class="pill pill-${esc(row.meta.tone)}">${esc(row.meta.label)}</span>`,
+                      metaItems: [
+                        `<span class="ltr mono">${esc(formatDisplayPhone(row.phone))}</span>`,
+                        `<span>موضوع: <strong>${esc(row.suggestedTopic)}</strong></span>`,
+                      ],
+                      highlightHtml: `<span class="small">${esc(row.reason)}</span>`,
+                      actionsHtml: `
+                        <div class="toolbar gap-xs">
+                          <a class="btn btn-sm" href="${safeUrl(`tel:${formatDisplayPhone(row.phone)}`)}">📞 تماس</a>
+                          <button type="button" class="btn btn-sm btn-gold" data-q-log="${esc(row.phone)}" data-q-name="${esc(row.name)}" data-q-topic="${esc(row.suggestedTopic)}">✍️ ثبت گزارش</button>
+                          <button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(row.phone)}">پروفایل</button>
+                        </div>
+                      `,
+                    })
+                  )
+                  .join('')}
+              </div>`
+            : `<div class="table-wrap">
+                <table class="data-table u-list-table">
+                  <thead>
+                    <tr>
+                      <th>مشتری</th>
+                      <th>دسته و علت</th>
+                      <th class="col-hide-sm">موضوع پیشنهادی</th>
+                      <th>عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${visibleRows
+                      .map(
+                        (row) => `<tr>
+                          <td>
+                            <strong>${esc(row.name)}</strong>
+                            <div class="small muted ltr">${esc(formatDisplayPhone(row.phone))}</div>
+                          </td>
+                          <td>
+                            <span class="pill pill-${esc(row.meta.tone)}">${esc(row.meta.label)}</span>
+                            <div class="small muted mt-1">${esc(row.reason)}</div>
+                          </td>
+                          <td class="col-hide-sm small">${esc(row.suggestedTopic)}</td>
+                          <td>
+                            <div class="toolbar gap-xs">
+                              <a class="btn btn-sm" href="${safeUrl(`tel:${formatDisplayPhone(row.phone)}`)}">📞</a>
+                              <button type="button" class="btn btn-sm btn-gold" data-q-log="${esc(row.phone)}" data-q-name="${esc(row.name)}" data-q-topic="${esc(row.suggestedTopic)}">✍️</button>
+                              <button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(row.phone)}">پروفایل</button>
+                            </div>
+                          </td>
+                        </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
           : '<div class="empty-state"><strong>عالی! 🎉</strong><span>صف تماس این دسته خالی است.</span></div>'
       }
     </section>
@@ -351,11 +398,14 @@ function renderCrmCardsTab(profiles, role) {
   const canExport = role.isAdmin || role.permissions?.includes('*') || role.permissions?.includes('crm.export_csv') || role.permissions?.includes('crm.view');
   const canDlTpl = role.isAdmin || role.permissions?.includes('*') || role.permissions?.includes('crm.download_template') || role.permissions?.includes('crm.view');
 
+  const viewMode = getSavedViewMode('crm', 'c');
+
   return `
     <section class="panel">
       <div class="panel-header">
         <h3>📇 کارت‌های مشتریان CRM (${faNumber(visible.length)})</h3>
         <div class="toolbar">
+          ${renderViewToggleHtml('crm', viewMode)}
           ${canExport ? '<button type="button" class="btn btn-primary btn-sm" id="crm-exp-18">⬇️ خروجی اکسل CRM (۱۸ ستون)</button>' : ''}
           ${canDlTpl ? '<button type="button" class="btn btn-sm" id="crm-dl-tpl18">📄 دانلود نمونه فایل CRM</button>' : ''}
         </div>
@@ -380,33 +430,78 @@ function renderCrmCardsTab(profiles, role) {
           .join('')}
       </div>
 
-      <div class="card-grid">
-        ${
-          visible.length
-            ? visible
-                .slice(0, 60)
-                .map(
-                  (p) => `
-              <article class="order-card clickable-card" data-open-profile="${esc(p.phone)}">
-                <div class="order-card-top">
-                  <div>
-                    <strong>${esc(p.name)}</strong>
-                    <div class="small muted ltr">${esc(p.displayPhone)} · ${esc(p.city || '—')}</div>
-                  </div>
-                  ${p.hasNoAnswerNote ? '<span class="pill pill-bad">جواب نداده</span>' : ''}
-                </div>
-                <div class="small">
-                  ${p.taste.favProduct ? `<div>❤️ ${esc(p.taste.favProduct)} (${esc(p.taste.color || '—')})</div>` : ''}
-                  ${p.taste.budget ? `<div>💰 بودجه: ${esc(p.taste.budget)}</div>` : ''}
-                  ${p.feedback ? `<div>💬 نظر: ${esc(p.feedback)}</div>` : ''}
-                  ${p.expertNotes[0] ? `<div class="muted">📝 ${esc(p.expertNotes[0].text)}</div>` : ''}
-                </div>
-              </article>`
-                )
-                .join('')
-            : '<div class="empty-state"><strong>کارتی در این فیلتر یافت نشد.</strong></div>'
-        }
-      </div>
+      ${
+        visible.length
+          ? viewMode === 'c'
+            ? `<div class="u-card-grid">
+                ${visible
+                  .slice(0, 60)
+                  .map((p) =>
+                    renderEntityCard({
+                      tone: p.hasNoAnswerNote ? 'bad' : p.totalRemaining > 0 ? 'warn' : p.isBuyer ? 'ok' : 'info',
+                      classes: 'clickable-card',
+                      attrs: `data-open-profile="${esc(p.phone)}"`,
+                      codeHtml: `<span class="u-code-pill">#${faNumber(p.code)}</span>`,
+                      titleHtml: esc(p.name),
+                      statusHtml: p.hasNoAnswerNote
+                        ? '<span class="pill pill-bad">جواب نداده</span>'
+                        : p.totalRemaining > 0
+                          ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span>`
+                          : '',
+                      metaItems: [
+                        `<span class="ltr mono">${esc(p.displayPhone)}</span>`,
+                        p.city ? `<span>📍 ${esc(p.city)}</span>` : '',
+                      ],
+                      highlightHtml: p.taste.favProduct
+                        ? `<span>❤️ ${esc(p.taste.favProduct)}${p.taste.color ? ` (${esc(p.taste.color)})` : ''}</span>`
+                        : '',
+                      bodyHtml: `
+                        <div class="small stack">
+                          ${p.taste.budget ? `<div>💰 بودجه: ${esc(p.taste.budget)}</div>` : ''}
+                          ${p.feedback ? `<div>💬 نظر: ${esc(p.feedback)}</div>` : ''}
+                          ${p.expertNotes[0] ? `<div class="muted">📝 ${esc(p.expertNotes[0].text)}</div>` : ''}
+                        </div>
+                      `,
+                    })
+                  )
+                  .join('')}
+              </div>`
+            : `<div class="table-wrap">
+                <table class="data-table u-list-table">
+                  <thead>
+                    <tr>
+                      <th>مشتری</th>
+                      <th class="col-hide-sm">سلیقه / بودجه</th>
+                      <th>یادداشت و وضعیت</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${visible
+                      .slice(0, 60)
+                      .map(
+                        (p) => `<tr class="clickable-row" data-open-profile="${esc(p.phone)}">
+                          <td>
+                            <strong class="u-code-pill">#${faNumber(p.code)}</strong>
+                            <strong>${esc(p.name)}</strong>
+                            <div class="small muted ltr">${esc(p.displayPhone)} · ${esc(p.city || '—')}</div>
+                          </td>
+                          <td class="col-hide-sm small">
+                            ${p.taste.favProduct ? `❤️ ${esc(p.taste.favProduct)}` : '—'}
+                            ${p.taste.budget ? `<div class="muted">💰 ${esc(p.taste.budget)}</div>` : ''}
+                          </td>
+                          <td class="small">
+                            ${p.hasNoAnswerNote ? '<span class="pill pill-bad">جواب نداده</span> ' : ''}
+                            ${p.totalRemaining > 0 ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span> ` : ''}
+                            <div class="muted">${esc(p.expertNotes[0]?.text || p.feedback || '—')}</div>
+                          </td>
+                        </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
+          : '<div class="empty-state"><strong>کارتی در این فیلتر یافت نشد.</strong></div>'
+      }
     </section>
   `;
 }
@@ -517,6 +612,7 @@ function renderImportTab() {
 
 function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
   attachJalaliPickers(root);
+  bindViewToggleEvents(root, 'crm', () => renderCrmView(root, ctx));
   if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact') {
     bindCallAnalyticsDashboardEvents(root, {
       ...analyticsBundle,

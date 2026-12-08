@@ -36,6 +36,28 @@ const MAX_LINK_IMAGE_BYTES = 1.5 * 1024 * 1024; // 1.5MB per data:image
 const TOKEN_TTL_SECONDS = Number(process.env.TOKEN_TTL_SECONDS || 86400 * 7); // 7 روز
 const LINK_RATE_WINDOW_MS = Number(process.env.LINK_RATE_WINDOW_MS || 60_000);
 const LINK_RATE_MAX = Number(process.env.LINK_RATE_MAX || 10);
+const API_RATE_WINDOW_MS = Number(process.env.API_RATE_WINDOW_MS || 60_000);
+const API_RATE_MAX = Number(process.env.API_RATE_MAX || 240);
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function safeJsonParse(raw) {
+  return JSON.parse(raw, (key, val) => (DANGEROUS_KEYS.has(key) ? undefined : val));
+}
+
+function stripDangerousKeys(value) {
+  if (Array.isArray(value)) {
+    return value.map(stripDangerousKeys);
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (DANGEROUS_KEYS.has(k)) continue;
+      out[k] = stripDangerousKeys(v);
+    }
+    return out;
+  }
+  return value;
+}
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BACKUPS_DIR, { recursive: true });
@@ -131,6 +153,26 @@ function checkLinkRateLimit(req) {
   return true;
 }
 
+// Per-IP general API rate limiter
+const apiRateMap = new Map();
+function checkApiRateLimit(req) {
+  const ip = clientIp(req);
+  const now = Date.now();
+  const bucket = (apiRateMap.get(ip) || []).filter((ts) => now - ts < API_RATE_WINDOW_MS);
+  if (bucket.length >= API_RATE_MAX) {
+    apiRateMap.set(ip, bucket);
+    return false;
+  }
+  bucket.push(now);
+  apiRateMap.set(ip, bucket);
+  if (apiRateMap.size > 5000) {
+    for (const [k, v] of apiRateMap.entries()) {
+      if (!v.length || now - v[v.length - 1] > API_RATE_WINDOW_MS) apiRateMap.delete(k);
+    }
+  }
+  return true;
+}
+
 /**
  * ادغام ایمن بخش عمومی:
  * - جلوگیری از حذف دائمی سفارش‌های موجود روی سرور
@@ -140,8 +182,9 @@ const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArr
 
 /** مقدار هم‌نوع نباشد (مثلاً null به جای فهرست)، مقدار قبلی سرور حفظ می‌شود */
 function keepShape(prev = {}, incoming = {}) {
-  const out = { ...incoming };
+  const out = stripDangerousKeys(isPlainObject(incoming) ? incoming : {});
   for (const [key, val] of Object.entries(prev)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
     if (!(key in out)) out[key] = val;
     else if (Array.isArray(val) && !Array.isArray(out[key])) out[key] = val;
     else if (isPlainObject(val) && !isPlainObject(out[key])) out[key] = val;
@@ -199,6 +242,10 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}) {
     if (prevPublic[key]) merged[key] = keepMissingRows(prevPublic[key], incomingPublic[key]);
   }
   if (user.role !== 'admin') {
+    for (const restricted of ['users', 'roles', 'settings']) {
+      if (restricted in prevPublic) merged[restricted] = prevPublic[restricted];
+      else delete merged[restricted];
+    }
     if (prevPublic.templates) merged.templates = keepMissingRows(prevPublic.templates, incomingPublic.templates);
     if (isPlainObject(prevPublic.lists)) {
       const lists = { ...incomingPublic.lists };
@@ -257,12 +304,14 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user) {
   return merged;
 }
 
-const ALLOWED_ORIGINS = new Set(
-  (process.env.ALLOWED_ORIGINS || 'https://appassets.androidplatform.net')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
-);
+const rawAllowedOrigins = (process.env.ALLOWED_ORIGINS || 'https://appassets.androidplatform.net')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+if (rawAllowedOrigins.includes('*')) {
+  console.warn('SECURITY WARNING: Wildcard "*" in ALLOWED_ORIGINS is ignored for authenticated API safety.');
+}
+const ALLOWED_ORIGINS = new Set(rawAllowedOrigins.filter((o) => o !== '*'));
 
 const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -327,8 +376,12 @@ function verifyToken(token) {
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
-    const data = JSON.parse(base64UrlDecode(body));
-    if (!data.exp || data.exp < Math.floor(Date.now() / 1000)) return null;
+    const parsedHeader = safeJsonParse(base64UrlDecode(header));
+    if (!isPlainObject(parsedHeader) || parsedHeader.alg !== 'HS256' || parsedHeader.typ !== 'JWT') {
+      return null;
+    }
+    const data = safeJsonParse(base64UrlDecode(body));
+    if (!isPlainObject(data) || !data.exp || data.exp < Math.floor(Date.now() / 1000)) return null;
     return data;
   } catch {
     return null;
@@ -347,7 +400,7 @@ function readDb() {
     return { publicPart: {}, privatePart: {}, rev: 1, updatedAt: Date.now() };
   }
   try {
-    const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    const parsed = safeJsonParse(fs.readFileSync(DB_FILE, 'utf8'));
     if (isPlainObject(parsed)) return parsed;
   } catch (err) {
     console.error('DB read failed:', err.message);
@@ -393,7 +446,7 @@ function readJsonBody(req, limit = MAX_BODY_BYTES) {
         return;
       }
       try {
-        const parsed = JSON.parse(text);
+        const parsed = safeJsonParse(text);
         if (!parsed || typeof parsed !== 'object') throw new Error('bad');
         resolve(parsed);
       } catch {
@@ -406,7 +459,7 @@ function readJsonBody(req, limit = MAX_BODY_BYTES) {
 
 function setCommonHeaders(req, res) {
   const origin = req.headers.origin;
-  if (origin && (ALLOWED_ORIGINS.has('*') || ALLOWED_ORIGINS.has(origin))) {
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
@@ -415,11 +468,22 @@ function setCommonHeaders(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  if (req.socket?.encrypted || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
 }
 
 function sendJson(req, res, status, payload) {
   setCommonHeaders(req, res);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+  });
   res.end(JSON.stringify(payload));
 }
 
@@ -447,6 +511,10 @@ async function handleApi(req, res, pathname) {
     res.writeHead(204);
     res.end();
     return;
+  }
+
+  if (pathname !== '/api/v1/health' && !checkApiRateLimit(req)) {
+    return sendJson(req, res, 429, { error: 'تعداد درخواست‌ها بیش از حد مجاز است. کمی صبر کنید.' });
   }
 
   if (pathname === '/api/v1/health' && req.method === 'GET') {
@@ -507,7 +575,7 @@ async function handleApi(req, res, pathname) {
     if (!checkLinkRateLimit(req)) {
       return sendJson(req, res, 429, { error: 'تعداد درخواست‌های ثبت سفارش بیش از حد مجاز است. کمی بعد تلاش کنید.' });
     }
-    const body = await readJsonBody(req, 13 * 1024 * 1024);
+    const body = await readJsonBody(req, 8 * 1024 * 1024);
     const name = cleanStr(body.name, 80);
     const phone = cleanStr(body.phone, 24);
     const product = cleanStr(body.product, 160);
@@ -534,7 +602,7 @@ async function handleApi(req, res, pathname) {
     const db = readDb();
     const list = Array.isArray(db.publicPart?.linkOrders) ? [...db.publicPart.linkOrders] : [];
     const newItem = {
-      id: `lnk_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+      id: `lnk_${crypto.randomBytes(16).toString('hex')}`,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       name,
@@ -717,7 +785,7 @@ function serveStatic(req, res, pathname) {
   setCommonHeaders(req, res);
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; frame-ancestors 'self';"
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';"
   );
   res.setHeader('Cache-Control', ext === '.html' ? 'no-cache' : 'public, max-age=3600');
   res.writeHead(200, { 'Content-Type': contentType });

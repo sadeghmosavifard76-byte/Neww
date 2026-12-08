@@ -29,6 +29,7 @@ import {
 } from '../core/crmEngine.js';
 import { ORDER_STATUSES } from '../core/store.js';
 import { renderTierBadgeButton, renderTierProgressBarHtml, calculateCustomerTier } from '../core/tiers.js';
+import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
 import { accRepo, EXPENSE_CATEGORIES } from '../core/accountingEngine.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { attachTomanFormatter, attachJalaliPickers } from '../ui/jalaliPicker.js';
@@ -293,6 +294,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             <h2>${esc(p.name)}</h2>
             <span class="prof-header-pill">#${faNumber(p.code)}</span>
             ${renderTierBadgeButton(tierInfo, { compact: false, showPoints: true, customerName: p.name })}
+            ${p.totalRemaining > 0 ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span>` : ''}
           </div>
           <div class="toolbar prof-header-meta">
             <span class="mono ltr">${esc(p.displayPhone)}</span>
@@ -370,6 +372,31 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         </div>
       </section>
 
+      ${
+        p.totalDeposit > 0 || p.totalRemaining > 0
+          ? `<section class="card pay-summary-banner ${p.totalRemaining > 0 ? 'pay-summary-warn' : 'pay-summary-ok'}">
+              <div class="toolbar justify-between">
+                <strong>💳 وضعیت بیعانه و مانده حساب مشتری</strong>
+                <span class="pill pill-${esc(p.paymentTotals?.settlementTone || (p.totalRemaining > 0 ? 'warn' : 'ok'))}">${esc(p.paymentTotals?.settlementLabel || (p.totalRemaining > 0 ? 'دارای مانده بیعانه' : 'تسویه‌شده'))}</span>
+              </div>
+              <div class="pay-summary-grid">
+                <div class="pay-summary-cell">
+                  <span class="small muted">جمع بیعانه / پرداختی</span>
+                  <strong>${formatToman(p.totalDeposit > 0 ? p.totalDeposit : p.totalPaid)}</strong>
+                </div>
+                <div class="pay-summary-cell">
+                  <span class="small muted">مانده قابل دریافت</span>
+                  <strong class="${p.totalRemaining > 0 ? 'text-bad' : 'text-ok'}">${formatToman(p.totalRemaining)}</strong>
+                </div>
+                <div class="pay-summary-cell">
+                  <span class="small muted">سفارش‌های مانده‌دار</span>
+                  <strong>${faNumber(p.openBalanceOrdersCount || 0)} سفارش</strong>
+                </div>
+              </div>
+            </section>`
+          : ''
+      }
+
       <!-- 3. جعبه باشگاه مشتریان -->
       <section class="card club-box club-${esc(clubTone)} stack">
         <div class="toolbar justify-between">
@@ -414,7 +441,10 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       <details class="prof-section" data-sec="orders" ${openMap.orders !== false ? 'open' : ''}>
         <summary class="prof-summary">
           <span>🧾 سفارش‌ها و سابقه خرید (${faNumber(p.orders.length)})</span>
-          ${unshippedCnt > 0 ? `<span class="pill pill-warn">${faNumber(unshippedCnt)} ارسال‌نشده</span>` : ''}
+          <span class="toolbar gap-xs">
+            ${p.totalRemaining > 0 ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span>` : ''}
+            ${unshippedCnt > 0 ? `<span class="pill pill-warn">${faNumber(unshippedCnt)} ارسال‌نشده</span>` : ''}
+          </span>
         </summary>
         <div class="prof-section-body stack">
           ${
@@ -422,8 +452,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
               ? p.orders
                   .map((o) => {
                     const st = ORDER_STATUSES[o.status] || { label: o.status, tone: 'muted' };
+                    const pay = o.payment || calculateOrderPaymentStatus(o, o.om, accRepo.getData().orderFin?.[o.id] || null);
                     return `
-                  <article class="order-card">
+                  <article class="order-card ${pay.hasRemaining ? 'order-card-rem' : ''}">
                     <div class="order-card-top">
                       <div>
                         <strong>سفارش #${faNumber(o.stableCode)} · ${esc(o.product)}</strong>
@@ -431,15 +462,25 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                           ${displayJalali(o.date)} · ${esc(o.color || '—')} / سایز ${esc(o.size || '—')} · پرداخت: ${esc(OM_PAYMENT_LABELS[o.om.payment] || 'ثبت‌نشده')}
                         </div>
                       </div>
-                      <div class="toolbar">
+                      <div class="toolbar gap-xs">
                         <span class="pill pill-${esc(o.om.cancelled ? 'bad' : st.tone)}">${esc(o.om.cancelled ? 'کنسل‌شده' : st.label)}</span>
-                        ${o.om.depositOnly ? '<span class="pill pill-warn">فقط بیعانه</span>' : ''}
+                        <span class="pill pill-${esc(pay.tone)}">${esc(pay.label)}</span>
                       </div>
                     </div>
-                    <div class="toolbar justify-between small">
-                      <span>مبلغ: <strong>${formatToman(o.amountToman)}</strong> · هزینه سفارش: ${formatToman(o.om.orderCost)}</span>
-                      ${o.returned ? `<span class="pill pill-warn">برگشتی: ${formatToman(o.returned)}</span>` : ''}
+                    <div class="pay-inline-grid small">
+                      <span>مبلغ کل: <strong>${formatToman(pay.gross)}</strong></span>
+                      <span>بیعانه / پرداختی: <strong>${formatToman(pay.deposit > 0 ? pay.deposit : pay.paid)}</strong></span>
+                      <span>مانده: <strong class="${pay.hasRemaining ? 'text-bad' : 'text-ok'}">${formatToman(pay.remaining)}</strong></span>
+                      <span>هزینه سفارش: ${formatToman(o.om.orderCost)}</span>
                     </div>
+                    ${
+                      pay.hasRemaining || o.returned
+                        ? `<div class="toolbar gap-xs small">
+                            ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false })}
+                            ${o.returned ? `<span class="pill pill-warn">برگشتی: ${formatToman(o.returned)}</span>` : ''}
+                          </div>`
+                        : ''
+                    }
                     ${o.exchangeSummary ? `<div class="small pill pill-gold">${esc(o.exchangeSummary)}</div>` : ''}
                     <div class="order-actions">
                       <button type="button" class="btn btn-sm btn-primary" data-prof-edit-om="${esc(o.id)}">✏️ ویرایش مالی / مرجوعی / تعویض</button>

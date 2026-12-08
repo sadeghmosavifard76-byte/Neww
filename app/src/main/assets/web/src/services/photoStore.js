@@ -6,13 +6,15 @@
  * 2. بانک عکس‌های آماده برای ارسال تکی و ارسال انبوه نوبتی در پیام‌رسان‌ها
  */
 
-import { uid, cleanText } from '../core/security.js';
+import { uid, cleanText, safeImageDataUrl } from '../core/security.js';
 
 const DB_NAME = 'EmperorLeatherPhotosV4';
 const STORE_ORDER_PHOTOS = 'order_photos';
 const STORE_PROMO_PHOTOS = 'promo_photos';
 const RETENTION_DAYS = 90;
 const MAX_PHOTOS_PER_ORDER = 8;
+const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB
+const ALLOWED_IMAGE_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 
 function openPhotoDb() {
   return new Promise((resolve, reject) => {
@@ -43,8 +45,13 @@ function openPhotoDb() {
  */
 export function compressImageFile(file) {
   return new Promise((resolve, reject) => {
-    if (!file || !String(file.type || '').startsWith('image/')) {
-      reject(new Error('فایل انتخاب‌شده تصویر معتبر نیست.'));
+    const mime = String(file?.type || '').toLowerCase();
+    if (!file || !ALLOWED_IMAGE_MIME.has(mime)) {
+      reject(new Error('فقط تصاویر استاندارد JPG، PNG یا WebP مجاز هستند (فایل SVG پذیرفته نمی‌شود).'));
+      return;
+    }
+    if (Number(file.size) > MAX_UPLOAD_IMAGE_BYTES) {
+      reject(new Error('حجم تصویر انتخاب‌شده نباید بیشتر از ۱۰ مگابایت باشد.'));
       return;
     }
     const url = URL.createObjectURL(file);
@@ -206,7 +213,9 @@ export async function deletePromoPhoto(id) {
 export async function copyDataUrlImageToClipboard(dataUrl) {
   try {
     if (!navigator.clipboard || typeof ClipboardItem === 'undefined') return false;
-    const res = await fetch(dataUrl);
+    const validated = safeImageDataUrl(dataUrl);
+    if (!validated) return false;
+    const res = await fetch(validated);
     const srcBlob = await res.blob();
     const img = await createImageBitmap(srcBlob);
     const canvas = document.createElement('canvas');

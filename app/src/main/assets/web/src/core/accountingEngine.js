@@ -15,6 +15,7 @@
 import { cleanText, safeJsonParse, sanitizeCsvCell, sha256Hex, hasPermission } from './security.js';
 import { toLatinDigits, faNumber, toJalaliISO, normalizePersian, jalaliToGregorian } from './jalali.js';
 import { crmRepo, orderAmountToman, detectPaymentMethod, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone } from './crmEngine.js';
+import { calculateOrderPaymentStatus } from './paymentStatus.js';
 
 const ACC_STORAGE_KEY = 'emperor_acc_v5';
 const MAX_SAFE_TOMAN = 50_000_000_000; // سقف منطقی ۵۰ میلیارد تومان برای هر ردیف
@@ -614,9 +615,8 @@ export const Calc = Object.freeze({
       }
     }
 
-    const depositToman = Money.roundMoney(
-      Number(order.depositRial) > 0 ? Number(order.depositRial) / 10 : Number(order.deposit) || 0
-    );
+    const payStatus = calculateOrderPaymentStatus(order, om, orderFin);
+    const depositToman = payStatus.deposit;
 
     if (cancelled) {
       return {
@@ -632,7 +632,9 @@ export const Calc = Object.freeze({
         returnAmount: 0,
         netSales: 0,
         depositToman: 0,
+        paidAmount: 0,
         remainingDeposit: 0,
+        paymentStatus: payStatus,
         commission: 0,
         buy: 0,
         ship: 0,
@@ -663,7 +665,9 @@ export const Calc = Object.freeze({
         returnAmount: 0,
         netSales: 0,
         depositToman,
-        remainingDeposit: Math.max(0, gross - depositToman),
+        paidAmount: payStatus.paid,
+        remainingDeposit: payStatus.remaining,
+        paymentStatus: payStatus,
         commission: 0,
         buy: 0,
         ship: 0,
@@ -729,7 +733,9 @@ export const Calc = Object.freeze({
       returnAmount,
       netSales,
       depositToman,
-      remainingDeposit: 0,
+      paidAmount: payStatus.paid,
+      remainingDeposit: payStatus.remaining,
+      paymentStatus: payStatus,
       commission,
       buy,
       ship,
@@ -1430,7 +1436,7 @@ export const Reports = Object.freeze({
       const fin = accData.orderFin?.[o.id] || {};
       const r = Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp);
       if (r.cancelled) continue;
-      if (r.depositOnly) {
+      if (r.depositOnly || r.remainingDeposit > 0) {
         deposits.push({
           orderId: o.id,
           code: o.code,
@@ -1440,9 +1446,12 @@ export const Reports = Object.freeze({
           product: o.product,
           gross: r.gross,
           deposit: r.depositToman,
+          paid: r.paidAmount ?? r.depositToman,
           remaining: r.remainingDeposit,
+          depositOnly: r.depositOnly,
+          paymentStatus: r.paymentStatus,
         });
-        continue;
+        if (r.depositOnly) continue;
       }
       if (!INSTALLMENT_PLATFORMS.includes(r.payKey)) continue;
       const expectedNet = Math.max(0, r.netSales - r.commission);

@@ -9,7 +9,7 @@
  *    - عدم بازگردانی سفارش‌های بایگانی/حذف‌شده هنگام ادغام چنددستگاهی
  */
 
-import { sessionStore } from '../core/security.js';
+import { sessionStore, safeJsonParse } from '../core/security.js';
 import { store } from '../core/store.js';
 import { crmRepo } from '../core/crmEngine.js';
 import { accRepo } from '../core/accountingEngine.js';
@@ -160,6 +160,9 @@ class DockerRestAdapter {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       throw new Error('آدرس سرور باید با https:// یا http:// شروع شود.');
     }
+    if (parsed.username || parsed.password) {
+      throw new Error('آدرس سرور نباید شامل نام کاربری یا رمز عبور باشد.');
+    }
   }
 
   async #request(path, options = {}) {
@@ -180,7 +183,7 @@ class DockerRestAdapter {
         signal: controller.signal,
       });
       const text = await res.text();
-      const json = text ? JSON.parse(text) : null;
+      const json = text ? safeJsonParse(text, null) : null;
       if (!res.ok) {
         const err = new Error(json?.error || json?.message || `HTTP ${res.status}`);
         err.status = res.status;

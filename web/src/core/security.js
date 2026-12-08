@@ -37,20 +37,49 @@ export function esc(value) {
 export function safeUrl(url) {
   const raw = String(url ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim();
   if (!raw) return '#';
-  if (/^(https?:|tel:|sms:|mailto:)/i.test(raw)) {
+  if (/^(tel:|sms:|mailto:)/i.test(raw)) {
     return raw.replace(/["'<>`]/g, (ch) => encodeURIComponent(ch));
+  }
+  if (/^https?:/i.test(raw)) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '#';
+      if (parsed.username || parsed.password) return '#';
+      return parsed.toString().replace(/["'<>`]/g, (ch) => encodeURIComponent(ch));
+    } catch {
+      return '#';
+    }
   }
   return '#';
 }
 
 /**
- * محافظت سلول‌های CSV/Excel در برابر Formula Injection (=, +, -, @)
+ * اعتبارسنجی امن تصویر Base64 (فقط JPEG/PNG/WebP — مسدودسازی SVG و سایر پروتکل‌ها)
+ * @param {unknown} url
+ * @param {number} maxLen
+ * @returns {string}
+ */
+export function safeImageDataUrl(url, maxLen = 2_400_000) {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > maxLen) return '';
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+/**
+ * محافظت سلول‌های CSV/Excel در برابر Formula Injection (=, +, -, @, |)
  * @param {unknown} value
  * @returns {string}
  */
 export function sanitizeCsvCell(value) {
-  let str = String(value ?? '').replace(/\r?\n/g, ' ').trim();
-  if (/^[=+\-@\t\r]/.test(str)) {
+  let str = String(value ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/\r?\n/g, ' ')
+    .trim();
+  if (/^[=+\-@|\t\r]/.test(str)) {
     str = `'${str}`;
   }
   return `"${str.replace(/"/g, '""')}"`;

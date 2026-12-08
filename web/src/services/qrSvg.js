@@ -434,40 +434,73 @@ export function openPrintableQrLabelDialog(order) {
           showToast('پنجره چاپ توسط مرورگر مسدود شد؛ لطفاً مجوز Pop-up را فعال کنید.', 'warn');
           return;
         }
-        const docHtml = `<!DOCTYPE html>
-<html lang="fa" dir="rtl">
-<head>
-<meta charset="UTF-8" />
-<title>برچسب سفارش #${esc(String(oc))}</title>
-<style>
-  body { font-family: Tahoma, sans-serif; direction: rtl; margin: 16px; color: #111; }
-  .lbl { border: 2px solid #222; border-radius: 10px; padding: 14px; max-width: 360px; margin: 0 auto; }
-  .head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dashed #999; padding-bottom: 8px; margin-bottom: 10px; font-weight: bold; }
-  .qr { text-align: center; margin: 10px 0; }
-  .row { font-size: 13px; margin: 4px 0; line-height: 1.6; }
-  .mono { font-family: monospace; direction: ltr; display: inline-block; }
-  @media print { body { margin: 0; } }
-</style>
-</head>
-<body>
-  <div class="lbl">
-    <div class="head">
-      <span>امپراطور چرم</span>
-      <span>سفارش #${esc(faNumber(oc))}</span>
-    </div>
-    <div class="qr">${svgMarkup}</div>
-    <div class="row"><strong>گیرنده:</strong> ${esc(order.customerName || '—')}</div>
-    <div class="row"><strong>موبایل:</strong> <span class="mono">${esc(order.displayPhone || order.phone || '—')}</span></div>
-    <div class="row"><strong>شهر:</strong> ${esc(order.city || '—')} · <strong>کدپستی:</strong> <span class="mono">${esc(order.postal_code || '—')}</span></div>
-    <div class="row"><strong>آدرس:</strong> ${esc(order.address || '—')}</div>
-    <div class="row"><strong>محصول:</strong> ${esc(order.product || '—')} (${esc(order.color || '—')} / ${esc(order.size || '—')})</div>
-    ${bc ? `<div class="row"><strong>بارکد پست:</strong> <span class="mono">${esc(bc)}</span></div>` : ''}
-  </div>
-</body>
-</html>`;
-        win.document.open();
-        win.document.write(docHtml);
-        win.document.close();
+        const doc = win.document;
+        doc.documentElement.lang = 'fa';
+        doc.documentElement.dir = 'rtl';
+        doc.head.textContent = '';
+        doc.body.textContent = '';
+
+        const metaCharset = doc.createElement('meta');
+        metaCharset.setAttribute('charset', 'UTF-8');
+        const metaCsp = doc.createElement('meta');
+        metaCsp.httpEquiv = 'Content-Security-Policy';
+        metaCsp.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data:;";
+        const titleEl = doc.createElement('title');
+        titleEl.textContent = `برچسب سفارش #${String(oc)}`;
+        const styleEl = doc.createElement('style');
+        styleEl.textContent =
+          'body{font-family:Tahoma,sans-serif;direction:rtl;margin:16px;color:#111}' +
+          '.lbl{border:2px solid #222;border-radius:10px;padding:14px;max-width:360px;margin:0 auto}' +
+          '.head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px dashed #999;padding-bottom:8px;margin-bottom:10px;font-weight:bold}' +
+          '.qr{text-align:center;margin:10px 0}.row{font-size:13px;margin:4px 0;line-height:1.6}' +
+          '.mono{font-family:monospace;direction:ltr;display:inline-block}@media print{body{margin:0}}';
+        doc.head.append(metaCharset, metaCsp, titleEl, styleEl);
+
+        const lbl = doc.createElement('div');
+        lbl.className = 'lbl';
+
+        const head = doc.createElement('div');
+        head.className = 'head';
+        const brandSpan = doc.createElement('span');
+        brandSpan.textContent = 'امپراطور چرم';
+        const ordSpan = doc.createElement('span');
+        ordSpan.textContent = `سفارش #${faNumber(oc)}`;
+        head.append(brandSpan, ordSpan);
+        lbl.appendChild(head);
+
+        const qrWrap = doc.createElement('div');
+        qrWrap.className = 'qr';
+        const svgDoc = new DOMParser().parseFromString(svgMarkup, 'image/svg+xml');
+        if (svgDoc.documentElement && svgDoc.documentElement.tagName.toLowerCase() === 'svg') {
+          qrWrap.appendChild(doc.importNode(svgDoc.documentElement, true));
+        }
+        lbl.appendChild(qrWrap);
+
+        const addRow = (label, value, isMono = false) => {
+          const row = doc.createElement('div');
+          row.className = 'row';
+          const st = doc.createElement('strong');
+          st.textContent = `${label}: `;
+          row.appendChild(st);
+          if (isMono) {
+            const sp = doc.createElement('span');
+            sp.className = 'mono';
+            sp.textContent = String(value || '—');
+            row.appendChild(sp);
+          } else {
+            row.appendChild(doc.createTextNode(String(value || '—')));
+          }
+          lbl.appendChild(row);
+        };
+
+        addRow('گیرنده', order.customerName || '—');
+        addRow('موبایل', order.displayPhone || order.phone || '—', true);
+        addRow('شهر / کدپستی', `${order.city || '—'} · ${order.postal_code || '—'}`);
+        addRow('آدرس', order.address || '—');
+        addRow('محصول', `${order.product || '—'} (${order.color || '—'} / ${order.size || '—'})`);
+        if (bc) addRow('بارکد پست', bc, true);
+
+        doc.body.appendChild(lbl);
         win.focus();
         setTimeout(() => {
           try {

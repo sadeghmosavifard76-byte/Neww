@@ -14,6 +14,12 @@ import { ordersMetaRepo, matchAll, applyMatch } from '../core/ordersEngine.js';
 import { parsePostalReceiptText } from '../services/importExport.js';
 import { extractReceiptFromFile, openPostalPrintModal } from '../services/pdfReceiptService.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
+import {
+  getSavedViewMode,
+  renderViewToggleHtml,
+  bindViewToggleEvents,
+  renderEntityCard,
+} from '../ui/listCards.js';
 import { syncLinkOrderBack } from './ordersLinkModal.js';
 
 let searchQuery = '';
@@ -44,6 +50,8 @@ export function renderParcelsView(root, ctx) {
     .slice(0, 6)
     .map(([label, value]) => ({ label, value, display: `${faNumber(value)} مرسوله` }));
 
+  const viewMode = getSavedViewMode('parcels', 'c');
+
   root.innerHTML = `
     <section class="kpi-grid">
       <div class="kpi-card info">
@@ -64,6 +72,7 @@ export function renderParcelsView(root, ctx) {
       <div class="panel-header">
         <h3>📮 جستجو، ورود رسید و تطبیق هوشمند پستی</h3>
         <div class="toolbar">
+          ${renderViewToggleHtml('parcels', viewMode)}
           ${canSmart ? '<button type="button" class="btn btn-sm btn-gold" id="prc-rematch-btn">🧠 تطبیق مجدد ارسال‌نشده‌ها</button>' : ''}
           <button type="button" class="btn btn-sm" id="prc-print-btn">🖨️ چاپ برچسب پستی</button>
           ${canImport ? '<button type="button" class="btn btn-primary btn-sm" id="prc-import-btn">📄 ورود رسید پست (PDF / متن / CSV)</button>' : ''}
@@ -87,27 +96,63 @@ export function renderParcelsView(root, ctx) {
 
       ${
         parcels.length
-          ? `<div class="card-grid">
-              ${parcels
-                .map(
-                  (p) => `
-                <article class="order-card">
-                  <div class="order-card-top">
-                    <div>
-                      <strong>${esc(p.name)}</strong>
-                      <div class="small muted">${esc(p.city)} · ${displayJalali(p.date)}</div>
-                    </div>
-                    <span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل به سفارش' : 'آزاد'}</span>
-                  </div>
-                  <div class="mono ltr small fw-bold">${esc(p.barcode)}</div>
-                  <div class="order-actions">
-                    <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(p.barcode)}`)}" target="_blank" rel="noopener noreferrer">پیگیری در پست ↗</a>
-                    ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">مشاهده سفارش</button>` : ''}
-                  </div>
-                </article>`
-                )
-                .join('')}
-            </div>`
+          ? viewMode === 'c'
+            ? `<div class="u-card-grid">
+                ${parcels
+                  .map((p) =>
+                    renderEntityCard({
+                      tone: p.orderId ? 'ok' : 'warn',
+                      titleHtml: esc(p.name),
+                      statusHtml: `<span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل به سفارش' : 'آزاد'}</span>`,
+                      metaItems: [
+                        `<span>📍 ${esc(p.city || 'نامشخص')}</span>`,
+                        `<span>📅 ${displayJalali(p.date)}</span>`,
+                      ],
+                      highlightHtml: `<span class="mono ltr fw-bold">📦 ${esc(p.barcode)}</span>`,
+                      actionsHtml: `
+                        <div class="toolbar gap-xs">
+                          <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(p.barcode)}`)}" target="_blank" rel="noopener noreferrer">پیگیری در پست ↗</a>
+                          ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">مشاهده سفارش</button>` : ''}
+                        </div>
+                      `,
+                    })
+                  )
+                  .join('')}
+              </div>`
+            : `<div class="table-wrap">
+                <table class="data-table u-list-table">
+                  <thead>
+                    <tr>
+                      <th>گیرنده</th>
+                      <th class="col-hide-sm">شهر و تاریخ</th>
+                      <th>کد رهگیری</th>
+                      <th>وضعیت</th>
+                      <th>عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${parcels
+                      .map(
+                        (p) => `<tr>
+                          <td>
+                            <strong>${esc(p.name)}</strong>
+                            <div class="small muted show-sm-only">${esc(p.city || '—')} · ${displayJalali(p.date)}</div>
+                          </td>
+                          <td class="col-hide-sm small muted">${esc(p.city || '—')} · ${displayJalali(p.date)}</td>
+                          <td class="mono ltr small">${esc(p.barcode)}</td>
+                          <td><span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل' : 'آزاد'}</span></td>
+                          <td>
+                            <div class="toolbar gap-xs">
+                              <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(p.barcode)}`)}" target="_blank" rel="noopener noreferrer">پست ↗</a>
+                              ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">سفارش</button>` : ''}
+                            </div>
+                          </td>
+                        </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
           : '<div class="empty-state"><strong>مرسوله‌ای پیدا نشد.</strong></div>'
       }
     </section>
@@ -160,6 +205,7 @@ export function renderParcelsView(root, ctx) {
       renderParcelsView(root, ctx);
     });
   });
+  bindViewToggleEvents(root, 'parcels', () => renderParcelsView(root, ctx));
   root.querySelectorAll('[data-prc-ord]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.actions.openOrderDetail(btn.dataset.prcOrd));
   });

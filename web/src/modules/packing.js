@@ -12,9 +12,18 @@
 import { esc, can } from '../core/security.js';
 import { faNumber, displayJalali, formatToman, normalizePersian, toJalaliISO } from '../core/jalali.js';
 import { ordersMetaRepo, detectCityFromAddress, computeOrderDelayDays } from '../core/ordersEngine.js';
+import { crmRepo } from '../core/crmEngine.js';
+import { accRepo } from '../core/accountingEngine.js';
+import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
 import { openPrintableQrLabelDialog } from '../services/qrSvg.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import {
+  getSavedViewMode,
+  renderViewToggleHtml,
+  bindViewToggleEvents,
+  renderEntityCard,
+} from '../ui/listCards.js';
 
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
 let pkFl = 'all'; // 'all' | 'todo' | 'done'
@@ -129,6 +138,10 @@ export function renderPackingView(root, ctx) {
     groups.get(key).push({ ...o, detectedCity });
   }
 
+  const viewMode = getSavedViewMode('packing', 'c');
+  const crmOmMap = crmRepo.getData().om || {};
+  const accFinMap = accRepo.getData().orderFin || {};
+
   root.innerHTML = `
     <section class="panel stack">
       <div class="panel-header">
@@ -137,6 +150,7 @@ export function renderPackingView(root, ctx) {
           <p class="muted small">بسته‌بندی‌شده: ${faNumber(packedCount)} · باقی‌مانده: ${faNumber(todoCount)} (شامل همه سفارش‌های ارسال‌نشده حتی قدیمی)</p>
         </div>
         <div class="toolbar">
+          ${renderViewToggleHtml('packing', viewMode)}
           <button type="button" class="btn btn-sm btn-gold" id="pk-scan-btn">📷 اسکن بارکد / QR</button>
           <div class="chip-bar">
             <button type="button" class="chip ${pkFl === 'all' ? 'active' : ''}" data-pkfl="all">همه (${faNumber(allUnshipped.length)})</button>
@@ -170,36 +184,85 @@ export function renderPackingView(root, ctx) {
               <h3>${esc(label)}</h3>
               <span class="pill pill-warn">${faNumber(items.length)} مورد</span>
             </summary>
-            <div class="card-grid">
-              ${items
-                .map((o) => {
-                  const rem = Math.max(0, (o.amountToman || 0) - (o.deposit || 0));
-                  return `<article class="order-card ${o.packed ? 'flagged' : ''}">
-                    <div class="order-card-top">
-                      <label class="toolbar small fw-bold">
-                        <input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} />
-                        <span>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</span>
-                      </label>
-                      <span class="pill ${o.packed ? 'pill-ok' : 'pill-warn'}">${o.packed ? 'بسته‌بندی شد ✔' : 'در انتظار'}</span>
-                    </div>
-                    <div class="small muted">
-                      ${esc(o.detectedCity)} · ${esc(o.product)} (${esc(o.color || '—')} / ${esc(o.size || '—')}) · ${displayJalali(o.date)}
-                    </div>
-                    ${rem > 0 ? `<div class="pill pill-bad">⚠️ مانده تسویه: ${formatToman(rem)}</div>` : ''}
-                    <div class="small muted">${esc(o.address || 'آدرس ثبت نشده')}</div>
-                    <div class="order-actions">
-                      <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 جزئیات / ثبت بارکد</button>
-                      <button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">🖨️ برچسب QR</button>
-                    </div>
-                  </article>`;
-                })
-                .join('')}
-            </div>
+            ${
+              viewMode === 'c'
+                ? `<div class="u-card-grid">
+                    ${items
+                      .map((o) => {
+                        const pay = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null);
+                        return renderEntityCard({
+                          tone: o.packed ? 'ok' : pay.hasRemaining ? 'bad' : 'warn',
+                          classes: o.packed ? 'is-flagged' : '',
+                          leadingHtml: `<input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="تیک بسته‌بندی سفارش ${faNumber(o.oc || o.code)}" />`,
+                          codeHtml: `<span class="u-code-pill">#${faNumber(o.oc || o.code)}</span>`,
+                          titleHtml: esc(o.customerName),
+                          statusHtml: `<span class="pill ${o.packed ? 'pill-ok' : 'pill-warn'}">${o.packed ? 'بسته‌بندی شد ✔' : 'در انتظار'}</span>`,
+                          metaItems: [
+                            `<span>📍 ${esc(o.detectedCity)}</span>`,
+                            `<span>📅 ${displayJalali(o.date)}</span>`,
+                          ],
+                          highlightHtml: `<span>👞 ${esc(o.product)} <span class="small muted">(${esc(o.color || '—')} / ${esc(o.size || '—')})</span></span>`,
+                          financeHtml: pay.hasRemaining
+                            ? `<div class="toolbar gap-xs">${renderPaymentStatusPillsHtml(pay, { compact: false, showWhenSettled: false })}</div>`
+                            : '',
+                          stripHtml: `<div class="small muted">📮 ${esc(o.address || 'آدرس ثبت نشده')}</div>`,
+                          actionsHtml: `
+                            <div class="toolbar gap-xs">
+                              <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 جزئیات / ثبت بارکد</button>
+                              <button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">🖨️ برچسب QR</button>
+                            </div>
+                          `,
+                        });
+                      })
+                      .join('')}
+                  </div>`
+                : `<div class="table-wrap">
+                    <table class="data-table u-list-table">
+                      <thead>
+                        <tr>
+                          <th>✓</th>
+                          <th>سفارش و مشتری</th>
+                          <th class="col-hide-sm">محصول و شهر</th>
+                          <th>تسویه</th>
+                          <th>عملیات</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${items
+                          .map((o) => {
+                            const pay = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null);
+                            return `<tr>
+                              <td><input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="بسته‌بندی" /></td>
+                              <td>
+                                <strong class="u-code-pill">#${faNumber(o.oc || o.code)}</strong>
+                                <strong>${esc(o.customerName)}</strong>
+                                <div class="small muted show-sm-only">${esc(o.product)} · ${esc(o.detectedCity)}</div>
+                              </td>
+                              <td class="col-hide-sm">
+                                ${esc(o.product)} (${esc(o.color || '—')} / ${esc(o.size || '—')})
+                                <div class="small muted">${esc(o.detectedCity)} · ${displayJalali(o.date)}</div>
+                              </td>
+                              <td>${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: true })}</td>
+                              <td>
+                                <div class="toolbar gap-xs">
+                                  <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 بارکد</button>
+                                  <button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">QR</button>
+                                </div>
+                              </td>
+                            </tr>`;
+                          })
+                          .join('')}
+                      </tbody>
+                    </table>
+                  </div>`
+            }
           </details>`;
             })
             .join('')
     }
   `;
+
+  bindViewToggleEvents(root, 'packing', () => renderPackingView(root, ctx));
 
   root.querySelector('#pk-scan-btn')?.addEventListener('click', () => {
     openCameraScannerModal({

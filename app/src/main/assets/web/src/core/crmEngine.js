@@ -20,6 +20,7 @@ import {
 } from './jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { calculateCustomerTier } from './tiers.js';
+import { calculateOrderPaymentStatus, calculateCustomerPaymentTotals } from './paymentStatus.js';
 
 export const CRM_KEYS = Object.freeze({
   crm: 'emperor_crm_v4',
@@ -817,16 +818,22 @@ export function buildAllCustomerProfiles(appState) {
         if (payMethod !== 'unset') paymentCounts.set(payMethod, (paymentCounts.get(payMethod) || 0) + 1);
       }
 
+      const omMerged = { ...om, payment: payMethod, type, orderCost: ordCost, cancelled: isCancelled };
+      const payment = calculateOrderPaymentStatus(o, omMerged);
+
       orderSummaries.push({
         ...o,
         stableCode: data.codes.orders[o.id] || o.code || 1001,
         amountToman: amount,
-        om: { ...om, payment: payMethod, type, orderCost: ordCost, cancelled: isCancelled },
+        om: omMerged,
+        payment,
         returned,
         exchangeSummary,
         unshipped: !isCancelled && (o.status === 'pending' || o.status === 'packing'),
       });
     }
+
+    const paymentTotals = calculateCustomerPaymentTotals(orderSummaries, data.om);
 
     const manualExpenses = Array.isArray(cx.expenses) ? cx.expenses : [];
     const manualCostsTotal = manualExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
@@ -940,6 +947,11 @@ export function buildAllCustomerProfiles(appState) {
       manualCostsTotal,
       totalCosts,
       netValue,
+      paymentTotals,
+      totalDeposit: paymentTotals.totalDeposit,
+      totalPaid: paymentTotals.totalPaid,
+      totalRemaining: paymentTotals.totalRemaining,
+      openBalanceOrdersCount: paymentTotals.openBalanceOrdersCount,
       successfulCount,
       pointsEligibleAmount,
       points,
@@ -1077,6 +1089,11 @@ function buildSmartNote(p, today) {
     sentences.push('هنوز سفارشی ثبت نکرده و در وضعیت مخاطب/سرنخ است.');
   }
 
+  if (p.totalRemaining > 0) {
+    sentences.push(
+      `💳 مانده قابل دریافت: ${formatToman(p.totalRemaining)} (از ${faNumber(p.openBalanceOrdersCount)} سفارش بیعانه‌دار · جمع بیعانه پرداختی: ${formatToman(p.totalDeposit)}).`
+    );
+  }
   if (p.returnCount > 0 || p.exchangeCount > 0) {
     sentences.push(`سابقه ${faNumber(p.returnCount)} مرجوعی و ${faNumber(p.exchangeCount)} تعویض دارد.`);
   }

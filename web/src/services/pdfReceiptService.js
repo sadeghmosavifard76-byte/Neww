@@ -80,8 +80,14 @@ function extractReadableTokens(pdfText) {
  * @param {File} file
  * @returns {Promise<{ entries: Array<{barcode: string, name: string, city: string}>, rawText: string }>}
  */
+const MAX_RECEIPT_FILE_BYTES = 15 * 1024 * 1024; // 15MB
+
 export async function extractReceiptFromFile(file) {
-  const lower = String(file?.name || '').toLowerCase();
+  if (!file) throw new Error('فایلی انتخاب نشده است.');
+  if (Number(file.size) > MAX_RECEIPT_FILE_BYTES) {
+    throw new Error('حجم فایل رسید نباید بیشتر از ۱۵ مگابایت باشد.');
+  }
+  const lower = String(file.name || '').toLowerCase();
   if (!lower.endsWith('.pdf')) {
     const rawText = await file.text();
     return { entries: parsePostalReceiptText(rawText), rawText };

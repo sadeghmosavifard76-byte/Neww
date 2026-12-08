@@ -1333,7 +1333,7 @@ export async function renderToolsView(root, ctx) {
     const roleKey = root.querySelector('#role-select').value;
     ctx.store.update((s) => {
       s.settings.operatorName = opName;
-      if (!isAuthed) {
+      if (!sessionStore.isAuthenticated()) {
         s.settings.activeRoleKey = roleKey;
       }
     }, `به‌روزرسانی نام و نقش (${opName})`);
@@ -1421,6 +1421,10 @@ export async function renderToolsView(root, ctx) {
     const file = e.target.files?.[0];
     migInput.value = '';
     if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      showToast('حجم فایل پشتیبان نباید بیش از ۲۰ مگابایت باشد.', 'bad');
+      return;
+    }
     try {
       const text = await file.text();
       pendingMigrationPreview = previewLegacyBackupMigration(text, ctx.store.getState());
@@ -1590,6 +1594,10 @@ export async function renderToolsView(root, ctx) {
         const file = ev.target.files?.[0];
         fileInput.value = '';
         if (!file) return;
+        if (file.size > 20 * 1024 * 1024) {
+          showToast('حجم فایل پشتیبان نباید بیش از ۲۰ مگابایت باشد.', 'bad');
+          return;
+        }
         try {
           const text = await file.text();
           const parsed = parseBackupJson(text);

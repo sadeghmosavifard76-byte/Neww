@@ -9,7 +9,7 @@
  */
 
 import { store } from '../core/store.js';
-import { esc, cleanText, uid } from '../core/security.js';
+import { esc, safeUrl, cleanText, uid } from '../core/security.js';
 import { faNumber, normalizePhone, formatToman } from '../core/jalali.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { playNotificationChime } from '../ui/jalaliPicker.js';
@@ -393,7 +393,10 @@ export function openSupportChatModal(ctx = null) {
       if (!current?.phone) return;
       if (text) await copyToClipboard(text);
       const url = buildMessengerUrl('whatsapp', current.phone, text || 'سلام از پشتیبانی امپراطور چرم 🌹');
-      window.open(url, '_blank', 'noopener,noreferrer');
+      const safeTarget = safeUrl(url);
+      if (safeTarget !== '#') {
+        window.open(safeTarget, '_blank', 'noopener,noreferrer');
+      }
     });
 
     const inputEl = bodyEl.querySelector('#sup-input');

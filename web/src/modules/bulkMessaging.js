@@ -10,7 +10,7 @@
  */
 
 import { store } from '../core/store.js';
-import { esc, uid, safeJsonParse } from '../core/security.js';
+import { esc, safeUrl, safeImageDataUrl, uid, safeJsonParse } from '../core/security.js';
 import { faNumber, daysUntilJalaliBirthday, toJalaliISO } from '../core/jalali.js';
 import { buildAllCustomerProfiles, toCanonicalPhone, formatDisplayPhone } from '../core/crmEngine.js';
 import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
@@ -222,16 +222,18 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
                     <div class="small fw-bold">🖼️ عکس‌های پیوست (${faNumber(attachedPhotos.length)} مورد — برای Paste کپی کنید)</div>
                     <div class="photo-grid">
                       ${attachedPhotos
-                        .map(
-                          (ph) => `
+                        .map((ph) => {
+                          const safeSrc = safeImageDataUrl(ph.dataUrl);
+                          if (!safeSrc) return '';
+                          return `
                         <div class="photo-thumb selected">
-                          <img src="${esc(ph.dataUrl)}" alt="${esc(ph.title)}" />
+                          <img src="${esc(safeSrc)}" alt="${esc(ph.title)}" />
                           <div class="photo-thumb-bar">
                             <span class="small">${esc(ph.title)}</span>
                             <button type="button" class="btn btn-sm" data-bulk-copy-photo="${esc(ph.id)}">📋 کپی</button>
                           </div>
-                        </div>`
-                        )
+                        </div>`;
+                        })
                         .join('')}
                     </div>
                   </div>`
@@ -243,7 +245,7 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
             <div class="toolbar">
               <button type="button" class="btn btn-sm" id="bulk-prev" ${queueIdx <= 0 ? 'disabled' : ''}>قبلی</button>
               <button type="button" class="btn btn-sm" id="bulk-copy-text">📋 کپی متن</button>
-              <a class="btn btn-primary btn-sm" id="bulk-open-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">
+              <a class="btn btn-primary btn-sm" id="bulk-open-link" href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer">
                 🚀 باز کردن در ${esc(MESSENGERS.find((m) => m.id === channel)?.label || channel)}
               </a>
             </div>
@@ -363,7 +365,7 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
           <label class="field">
             <span>پیام‌رسان مقصد</span>
             <select id="bulk-channel">
-              ${MESSENGERS.map((m) => `<option value="${m.id}" ${channel === m.id ? 'selected' : ''}>${m.icon} ${m.label}</option>`).join('')}
+              ${MESSENGERS.map((m) => `<option value="${esc(m.id)}" ${channel === m.id ? 'selected' : ''}>${esc(m.icon)} ${esc(m.label)}</option>`).join('')}
             </select>
           </label>
           <label class="field full">
@@ -389,23 +391,25 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
             <strong>🖼️ پیوست عکس‌های آماده (${faNumber(selectedPhotoIds.size)} انتخاب‌شده از ${faNumber(promoPhotos.length)})</strong>
             <label class="btn btn-sm">
               ＋ افزودن عکس (چندتایی · تا ۲ مگابایت)
-              <input type="file" id="bulk-photo-upload" accept="image/*" multiple hidden />
+              <input type="file" id="bulk-photo-upload" accept="image/jpeg,image/png,image/webp" multiple hidden />
             </label>
           </div>
           ${
             promoPhotos.length
               ? `<div class="photo-grid">
                   ${promoPhotos
-                    .map(
-                      (p) => `
+                    .map((p) => {
+                      const safeSrc = safeImageDataUrl(p.dataUrl);
+                      if (!safeSrc) return '';
+                      return `
                     <div class="photo-thumb ${selectedPhotoIds.has(p.id) ? 'selected' : ''}">
-                      <img src="${esc(p.dataUrl)}" alt="${esc(p.title)}" data-pick-promo="${esc(p.id)}" />
+                      <img src="${esc(safeSrc)}" alt="${esc(p.title)}" data-pick-promo="${esc(p.id)}" />
                       <div class="photo-thumb-bar">
                         <span class="small">${selectedPhotoIds.has(p.id) ? '✔ ' : ''}${esc(p.title)}</span>
                         <button type="button" class="btn btn-sm btn-danger" data-del-promo="${esc(p.id)}" aria-label="حذف عکس">✕</button>
                       </div>
-                    </div>`
-                    )
+                    </div>`;
+                    })
                     .join('')}
                 </div>`
               : '<p class="muted small">هنوز عکسی ذخیره نشده است. می‌توانید یک یا چند عکس محصول/بنر اضافه کنید (فشرده‌سازی خودکار روی دستگاه).</p>'

@@ -29,7 +29,9 @@ export function buildSellerLinkUrl(baseFormUrl, sellerName) {
   if (!cleanBase) return '';
   try {
     const u = new URL(cleanBase);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    if (u.username || u.password) return '';
+    const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]';
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocal)) return '';
     if (sellerName) u.searchParams.set('s', sellerName);
     return u.toString();
   } catch {
@@ -240,6 +242,10 @@ export function openLinkOrdersModal(ctx, { onApprovePrefill } = {}) {
 
       body.querySelector('#lo-save-url')?.addEventListener('click', () => {
         const val = body.querySelector('#lo-form-url')?.value.trim() || '';
+        if (val && !buildSellerLinkUrl(val, '')) {
+          showToast('نشانی فرم نامعتبر است؛ از https:// بدون نام کاربری/رمز استفاده کنید.', 'warn');
+          return;
+        }
         ordersMetaRepo.setLinkFormUrl(val);
         showToast('نشانی فرم عمومی سفارش ذخیره شد.', 'ok');
       });

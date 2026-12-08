@@ -8,7 +8,7 @@
  * - پشتیبان‌گیری خودکار روزانه در IndexedDB
  */
 
-import { safeJsonParse, uid, ROLE_PRESETS } from './security.js';
+import { safeJsonParse, uid, ROLE_PRESETS, sessionStore } from './security.js';
 import { toJalaliISO, normalizePhone } from './jalali.js';
 import { APP_CONFIG } from '../../config/app.config.js';
 
@@ -732,6 +732,27 @@ class AppStore {
   }
 
   getRoleState() {
+    if (sessionStore.isAuthenticated()) {
+      const serverRole = String(sessionStore.getUser()?.role || 'staff').toLowerCase();
+      const mappedKey =
+        serverRole === 'admin'
+          ? 'admin'
+          : serverRole === 'accountant'
+            ? 'accountant'
+            : serverRole === 'viewer'
+              ? 'viewer'
+              : 'operator';
+      const authPreset = ROLE_PRESETS[mappedKey] || ROLE_PRESETS.operator;
+      return {
+        key: mappedKey,
+        role: mappedKey,
+        label: authPreset.label,
+        isAdmin: mappedKey === 'admin',
+        sections: [...(authPreset.sections || [])],
+        permissions: [...(authPreset.permissions || [])],
+      };
+    }
+
     const key = this.#state.settings.activeRoleKey || 'admin';
     const preset = ROLE_PRESETS[key] || ROLE_PRESETS.admin;
     const activeName = this.#state.settings.operatorName || '';

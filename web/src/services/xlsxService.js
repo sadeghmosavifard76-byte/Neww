@@ -55,13 +55,22 @@ export function parseCsvRows(text) {
   return rows;
 }
 
+const MAX_SPREADSHEET_BYTES = 10 * 1024 * 1024; // 10MB
+const MAX_ZIP_XML_ENTRIES = 40;
+const MAX_DECOMPRESSED_XML_BYTES = 25 * 1024 * 1024; // 25MB
+const MAX_SPREADSHEET_ROWS = 10000;
+const MAX_SPREADSHEET_COLS = 100;
+
 /**
- * باز کردن فایل ZIP/XLSX با DecompressionStream استاندارد مرورگر
+ * باز کردن فایل ZIP/XLSX با DecompressionStream استاندارد مرورگر و محافظت در برابر ZIP Bomb
  * @param {ArrayBuffer} buffer
  * @returns {Promise<Map<string, string>>}
  */
 async function unzipTextEntries(buffer) {
   const bytes = new Uint8Array(buffer);
+  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    throw new Error('ساختار فایل اکسل (.xlsx) معتبر نیست.');
+  }
   const view = new DataView(buffer);
   const entries = new Map();
 
@@ -77,31 +86,55 @@ async function unzipTextEntries(buffer) {
 
   const cdCount = view.getUint16(eocdOffset + 10, true);
   let cdPos = view.getUint32(eocdOffset + 16, true);
+  if (cdCount > 500 || cdPos >= bytes.length) {
+    throw new Error('تعداد بخش‌های داخلی فایل اکسل بیش از حد مجاز است.');
+  }
   const decoder = new TextDecoder('utf-8');
+  let xmlEntriesRead = 0;
+  let totalDecompressed = 0;
 
   for (let idx = 0; idx < cdCount; idx += 1) {
-    if (view.getUint32(cdPos, true) !== 0x02014b50) break;
+    if (cdPos + 46 > bytes.length || view.getUint32(cdPos, true) !== 0x02014b50) break;
     const method = view.getUint16(cdPos + 10, true);
     const compSize = view.getUint32(cdPos + 20, true);
+    const uncompSize = view.getUint32(cdPos + 24, true);
     const nameLen = view.getUint16(cdPos + 28, true);
     const extraLen = view.getUint16(cdPos + 30, true);
     const commentLen = view.getUint16(cdPos + 32, true);
     const localOffset = view.getUint32(cdPos + 42, true);
+    if (cdPos + 46 + nameLen > bytes.length) break;
     const name = decoder.decode(bytes.subarray(cdPos + 46, cdPos + 46 + nameLen));
     cdPos += 46 + nameLen + extraLen + commentLen;
 
-    if (!name.endsWith('.xml')) continue;
+    if (!name.endsWith('.xml') || name.includes('..')) continue;
+    xmlEntriesRead += 1;
+    if (xmlEntriesRead > MAX_ZIP_XML_ENTRIES) {
+      throw new Error('تعداد فایل‌های XML داخل اکسل بیش از حد مجاز است.');
+    }
+    if (uncompSize > MAX_DECOMPRESSED_XML_BYTES || totalDecompressed + uncompSize > MAX_DECOMPRESSED_XML_BYTES) {
+      throw new Error('حجم بازشده فایل اکسل بیش از حد مجاز امنیتی است.');
+    }
+    if (localOffset + 30 > bytes.length) continue;
     const localNameLen = view.getUint16(localOffset + 26, true);
     const localExtraLen = view.getUint16(localOffset + 28, true);
     const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart < 0 || dataStart + compSize > bytes.length) continue;
     const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
 
     if (method === 0) {
+      totalDecompressed += rawSlice.byteLength;
+      if (totalDecompressed > MAX_DECOMPRESSED_XML_BYTES) {
+        throw new Error('حجم بازشده فایل اکسل بیش از حد مجاز امنیتی است.');
+      }
       entries.set(name, decoder.decode(rawSlice));
     } else if (method === 8 && typeof DecompressionStream !== 'undefined') {
       const ds = new DecompressionStream('deflate-raw');
       const stream = new Blob([rawSlice]).stream().pipeThrough(ds);
       const outBuf = await new Response(stream).arrayBuffer();
+      totalDecompressed += outBuf.byteLength;
+      if (totalDecompressed > MAX_DECOMPRESSED_XML_BYTES) {
+        throw new Error('حجم بازشده فایل اکسل بیش از حد مجاز امنیتی است.');
+      }
       entries.set(name, decoder.decode(outBuf));
     }
   }
@@ -109,12 +142,12 @@ async function unzipTextEntries(buffer) {
 }
 
 function colRefToIndex(ref) {
-  const letters = String(ref || '').replace(/[^A-Z]/gi, '').toUpperCase();
+  const letters = String(ref || '').replace(/[^A-Z]/gi, '').toUpperCase().slice(0, 3);
   let n = 0;
   for (let i = 0; i < letters.length; i += 1) {
     n = n * 26 + (letters.charCodeAt(i) - 64);
   }
-  return Math.max(0, n - 1);
+  return Math.min(MAX_SPREADSHEET_COLS - 1, Math.max(0, n - 1));
 }
 
 /**
@@ -123,9 +156,13 @@ function colRefToIndex(ref) {
  * @returns {Promise<string[][]>}
  */
 export async function readSpreadsheetFile(file) {
-  const name = String(file?.name || '').toLowerCase();
+  if (!file) throw new Error('فایلی انتخاب نشده است.');
+  if (Number(file.size) > MAX_SPREADSHEET_BYTES) {
+    throw new Error('حجم فایل اکسل یا CSV نباید بیشتر از ۱۰ مگابایت باشد.');
+  }
+  const name = String(file.name || '').toLowerCase();
   if (name.endsWith('.csv') || name.endsWith('.txt')) {
-    return parseCsvRows(await file.text());
+    return parseCsvRows(await file.text()).slice(0, MAX_SPREADSHEET_ROWS);
   }
   if (!name.endsWith('.xlsx')) {
     throw new Error('لطفاً فایل با فرمت استاندارد .xlsx یا .csv انتخاب کنید.');
@@ -152,7 +189,9 @@ export async function readSpreadsheetFile(file) {
 
   const sheetDoc = parser.parseFromString(sheetXml, 'application/xml');
   const rows = [];
-  sheetDoc.querySelectorAll('sheetData > row').forEach((rowEl) => {
+  const rowEls = sheetDoc.querySelectorAll('sheetData > row');
+  for (const rowEl of rowEls) {
+    if (rows.length >= MAX_SPREADSHEET_ROWS) break;
     const outRow = [];
     rowEl.querySelectorAll('c').forEach((cellEl) => {
       const idx = colRefToIndex(cellEl.getAttribute('r'));
@@ -171,7 +210,7 @@ export async function readSpreadsheetFile(file) {
     if (outRow.some((v) => v && v.trim() !== '')) {
       rows.push(outRow.map((v) => v ?? ''));
     }
-  });
+  }
   return rows;
 }
 

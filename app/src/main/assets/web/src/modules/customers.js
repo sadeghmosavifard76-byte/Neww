@@ -41,7 +41,14 @@ import {
 } from '../core/crmAnalytics.js';
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { renderTierBadgeButton } from '../core/tiers.js';
+import { formatCustomerRemainingBadge } from '../core/paymentStatus.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
+import {
+  getSavedViewMode,
+  renderViewToggleHtml,
+  bindViewToggleEvents,
+  renderEntityCard,
+} from '../ui/listCards.js';
 
 const ui = {
   subTab: 'list', // 'list' | 'birthdays' | 'club' | 'sales' | 'report' | 'notes' | 'calls'
@@ -261,6 +268,8 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
   const refCnt = allProfiles.filter((p) => p.hasReferral).length;
   const visible = filtered.slice(0, ui.limit);
 
+  const viewMode = getSavedViewMode('customers', 'c');
+
   return `
     <section class="panel">
       <div class="panel-header">
@@ -271,6 +280,7 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
           </p>
         </div>
         <div class="toolbar">
+          ${renderViewToggleHtml('customers', viewMode)}
           ${ui.segment === 'churn' && filtered.length ? '<button type="button" class="btn btn-gold btn-sm" id="cus-remind-churn">⏰ یادآوری فردا برای همه</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-primary btn-sm" id="cus-add-contact">＋ مخاطب جدید</button>' : ''}
           ${canExportCsv ? '<button type="button" class="btn btn-sm" id="cus-export-csv">⬇️ خروجی CSV</button>' : ''}
@@ -312,41 +322,78 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
 
       ${
         visible.length
-          ? `<div class="card-grid">
-              ${visible
-                .map(
-                  (p) => `
-                <article class="order-card clickable-card" data-open-profile="${esc(p.phone)}">
-                  <div class="order-card-top">
-                    <div class="row-head-flex">
-                      <div class="avatar-badge ${p.tier === 'VIP' || p.tier === 'Gold' || p.orderCount >= 3 ? 'vip' : ''}">
-                        ${esc((p.name || 'م').trim().charAt(0) || 'م')}
-                        ${p.tier === 'VIP' || p.tier === 'Gold' || p.orderCount >= 3 ? '<span class="avatar-crown" title="مشتری ویژه">👑</span>' : ''}
-                      </div>
-                      <div>
-                        <strong>${esc(p.name)}</strong>
-                        <span class="small muted">(#${faNumber(p.code)})</span>
-                        <div class="small muted ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
-                      </div>
-                    </div>
-                    <div class="toolbar gap-xs">
-                      ${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name })}
-                    </div>
-                  </div>
-                  <div class="toolbar">
-                    ${p.tags
-                      .slice(0, 3)
-                      .map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`)
+          ? viewMode === 'c'
+            ? `<div class="u-card-grid">
+                ${visible
+                  .map((p) => {
+                    const isVip = p.tier === 'Gold' || p.orderCount >= 3;
+                    const cardTone = p.totalRemaining > 0 ? 'warn' : p.tier === 'Gold' ? 'gold' : p.isBuyer ? 'ok' : 'info';
+                    const remBadge = formatCustomerRemainingBadge(p.paymentTotals);
+                    return renderEntityCard({
+                      tone: cardTone,
+                      classes: 'clickable-card',
+                      attrs: `data-open-profile="${esc(p.phone)}"`,
+                      leadingHtml: `<div class="avatar-badge ${isVip ? 'vip' : ''}">${esc((p.name || 'م').trim().charAt(0) || 'م')}${isVip ? '<span class="avatar-crown" title="مشتری ویژه">👑</span>' : ''}</div>`,
+                      codeHtml: `<span class="u-code-pill">#${faNumber(p.code)}</span>`,
+                      titleHtml: esc(p.name),
+                      badgeHtml: renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name }),
+                      statusHtml: remBadge || (p.isBuyer ? `<span class="pill pill-ok">${faNumber(p.orderCount)} سفارش</span>` : '<span class="pill pill-muted">مخاطب</span>'),
+                      metaItems: [
+                        `<span class="ltr mono">${esc(p.displayPhone)}</span>`,
+                        p.city ? `<span>📍 ${esc(p.city)}</span>` : '',
+                        p.lastOrderDate ? `<span>آخرین خرید: ${displayJalali(p.lastOrderDate)}</span>` : '',
+                      ],
+                      financeHtml: `
+                        <div class="toolbar justify-between">
+                          <span>فروش خالص: <strong>${formatToman(p.netSales)}</strong></span>
+                          <span class="toolbar gap-xs">${p.tags.slice(0, 2).map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('')}</span>
+                        </div>
+                      `,
+                      stripHtml: p.lapsedSubtitle ? `<div class="small pill pill-warn">🕰️ ${esc(p.lapsedSubtitle)}</div>` : '',
+                    });
+                  })
+                  .join('')}
+              </div>`
+            : `<div class="table-wrap">
+                <table class="data-table u-list-table">
+                  <thead>
+                    <tr>
+                      <th>مشتری</th>
+                      <th class="col-hide-sm">تماس و شهر</th>
+                      <th>سطح</th>
+                      <th>خرید و مانده</th>
+                      <th class="col-hide-sm">آخرین خرید</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${visible
+                      .map((p) => {
+                        const remBadge = formatCustomerRemainingBadge(p.paymentTotals);
+                        return `<tr class="clickable-row" data-open-profile="${esc(p.phone)}">
+                          <td>
+                            <div class="toolbar gap-xs">
+                              <strong class="u-code-pill">#${faNumber(p.code)}</strong>
+                              <strong>${esc(p.name)}</strong>
+                            </div>
+                            <div class="small muted show-sm-only ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
+                          </td>
+                          <td class="col-hide-sm">
+                            <span class="ltr mono">${esc(p.displayPhone)}</span>
+                            <div class="small muted">${esc(p.city || '—')}</div>
+                          </td>
+                          <td>${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name })}</td>
+                          <td>
+                            <strong>${formatToman(p.netSales)}</strong>
+                            <div class="small muted">${faNumber(p.orderCount)} سفارش ${remBadge}</div>
+                          </td>
+                          <td class="col-hide-sm small muted">${p.lastOrderDate ? displayJalali(p.lastOrderDate) : '—'}</td>
+                        </tr>`;
+                      })
                       .join('')}
-                    <span class="small muted">${faNumber(p.orderCount)} سفارش · ${formatToman(p.netSales)}</span>
-                  </div>
-                  ${p.lapsedSubtitle ? `<div class="small pill pill-warn mt-1">🕰️ ${esc(p.lapsedSubtitle)}</div>` : ''}
-                  ${p.lastOrderDate ? `<div class="small muted">آخرین خرید: ${displayJalali(p.lastOrderDate)}</div>` : ''}
-                </article>`
-                )
-                .join('')}
-            </div>
-            ${
+                  </tbody>
+                </table>
+              </div>`
+            + (
               filtered.length > visible.length
                 ? `<div class="toolbar justify-end mt-3">
                      <button type="button" class="btn btn-primary btn-sm" id="cus-load-more">
@@ -354,7 +401,7 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
                      </button>
                    </div>`
                 : ''
-            }`
+            )
           : '<div class="empty-state"><strong>مشتری یا مخاطبی با این فیلتر یافت نشد.</strong></div>'
       }
     </section>
@@ -611,6 +658,7 @@ function renderCallStatsTab(filteredCalls, analyticsBundle) {
 
 function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
   attachJalaliPickers(root);
+  bindViewToggleEvents(root, 'customers', () => renderCustomersView(root, ctx));
   if (ui.subTab === 'calls') {
     bindCallAnalyticsDashboardEvents(root, {
       ...analyticsBundle,

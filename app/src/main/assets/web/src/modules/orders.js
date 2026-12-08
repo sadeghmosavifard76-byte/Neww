@@ -12,7 +12,7 @@
  * - ورود اکسل (.xlsx/.csv) با تشخیص تکراری/به‌روزرسانی و برچسب‌زنی خودکار
  */
 
-import { esc, safeUrl, cleanText, uid, can, safeJsonParse } from '../core/security.js';
+import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can, safeJsonParse } from '../core/security.js';
 import {
   faNumber,
   formatToman,
@@ -54,8 +54,15 @@ import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } from '
 import { openCameraScannerModal } from '../services/cameraScanner.js';
 import { crmRepo, toCanonicalPhone, buildAllCustomerProfiles } from '../core/crmEngine.js';
 import { calculateCustomerTier, getTierRank, renderTierBadgeButton } from '../core/tiers.js';
+import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
 import { attachJalaliPickers, attachTomanFormatter, playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import {
+  getSavedViewMode,
+  renderViewToggleHtml,
+  bindViewToggleEvents,
+  renderEntityCard,
+} from '../ui/listCards.js';
 import { openOrderDetailModalUnified } from './ordersDetailModal.js';
 import { openLinkOrdersModal as openLinkOrdersModalImpl, syncLinkOrderBack } from './ordersLinkModal.js';
 import {
@@ -224,6 +231,13 @@ export function renderOrdersView(root, ctx) {
     return customerTierMap.get(key) || calculateCustomerTier([ord]);
   };
 
+  const viewMode = getSavedViewMode('orders', 'c');
+  filters.viewMode = viewMode;
+  const crmOmMap = crmRepo.getData().om || {};
+  const accFinMap = accRepo.getData().orderFin || {};
+  const getPayForOrder = (ord) =>
+    calculateOrderPaymentStatus(ord, crmOmMap[ord.id] || {}, accFinMap[ord.id] || null);
+
   root.innerHTML = `
     <section class="panel stack">
       <div class="panel-header">
@@ -235,10 +249,7 @@ export function renderOrdersView(root, ctx) {
           ${canManual ? '<button type="button" class="btn btn-primary btn-sm" id="manualb">＋ سفارش دستی</button>' : ''}
           ${canImport ? '<button type="button" class="btn btn-gold btn-sm" id="ord-import-xlsx-btn">📥 ورود اکسل</button>' : ''}
           ${canSms ? '<button type="button" class="btn btn-sm" id="ord-barcode-queue-btn">📲 صف بارکد</button>' : ''}
-          <div class="chip-bar">
-            <button type="button" class="chip ${filters.viewMode === 'c' ? 'active' : ''}" data-vw="c" title="نمای کارتی">▦ کارت</button>
-            <button type="button" class="chip ${filters.viewMode === 'r' ? 'active' : ''}" data-vw="r" title="نمای فهرستی">☰ فهرست</button>
-          </div>
+          ${renderViewToggleHtml('orders', viewMode)}
           <button type="button" class="btn btn-sm ${filters.showMoreMenu ? 'btn-primary' : ''}" id="ord-more-btn" aria-label="منوی بیشتر">⋯</button>
         </div>
       </div>
@@ -407,9 +418,9 @@ export function renderOrdersView(root, ctx) {
                <strong>سفارشی با این فیلتر پیدا نشد.</strong>
                <span class="small">فیلترها را پاک کنید یا یک سفارش جدید ثبت نمایید.</span>
              </div>`
-          : filters.viewMode === 'c'
-            ? `<div class="card-grid">${visible.map((o) => renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo: getTierForOrder(o) })).join('')}</div>`
-            : renderOrdersCompactList(visible, { canEdit, canFlag, canSms, getTierForOrder })
+          : viewMode === 'c'
+            ? `<div class="u-card-grid">${visible.map((o) => renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo: getTierForOrder(o), payStatus: getPayForOrder(o) })).join('')}</div>`
+            : renderOrdersCompactList(visible, { canEdit, canFlag, canSms, getTierForOrder, getPayForOrder })
       }
       ${
         list.length > visible.length
@@ -453,11 +464,9 @@ export function renderOrdersView(root, ctx) {
   });
   root.querySelector('#ord-print-btn')?.addEventListener('click', () => printOrdersReport(list));
 
-  root.querySelectorAll('[data-vw]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      filters.viewMode = btn.dataset.vw === 'r' ? 'r' : 'c';
-      renderOrdersView(root, ctx);
-    });
+  bindViewToggleEvents(root, 'orders', (nextMode) => {
+    filters.viewMode = nextMode;
+    renderOrdersView(root, ctx);
   });
 
   root.querySelectorAll('#ord-wf-bar [data-wf]').forEach((btn) => {
@@ -602,7 +611,7 @@ export function renderOrdersView(root, ctx) {
     showToast('وضعیت کاری ذخیره شد.', 'ok');
   });
 
-  listArea?.addEventListener('click', (e) => {
+  listArea?.addEventListener('click', async (e) => {
     if (e.target.closest('select, a, [data-tier-breakdown]')) return;
 
     const btn = e.target.closest('[data-ord-act]');
@@ -614,7 +623,18 @@ export function renderOrdersView(root, ctx) {
       if (!raw) return;
       const enriched = ordersMetaRepo.enrichOrder(raw);
       if (act === 'message') openMessageCenterModal(ctx, { order: enriched });
-      else if (act === 'flag') {
+      else if (act === 'copy-addr') {
+        const addrText = [enriched.customerName, enriched.displayPhone || enriched.phone, enriched.city, enriched.address, enriched.postal_code ? `کدپستی: ${enriched.postal_code}` : '']
+          .filter(Boolean)
+          .join(' — ');
+        const ok = await copyToClipboard(addrText);
+        showToast(ok ? 'آدرس مشتری کپی شد.' : 'کپی انجام نشد.', ok ? 'ok' : 'warn');
+      } else if (act === 'copy-bc') {
+        const bc = enriched.parcel?.barcode || enriched.barcode || '';
+        if (!bc) return;
+        const ok = await copyToClipboard(bc);
+        showToast(ok ? `بارکد ${bc} کپی شد.` : 'کپی انجام نشد.', ok ? 'ok' : 'warn');
+      } else if (act === 'flag') {
         const next = ordersMetaRepo.toggleFlag(id, enriched.flagged);
         ctx.store.update((s) => {
           const t = s.orders.find((x) => x.id === id);
@@ -631,8 +651,9 @@ export function renderOrdersView(root, ctx) {
   });
 }
 
-function renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo = null }) {
+function renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo = null, payStatus = null }) {
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
+  const pay = payStatus || calculateOrderPaymentStatus(o);
   const intlPhone = toIntlPhone(o.displayPhone || o.phone);
   const waUrl = intlPhone ? `https://wa.me/${intlPhone}` : '#';
   const noteText = o.manualNote?.t || o.notes || '';
@@ -640,83 +661,120 @@ function renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo = null }) {
     ? renderTierBadgeButton(tierInfo, { compact: true, customerName: o.customerName })
     : '';
 
-  return `
-    <article class="order-card clickable-row ${o.flagged ? 'flagged' : ''}" data-id="${esc(o.id)}">
-      <div class="order-card-top">
-        <div>
-          <div class="toolbar gap-xs">
-            <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
-            ${badgeHtml}
-          </div>
-          <div class="small muted">
-            ${displayJalali(o.date)} · ${esc(o.sups.join(' + ') || o.supplier)} · فروشنده: ${esc(o.seller)}
-            ${o.cc ? ` · کد مشتری #${faNumber(o.cc)}` : ''}
-          </div>
-        </div>
-        <div class="toolbar">
-          ${
-            canFlag
-              ? `<button type="button" class="btn btn-sm ${o.flagged ? 'btn-gold' : ''}" data-ord-act="flag" data-id="${esc(o.id)}" title="نشان‌گذاری">${o.flagged ? '★' : '☆'}</button>`
-              : ''
-          }
-          <select class="select" data-ws="${esc(o.id)}" aria-label="وضعیت کاری" ${canEdit ? '' : 'disabled'}>
-            ${Object.values(WORK_STATUSES)
-              .map((w) => `<option value="${esc(w.key)}" ${o.ws === w.key ? 'selected' : ''}>${esc(w.label)}</option>`)
-              .join('')}
-          </select>
-        </div>
-      </div>
+  const cardTone = pay.cancelled
+    ? 'bad'
+    : o.shipStatus === 'shipped'
+      ? 'ok'
+      : o.shipStatus === 'suspicious' || pay.hasRemaining || o.ws === 'transit'
+        ? 'warn'
+        : 'info';
 
-      <div class="order-meta">
-        <span><strong>محصول:</strong> ${esc(o.product)}</span>
-        <span><strong>مبلغ:</strong> ${formatToman(o.amountToman)}</span>
-        <span><strong>شهر:</strong> ${esc(o.city || 'نامشخص')}</span>
-        <span><strong>ارسال:</strong> <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span></span>
-      </div>
+  const metaItems = [
+    `<span>📅 ${displayJalali(o.date)}</span>`,
+    `<span>🏭 ${esc(o.sups.join(' + ') || o.supplier || 'نامشخص')}</span>`,
+    `<span>👤 ${esc(o.seller || '—')}</span>`,
+    o.city ? `<span>📍 ${esc(o.city)}</span>` : '',
+    o.cc ? `<span class="u-code-muted">مشتری #${faNumber(o.cc)}</span>` : '',
+  ];
 
+  const highlightHtml = `
+    <div class="u-ord-product">
+      <span class="u-ord-prod-name">👞 ${esc(o.product || 'محصول ثبت‌نشده')}</span>
       ${
-        o.rt === 'x' || o.tags.length
-          ? `<div class="toolbar">
-              ${o.rt === 'x' ? '<span class="pill pill-bad">🔄 نیاز به تعویض</span>' : ''}
-              ${o.tags.map((t) => `<span class="pill pill-warn">${esc(t)}</span>`).join('')}
-            </div>`
+        o.color || o.size
+          ? `<span class="small muted">(${esc([o.color, o.size ? `سایز ${o.size}` : ''].filter(Boolean).join(' · '))})</span>`
           : ''
       }
+    </div>
+    ${
+      o.rt === 'x' || o.tags.length
+        ? `<div class="toolbar gap-xs mt-1">
+            ${o.rt === 'x' ? '<span class="pill pill-bad">🔄 نیاز به تعویض</span>' : ''}
+            ${o.tags.map((t) => `<span class="pill pill-warn">${esc(t)}</span>`).join('')}
+          </div>`
+        : ''
+    }
+  `;
 
-      ${noteText ? `<div class="small muted">📝 ${esc(noteText.slice(0, 90))}</div>` : ''}
+  const financeHtml = `
+    <div class="u-ord-amount-wrap">
+      <strong class="u-ord-amount">${formatToman(pay.gross)}</strong>
+      <div class="u-ord-pay-pills">
+        ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: true })}
+      </div>
+    </div>
+  `;
 
-      ${
-        o.parcel?.barcode
-          ? `<div class="toolbar small">
-               <span class="pill pill-ok mono ltr">${esc(o.parcel.barcode)}</span>
-               <span class="muted">${displayJalali(o.parcel.date)}${o.delay !== null ? ` (${faNumber(o.delay)} روز)` : ''}</span>
-             </div>`
-          : ''
-      }
+  const stripParts = [];
+  if (o.parcel?.barcode) {
+    stripParts.push(`
+      <div class="u-parcel-bar ${o.shipStatus === 'suspicious' ? 'is-warn' : 'is-ok'}">
+        <button type="button" class="u-bc-copy mono ltr" data-ord-act="copy-bc" data-id="${esc(o.id)}" title="کپی کد رهگیری">
+          📦 ${esc(o.parcel.barcode)} 📋
+        </button>
+        <div class="toolbar gap-xs small">
+          <span class="muted">${displayJalali(o.parcel.date)}${o.delay !== null ? ` (${faNumber(o.delay)} روز)` : ''}</span>
+          <a class="u-track-link" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(o.parcel.barcode)}`)}" target="_blank" rel="noopener noreferrer">پیگیری ↗</a>
+        </div>
+      </div>
+    `);
+  }
+  if (noteText) {
+    stripParts.push(`<div class="u-note-line small muted">📝 ${esc(noteText.slice(0, 110))}</div>`);
+  }
 
-      <div class="order-actions">
+  const actionsHtml = `
+    <div class="u-ord-act-row">
+      <div class="toolbar gap-xs">
         ${o.displayPhone ? `<a class="btn btn-sm" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>` : ''}
         ${canSms ? `<button type="button" class="btn btn-sm" data-ord-act="message" data-id="${esc(o.id)}">💬 پیام</button>` : ''}
         ${intlPhone && canSms ? `<a class="btn btn-sm btn-gold" href="${safeUrl(waUrl)}" target="_blank" rel="noopener noreferrer">واتساپ</a>` : ''}
+        <button type="button" class="btn btn-sm" data-ord-act="copy-addr" data-id="${esc(o.id)}" title="کپی آدرس">📋 آدرس</button>
       </div>
-    </article>
+      <select class="select u-ws-select" data-ws="${esc(o.id)}" aria-label="وضعیت کاری" ${canEdit ? '' : 'disabled'}>
+        ${Object.values(WORK_STATUSES)
+          .map((w) => `<option value="${esc(w.key)}" ${o.ws === w.key ? 'selected' : ''}>${esc(w.label)}</option>`)
+          .join('')}
+      </select>
+    </div>
   `;
+
+  return renderEntityCard({
+    tone: cardTone,
+    classes: `clickable-row u-order-card ${o.flagged ? 'is-flagged' : ''}`,
+    attrs: `data-id="${esc(o.id)}"`,
+    codeHtml: `<span class="u-code-pill">#${faNumber(o.oc || o.code)}</span>`,
+    titleHtml: `${o.flagged ? '<span class="u-star-mark" aria-label="نشان‌شده">★</span> ' : ''}${esc(o.customerName)}`,
+    badgeHtml,
+    statusHtml: `
+      <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
+      ${
+        canFlag
+          ? `<button type="button" class="btn btn-sm u-flag-btn ${o.flagged ? 'btn-gold' : ''}" data-ord-act="flag" data-id="${esc(o.id)}" title="نشان‌گذاری">${o.flagged ? '★' : '☆'}</button>`
+          : ''
+      }
+    `,
+    metaItems,
+    highlightHtml,
+    financeHtml,
+    stripHtml: stripParts.join(''),
+    actionsHtml,
+  });
 }
 
-function renderOrdersCompactList(list, { canEdit, canFlag, canSms, getTierForOrder = null }) {
+function renderOrdersCompactList(list, { canEdit, canFlag, canSms, getTierForOrder = null, getPayForOrder = null }) {
   return `
-    <div class="panel">
+    <div class="panel pad-xs">
       <div class="table-wrap">
-        <table class="data-table">
+        <table class="data-table u-list-table">
           <thead>
             <tr>
-              <th>کد</th>
-              <th>مشتری</th>
-              <th>محصول</th>
-              <th>مبلغ</th>
-              <th>وضعیت کاری</th>
-              <th>مرسوله</th>
-              <th>ارتباط</th>
+              <th>کد / مشتری</th>
+              <th class="col-hide-sm">محصول</th>
+              <th>مبلغ و تسویه</th>
+              <th class="col-hide-sm">وضعیت کاری</th>
+              <th class="col-hide-sm">مرسوله</th>
+              <th>عملیات</th>
             </tr>
           </thead>
           <tbody>
@@ -724,37 +782,44 @@ function renderOrdersCompactList(list, { canEdit, canFlag, canSms, getTierForOrd
               .map((o) => {
                 const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
                 const tInfo = getTierForOrder ? getTierForOrder(o) : null;
+                const pay = getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o);
                 return `<tr class="clickable-row" data-id="${esc(o.id)}">
                   <td>
-                    <strong>#${faNumber(o.oc || o.code)}</strong>
-                    ${canFlag ? `<button type="button" class="btn btn-sm" data-ord-act="flag" data-id="${esc(o.id)}">${o.flagged ? '★' : '☆'}</button>` : ''}
-                    <div class="small muted">${displayJalali(o.date)}</div>
-                  </td>
-                  <td>
                     <div class="toolbar gap-xs">
-                      <span>${esc(o.customerName)}</span>
+                      <strong class="u-code-pill">#${faNumber(o.oc || o.code)}</strong>
+                      <strong>${esc(o.customerName)}</strong>
                       ${tInfo ? renderTierBadgeButton(tInfo, { compact: true, customerName: o.customerName }) : ''}
                     </div>
-                    <div class="small muted ltr">${esc(o.displayPhone || o.phone)} ${o.cc ? `· #${faNumber(o.cc)}` : ''}</div>
+                    <div class="small muted">${displayJalali(o.date)} · ${esc(o.product)}</div>
+                    <div class="small muted show-sm-only">
+                      <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
+                      ${o.cc ? ` · مشتری #${faNumber(o.cc)}` : ''}
+                    </div>
                   </td>
-                  <td>
-                    ${esc(o.product)}
+                  <td class="col-hide-sm">
+                    <strong>${esc(o.product)}</strong>
                     <div class="small muted">${esc(o.sups.join(' + ') || o.supplier)} · ${esc(o.seller)}</div>
                   </td>
-                  <td>${formatToman(o.amountToman)}</td>
                   <td>
-                    <select class="select" data-ws="${esc(o.id)}" aria-label="وضعیت کاری" ${canEdit ? '' : 'disabled'}>
+                    <strong>${formatToman(pay.gross)}</strong>
+                    <div class="toolbar gap-xs mt-1">
+                      ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: true })}
+                    </div>
+                  </td>
+                  <td class="col-hide-sm">
+                    <select class="select u-ws-select" data-ws="${esc(o.id)}" aria-label="وضعیت کاری" ${canEdit ? '' : 'disabled'}>
                       ${Object.values(WORK_STATUSES)
                         .map((w) => `<option value="${esc(w.key)}" ${o.ws === w.key ? 'selected' : ''}>${esc(w.label)}</option>`)
                         .join('')}
                     </select>
                   </td>
-                  <td>
+                  <td class="col-hide-sm">
                     <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
                     <div class="mono small ltr">${esc(o.parcel?.barcode || '—')}</div>
                   </td>
                   <td>
-                    <div class="toolbar">
+                    <div class="toolbar gap-xs">
+                      ${canFlag ? `<button type="button" class="btn btn-sm ${o.flagged ? 'btn-gold' : ''}" data-ord-act="flag" data-id="${esc(o.id)}">${o.flagged ? '★' : '☆'}</button>` : ''}
                       ${o.displayPhone ? `<a class="btn btn-sm" href="${safeUrl(`tel:${o.displayPhone}`)}">📞</a>` : ''}
                       ${canSms ? `<button type="button" class="btn btn-sm" data-ord-act="message" data-id="${esc(o.id)}">💬</button>` : ''}
                     </div>
@@ -1441,13 +1506,15 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
           <div class="photo-grid">
             ${photos
               .slice(0, 6)
-              .map(
-                (p) => `
+              .map((p) => {
+                const safeSrc = safeImageDataUrl(p.dataUrl);
+                if (!safeSrc) return '';
+                return `
               <button type="button" class="photo-thumb" data-mc-promo="${esc(p.id)}">
-                <img src="${esc(p.dataUrl)}" alt="${esc(p.title)}" />
+                <img src="${esc(safeSrc)}" alt="${esc(p.title)}" />
                 <span class="small">${esc(p.title)}</span>
-              </button>`
-              )
+              </button>`;
+              })
               .join('')}
           </div>
         `;
@@ -1499,7 +1566,10 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
               }
             }
           }, `ارسال پیام (${ch}) به ${targetName}`);
-          window.open(url, '_blank', 'noopener,noreferrer');
+          const safeTarget = safeUrl(url);
+          if (safeTarget !== '#') {
+            window.open(safeTarget, '_blank', 'noopener,noreferrer');
+          }
           showToast('متن کپی شد، در تاریخچه ثبت شد و پیام‌رسان باز شد.', 'ok');
         });
       });
@@ -1826,7 +1896,7 @@ export function openBarcodeQueueModal(ctx) {
             <div class="toolbar">
               <button type="button" class="btn btn-sm" id="bq-prev" ${idx <= 0 ? 'disabled' : ''}>قبلی</button>
               <button type="button" class="btn btn-sm" id="bq-copy">📋 کپی متن</button>
-              <a class="btn btn-primary btn-sm" id="bq-open-app" href="${esc(url)}" target="_blank" rel="noopener noreferrer">
+              <a class="btn btn-primary btn-sm" id="bq-open-app" href="${safeUrl(url)}" target="_blank" rel="noopener noreferrer">
                 🚀 باز کردن ${esc(MESSENGERS.find((m) => m.id === channel)?.label || channel)}
               </a>
             </div>
