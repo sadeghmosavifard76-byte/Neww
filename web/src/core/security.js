@@ -342,13 +342,11 @@ export function hasPermission(roleState, permission) {
  */
 class MemorySessionStore {
   #token = null;
-  #refreshToken = null;
   #user = null;
   #expiresAt = 0;
 
-  set({ accessToken, refreshToken = null, user = null, expiresIn = 3600 }) {
+  set({ accessToken, user = null, expiresIn = 3600 }) {
     this.#token = accessToken || null;
-    this.#refreshToken = refreshToken || null;
     this.#user = user || null;
     this.#expiresAt = Date.now() + expiresIn * 1000;
   }
@@ -357,10 +355,6 @@ class MemorySessionStore {
     if (!this.#token) return null;
     if (Date.now() > this.#expiresAt - 15000) return null;
     return this.#token;
-  }
-
-  getRefreshToken() {
-    return this.#refreshToken;
   }
 
   getUser() {
@@ -373,7 +367,6 @@ class MemorySessionStore {
 
   clear() {
     this.#token = null;
-    this.#refreshToken = null;
     this.#user = null;
     this.#expiresAt = 0;
   }

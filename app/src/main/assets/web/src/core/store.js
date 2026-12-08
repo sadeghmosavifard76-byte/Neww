@@ -357,10 +357,10 @@ function createStarterState() {
       ],
     },
     users: [
-      { id: 'usr_1', name: 'مدیر کل', roleKey: 'admin', canViewPrivate: true, active: true },
-      { id: 'usr_2', name: 'فرشته', roleKey: 'seller', canViewPrivate: false, active: true },
-      { id: 'usr_3', name: 'بهار', roleKey: 'seller', canViewPrivate: false, active: true },
-      { id: 'usr_4', name: 'مسئول بسته‌بندی', roleKey: 'packer', canViewPrivate: false, active: true },
+      { id: 'usr_1', name: 'مدیر کل', job: 'صاحب مغازه', roleKey: 'admin', canViewPrivate: true, active: true },
+      { id: 'usr_2', name: 'فرشته', job: 'اپراتور فروش', roleKey: 'operator', canViewPrivate: false, active: true },
+      { id: 'usr_3', name: 'بهار', job: 'اپراتور فروش', roleKey: 'operator', canViewPrivate: false, active: true },
+      { id: 'usr_4', name: 'مسئول بسته‌بندی', job: 'بسته‌بندی و ارسال', roleKey: 'packer', canViewPrivate: false, active: true },
     ],
     lists: createInitialLists(),
     templates: createDefaultTemplates(),
@@ -536,14 +536,18 @@ class AppStore {
     const key = this.#state.settings.activeRoleKey || 'admin';
     const preset = ROLE_PRESETS[key] || ROLE_PRESETS.admin;
     const activeName = this.#state.settings.operatorName || '';
-    const customUser = (this.#state.users || []).find((u) => u.name === activeName && Array.isArray(u.customSections));
+    const matchedUser = (this.#state.users || []).find(
+      (u) => u.name === activeName && (Array.isArray(u.sections) || Array.isArray(u.customSections))
+    );
+    const effKey = matchedUser?.roleKey && ROLE_PRESETS[matchedUser.roleKey] ? matchedUser.roleKey : key;
+    const effPreset = ROLE_PRESETS[effKey] || preset;
     return {
-      key,
-      role: key,
-      label: preset.label,
-      isAdmin: key === 'admin',
-      sections: customUser?.customSections || preset.sections || [],
-      permissions: customUser?.customPermissions || preset.permissions,
+      key: effKey,
+      role: effKey,
+      label: effPreset.label,
+      isAdmin: effKey === 'admin',
+      sections: matchedUser?.sections || matchedUser?.customSections || effPreset.sections || [],
+      permissions: matchedUser?.permissions || matchedUser?.customPermissions || effPreset.permissions,
     };
   }
 

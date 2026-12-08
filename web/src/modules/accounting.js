@@ -24,7 +24,6 @@ import {
   EXPENSE_CATEGORIES,
   RETURN_REASONS,
   PRODUCT_CATEGORIES,
-  detectProductCategory,
 } from '../core/accountingEngine.js';
 import {
   renderReceivablesTab,

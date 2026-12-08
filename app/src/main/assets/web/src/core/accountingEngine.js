@@ -14,7 +14,7 @@
 
 import { cleanText, safeJsonParse, sanitizeCsvCell, sha256Hex, hasPermission } from './security.js';
 import { toLatinDigits, faNumber, toJalaliISO, normalizePersian, jalaliToGregorian } from './jalali.js';
-import { crmRepo, orderAmountToman, detectPaymentMethod, detectColorAndSize, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone } from './crmEngine.js';
+import { crmRepo, orderAmountToman, detectPaymentMethod, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone } from './crmEngine.js';
 
 const ACC_STORAGE_KEY = 'emperor_acc_v5';
 const MAX_SAFE_TOMAN = 50_000_000_000; // سقف منطقی ۵۰ میلیارد تومان برای هر ردیف

@@ -9,7 +9,7 @@
  * - گزارش‌های جامع (فروشنده، دسته، تأمین‌کننده، پرداخت، شهر، محصول، رنگ/سایز، دلیل مرجوعی، پورسانت، LTV، ممیزی)
  */
 
-import { esc, cleanText, hasPermission } from '../core/security.js';
+import { esc, hasPermission } from '../core/security.js';
 import { faNumber, toJalaliISO } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast } from '../ui/feedback.js';

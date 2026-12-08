@@ -9,12 +9,11 @@
  * - ذخیره جداگانه در localStorage (کلیدهای crm، rem، cx، om، calls، cd، codes، tpl) + همگام با store
  */
 
-import { cleanText, sanitizeCsvCell, safeJsonParse, uid } from './security.js';
+import { cleanText, sanitizeCsvCell, safeJsonParse } from './security.js';
 import {
   toLatinDigits,
   faNumber,
   formatToman,
-  parseAmount,
   normalizePersian,
   toJalaliISO,
   daysUntilJalaliBirthday,

@@ -114,22 +114,19 @@ function sleep(ms) {
 }
 
 class LocalAdapter {
-  name = 'حالت محلی (آفلاین)';
+  name = 'ذخیره روی دستگاه';
   async healthCheck() {
-    return { ok: true, mode: 'local', message: 'ذخیره‌سازی محلی + بکاپ IndexedDB فعال است' };
+    return { ok: true, mode: 'local', message: 'ذخیره‌سازی روی همین دستگاه فعال است.' };
   }
   async login() {
     return { ok: true, user: { email: 'local@device', role: 'admin' } };
   }
   async pull() {
-    return { ok: true, merged: false, message: 'داده‌ها به‌صورت محلی روی همین دستگاه ذخیره می‌شوند.' };
+    return { ok: true, merged: false, message: 'اطلاعات روی همین دستگاه ذخیره می‌شود.' };
   }
   async push() {
     await store.saveSnapshot();
-    return { ok: true, message: 'اسنپ‌شات محلی با موفقیت ثبت شد.' };
-  }
-  async getTeamUsers() {
-    return [...(store.getState().users || [])];
+    return { ok: true, message: 'نسخه پشتیبان روی دستگاه ذخیره شد.' };
   }
   async saveTeamUsers(nextUsers, auditMessage = 'به‌روزرسانی فهرست اعضای تیم') {
     store.update((s) => {
@@ -149,14 +146,14 @@ class LocalAdapter {
  * - POST /api/v1/backups          -> { ok, file } (Admin only)
  */
 class DockerRestAdapter {
-  name = 'سرور داکر امپراطور چرم';
+  name = 'متصل به سرور';
   constructor(baseUrl) {
     this.baseUrl = normalizeApiBase(baseUrl);
   }
 
   #assertConfig() {
     if (!this.baseUrl) {
-      throw new Error('آدرس سرور داکر در تنظیمات وارد نشده است (مثلاً /api/v1 یا https://domain.ir/api/v1).');
+      throw new Error('آدرس سرور در تنظیمات وارد نشده است.');
     }
     if (this.baseUrl.startsWith('/')) return;
     const parsed = new URL(this.baseUrl);
@@ -201,7 +198,7 @@ class DockerRestAdapter {
     try {
       this.#assertConfig();
       await this.#request('/health');
-      return { ok: true, mode: 'rest', message: 'متصل به سرور داکر امپراطور چرم' };
+      return { ok: true, mode: 'rest', message: 'اتصال به سرور برقرار است.' };
     } catch (err) {
       return { ok: false, mode: 'rest', message: err.message };
     }
@@ -243,7 +240,7 @@ class DockerRestAdapter {
     if (Number.isInteger(data?.rev)) {
       writeRev(this.baseUrl, data.rev);
     }
-    return { ok: true, merged: true, rev: readRev(this.baseUrl), message: 'تمام داده‌ها، سفارش‌ها، CRM و حسابداری از سرور داکر دریافت و ادغام شد.' };
+    return { ok: true, merged: true, rev: readRev(this.baseUrl), message: 'اطلاعات از سرور دریافت و با این دستگاه ادغام شد.' };
   }
 
   async push(maxRetries = 3) {
@@ -271,8 +268,8 @@ class DockerRestAdapter {
           resolvedConflict: attempt > 1,
           message:
             attempt > 1
-              ? 'تداخل دو دستگاه به‌صورت خودکار ادغام و روی سرور داکر ذخیره شد.'
-              : 'تغییرات روی سرور داکر ذخیره شد.',
+              ? 'تغییرات دو دستگاه با هم ادغام و روی سرور ذخیره شد.'
+              : 'تغییرات با موفقیت روی سرور ذخیره شد.',
         };
       } catch (err) {
         if (err.status === 409 && attempt < maxRetries) {
@@ -283,11 +280,7 @@ class DockerRestAdapter {
         throw err;
       }
     }
-    throw new Error('تداخل همزمانی پس از چند بار تلاش برطرف نشد.');
-  }
-
-  async getTeamUsers() {
-    return [...(store.getState().users || [])];
+    throw new Error('همگام‌سازی پس از چند تلاش انجام نشد؛ دوباره امتحان کنید.');
   }
 
   async saveTeamUsers(nextUsers, auditMessage = 'به‌روزرسانی فهرست اعضای تیم') {
@@ -299,11 +292,7 @@ class DockerRestAdapter {
 
   async createServerBackup() {
     const res = await this.#request('/backups', { method: 'POST', body: '{}' });
-    return { ok: true, file: res?.file, message: `بکاپ سرور ثبت شد (${res?.file || 'ok'}).` };
-  }
-
-  async listServerBackups() {
-    return this.#request('/backups');
+    return { ok: true, file: res?.file, message: `نسخه پشتیبان روی سرور ذخیره شد (${res?.file || 'ok'}).` };
   }
 }
 
