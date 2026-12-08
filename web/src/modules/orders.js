@@ -22,6 +22,7 @@ import {
   displayJalali,
   toJalaliISO,
   toIntlPhone,
+  toLatinDigits,
 } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
 import {
@@ -51,7 +52,8 @@ import {
 import { listPromoPhotos, copyDataUrlImageToClipboard } from '../services/photoStore.js';
 import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
-import { toCanonicalPhone, buildAllCustomerProfiles } from '../core/crmEngine.js';
+import { crmRepo, toCanonicalPhone, buildAllCustomerProfiles } from '../core/crmEngine.js';
+import { calculateCustomerTier, getTierRank, renderTierBadgeButton } from '../core/tiers.js';
 import { attachJalaliPickers, attachTomanFormatter, playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { openOrderDetailModalUnified } from './ordersDetailModal.js';
@@ -203,6 +205,24 @@ export function renderOrdersView(root, ctx) {
   const visible = list.slice(0, filters.limit);
   const totalAmount = list.reduce((s, o) => s + (o.amountToman || 0), 0);
   const activeChips = getActiveFilterChips();
+
+  // نقشه سریع سطح مشتری برای نمایش نشان SVG روی کارت‌ها و فهرست سفارش‌ها
+  const customerTierMap = new Map();
+  const customerOrdersBucket = new Map();
+  for (const ord of enrichedAll) {
+    if (ord.archived) continue;
+    const key = ord.canonicalPhone || (ord.cc ? `cc_${ord.cc}` : '');
+    if (!key) continue;
+    if (!customerOrdersBucket.has(key)) customerOrdersBucket.set(key, []);
+    customerOrdersBucket.get(key).push(ord);
+  }
+  for (const [k, ords] of customerOrdersBucket.entries()) {
+    customerTierMap.set(k, calculateCustomerTier(ords));
+  }
+  const getTierForOrder = (ord) => {
+    const key = ord.canonicalPhone || (ord.cc ? `cc_${ord.cc}` : '');
+    return customerTierMap.get(key) || calculateCustomerTier([ord]);
+  };
 
   root.innerHTML = `
     <section class="panel stack">
@@ -388,8 +408,8 @@ export function renderOrdersView(root, ctx) {
                <span class="small">فیلترها را پاک کنید یا یک سفارش جدید ثبت نمایید.</span>
              </div>`
           : filters.viewMode === 'c'
-            ? `<div class="card-grid">${visible.map((o) => renderOrderCard(o, { canEdit, canFlag, canSms })).join('')}</div>`
-            : renderOrdersCompactList(visible, { canEdit, canFlag, canSms })
+            ? `<div class="card-grid">${visible.map((o) => renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo: getTierForOrder(o) })).join('')}</div>`
+            : renderOrdersCompactList(visible, { canEdit, canFlag, canSms, getTierForOrder })
       }
       ${
         list.length > visible.length
@@ -537,6 +557,18 @@ export function renderOrdersView(root, ctx) {
     e.stopPropagation();
     const id = sel.dataset.ws;
     const nextWs = sel.value;
+
+    const beforeState = ctx.store.getState();
+    const targetBefore = beforeState.orders.find((x) => x.id === id);
+    const canonPhone = targetBefore ? toCanonicalPhone(targetBefore.phone) : '';
+    const omBefore = crmRepo.getData().om || {};
+    const custOrdersBefore = canonPhone
+      ? beforeState.orders.filter((o) => !o.archived && toCanonicalPhone(o.phone) === canonPhone)
+      : [];
+    const tierBefore = custOrdersBefore.length
+      ? calculateCustomerTier(custOrdersBefore, { omMap: omBefore })
+      : null;
+
     ordersMetaRepo.setOm(id, { ws: nextWs });
     ctx.store.update((s) => {
       const t = s.orders.find((x) => x.id === id);
@@ -549,11 +581,29 @@ export function renderOrdersView(root, ctx) {
         syncLinkOrderBack(s, t);
       }
     }, `تغییر وضعیت کاری سفارش به ${WORK_STATUSES[nextWs]?.label || nextWs}`);
+
+    if (canonPhone && tierBefore) {
+      const afterState = ctx.store.getState();
+      const omAfter = crmRepo.getData().om || {};
+      const custOrdersAfter = afterState.orders.filter(
+        (o) => !o.archived && toCanonicalPhone(o.phone) === canonPhone
+      );
+      const tierAfter = calculateCustomerTier(custOrdersAfter, { omMap: omAfter });
+      if (getTierRank(tierAfter.tier) > getTierRank(tierBefore.tier)) {
+        const cName = targetBefore?.customerName || 'مشتری';
+        showToast(
+          `🎉 تبریک به مدیر! مشتری «${cName}» به سطح ${tierAfter.tier} (${faNumber(tierAfter.points)} امتیاز) ارتقا یافت.`,
+          'ok'
+        );
+        if (afterState.settings?.alerts?.sound !== false) playNotificationChime('order');
+        return;
+      }
+    }
     showToast('وضعیت کاری ذخیره شد.', 'ok');
   });
 
   listArea?.addEventListener('click', (e) => {
-    if (e.target.closest('select, a')) return;
+    if (e.target.closest('select, a, [data-tier-breakdown]')) return;
 
     const btn = e.target.closest('[data-ord-act]');
     if (btn) {
@@ -581,17 +631,23 @@ export function renderOrdersView(root, ctx) {
   });
 }
 
-function renderOrderCard(o, { canEdit, canFlag, canSms }) {
+function renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo = null }) {
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
   const intlPhone = toIntlPhone(o.displayPhone || o.phone);
   const waUrl = intlPhone ? `https://wa.me/${intlPhone}` : '#';
   const noteText = o.manualNote?.t || o.notes || '';
+  const badgeHtml = tierInfo
+    ? renderTierBadgeButton(tierInfo, { compact: true, customerName: o.customerName })
+    : '';
 
   return `
     <article class="order-card clickable-row ${o.flagged ? 'flagged' : ''}" data-id="${esc(o.id)}">
       <div class="order-card-top">
         <div>
-          <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
+          <div class="toolbar gap-xs">
+            <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
+            ${badgeHtml}
+          </div>
           <div class="small muted">
             ${displayJalali(o.date)} · ${esc(o.sups.join(' + ') || o.supplier)} · فروشنده: ${esc(o.seller)}
             ${o.cc ? ` · کد مشتری #${faNumber(o.cc)}` : ''}
@@ -647,7 +703,7 @@ function renderOrderCard(o, { canEdit, canFlag, canSms }) {
   `;
 }
 
-function renderOrdersCompactList(list, { canEdit, canFlag, canSms }) {
+function renderOrdersCompactList(list, { canEdit, canFlag, canSms, getTierForOrder = null }) {
   return `
     <div class="panel">
       <div class="table-wrap">
@@ -667,6 +723,7 @@ function renderOrdersCompactList(list, { canEdit, canFlag, canSms }) {
             ${list
               .map((o) => {
                 const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
+                const tInfo = getTierForOrder ? getTierForOrder(o) : null;
                 return `<tr class="clickable-row" data-id="${esc(o.id)}">
                   <td>
                     <strong>#${faNumber(o.oc || o.code)}</strong>
@@ -674,7 +731,10 @@ function renderOrdersCompactList(list, { canEdit, canFlag, canSms }) {
                     <div class="small muted">${displayJalali(o.date)}</div>
                   </td>
                   <td>
-                    ${esc(o.customerName)}
+                    <div class="toolbar gap-xs">
+                      <span>${esc(o.customerName)}</span>
+                      ${tInfo ? renderTierBadgeButton(tInfo, { compact: true, customerName: o.customerName }) : ''}
+                    </div>
                     <div class="small muted ltr">${esc(o.displayPhone || o.phone)} ${o.cc ? `· #${faNumber(o.cc)}` : ''}</div>
                   </td>
                   <td>
@@ -726,8 +786,22 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
   const accFin = existing ? accRepo.getData()?.orderFin?.[existing.id] : null;
   const allProfiles = buildAllCustomerProfiles(state);
 
+  const initialPhone = existing?.displayPhone || existing?.phone || linkOrder?.phone || prefill?.phone || '';
+  const initialCanon = toCanonicalPhone(initialPhone);
+  const matchedProfile = initialCanon ? allProfiles.find((p) => p.phone === initialCanon) : null;
+  const defaultNextCustCode = ctx.store.peekNextCustomerCode();
+  const initialCustCode =
+    Number(existing?.customerCode) >= 1001
+      ? Number(existing.customerCode)
+      : Number(existing?.cc) >= 1001
+        ? Number(existing.cc)
+        : Number(prefill?.customerCode) >= 1001
+          ? Number(prefill.customerCode)
+          : matchedProfile?.code || defaultNextCustCode;
+
   const o = existing || {
     date: toJalaliISO(),
+    customerCode: initialCustCode,
     customerName: linkOrder?.name || prefill?.customerName || '',
     phone: linkOrder?.phone || prefill?.phone || '',
     city: linkOrder?.city || prefill?.city || '',
@@ -746,29 +820,45 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
     accounting: { buyCost: 0, shipCost: 85000, packCost: 45000, otherCost: 0 },
   };
 
+  const nextOrderPreview = existing ? existing.oc || existing.code : ctx.store.peekNextOrderCode();
+
   openDialog({
     title: existing
       ? `ویرایش سفارش #${faNumber(existing.oc || existing.code)}`
       : linkOrder
-        ? 'تأیید و ثبت سفارش از لینک مشتری'
-        : 'ثبت سفارش دستی جدید',
+        ? `تأیید و ثبت سفارش #${faNumber(nextOrderPreview)} از لینک مشتری`
+        : `ثبت سفارش دستی جدید (#${faNumber(nextOrderPreview)})`,
     html: `
       <form id="order-form" class="view-container gap-md">
         <div class="form-grid-2">
           <div class="field">
-            <label for="of-date">تاریخ شمسی *</label>
+            <label for="of-cust-code">شماره مشتری * (از ۱۰۰۱)</label>
             <div class="toolbar">
-              <input class="input ltr flex-1" id="of-date" required value="${esc(o.date)}" />
-              <button type="button" class="btn btn-sm" data-jalali-trigger="of-date" aria-label="تقویم شمسی">📅</button>
+              <input
+                class="input ltr mono flex-1"
+                id="of-cust-code"
+                inputmode="numeric"
+                required
+                placeholder="مثلاً 1001"
+                value="${esc(String(initialCustCode))}"
+              />
+              <button type="button" class="btn btn-sm" id="of-cust-next-btn" title="تخصیص شماره مشتری جدید خودکار">جدید #${faNumber(defaultNextCustCode)}</button>
             </div>
+          </div>
+          <div class="field">
+            <label for="of-phone">شماره موبایل مشتری</label>
+            <input class="input ltr" id="of-phone" placeholder="0912..." value="${esc(o.displayPhone || o.phone || '')}" />
           </div>
           <div class="field">
             <label for="of-name">نام مشتری *</label>
             <input class="input" id="of-name" required value="${esc(o.customerName)}" />
           </div>
           <div class="field">
-            <label for="of-phone">شماره موبایل</label>
-            <input class="input ltr" id="of-phone" placeholder="0912..." value="${esc(o.displayPhone || o.phone || '')}" />
+            <label for="of-date">تاریخ شمسی *</label>
+            <div class="toolbar">
+              <input class="input ltr flex-1" id="of-date" required value="${esc(o.date)}" />
+              <button type="button" class="btn btn-sm" data-jalali-trigger="of-date" aria-label="تقویم شمسی">📅</button>
+            </div>
           </div>
           <div class="field">
             <label for="of-city">شهر</label>
@@ -781,6 +871,19 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           <div class="field">
             <label for="of-product">نام محصول *</label>
             <input class="input" id="of-product" required value="${esc(o.product)}" />
+          </div>
+          <div class="field">
+            <label for="of-barcode">کد رهگیری / بارکد پستی (اسکن بدون پرش فرم)</label>
+            <div class="toolbar">
+              <input class="input ltr mono flex-1" id="of-barcode" maxlength="40" autocomplete="off" placeholder="اسکن با دوربین یا بارکدخوان USB..." value="${esc(o.parcel?.barcode || o.barcode || '')}" />
+              <button type="button" class="btn btn-sm btn-gold" id="of-scan-barcode" title="اسکن بارکد با دوربین">📷 اسکن</button>
+            </div>
+            <div class="toolbar justify-between mt-1">
+              <label class="small muted">
+                <input type="checkbox" id="of-barcode-cont" /> اسکن پشت‌سرهم (فوکوس روی بارکد بماند)
+              </label>
+              <span class="small muted" id="of-barcode-status" hidden></span>
+            </div>
           </div>
         </div>
 
@@ -844,13 +947,6 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             <input class="input ltr" id="of-shipcost" data-toman-input inputmode="numeric" value="${esc(accFin?.ship ?? o.accounting?.shipCost ?? 85000)}" />
           </div>
           <div class="field">
-            <label for="of-barcode">کد رهگیری / بارکد پستی (اختیاری)</label>
-            <div class="toolbar">
-              <input class="input ltr mono flex-1" id="of-barcode" maxlength="30" placeholder="۲۴ رقم بارکد پستی" value="${esc(o.parcel?.barcode || o.barcode || '')}" />
-              <button type="button" class="btn btn-sm" id="of-scan-barcode" title="اسکن بارکد با دوربین">📷 اسکن</button>
-            </div>
-          </div>
-          <div class="field">
             <label>تعویض / بیعانه</label>
             <div class="stack">
               <label class="small"><input type="checkbox" id="of-exchange" ${o.rt === 'x' ? 'checked' : ''} /> 🔄 نیاز به تعویض دارد</label>
@@ -874,52 +970,185 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
       attachJalaliPickers(body);
       attachTomanFormatter(body);
 
-      // پیش‌نمایش فوری پروفایل مشتری هنگام تایپ شماره تلفن در فرم سفارش
+      const formEl = body.querySelector('#order-form');
+      const custCodeInp = body.querySelector('#of-cust-code');
       const phoneInp = body.querySelector('#of-phone');
       const nameInp = body.querySelector('#of-name');
       const cityInp = body.querySelector('#of-city');
+      const barcodeInp = body.querySelector('#of-barcode');
+      const barcodeContChk = body.querySelector('#of-barcode-cont');
+      const barcodeStatusEl = body.querySelector('#of-barcode-status');
+      const addressInp = body.querySelector('#of-address');
       const liveProfEl = body.querySelector('#of-live-profile');
-      if (phoneInp && liveProfEl) {
-        const updateLiveProfile = () => {
-          const raw = phoneInp.value.trim();
-          if (!raw || raw.replace(/\D/g, '').length < 4) {
-            liveProfEl.innerHTML = '';
-            return;
-          }
-          const canon = toCanonicalPhone(raw);
-          let found = canon ? allProfiles.find((p) => p.phone === canon) : null;
-          if (!found) {
-            const matches = findProfilesByPhoneOrQuery(allProfiles, raw, 1);
-            if (matches.length === 1) found = matches[0];
-          }
-          if (!found) {
-            liveProfEl.innerHTML = canon
-              ? '<div class="small muted card">مشتری جدید — پس از ثبت سفارش، پروفایل او خودکار ایجاد می‌شود.</div>'
-              : '';
-            return;
-          }
-          if (nameInp && !nameInp.value.trim() && found.hasRealName) nameInp.value = found.name;
-          if (cityInp && !cityInp.value.trim() && found.city) cityInp.value = found.city;
+
+      const renderLiveProfileForMatch = (found, codeNum) => {
+        if (!liveProfEl) return;
+        if (found) {
           liveProfEl.innerHTML = renderCallerPreviewCardHtml(found, { compact: true });
           bindCallerPreviewEvents(liveProfEl, ctx);
-        };
-        phoneInp.addEventListener('input', updateLiveProfile);
-        updateLiveProfile();
-      }
+          return;
+        }
+        const emptyTier = calculateCustomerTier({ orderCount: 0, totalAmount: 0 });
+        liveProfEl.innerHTML = `
+          <div class="card small toolbar justify-between">
+            <span>🆕 مشتری جدید با شماره مشتری <strong>#${faNumber(codeNum || defaultNextCustCode)}</strong> — با ثبت سفارش خودکار ایجاد می‌شود.</span>
+            ${renderTierBadgeButton(emptyTier, { compact: true, customerName: nameInp?.value?.trim() || 'مشتری جدید' })}
+          </div>
+        `;
+      };
+
+      const lookupByCustomerCode = () => {
+        const rawCode = toLatinDigits(custCodeInp?.value || '').replace(/\D/g, '');
+        const codeNum = Number(rawCode);
+        if (!Number.isInteger(codeNum) || codeNum < 1001) {
+          if (liveProfEl) {
+            liveProfEl.innerHTML = '<div class="small bad card">شماره مشتری باید عدد صحیح از ۱۰۰۱ به بالا باشد.</div>';
+          }
+          return;
+        }
+        const byProfile = allProfiles.find((p) => Number(p.code) === codeNum);
+        const byStoreCust = ctx.store.findCustomerByCode(codeNum);
+        if (byProfile) {
+          if (nameInp && byProfile.hasRealName) nameInp.value = byProfile.name;
+          if (phoneInp && byProfile.displayPhone) phoneInp.value = byProfile.displayPhone;
+          if (cityInp && byProfile.city) cityInp.value = byProfile.city;
+          renderLiveProfileForMatch(byProfile, codeNum);
+        } else if (byStoreCust) {
+          if (nameInp && byStoreCust.name) nameInp.value = byStoreCust.name;
+          if (phoneInp && byStoreCust.phone) phoneInp.value = byStoreCust.phone;
+          if (cityInp && byStoreCust.city) cityInp.value = byStoreCust.city;
+          const pMatch = allProfiles.find((p) => p.phone === toCanonicalPhone(byStoreCust.phone));
+          renderLiveProfileForMatch(pMatch || null, codeNum);
+        } else {
+          renderLiveProfileForMatch(null, codeNum);
+        }
+      };
+
+      const lookupByPhone = () => {
+        const raw = phoneInp?.value.trim() || '';
+        if (!raw || raw.replace(/\D/g, '').length < 4) return;
+        const canon = toCanonicalPhone(raw);
+        let found = canon ? allProfiles.find((p) => p.phone === canon) : null;
+        if (!found) {
+          const matches = findProfilesByPhoneOrQuery(allProfiles, raw, 1);
+          if (matches.length === 1) found = matches[0];
+        }
+        if (found) {
+          if (custCodeInp && found.code >= 1001) custCodeInp.value = String(found.code);
+          if (nameInp && !nameInp.value.trim() && found.hasRealName) nameInp.value = found.name;
+          if (cityInp && !cityInp.value.trim() && found.city) cityInp.value = found.city;
+          renderLiveProfileForMatch(found, found.code);
+        } else if (canon) {
+          const curCode = Number(toLatinDigits(custCodeInp?.value || '').replace(/\D/g, '')) || defaultNextCustCode;
+          renderLiveProfileForMatch(null, curCode);
+        }
+      };
+
+      custCodeInp?.addEventListener('change', lookupByCustomerCode);
+      custCodeInp?.addEventListener('input', () => {
+        const clean = toLatinDigits(custCodeInp.value).replace(/\D/g, '');
+        if (clean.length >= 4) lookupByCustomerCode();
+      });
+      body.querySelector('#of-cust-next-btn')?.addEventListener('click', () => {
+        const freshCode = ctx.store.peekNextCustomerCode();
+        if (custCodeInp) custCodeInp.value = String(freshCode);
+        renderLiveProfileForMatch(null, freshCode);
+        nameInp?.focus();
+      });
+      phoneInp?.addEventListener('input', lookupByPhone);
+
+      // رندر اولیه کارت پروفایل و نشان سطح داخل فرم سفارش
+      if (matchedProfile) renderLiveProfileForMatch(matchedProfile, matchedProfile.code);
+      else lookupByCustomerCode();
 
       body.querySelector('#of-cancel')?.addEventListener('click', close);
+
+      // --- رفع کامل باگ بارکدخوان (هم اسکنر دوربین و هم بارکدخوان USB/بلوتوث) ---
+      const scannedList = [];
+      const applyScannedBarcode = (rawCode, { fromCamera = false } = {}) => {
+        const cleaned = toLatinDigits(String(rawCode || '')).trim().replace(/\s+/g, '');
+        if (!cleaned || !barcodeInp) return;
+        barcodeInp.value = cleaned;
+        barcodeInp.classList.remove('scan-flash');
+        // trigger reflow for CSS flash
+        void barcodeInp.offsetWidth;
+        barcodeInp.classList.add('scan-flash');
+
+        if (!scannedList.includes(cleaned)) scannedList.push(cleaned);
+        if (barcodeStatusEl) {
+          barcodeStatusEl.hidden = false;
+          barcodeStatusEl.textContent = `✓ اسکن شد (${faNumber(scannedList.length)})`;
+        }
+
+        const stayContinuous = Boolean(barcodeContChk?.checked);
+        window.setTimeout(() => {
+          if (stayContinuous) {
+            barcodeInp.focus();
+            barcodeInp.select();
+          } else {
+            // انتقال خودکار فوکوس به فیلد بعدی بدون بستن فرم یا پاک شدن مقادیر
+            const nextField = addressInp?.value?.trim() ? body.querySelector('#of-amount') : addressInp;
+            (nextField || body.querySelector('#of-notes'))?.focus();
+          }
+        }, 40);
+
+        if (!fromCamera) {
+          showToast('بارکد با موفقیت ثبت شد ✔', 'ok', 1800);
+        }
+      };
+
+      // جلوگیری از Submit و بسته شدن فرم هنگام ارسال Enter توسط بارکدخوان USB/بلوتوث
+      barcodeInp?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.keyCode === 13) {
+          e.preventDefault();
+          e.stopPropagation();
+          const val = barcodeInp.value.trim();
+          if (val) {
+            applyScannedBarcode(val, { fromCamera: false });
+          } else {
+            addressInp?.focus();
+          }
+        }
+      });
+
+      // محافظت سراسری فرم در برابر Enter تصادفی بارکدخوان در فیلدهای تک‌خطی (به جز textarea و دکمه submit)
+      formEl?.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        const tag = e.target?.tagName?.toLowerCase();
+        if (tag === 'textarea' || tag === 'button') return;
+        if (e.target?.id === 'of-barcode') return; // قبلاً مدیریت شد
+        // حرکت به فیلد بعدی به‌جای پرش یا ثبت ناگهانی فرم
+        e.preventDefault();
+        const focusables = Array.from(
+          formEl.querySelectorAll('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])')
+        );
+        const idx = focusables.indexOf(e.target);
+        if (idx >= 0 && focusables[idx + 1]) {
+          focusables[idx + 1].focus();
+        }
+      });
+
+      // اسکن با دوربین در #scanner-dialog مستقل (فرم سفارش هرگز بازنویسی یا بسته نمی‌شود!)
       body.querySelector('#of-scan-barcode')?.addEventListener('click', () => {
         openCameraScannerModal({
           title: '📷 اسکن بارکد برای فرم سفارش',
+          continuous: Boolean(barcodeContChk?.checked),
           onDetected: (code) => {
-            const inp = body.querySelector('#of-barcode');
-            if (inp) inp.value = code;
+            applyScannedBarcode(code, { fromCamera: true });
           },
         });
       });
 
-      body.querySelector('#order-form')?.addEventListener('submit', (e) => {
+      formEl?.addEventListener('submit', (e) => {
         e.preventDefault();
+        const rawCustCode = toLatinDigits(custCodeInp?.value || '').replace(/\D/g, '');
+        const customerCode = Number(rawCustCode);
+        if (!Number.isInteger(customerCode) || customerCode < 1001) {
+          showToast('شماره مشتری الزامی است و باید عدد صحیح از ۱۰۰۱ به بالا باشد.', 'bad');
+          custCodeInp?.focus();
+          return;
+        }
+
         const rawDate = body.querySelector('#of-date').value.trim();
         const customerName = cleanText(body.querySelector('#of-name').value, 80);
         const product = cleanText(body.querySelector('#of-product').value, 140);
@@ -941,14 +1170,26 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         const shipCost = parseAmount(body.querySelector('#of-shipcost').value);
         const isExchange = body.querySelector('#of-exchange').checked;
         const isDepositOnly = body.querySelector('#of-dpo').checked;
-        const barcode = cleanText(body.querySelector('#of-barcode')?.value || '', 40).replace(/\s+/g, '');
+        const barcode = toLatinDigits(cleanText(body.querySelector('#of-barcode')?.value || '', 40)).replace(/\s+/g, '');
         const notes = cleanText(body.querySelector('#of-notes').value, 400);
         const actor = state.settings.operatorName || 'کاربر';
+        const normPhone = normalizePhone(body.querySelector('#of-phone').value);
+        const canonPhone = toCanonicalPhone(normPhone);
+
+        // ثبت سطح مشتری پیش از ذخیره سفارش برای تشخیص خودکار ارتقای سطح
+        const beforeState = ctx.store.getState();
+        const ordersForCustomerBefore = beforeState.orders.filter((ord) => {
+          if (ord.archived) return false;
+          if (canonPhone && toCanonicalPhone(ord.phone) === canonPhone) return true;
+          return Number(ord.customerCode) === customerCode;
+        });
+        const tierBefore = calculateCustomerTier(ordersForCustomerBefore);
 
         const payload = {
           date: valid.normalizedDate,
+          customerCode,
           customerName,
-          phone: normalizePhone(body.querySelector('#of-phone').value),
+          phone: normPhone,
           city,
           postal_code: valid.postalCode,
           address,
@@ -973,6 +1214,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         };
 
         let savedOrderId = existing?.id || uid('ord');
+        let resolvedCustomerCode = customerCode;
 
         ctx.store.update((s) => {
           if (existing) {
@@ -980,6 +1222,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             if (target) {
               const diffFields = [
                 ['تاریخ', target.date || '', payload.date || ''],
+                ['شماره مشتری', String(target.customerCode || ''), String(payload.customerCode || '')],
                 ['نام مشتری', target.customerName || '', payload.customerName || ''],
                 ['موبایل', target.phone || '', payload.phone || ''],
                 ['شهر', target.city || '', payload.city || ''],
@@ -1029,7 +1272,8 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
                 updatedAt: nowTs,
               });
               target.tags = autoTagOrder(target, s.orders);
-              ctx.store.ensureCustomerForOrder(target);
+              const custRec = ctx.store.ensureCustomerForOrder(target);
+              if (custRec) resolvedCustomerCode = custRec.code;
               syncLinkOrderBack(s, target);
             }
           } else {
@@ -1068,9 +1312,9 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             };
             created.tags = autoTagOrder(created, s.orders);
             s.orders.unshift(created);
-            ctx.store.ensureCustomerForOrder(created);
+            const custRec = ctx.store.ensureCustomerForOrder(created);
+            if (custRec) resolvedCustomerCode = custRec.code;
 
-            // اگر از سفارش لینکی بوده: کد acc_code رزروشده در صورت آزاد بودن حفظ شود و رکورد لینکی آپدیت شود
             if (linkOrder) {
               if (linkOrder.acc_code) {
                 const reserved = ordersMetaRepo.reserveSpecificOrderCode(created.id, linkOrder.acc_code);
@@ -1086,7 +1330,12 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
               }
             }
           }
-        }, existing ? `ویرایش سفارش #${existing.oc || existing.code}` : `ثبت سفارش جدید برای ${customerName}`);
+        }, existing ? `ویرایش سفارش #${existing.oc || existing.code}` : `ثبت سفارش جدید برای ${customerName} (#${resolvedCustomerCode})`);
+
+        // همگام‌سازی کد مشتری با crmRepo
+        if (canonPhone && resolvedCustomerCode >= 1001) {
+          crmRepo.setCustomerCode(canonPhone, resolvedCustomerCode);
+        }
 
         ordersMetaRepo.ensureOrderCodes(ctx.store.getState().orders);
         ordersMetaRepo.setOm(savedOrderId, {
@@ -1106,11 +1355,28 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           // ignore if period closed
         }
 
+        // محاسبه خودکار سطح جدید مشتری و اعلان تبریک به مدیر در صورت ارتقا
+        const afterState = ctx.store.getState();
+        const ordersForCustomerAfter = afterState.orders.filter((ord) => {
+          if (ord.archived) return false;
+          if (canonPhone && toCanonicalPhone(ord.phone) === canonPhone) return true;
+          return Number(ord.customerCode) === resolvedCustomerCode;
+        });
+        const tierAfter = calculateCustomerTier(ordersForCustomerAfter);
+
         close();
-        if (!existing && ctx.store.getState().settings.alerts?.sound !== false) {
+        if (!existing && afterState.settings.alerts?.sound !== false) {
           playNotificationChime('order');
         }
         showToast(existing ? 'تغییرات سفارش ذخیره شد.' : 'سفارش جدید با موفقیت ثبت شد.', 'ok');
+
+        if (getTierRank(tierAfter.tier) > getTierRank(tierBefore.tier)) {
+          const celebMsg = `🎉 تبریک به مدیر! مشتری «${customerName}» (#${faNumber(resolvedCustomerCode)}) به سطح ${tierAfter.tier} (${faNumber(tierAfter.points)} امتیاز) ارتقا یافت!`;
+          window.setTimeout(() => {
+            showToast(celebMsg, 'ok', 6500);
+          }, 350);
+          ctx.store.update(() => {}, `ارتقای سطح مشتری «${customerName}» از ${tierBefore.tier} به ${tierAfter.tier}`);
+        }
       });
     },
   });
@@ -1372,7 +1638,11 @@ export function openExcelImportModal(ctx) {
             updatedAt: Date.now(),
           };
           s.orders.unshift(created);
-          ctx.store.ensureCustomerForOrder(created);
+          const custRec = ctx.store.ensureCustomerForOrder(created);
+          const cPh = toCanonicalPhone(created.phone);
+          if (cPh && custRec?.code >= 1001) {
+            crmRepo.ensureCustomerCode(cPh, custRec.code);
+          }
         }
       }, `ورود ${selected.length} سفارش از فایل اکسل`);
       ordersMetaRepo.ensureOrderCodes(ctx.store.getState().orders);

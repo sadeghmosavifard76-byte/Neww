@@ -16,11 +16,14 @@ export function showToast(message, tone = 'default', durationMs = 3200) {
   }, durationMs);
 }
 
-export function openDialog({ title, html, onMount }) {
+export function openDialog({ title, html, onMount, fullScreen = false, hideDefaultHeader = false }) {
   const dialog = document.getElementById('app-dialog');
   const titleEl = document.getElementById('dialog-title');
   const bodyEl = document.getElementById('dialog-body');
   if (!dialog || !titleEl || !bodyEl) return;
+
+  dialog.classList.toggle('dialog-fullscreen', Boolean(fullScreen));
+  dialog.classList.toggle('dialog-custom-header', Boolean(hideDefaultHeader));
 
   titleEl.textContent = title || 'جزئیات';
   bodyEl.innerHTML = html || '';
@@ -36,8 +39,11 @@ export function openDialog({ title, html, onMount }) {
 
 export function closeDialog() {
   const dialog = document.getElementById('app-dialog');
-  if (dialog?.open) {
-    dialog.close();
+  if (dialog) {
+    dialog.classList.remove('dialog-fullscreen', 'dialog-custom-header');
+    if (dialog.open) {
+      dialog.close();
+    }
   }
 }
 

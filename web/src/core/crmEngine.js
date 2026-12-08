@@ -19,6 +19,7 @@ import {
   daysUntilJalaliBirthday,
 } from './jalali.js';
 import { downloadBlob } from '../services/importExport.js';
+import { calculateCustomerTier } from './tiers.js';
 
 export const CRM_KEYS = Object.freeze({
   crm: 'emperor_crm_v4',
@@ -550,12 +551,25 @@ class CrmRepository {
     });
   }
 
-  ensureCustomerCode(canonPhone) {
+  ensureCustomerCode(canonPhone, preferredCode = null) {
     if (!canonPhone) return null;
     if (!this.#data.codes.customers[canonPhone]) {
-      const code = Math.max(1001, Number(this.#data.codes.nextCustomerCode) || 1001);
-      this.#data.codes.customers[canonPhone] = code;
-      this.#data.codes.nextCustomerCode = code + 1;
+      const used = new Set(Object.values(this.#data.codes.customers).map((n) => Number(n)));
+      let assigned = null;
+      const pref = Number(preferredCode);
+      if (Number.isInteger(pref) && pref >= 1001 && !used.has(pref)) {
+        assigned = pref;
+      } else {
+        let next = Math.max(1001, Number(this.#data.codes.nextCustomerCode) || 1001);
+        while (used.has(next)) next += 1;
+        assigned = next;
+      }
+      this.#data.codes.customers[canonPhone] = assigned;
+      this.#data.codes.nextCustomerCode = Math.max(
+        1001,
+        Number(this.#data.codes.nextCustomerCode) || 1001,
+        assigned + 1
+      );
       writeLs(CRM_KEYS.codes, this.#data.codes);
     }
     return this.#data.codes.customers[canonPhone];
@@ -564,12 +578,23 @@ class CrmRepository {
   setCustomerCode(canonPhone, desiredCode) {
     const code = Number(desiredCode);
     if (!canonPhone || !Number.isInteger(code) || code < 1001) return null;
+    const conflict = Object.entries(this.#data.codes.customers).find(
+      ([ph, c]) => Number(c) === code && ph !== canonPhone
+    );
+    if (conflict) return null;
     this.#data.codes.customers[canonPhone] = code;
     if (code >= (Number(this.#data.codes.nextCustomerCode) || 1001)) {
       this.#data.codes.nextCustomerCode = code + 1;
     }
     writeLs(CRM_KEYS.codes, this.#data.codes);
     return code;
+  }
+
+  findPhoneByCustomerCode(customerCode) {
+    const code = Number(customerCode);
+    if (!Number.isInteger(code) || code < 1001) return '';
+    const entry = Object.entries(this.#data.codes.customers).find(([, c]) => Number(c) === code);
+    return entry ? entry[0] : '';
   }
 
   ensureOrderCodes(orders) {
@@ -809,20 +834,17 @@ export function buildAllCustomerProfiles(appState) {
     const totalCosts = orderCostsTotal + manualCostsTotal;
     const netValue = netSales - totalCosts;
 
-    // امتیاز و سطح باشگاه: (خرید موفق × ۵) + هر ۱ میلیون تومان = ۱ امتیاز
-    const points = successfulCount * 5 + Math.floor(pointsEligibleAmount / 1000000);
-    const tier = points >= 101 ? 'Gold' : points >= 51 ? 'Pro' : 'VIP';
-    const nextTier =
-      successfulCount === 0
-        ? null
-        : tier === 'VIP'
-          ? { name: 'Pro', remaining: 51 - points }
-          : tier === 'Pro'
-            ? { name: 'Gold', remaining: 101 - points }
-            : { name: 'Gold', remaining: 0 };
+    // امتیاز و سطح باشگاه مشتریان از طریق تابع مشترک و یکتای tiers.js
+    // هر سفارش ثبت‌شده و غیرلغوشده = ۵ امتیاز + هر ۱ میلیون تومان = ۱ امتیاز (floor)
+    const nonCancelOrders = orderSummaries.filter((o) => !o.om.cancelled);
+    const tierInfo = calculateCustomerTier(nonCancelOrders);
+    const points = tierInfo.points;
+    const tier = tierInfo.tier;
+    const nextTier = tierInfo.nextTier;
+    successfulCount = tierInfo.orderCount;
+    pointsEligibleAmount = tierInfo.totalAmount;
 
     // فاصله زمانی بین خریدها
-    const nonCancelOrders = orderSummaries.filter((o) => !o.om.cancelled);
     const orderCount = nonCancelOrders.length;
     const lastOrderDate = nonCancelOrders[0]?.date || '';
     const daysSinceLastOrder = lastOrderDate ? daysBetweenJalali(lastOrderDate, today) : null;
@@ -879,7 +901,11 @@ export function buildAllCustomerProfiles(appState) {
     const allNoteText = [cx.note || '', ...expertNotes.map((n) => n.text || '')].join(' ');
     const hasNoAnswerNote = NO_ANSWER_REGEX.test(allNoteText) || myCalls.some((c) => c.result === 'بی‌پاسخ');
 
-    const code = crmRepo.ensureCustomerCode(phone);
+    const preferredCode =
+      Number(dirRec?.code) >= 1001
+        ? Number(dirRec.code)
+        : Number(myOrders.find((o) => Number(o.customerCode) >= 1001)?.customerCode) || null;
+    const code = crmRepo.ensureCustomerCode(phone, preferredCode);
     const hasQuestionnaire = Boolean(cd.questionnaire && Object.values(cd.questionnaire).some(Boolean));
     const hasReferral = Boolean(cd.referredBy || (sourceMask & 16));
 
@@ -918,6 +944,7 @@ export function buildAllCustomerProfiles(appState) {
       pointsEligibleAmount,
       points,
       tier,
+      tierInfo,
       nextTier,
       topProducts: Array.from(productCounts.entries()).sort((a, b) => b[1] - a[1]),
       topColors: Array.from(colorCounts.entries()).sort((a, b) => b[1] - a[1]),

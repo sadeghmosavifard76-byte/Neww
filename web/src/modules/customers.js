@@ -40,6 +40,7 @@ import {
   bindCallAnalyticsDashboardEvents,
 } from '../core/crmAnalytics.js';
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
+import { renderTierBadgeButton } from '../core/tiers.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
 
 const ui = {
@@ -56,6 +57,11 @@ const ui = {
 };
 
 let searchTimer = null;
+
+export function setCustomersSubTab(tab = 'list') {
+  const allowed = new Set(['list', 'birthdays', 'club', 'sales', 'report', 'notes', 'calls']);
+  ui.subTab = allowed.has(tab) ? tab : 'list';
+}
 
 const SEGMENT_CHIPS = [
   { key: 'all', label: 'همه' },
@@ -226,7 +232,8 @@ export function renderCustomersView(root, ctx) {
 
   // باز کردن پروفایل بزرگ مشتری
   root.querySelectorAll('[data-open-profile]').forEach((el) => {
-    el.addEventListener('click', () => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-tier-breakdown]')) return;
       ctx.actions.openCustomerProfile?.(el.dataset.openProfile);
     });
   });
@@ -322,7 +329,9 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
                         <div class="small muted ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
                       </div>
                     </div>
-                    ${p.orderCount >= 3 ? '<span class="pill pill-gold">⭐ وفادار</span>' : ''}
+                    <div class="toolbar gap-xs">
+                      ${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name })}
+                    </div>
                   </div>
                   <div class="toolbar">
                     ${p.tags
@@ -420,15 +429,15 @@ function renderClubTab(allProfiles) {
   return `
     <section class="kpi-grid">
       <button type="button" class="kpi-card gold-bar" data-club-tier="Gold">
-        <span class="kpi-label">👑 سطح Gold (۱۰۱+ امتیاز)</span>
+        <span class="kpi-label">👑 سطح Gold (بالای ۱۰۰ امتیاز)</span>
         <strong class="kpi-value">${faNumber(goldCnt)} نفر</strong>
       </button>
       <button type="button" class="kpi-card info" data-club-tier="Pro">
-        <span class="kpi-label">💎 سطح Pro (۵۱ تا ۱۰۰ امتیاز)</span>
+        <span class="kpi-label">💎 سطح Pro (۵۰ تا ۱۰۰ امتیاز)</span>
         <strong class="kpi-value">${faNumber(proCnt)} نفر</strong>
       </button>
       <button type="button" class="kpi-card warn" data-club-tier="VIP">
-        <span class="kpi-label">⭐ سطح VIP (تا ۵۰ امتیاز)</span>
+        <span class="kpi-label">⭐ سطح VIP (۰ تا ۴۹ امتیاز)</span>
         <strong class="kpi-value">${faNumber(vipCnt)} نفر</strong>
       </button>
     </section>
@@ -446,7 +455,7 @@ function renderClubTab(allProfiles) {
       <div class="table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>رتبه</th><th>مشتری</th><th>سطح</th><th>امتیاز</th><th>خرید موفق</th><th>فروش خالص</th><th>عملیات</th></tr>
+            <tr><th>رتبه</th><th>مشتری</th><th>سطح</th><th>امتیاز</th><th>خرید غیرلغو</th><th>فروش خالص</th><th>عملیات</th></tr>
           </thead>
           <tbody>
             ${visible
@@ -455,9 +464,9 @@ function renderClubTab(allProfiles) {
               <tr>
                 <td><strong>#${faNumber(idx + 1)}</strong></td>
                 <td><strong>${esc(p.name)}</strong><div class="small muted ltr">${esc(p.displayPhone)}</div></td>
-                <td><span class="pill ${p.tier === 'Gold' ? 'pill-gold' : p.tier === 'Pro' ? 'pill-info' : 'pill-muted'}">${esc(p.tier)}</span></td>
+                <td>${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, customerName: p.name })}</td>
                 <td><strong>${faNumber(p.points)}</strong></td>
-                <td>${faNumber(p.successfulCount)}</td>
+                <td>${faNumber(p.orderCount)}</td>
                 <td>${formatToman(p.netSales)}</td>
                 <td>
                   <div class="toolbar">

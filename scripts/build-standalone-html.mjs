@@ -155,12 +155,43 @@ ${moduleDefs.join('\n\n')}
 })();`
   .replace(/<\/script/gi, '<\\/script');
 
+// 2b. Prepare inline data URIs for brand logo & favicon assets so standalone works 100% offline
+const ASSET_MIME = {
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+};
+const inlineAssets = new Map();
+const assetsDir = path.join(WEB_DIR, 'assets');
+if (fs.existsSync(assetsDir)) {
+  for (const entry of fs.readdirSync(assetsDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const ext = path.extname(entry.name).toLowerCase();
+    const mime = ASSET_MIME[ext];
+    if (!mime) continue;
+    const b64 = fs.readFileSync(path.join(assetsDir, entry.name)).toString('base64');
+    inlineAssets.set(`./assets/${entry.name}`, `data:${mime};base64,${b64}`);
+  }
+}
+
+function replaceInlineAssets(text) {
+  let res = text;
+  for (const [relPath, dataUri] of inlineAssets.entries()) {
+    res = res.split(relPath).join(dataUri);
+  }
+  return res;
+}
+
+const finalRuntimeScript = replaceInlineAssets(runtimeScript);
+
 // 3. Build strict SHA-256 CSP hashes for the single bundled <style> and <script>
 const styleHash = crypto.createHash('sha256').update(bundledCss, 'utf8').digest('base64');
-const scriptHash = crypto.createHash('sha256').update(runtimeScript, 'utf8').digest('base64');
+const scriptHash = crypto.createHash('sha256').update(finalRuntimeScript, 'utf8').digest('base64');
 
 // 4. Assemble standalone HTML from web/index.html
-let html = fs.readFileSync(path.join(WEB_DIR, 'index.html'), 'utf8');
+let html = replaceInlineAssets(fs.readFileSync(path.join(WEB_DIR, 'index.html'), 'utf8'));
 
 html = html.replace(
   /<meta\s+http-equiv="Content-Security-Policy"[\s\S]*?\/>/,
@@ -177,10 +208,10 @@ html = html.replace(
 
 html = html.replace(
   /<script type="module" src="\.\/src\/app\.js"><\/script>/,
-  `<script>${runtimeScript}</script>`
+  `<script>${finalRuntimeScript}</script>`
 );
 
 fs.writeFileSync(OUT_FILE, html, 'utf8');
 
 const sizeKb = (Buffer.byteLength(html, 'utf8') / 1024).toFixed(1);
-console.log(`Built ${path.basename(OUT_FILE)} (${sizeKb} KB, ${jsFiles.length} JS modules, ${cssFiles.length} CSS files)`);
+console.log(`Built ${path.basename(OUT_FILE)} (${sizeKb} KB, ${jsFiles.length} JS modules, ${cssFiles.length} CSS files, ${inlineAssets.size} inline assets)`);

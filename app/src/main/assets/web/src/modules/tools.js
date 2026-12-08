@@ -805,8 +805,14 @@ export async function renderToolsView(root, ctx) {
           ${
             !isLocalMode
               ? `<hr class="divider" />
-                 <form id="auth-form" class="stack">
-                   <strong class="small">ورود به حساب سرور</strong>
+                 <form id="auth-form" class="stack auth-login-card">
+                   <div class="auth-brand-head">
+                     <img src="./assets/emperor-logo.webp" alt="لوگوی امپراطور چرم" class="auth-brand-logo" width="52" height="52" />
+                     <div>
+                       <strong class="auth-brand-title">ورود به حساب امپراطور چرم</strong>
+                       <div class="small muted">اتصال امن به سرور و همگام‌سازی چند دستگاه</div>
+                     </div>
+                   </div>
                    ${
                      isAuthed
                        ? `<div class="toolbar justify-between">
@@ -1096,7 +1102,10 @@ export async function renderToolsView(root, ctx) {
               <input type="number" class="input ltr" id="lapsed-days-in" min="7" max="730" value="${esc(state.settings.lapsedBuyerDays || 60)}" />
             </div>
           </div>
-          <button type="button" class="btn btn-primary btn-lg-eq" id="save-ux-btn">ذخیره</button>
+          <div class="tool-btn-grid-2">
+            <button type="button" class="btn btn-primary btn-lg-eq" id="save-ux-btn">ذخیره</button>
+            <button type="button" class="btn btn-gold btn-lg-eq" id="open-widget-settings-btn">✨ تنظیمات ویجت من</button>
+          </div>
         </div>
       </details>
 
@@ -1616,5 +1625,10 @@ export async function renderToolsView(root, ctx) {
       if (colors.length) s.lists.colors = colors;
     }, 'به‌روزرسانی فهرست‌های پایه فروشگاه');
     showToast('فهرست‌ها ذخیره شدند.', 'ok');
+  });
+
+  // باز کردن تنظیمات ویجت من از بخش ابزارها
+  root.querySelector('#open-widget-settings-btn')?.addEventListener('click', () => {
+    ctx.actions.openWidgetSettings?.();
   });
 }

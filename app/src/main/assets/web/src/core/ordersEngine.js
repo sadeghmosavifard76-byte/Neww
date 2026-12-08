@@ -493,13 +493,14 @@ class OrdersMetaRepository {
     return code;
   }
 
-  getCustomerCode(phone) {
+  getCustomerCode(phone, fallbackCode = 0) {
     const canon = toCanonicalPhone(phone);
-    if (!canon) return 0;
+    const fb = Number(fallbackCode);
+    if (!canon) return Number.isInteger(fb) && fb >= 1001 ? fb : 0;
     const crmData = crmRepo.getData?.();
     const existing = crmData?.codes?.customers?.[canon];
     if (existing) return existing;
-    return crmRepo.ensureCustomerCode ? crmRepo.ensureCustomerCode(canon) : 0;
+    return crmRepo.ensureCustomerCode ? crmRepo.ensureCustomerCode(canon, fb >= 1001 ? fb : null) : fb || 0;
   }
 
   /**
@@ -509,7 +510,7 @@ class OrdersMetaRepository {
     const om = this.getOm(order.id);
     const note = this.getNote(order.id);
     const oc = this.getOrderCode(order);
-    const cc = this.getCustomerCode(order.phone);
+    const cc = this.getCustomerCode(order.phone, order.customerCode);
     const canonPhone = toCanonicalPhone(order.phone);
     const shipStatus = getShipStatus(order);
     const ws = getEffectiveWorkStatus(order, om);

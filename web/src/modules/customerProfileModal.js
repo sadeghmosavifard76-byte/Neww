@@ -28,6 +28,7 @@ import {
   TASTE_FIELDS,
 } from '../core/crmEngine.js';
 import { ORDER_STATUSES } from '../core/store.js';
+import { renderTierBadgeButton, renderTierProgressBarHtml, calculateCustomerTier } from '../core/tiers.js';
 import { accRepo, EXPENSE_CATEGORIES } from '../core/accountingEngine.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { attachTomanFormatter, attachJalaliPickers } from '../ui/jalaliPicker.js';
@@ -264,16 +265,16 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   ];
   const excludeChips = splitTasteValues(p.taste.excludes, true);
 
-  // جعبه باشگاه مشتریان (بخش ۵)
-  const clubTone = p.tier === 'Gold' ? 'gold' : p.tier === 'Pro' ? 'info' : 'muted';
+  const tierInfo = p.tierInfo || calculateCustomerTier({ orderCount: p.orderCount, totalAmount: p.grossSales });
+  const clubTone = tierInfo.tier === 'Gold' ? 'gold' : tierInfo.tier === 'Pro' ? 'info' : 'muted';
   const clubStatusLine =
-    p.successfulCount === 0
-      ? 'هنوز خرید موفق امتیازدار ندارد.'
-      : p.nextTier && p.nextTier.remaining > 0
-        ? `${faNumber(p.nextTier.remaining)} امتیاز تا سطح ${p.nextTier.name}`
+    tierInfo.orderCount === 0
+      ? 'هنوز خرید ثبت‌شده و غیرلغوشده ندارد.'
+      : tierInfo.nextTier && tierInfo.nextTier.remaining > 0
+        ? `${faNumber(tierInfo.nextTier.remaining)} امتیاز تا سطح ${tierInfo.nextTier.name}`
         : 'در بالاترین سطح باشگاه (Gold) قرار دارد 👑';
 
-  const isVip = p.tier === 'Gold' || p.orderCount >= 3;
+  const isVip = tierInfo.tier === 'Gold' || p.orderCount >= 3;
   const initial = (p.name || 'م').trim().charAt(0) || 'م';
   const lastOrder = p.orders?.[0] || null;
   const topSize = p.topSizes?.[0]?.[0] || '';
@@ -291,7 +292,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           <div class="toolbar">
             <h2>${esc(p.name)}</h2>
             <span class="prof-header-pill">#${faNumber(p.code)}</span>
-            <span class="prof-header-pill">🏅 سطح ${esc(p.tier)}</span>
+            ${renderTierBadgeButton(tierInfo, { compact: false, showPoints: true, customerName: p.name })}
           </div>
           <div class="toolbar prof-header-meta">
             <span class="mono ltr">${esc(p.displayPhone)}</span>
@@ -370,16 +371,20 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       </section>
 
       <!-- 3. جعبه باشگاه مشتریان -->
-      <section class="card club-box club-${esc(clubTone)}">
+      <section class="card club-box club-${esc(clubTone)} stack">
         <div class="toolbar justify-between">
-          <div>
-            <strong>🏅 باشگاه مشتریان: سطح ${esc(p.tier)} · ${faNumber(p.points)} امتیاز</strong>
+          <div class="stack">
+            <div class="toolbar gap-xs">
+              ${renderTierBadgeButton(tierInfo, { compact: false, showPoints: true, customerName: p.name })}
+              <strong>باشگاه مشتریان امپراطور چرم</strong>
+            </div>
             <div class="small muted">
-              فرمول: (${faNumber(p.successfulCount)} خرید موفق × ۵) + (${faNumber(Math.floor(p.pointsEligibleAmount / 1000000))} امتیاز از مبلغ خرید) · ${esc(clubStatusLine)}
+              فرمول: (${faNumber(tierInfo.orderCount)} خرید غیرلغو × ۵) + (${faNumber(tierInfo.amountPoints)} امتیاز مبلغ) = ${faNumber(tierInfo.points)} امتیاز · ${esc(clubStatusLine)}
             </div>
           </div>
           <button type="button" class="btn btn-sm btn-gold" id="prof-club-msg">🏅 ارسال پیام امتیاز و جایگاه</button>
         </div>
+        ${renderTierProgressBarHtml(tierInfo)}
       </section>
 
       <!-- 4. یادداشت هوشمند خودکار -->
@@ -737,6 +742,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
     ctx.actions.openOrderForm?.(null, {
       prefill: {
         phone: p.displayPhone,
+        customerCode: String(p.code || ''),
         customerName: p.hasRealName ? p.name : '',
         city: p.city || '',
         color: topColor || '',

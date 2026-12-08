@@ -86,8 +86,9 @@ function createStarterState() {
   const demoOrders = APP_CONFIG.features.enableSampleDataOnEmpty
     ? [
         {
-          id: 'ord_1000',
-          code: 1000,
+          id: 'ord_1001',
+          code: 1001,
+          customerCode: 1001,
           date: daysAgo75,
           customerName: 'امیرحسین رضایی',
           phone: '09123456789',
@@ -112,8 +113,9 @@ function createStarterState() {
           updatedAt: Date.now() - 86400000 * 74,
         },
         {
-          id: 'ord_1001',
-          code: 1001,
+          id: 'ord_1002',
+          code: 1002,
+          customerCode: 1001,
           date: today,
           customerName: 'امیرحسین رضایی',
           phone: '09123456789',
@@ -138,8 +140,9 @@ function createStarterState() {
           updatedAt: Date.now() - 3600000 * 5,
         },
         {
-          id: 'ord_1002',
-          code: 1002,
+          id: 'ord_1003',
+          code: 1003,
+          customerCode: 1002,
           date: today,
           customerName: 'مریم کاظمی',
           phone: '09351122334',
@@ -164,8 +167,9 @@ function createStarterState() {
           updatedAt: Date.now() - 3600000 * 2,
         },
         {
-          id: 'ord_1003',
-          code: 1003,
+          id: 'ord_1004',
+          code: 1004,
+          customerCode: 1003,
           date: today,
           customerName: 'سهیل مرادی',
           phone: '09198765432',
@@ -196,6 +200,7 @@ function createStarterState() {
     ? [
         {
           id: 'cus_1',
+          code: 1001,
           name: 'امیرحسین رضایی',
           phone: '09123456789',
           city: 'تهران',
@@ -209,6 +214,7 @@ function createStarterState() {
         },
         {
           id: 'cus_2',
+          code: 1002,
           name: 'مریم کاظمی',
           phone: '09351122334',
           city: 'اصفهان',
@@ -219,6 +225,20 @@ function createStarterState() {
           bonusPoints: 65,
           archived: false,
           notes: 'علاقه‌مند به چرم فلوتر بدون خط‌وخش',
+        },
+        {
+          id: 'cus_3',
+          code: 1003,
+          name: 'سهیل مرادی',
+          phone: '09198765432',
+          city: 'شیراز',
+          birthday: '',
+          favoriteColor: 'مشکی',
+          favoriteStyle: 'کلاسیک',
+          shoeSize: '43',
+          bonusPoints: 0,
+          archived: false,
+          notes: '',
         },
       ]
     : [];
@@ -294,19 +314,31 @@ function createStarterState() {
       gatewayFeeRate: 1,
     },
     linkOrders: demoLinkOrders,
+    counters: {
+      nextCustomerCode: 1004,
+      nextOrderCode: 1005,
+    },
     teamChat: {
       channels: [
-        { id: 'ch_general', name: 'گفتگوی عمومی', icon: '💬' },
-        { id: 'ch_orders', name: 'سفارش‌ها و ارسال', icon: '📦' },
-        { id: 'ch_support', name: 'پشتیبانی و تماس', icon: '☎️' },
+        { id: 'ch_general', name: 'گفتگوی عمومی', icon: '💬', category: 'عمومی' },
+        { id: 'ch_orders', name: 'سفارش‌ها', icon: '📦', category: 'کار روزانه' },
+        { id: 'ch_support', name: 'پشتیبانی و تماس', icon: '☎️', category: 'کار روزانه' },
+        { id: 'ch_announcements', name: 'اعلان‌ها', icon: '📣', category: 'مدیریت' },
       ],
       messages: [
         {
           id: 'msg_1',
           channelId: 'ch_orders',
-          sender: 'مدیر فروش',
+          sender: 'مدیر کل',
           body: 'سفارش‌های بیعانه‌ای پیش از تحویل به پست حتماً با مشتری نهایی شوند.',
           createdAt: Date.now() - 3600000,
+        },
+        {
+          id: 'msg_2',
+          channelId: 'ch_announcements',
+          sender: 'مدیر کل',
+          body: 'لطفاً کد رهگیری تمام مرسولات امروز تا ساعت ۱۷ ثبت شود.',
+          createdAt: Date.now() - 5400000,
         },
       ],
       dms: [
@@ -314,7 +346,7 @@ function createStarterState() {
           id: 'dm_1',
           peer: 'فرشته',
           sender: 'فرشته',
-          body: 'سلام، بسته سفارش #۱۰0۲ آماده شد؛ منتظر تسویه مانده بیعانه هستیم.',
+          body: 'سلام، بسته سفارش #۱۰۰۳ آماده شد؛ منتظر تسویه مانده بیعانه هستیم.',
           createdAt: Date.now() - 2400000,
         },
       ],
@@ -323,7 +355,11 @@ function createStarterState() {
           id: 'tsk_1',
           title: 'ثبت بارکد ۲۴ رقمی مرسولات ارسالی امروز',
           scope: 'daily',
+          kind: 'assigned',
           assignee: 'فرشته',
+          assignedBy: 'مدیر کل',
+          weekday: 0,
+          reminderTime: '17:00',
           done: false,
           createdAt: Date.now() - 7200000,
         },
@@ -331,7 +367,11 @@ function createStarterState() {
           id: 'tsk_2',
           title: 'بررسی موجودی جعبه‌های کادویی و ساک چرم',
           scope: 'weekly',
-          assignee: 'بهار',
+          kind: 'self',
+          assignee: 'مدیر کل',
+          assignedBy: 'مدیر کل',
+          weekday: 3,
+          reminderTime: '',
           done: false,
           createdAt: Date.now() - 3600000,
         },
@@ -465,9 +505,168 @@ export function migrateStateToV5(rawState) {
     lapsedBuyerDays: Number(s.settings?.lapsedBuyerDays) >= 7 ? Number(s.settings.lapsedBuyerDays) : 60,
   };
 
+  // مهاجرت امن کانال‌های گروهی (حفظ پیام‌های قبلی و افزودن کانال اعلان‌ها و دسته‌بندی‌ها)
+  const requiredChannels = [
+    { id: 'ch_general', name: 'گفتگوی عمومی', icon: '💬', category: 'عمومی' },
+    { id: 'ch_orders', name: 'سفارش‌ها', icon: '📦', category: 'کار روزانه' },
+    { id: 'ch_support', name: 'پشتیبانی و تماس', icon: '☎️', category: 'کار روزانه' },
+    { id: 'ch_announcements', name: 'اعلان‌ها', icon: '📣', category: 'مدیریت' },
+  ];
+  const existingCh = Array.isArray(s.teamChat?.channels) ? s.teamChat.channels : [];
+  const mergedChannels = [];
+  for (const def of requiredChannels) {
+    const found = existingCh.find((c) => c?.id === def.id);
+    mergedChannels.push(found ? { ...def, ...found, category: found.category || def.category } : { ...def });
+  }
+  for (const extra of existingCh) {
+    if (extra?.id && !mergedChannels.some((c) => c.id === extra.id)) {
+      mergedChannels.push({ category: 'عمومی', ...extra });
+    }
+  }
+  if (!s.teamChat || typeof s.teamChat !== 'object') s.teamChat = {};
+  s.teamChat.channels = mergedChannels;
+  s.teamChat.tasks = Array.isArray(s.teamChat.tasks)
+    ? s.teamChat.tasks.map((t) => ({
+        ...t,
+        scope: t?.scope === 'weekly' ? 'weekly' : 'daily',
+        kind: t?.kind === 'assigned' || t?.kind === 'self' ? t.kind : 'self',
+        assignedBy: t?.assignedBy || '',
+        weekday: Number.isInteger(Number(t?.weekday)) ? Number(t.weekday) : 0,
+        reminderTime: typeof t?.reminderTime === 'string' ? t.reminderTime : '',
+      }))
+    : [];
+
+  // مهاجرت امن شماره‌گذاری مشتری و سفارش (شروع از ۱۰۰۱، یکتا و غیرتکراری بدون از دست رفتن هیچ داده‌ای)
+  migrateNumberingState(s);
+
   if (prevVer < 5) {
     s.schemaVersion = 5;
   }
+  return s;
+}
+
+/**
+ * مهاجرت امن و غیرمخرب شماره‌گذاری مشتریان و سفارش‌ها (شروع از ۱۰۰۱، یکتا و افزایشی ماندگار)
+ * - هیچ مشتری یا سفارشی حذف نمی‌شود.
+ * - کدهای معتبر موجود (>= 1001) حفظ می‌شوند و کدهای زیر ۱۰۰۱ یا تکراری یا خالی به‌صورت یکتا شماره‌گذاری می‌شوند.
+ * - شمارنده‌ها در state.counters ذخیره می‌شوند تا پس از حذف یا ایمپورت اکسل هرگز شماره تکراری تولید نشود.
+ */
+export function migrateNumberingState(s) {
+  if (!s || typeof s !== 'object') return s;
+  if (!Array.isArray(s.customers)) s.customers = [];
+  if (!Array.isArray(s.orders)) s.orders = [];
+
+  const prevCounters = s.counters && typeof s.counters === 'object' ? s.counters : {};
+  let nextCust = Math.max(1001, Number(prevCounters.nextCustomerCode) || 1001);
+  let nextOrd = Math.max(1001, Number(prevCounters.nextOrderCode) || 1001);
+
+  // ۱) یکتاسازی و مهاجرت کد مشتریان از ۱۰۰۱
+  const usedCustCodes = new Set();
+  const phoneToCust = new Map();
+
+  for (const c of s.customers) {
+    if (!c || typeof c !== 'object') continue;
+    const ph = normalizePhone(c.phone);
+    const cur = Number(c.code);
+    if (Number.isInteger(cur) && cur >= 1001 && !usedCustCodes.has(cur)) {
+      c.code = cur;
+      usedCustCodes.add(cur);
+      if (cur >= nextCust) nextCust = cur + 1;
+    } else {
+      c.code = 0; // نیاز به تخصیص جدید در گام بعد
+    }
+    if (ph && !phoneToCust.has(ph)) phoneToCust.set(ph, c);
+  }
+
+  for (const c of s.customers) {
+    if (!c || typeof c !== 'object') continue;
+    if (!Number.isInteger(Number(c.code)) || Number(c.code) < 1001) {
+      while (usedCustCodes.has(nextCust)) nextCust += 1;
+      c.code = nextCust;
+      usedCustCodes.add(nextCust);
+      nextCust += 1;
+    }
+  }
+
+  // ۲) یکتاسازی و مهاجرت کد سفارش‌ها از ۱۰۰۱ (مرتب بر اساس تاریخ برای حفظ ترتیب زمانی)
+  const usedOrdCodes = new Set();
+  for (const o of s.orders) {
+    if (!o || typeof o !== 'object') continue;
+    const cur = Number(o.code);
+    if (Number.isInteger(cur) && cur >= 1001 && !usedOrdCodes.has(cur)) {
+      o.code = cur;
+      usedOrdCodes.add(cur);
+      if (cur >= nextOrd) nextOrd = cur + 1;
+    } else {
+      o.code = 0;
+    }
+  }
+
+  const ordersNeedingCode = s.orders
+    .filter((o) => o && typeof o === 'object' && (!Number.isInteger(Number(o.code)) || Number(o.code) < 1001))
+    .sort((a, b) => String(a.date || '9999/99/99').localeCompare(String(b.date || '9999/99/99')));
+
+  for (const o of ordersNeedingCode) {
+    while (usedOrdCodes.has(nextOrd)) nextOrd += 1;
+    o.code = nextOrd;
+    usedOrdCodes.add(nextOrd);
+    nextOrd += 1;
+  }
+
+  // ۳) اتصال شماره مشتری (customerCode) روی تمام سفارش‌ها و ساخت رکورد مشتری برای سفارش‌های بدون رکورد در customers
+  const byCustCode = new Map(s.customers.filter((c) => c?.code >= 1001).map((c) => [Number(c.code), c]));
+  const ordersChrono = [...s.orders]
+    .filter((o) => o && typeof o === 'object')
+    .sort((a, b) => String(a.date || '9999/99/99').localeCompare(String(b.date || '9999/99/99')));
+
+  for (const o of ordersChrono) {
+    const ph = normalizePhone(o.phone);
+    let cust = null;
+    if (Number.isInteger(Number(o.customerCode)) && byCustCode.has(Number(o.customerCode))) {
+      cust = byCustCode.get(Number(o.customerCode));
+    } else if (ph && phoneToCust.has(ph)) {
+      cust = phoneToCust.get(ph);
+    }
+
+    if (!cust && (ph || o.customerName)) {
+      let desired = Number(o.customerCode);
+      if (!Number.isInteger(desired) || desired < 1001 || usedCustCodes.has(desired)) {
+        while (usedCustCodes.has(nextCust)) nextCust += 1;
+        desired = nextCust;
+        nextCust += 1;
+      } else if (desired >= nextCust) {
+        nextCust = desired + 1;
+      }
+      usedCustCodes.add(desired);
+      cust = {
+        id: uid('cus'),
+        code: desired,
+        name: o.customerName || 'مشتری',
+        phone: ph || '',
+        city: o.city || '',
+        birthday: '',
+        favoriteColor: o.color || '',
+        favoriteStyle: '',
+        shoeSize: o.size || '',
+        bonusPoints: 0,
+        archived: false,
+        notes: '',
+      };
+      s.customers.push(cust);
+      byCustCode.set(cust.code, cust);
+      if (ph) phoneToCust.set(ph, cust);
+    }
+
+    if (cust) {
+      o.customerCode = cust.code;
+    }
+  }
+
+  s.counters = {
+    nextCustomerCode: Math.max(1001, nextCust),
+    nextOrderCode: Math.max(1001, nextOrd),
+  };
+
   return s;
 }
 
@@ -611,19 +810,88 @@ class AppStore {
   }
 
   nextOrderCode() {
-    const max = this.#state.orders.reduce((acc, o) => Math.max(acc, Number(o.code) || 1000), 1000);
-    return max + 1;
+    const used = new Set(this.#state.orders.map((o) => Number(o?.code)).filter((n) => Number.isInteger(n) && n >= 1001));
+    let next = Math.max(
+      1001,
+      Number(this.#state.counters?.nextOrderCode) || 1001,
+      ...Array.from(used, (n) => n + 1)
+    );
+    while (used.has(next)) next += 1;
+    if (!this.#state.counters) this.#state.counters = { nextCustomerCode: 1001, nextOrderCode: 1001 };
+    this.#state.counters.nextOrderCode = next + 1;
+    return next;
+  }
+
+  peekNextOrderCode() {
+    const used = new Set(this.#state.orders.map((o) => Number(o?.code)).filter((n) => Number.isInteger(n) && n >= 1001));
+    let next = Math.max(
+      1001,
+      Number(this.#state.counters?.nextOrderCode) || 1001,
+      ...Array.from(used, (n) => n + 1)
+    );
+    while (used.has(next)) next += 1;
+    return next;
+  }
+
+  nextCustomerCode() {
+    const used = new Set(this.#state.customers.map((c) => Number(c?.code)).filter((n) => Number.isInteger(n) && n >= 1001));
+    let next = Math.max(
+      1001,
+      Number(this.#state.counters?.nextCustomerCode) || 1001,
+      ...Array.from(used, (n) => n + 1)
+    );
+    while (used.has(next)) next += 1;
+    if (!this.#state.counters) this.#state.counters = { nextCustomerCode: 1001, nextOrderCode: 1001 };
+    this.#state.counters.nextCustomerCode = next + 1;
+    return next;
+  }
+
+  peekNextCustomerCode() {
+    const used = new Set(this.#state.customers.map((c) => Number(c?.code)).filter((n) => Number.isInteger(n) && n >= 1001));
+    let next = Math.max(
+      1001,
+      Number(this.#state.counters?.nextCustomerCode) || 1001,
+      ...Array.from(used, (n) => n + 1)
+    );
+    while (used.has(next)) next += 1;
+    return next;
+  }
+
+  findCustomerByCode(customerCode) {
+    const code = Number(customerCode);
+    if (!Number.isInteger(code) || code < 1001) return null;
+    return this.#state.customers.find((c) => Number(c?.code) === code) || null;
   }
 
   ensureCustomerForOrder(order) {
     const phone = normalizePhone(order.phone);
-    if (!phone) return;
-    const exists = this.#state.customers.find((c) => normalizePhone(c.phone) === phone);
+    const desiredCode = Number(order.customerCode);
+    let exists = null;
+
+    if (Number.isInteger(desiredCode) && desiredCode >= 1001) {
+      exists = this.#state.customers.find((c) => Number(c?.code) === desiredCode) || null;
+    }
+    if (!exists && phone) {
+      exists = this.#state.customers.find((c) => normalizePhone(c.phone) === phone) || null;
+    }
+
     if (!exists) {
-      this.#state.customers.push({
+      const used = new Set(this.#state.customers.map((c) => Number(c?.code)).filter((n) => Number.isInteger(n) && n >= 1001));
+      let assignedCode;
+      if (Number.isInteger(desiredCode) && desiredCode >= 1001 && !used.has(desiredCode)) {
+        assignedCode = desiredCode;
+        if (!this.#state.counters) this.#state.counters = { nextCustomerCode: 1001, nextOrderCode: 1001 };
+        if (assignedCode >= (Number(this.#state.counters.nextCustomerCode) || 1001)) {
+          this.#state.counters.nextCustomerCode = assignedCode + 1;
+        }
+      } else {
+        assignedCode = this.nextCustomerCode();
+      }
+      exists = {
         id: uid('cus'),
-        name: order.customerName,
-        phone,
+        code: assignedCode,
+        name: order.customerName || 'مشتری',
+        phone: phone || '',
         city: order.city || '',
         birthday: '',
         favoriteColor: order.color || '',
@@ -632,10 +900,16 @@ class AppStore {
         bonusPoints: 0,
         archived: false,
         notes: '',
-      });
-    } else if (!exists.city && order.city) {
-      exists.city = order.city;
+      };
+      this.#state.customers.push(exists);
+    } else {
+      if (!exists.city && order.city) exists.city = order.city;
+      if (!exists.phone && phone) exists.phone = phone;
+      if ((!exists.name || exists.name === 'مشتری') && order.customerName) exists.name = order.customerName;
     }
+
+    order.customerCode = exists.code;
+    return exists;
   }
 
   /**

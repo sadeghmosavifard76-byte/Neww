@@ -11,6 +11,7 @@ import { store } from './core/store.js';
 import { crmRepo, buildAllCustomerProfiles, buildDailyCallQueue } from './core/crmEngine.js';
 import { accRepo } from './core/accountingEngine.js';
 import { ordersMetaRepo } from './core/ordersEngine.js';
+import { bindGlobalTierBadgeHandler } from './core/tiers.js';
 import { esc, hasPermission, can, sessionStore } from './core/security.js';
 import { faNumber, todayLongPersian } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
@@ -31,7 +32,7 @@ import {
 } from './modules/orders.js';
 import { renderPackingView } from './modules/packing.js';
 import { renderParcelsView, openReceiptImportModal } from './modules/parcels.js';
-import { renderCustomersView } from './modules/customers.js';
+import { renderCustomersView, setCustomersSubTab } from './modules/customers.js';
 import { openCustomerProfileModal, refreshOpenCustomerProfile } from './modules/customerProfileModal.js';
 import { renderCrmView, openCallFormModal, setCrmInitialState } from './modules/crm.js';
 import { renderAnalyticsView } from './modules/analytics.js';
@@ -41,6 +42,11 @@ import { openTeamChatModal } from './modules/teamChat.js';
 import { openBulkMessagingModal } from './modules/bulkMessaging.js';
 import { openSupportChatModal } from './modules/supportChat.js';
 import { openQuickPhoneLookupModal } from './modules/phoneLookup.js';
+import {
+  initFloatingWidget,
+  openMyWidgetSettings,
+  syncFloatingWidgetBadge,
+} from './modules/floatingWidget.js';
 
 const ROUTES = Object.freeze({
   today: { permission: 'today.view', render: renderTodayView, title: 'امروز' },
@@ -89,6 +95,15 @@ const ctx = {
     openTeamTasks: () => openTeamChatModal(ctx, 'tasks'),
     openBulkMessaging: (seg) => openBulkMessagingModal(seg),
     openSupportChat: () => openSupportChatModal(ctx),
+    openCustomerNotes: () => {
+      setCustomersSubTab('notes');
+      navigate('customers');
+    },
+    openToolsSection: (cardKey) => {
+      openToolsCard(cardKey);
+      navigate('tools');
+    },
+    openWidgetSettings: (tab) => openMyWidgetSettings(tab || 'icons'),
     refreshConnectionBadge,
     applyShellPreferences,
   },
@@ -232,6 +247,8 @@ function updateHeaderAndBadges() {
     btn.hidden = !allowed;
     btn.classList.toggle('active', routeKey === currentRoute);
   });
+
+  syncFloatingWidgetBadge();
 }
 
 async function refreshConnectionBadge() {
@@ -403,20 +420,62 @@ function renderCurrentView() {
   def.render(root, ctx);
 }
 
+const MORE_ROUTE_META = Object.freeze({
+  parcels: { icon: '📮', title: 'کد رهگیری پست', desc: 'ثبت، پیگیری و ارسال کد مرسوله' },
+  customers: { icon: '👥', title: 'مشتریان و باشگاه', desc: 'پرونده، تولدها، امتیاز و یادداشت' },
+  analytics: { icon: '📊', title: 'نمای کلی و تحلیل', desc: 'نمودار فروش، شهرها و عملکرد' },
+  accounting: { icon: '🧮', title: 'حسابداری', desc: 'درآمد، هزینه‌ها و سود خالص' },
+  tools: { icon: '⚙️', title: 'ابزارها و امنیت', desc: 'اتصال سرور، پشتیبان و دسترسی‌ها' },
+});
+
 function openMobileMoreSheet() {
   const role = store.getRoleState();
+  const isDark = (store.getState().settings.theme || 'light') === 'dark';
   const extraRoutes = ['parcels', 'customers', 'analytics', 'accounting', 'tools'].filter((r) =>
     hasPermission(role, ROUTES[r].permission)
   );
+  const routeCards = extraRoutes
+    .map((r) => {
+      const m = MORE_ROUTE_META[r] || { icon: '📌', title: ROUTES[r].title, desc: 'مشاهده بخش' };
+      return `
+        <button type="button" class="more-card" data-more-go="${esc(r)}">
+          <span class="more-ic" aria-hidden="true">${m.icon}</span>
+          <strong class="more-title">${esc(m.title)}</strong>
+          <span class="more-desc">${esc(m.desc)}</span>
+        </button>
+      `;
+    })
+    .join('');
+
   openDialog({
     title: 'سایر بخش‌های سامانه',
-    html: `<div class="bar-list">
-      ${extraRoutes
-        .map((r) => `<button type="button" class="btn" data-more-go="${esc(r)}">${esc(ROUTES[r].title)}</button>`)
-        .join('')}
-      <button type="button" class="btn" id="more-link-orders">🔗 سفارش‌های لینک آنلاین</button>
-      <button type="button" class="btn" id="more-theme-toggle">🌓 تغییر پوسته روشن / تاریک</button>
-    </div>`,
+    html: `
+      <div class="more-sheet-banner">
+        <img src="./assets/emperor-logo.webp" alt="" class="more-sheet-logo" width="38" height="38" />
+        <div>
+          <strong>امپراطور چرم</strong>
+          <span class="more-sheet-sub">دسترسی سریع به بخش‌ها و تنظیمات سامانه</span>
+        </div>
+      </div>
+      <div class="more-grid">
+        ${routeCards}
+        <button type="button" class="more-card is-gold" id="more-link-orders">
+          <span class="more-ic" aria-hidden="true">🔗</span>
+          <strong class="more-title">سفارش‌های لینک</strong>
+          <span class="more-desc">بررسی و تأیید سفارش‌های آنلاین</span>
+        </button>
+        <button type="button" class="more-card is-accent" id="more-widget-cfg">
+          <span class="more-ic" aria-hidden="true">✨</span>
+          <strong class="more-title">ویجت من</strong>
+          <span class="more-desc">شخصی‌سازی آیکون و شکل دکمه شناور</span>
+        </button>
+        <button type="button" class="more-card" id="more-theme-toggle">
+          <span class="more-ic" aria-hidden="true">${isDark ? '☀️' : '🌙'}</span>
+          <strong class="more-title">${isDark ? 'حالت روشن' : 'حالت تاریک'}</strong>
+          <span class="more-desc">تغییر پوسته روشن و تاریک سامانه</span>
+        </button>
+      </div>
+    `,
     onMount(body, close) {
       body.querySelectorAll('[data-more-go]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -427,6 +486,10 @@ function openMobileMoreSheet() {
       body.querySelector('#more-link-orders')?.addEventListener('click', () => {
         close();
         ctx.actions.openLinkOrdersModal();
+      });
+      body.querySelector('#more-widget-cfg')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openWidgetSettings('icons');
       });
       body.querySelector('#more-theme-toggle')?.addEventListener('click', () => {
         store.update((s) => {
@@ -491,20 +554,43 @@ function bindGlobalEvents() {
     if (e.target === dialog) closeDialog();
   });
 
-  // Quick Dial FAB
+  // Quick Dial FAB (منوی شناور «+» با بسته شدن خودکار با کلیک بیرون و Escape)
+  const dialWrap = document.getElementById('quick-dial-wrap');
   const fab = document.getElementById('quick-dial-fab');
   const menu = document.getElementById('quick-dial-menu');
-  fab?.addEventListener('click', () => {
-    const nextHidden = !menu.hidden;
-    menu.hidden = nextHidden;
-    fab.setAttribute('aria-expanded', String(!nextHidden));
+  const dialCloseBtn = document.getElementById('quick-dial-close');
+
+  const setQuickDialOpen = (open) => {
+    if (!menu || !fab) return;
+    menu.hidden = !open;
+    fab.classList.toggle('is-open', open);
+    fab.setAttribute('aria-expanded', String(open));
+  };
+
+  fab?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setQuickDialOpen(menu ? menu.hidden : false);
+  });
+
+  dialCloseBtn?.addEventListener('click', () => setQuickDialOpen(false));
+
+  document.addEventListener('click', (e) => {
+    if (!menu || menu.hidden) return;
+    if (dialWrap && !dialWrap.contains(e.target)) {
+      setQuickDialOpen(false);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menu && !menu.hidden) {
+      setQuickDialOpen(false);
+    }
   });
 
   menu?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-dial]');
     if (!btn) return;
-    menu.hidden = true;
-    fab?.setAttribute('aria-expanded', 'false');
+    setQuickDialOpen(false);
     const act = btn.dataset.dial;
     if (act === 'phone-lookup') ctx.actions.openPhoneLookup();
     else if (act === 'new-order') ctx.actions.openOrderForm();
@@ -538,8 +624,22 @@ async function autoDetectDockerServer() {
   }
 }
 
+function dismissBrandSplash() {
+  const splash = document.getElementById('splash');
+  if (!splash) return;
+  const hideNow = () => {
+    splash.classList.add('off');
+    window.setTimeout(() => {
+      splash.hidden = true;
+    }, 450);
+  };
+  splash.addEventListener('click', hideNow, { once: true });
+  window.setTimeout(hideNow, 480);
+}
+
 function bootstrap() {
   bindGlobalEvents();
+  bindGlobalTierBadgeHandler();
   const handleStateChange = () => {
     renderCurrentView();
     refreshOpenCustomerProfile(ctx);
@@ -548,9 +648,11 @@ function bootstrap() {
   crmRepo.subscribe(handleStateChange);
   accRepo.subscribe(handleStateChange);
   ordersMetaRepo.subscribe(handleStateChange);
+  initFloatingWidget(ctx);
   renderCurrentView();
   refreshConnectionBadge();
   autoDetectDockerServer();
+  dismissBrandSplash();
   // ذخیره خودکار اسنپ‌شات روزانه و پاک‌سازی عکس‌های بالای ۹۰ روز در پس‌زمینه
   store.saveSnapshot().catch(() => {});
   purgeExpiredOrderPhotos().catch(() => {});

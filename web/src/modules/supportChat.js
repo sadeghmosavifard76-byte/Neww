@@ -1,11 +1,11 @@
 /**
- * میز پشتیبانی و گفتگوی کارشناس با مشتریان (Support / Expert Chat Desk)
+ * میز پشتیبانی و گفتگوی کارشناس با مشتریان (Full-Screen Support Chat Desk)
  *
- * امکانات:
- * - نوار گفتگوهای مشتریان با وضعیت باز / حل‌شده و ساخت گفتگوی جدید
- * - هدر فشرده مشتری با نمایش سفارش‌های مرتبط و باز کردن مستقیم پروفایل مشتری
- * - پاسخ‌های آماده یک‌کلیکی کارشناس (سایزبندی چرم، نگهداری و واکس، پیگیری پست، تعویض سایز)
- * - کادر ارسال استاندارد با ثبت پیام دریافتی مشتری و ارسال مستقیم در واتساپ
+ * بازسازی تمام‌صفحه مطابق مرجع old:
+ * - هدر قهوه‌ای/زرشکی تیره تمام‌عرض با شمارنده زنده گفتگوهای باز و پیام‌ها
+ * - نمای تمام‌صفحه موبایل‌محور (جابجایی روان بین لیست گفتگوها و صفحه پیام‌ها) + دو ستونه در دسکتاپ
+ * - حباب‌های پیام خوانا، سفارش‌های مرتبط قابل درج، پاسخ‌های آماده و نوار ورودی ثابت پایین
+ * - بدون حذف هیچ قابلیت موجودی (گفتگوی جدید، پروفایل، حل‌شده/بازگشایی، ثبت پیام مشتری، واتساپ)
  */
 
 import { store } from '../core/store.js';
@@ -34,16 +34,38 @@ const SMART_REPLIES = [
   },
 ];
 
-export function openSupportChatModal(ctx = null) {
-  let activeThreadId = store.getState().supportChat?.threads?.[0]?.id || '';
+function formatMsgTime(ts) {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
 
-  const renderModal = (bodyEl) => {
+export function openSupportChatModal(ctx = null) {
+  const initialThreads = store.getState().supportChat?.threads || [];
+  let activeThreadId = initialThreads[0]?.id || '';
+  let mobileView = initialThreads.length ? 'list' : 'chat'; // 'list' | 'chat' | 'new'
+  let filterStatus = 'all'; // 'all' | 'open' | 'resolved'
+
+  const renderModal = (bodyEl, close) => {
     const state = store.getState();
     const threads = state.supportChat?.threads || [];
-    if (!activeThreadId && threads.length) activeThreadId = threads[0].id;
+    if (!threads.some((t) => t.id === activeThreadId)) {
+      activeThreadId = threads[0]?.id || '';
+    }
     const current = threads.find((t) => t.id === activeThreadId) || null;
 
-    // یافتن سفارش‌های مرتبط با مشتری این گفتگو
+    const openCount = threads.filter((t) => !t.resolved).length;
+    const totalMessages = threads.reduce((acc, t) => acc + (t.messages?.length || 0), 0);
+
+    const visibleThreads = threads.filter((t) => {
+      if (filterStatus === 'open') return !t.resolved;
+      if (filterStatus === 'resolved') return Boolean(t.resolved);
+      return true;
+    });
+
     const relatedOrders = current
       ? state.orders.filter(
           (o) => !o.archived && normalizePhone(o.phone) && normalizePhone(o.phone) === normalizePhone(current.phone)
@@ -52,179 +74,267 @@ export function openSupportChatModal(ctx = null) {
 
     const initial = (current?.customerName || 'م').trim().charAt(0) || 'م';
 
-    bodyEl.innerHTML = `
-      <div class="sup-shell">
-        <div class="sup-thread-bar">
-          <div class="sup-thread-list" role="tablist" aria-label="گفتگوهای پشتیبانی">
-            ${
-              threads.length
-                ? threads
-                    .map(
-                      (t) => `
-                  <button type="button" class="chip ${t.id === activeThreadId ? 'active' : ''}" data-sup-thread="${esc(t.id)}">
-                    ${t.resolved ? '✓' : '●'} ${esc(t.customerName)}
-                  </button>`
-                    )
-                    .join('')
-                : '<span class="small muted">گفتگویی ثبت نشده</span>'
-            }
+    const listHtml = `
+      <aside class="fs-chat-sidebar ${mobileView === 'list' ? 'is-mobile-active' : ''}" aria-label="لیست گفتگوهای پشتیبانی">
+        <div class="fs-sidebar-tools">
+          <div class="fs-filter-pills">
+            <button type="button" class="fs-pill-btn ${filterStatus === 'all' ? 'active' : ''}" data-sup-flt="all">همه (${faNumber(threads.length)})</button>
+            <button type="button" class="fs-pill-btn ${filterStatus === 'open' ? 'active' : ''}" data-sup-flt="open">باز (${faNumber(openCount)})</button>
+            <button type="button" class="fs-pill-btn ${filterStatus === 'resolved' ? 'active' : ''}" data-sup-flt="resolved">حل‌شده (${faNumber(threads.length - openCount)})</button>
           </div>
-          <button type="button" class="btn btn-sm btn-gold" id="sup-new-thread">＋ جدید</button>
         </div>
+        <div class="fs-thread-scroll">
+          ${
+            visibleThreads.length
+              ? visibleThreads
+                  .map((t) => {
+                    const lastMsg = t.messages?.[t.messages.length - 1] || null;
+                    const tInit = (t.customerName || 'م').trim().charAt(0) || 'م';
+                    const msgCount = t.messages?.length || 0;
+                    return `
+                      <button
+                        type="button"
+                        class="fs-thread-item ${t.id === activeThreadId ? 'active' : ''} ${t.resolved ? 'is-resolved' : ''}"
+                        data-sup-thread="${esc(t.id)}"
+                      >
+                        <span class="fs-thread-avatar">${esc(tInit)}</span>
+                        <span class="fs-thread-info">
+                          <span class="fs-thread-row">
+                            <strong class="fs-thread-name">${esc(t.customerName)}</strong>
+                            <span class="fs-thread-time">${esc(formatMsgTime(lastMsg?.at || t.updatedAt))}</span>
+                          </span>
+                          <span class="fs-thread-row">
+                            <span class="fs-thread-preview">${esc(lastMsg ? lastMsg.text : t.phone || 'بدون پیام')}</span>
+                            <span class="fs-thread-badge ${t.resolved ? 'is-done' : ''}">
+                              ${t.resolved ? '✓' : faNumber(msgCount)}
+                            </span>
+                          </span>
+                        </span>
+                      </button>
+                    `;
+                  })
+                  .join('')
+              : '<div class="fs-empty-pane"><strong>گفتگویی یافت نشد</strong><span>با دکمه «＋ جدید» گفتگوی جدید بسازید.</span></div>'
+          }
+        </div>
+      </aside>
+    `;
 
-        ${
-          current
-            ? `
-          <div class="sup-customer-bar">
-            <div class="sup-customer-top">
-              <div class="row-head-flex">
-                <div class="avatar-badge">${esc(initial)}</div>
-                <div>
-                  <strong>${esc(current.customerName)}</strong>
-                  <div class="small muted mono ltr">${esc(current.phone || 'بدون شماره')}</div>
-                </div>
+    let mainPaneHtml = '';
+    if (mobileView === 'new') {
+      mainPaneHtml = `
+        <div class="fs-chat-main is-mobile-active">
+          <div class="fs-chat-subhead">
+            <button type="button" class="fs-back-btn" id="sup-cancel-new">← بازگشت</button>
+            <strong>＋ شروع گفتگوی پشتیبانی جدید</strong>
+          </div>
+          <div class="fs-form-scroll">
+            <form id="sup-create-form" class="fs-new-thread-form">
+              <label class="field">
+                <span>نام مشتری *</span>
+                <input type="text" class="input" name="customerName" required placeholder="مثلاً سارا محمدی" />
+              </label>
+              <label class="field">
+                <span>موبایل مشتری</span>
+                <input type="tel" class="input ltr mono" name="phone" placeholder="0912..." />
+              </label>
+              <label class="field">
+                <span>پیام یا سؤال اولیه مشتری</span>
+                <textarea class="textarea" name="firstMsg" rows="4" placeholder="مثلاً: سلام، درباره سایز ۴۲ مدل دربی سؤال دارم..."></textarea>
+              </label>
+              <div class="toolbar justify-end">
+                <button type="button" class="btn" id="sup-cancel-new-2">انصراف</button>
+                <button type="submit" class="btn btn-primary">شروع گفتگو</button>
               </div>
-              <div class="toolbar">
-                ${
-                  current.phone && ctx?.actions?.openCustomerProfile
-                    ? `<button type="button" class="btn btn-sm btn-soft" id="sup-open-profile">👤 پروفایل</button>`
-                    : ''
-                }
-                <button type="button" class="btn btn-sm ${current.resolved ? '' : 'btn-soft'}" id="sup-toggle-resolved">
-                  ${current.resolved ? '↺ بازگشایی' : '✓ حل‌شده'}
-                </button>
+            </form>
+          </div>
+        </div>
+      `;
+    } else if (current) {
+      mainPaneHtml = `
+        <div class="fs-chat-main ${mobileView === 'chat' ? 'is-mobile-active' : ''}">
+          <div class="fs-chat-subhead">
+            <button type="button" class="fs-back-btn" id="sup-back-list" aria-label="بازگشت به لیست گفتگوها">→ گفتگوها</button>
+            <div class="fs-subhead-peer">
+              <div class="fs-thread-avatar is-sm">${esc(initial)}</div>
+              <div class="fs-subhead-ident">
+                <strong>${esc(current.customerName)}</strong>
+                <span class="small muted mono ltr">${esc(current.phone || 'بدون شماره')} · ${faNumber(current.messages?.length || 0)} پیام</span>
               </div>
             </div>
-
-            ${
-              relatedOrders.length
-                ? `<div class="sup-orders-strip">
-                    <span class="small muted">سفارش‌ها:</span>
-                    ${relatedOrders
-                      .slice(0, 4)
-                      .map(
-                        (o) => `
-                      <button type="button" class="pill pill-info" data-sup-insert-order="${esc(o.id)}" title="درج وضعیت و بارکد در پیام">
-                        #${faNumber(o.code)} · ${esc(o.product)} (${formatToman(o.amount)})
-                      </button>`
-                      )
-                      .join('')}
-                  </div>`
-                : ''
-            }
+            <div class="fs-subhead-acts">
+              ${
+                current.phone && ctx?.actions?.openCustomerProfile
+                  ? `<button type="button" class="btn btn-sm btn-soft" id="sup-open-profile">👤 پروفایل</button>`
+                  : ''
+              }
+              <button type="button" class="btn btn-sm ${current.resolved ? '' : 'btn-soft'}" id="sup-toggle-resolved">
+                ${current.resolved ? '↺ بازگشایی' : '✓ حل‌شده'}
+              </button>
+            </div>
           </div>
 
-          <div class="chat-feed" id="sup-feed">
+          ${
+            relatedOrders.length
+              ? `<div class="fs-orders-strip">
+                  <span class="small muted">سفارش‌ها:</span>
+                  ${relatedOrders
+                    .slice(0, 4)
+                    .map(
+                      (o) => `
+                    <button type="button" class="pill pill-info" data-sup-insert-order="${esc(o.id)}" title="درج وضعیت و بارکد در پیام">
+                      #${faNumber(o.code)} · ${esc(o.product)} (${formatToman(o.amount)})
+                    </button>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
+
+          <div class="fs-chat-feed" id="sup-feed">
             ${
               (current.messages || []).length
                 ? current.messages
                     .map(
                       (m) => `
-                  <div class="chat-bubble ${m.from === 'agent' ? 'self' : ''}">
-                    <div class="chat-meta">
+                  <div class="fs-bubble ${m.from === 'agent' ? 'is-self' : 'is-peer'}">
+                    <div class="fs-bubble-meta">
                       <strong>${m.from === 'agent' ? esc(m.sender || state.settings.operatorName || 'کارشناس') : esc(current.customerName)}</strong>
-                      <span>${new Date(m.at).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })}</span>
+                      <span>${esc(formatMsgTime(m.at))}</span>
                     </div>
-                    <div>${esc(m.text)}</div>
+                    <div class="fs-bubble-text">${esc(m.text)}</div>
                   </div>`
                     )
                     .join('')
-                : '<p class="muted small">هنوز پیامی در این گفتگو ثبت نشده است.</p>'
+                : '<div class="fs-empty-pane"><strong>هنوز پیامی ثبت نشده است</strong><span>پاسخ خود را در نوار پایین بنویسید یا از پاسخ‌های آماده انتخاب کنید.</span></div>'
             }
           </div>
 
-          <div class="sup-quick-strip" aria-label="پاسخ‌های آماده کارشناس">
+          <div class="fs-quick-strip" aria-label="پاسخ‌های آماده کارشناس">
             ${SMART_REPLIES.map(
-              (r, idx) => `<button type="button" class="chip" data-sup-quick="${idx}">${esc(r.label)}</button>`
+              (r, idx) => `<button type="button" class="fs-quick-chip" data-sup-quick="${idx}">${esc(r.label)}</button>`
             ).join('')}
           </div>
 
-          <form id="sup-send-form" class="sup-composer">
-            <textarea
-              id="sup-input"
-              class="textarea"
-              rows="2"
-              placeholder="پاسخ کارشناس را بنویسید یا از پاسخ‌های آماده بالا انتخاب کنید..."
-            ></textarea>
-            <div class="sup-composer-actions">
-              <div class="sup-composer-tools">
-                <button type="button" class="btn btn-sm" id="sup-log-customer" title="ثبت پیام دریافت‌شده از مشتری">📩 پیام مشتری</button>
-                ${
-                  current.phone
-                    ? `<button type="button" class="btn btn-sm" id="sup-send-wa" title="کپی و ارسال مستقیم در واتساپ">🟢 واتساپ</button>`
-                    : ''
-                }
-              </div>
-              <button type="submit" class="btn btn-primary btn-sm sup-send-btn">ارسال پاسخ ➤</button>
+          <form id="sup-send-form" class="fs-composer">
+            <div class="fs-composer-row">
+              <textarea
+                id="sup-input"
+                class="fs-composer-input"
+                rows="1"
+                placeholder="پاسخ کارشناس را بنویسید..."
+              ></textarea>
+              <button type="submit" class="fs-send-btn" aria-label="ارسال پاسخ">ارسال ➤</button>
             </div>
-          </form>`
-            : '<div class="empty-state"><strong>گفتگویی وجود ندارد</strong><span>برای شروع، دکمه «＋ جدید» در بالا را بزنید.</span></div>'
-        }
+            <div class="fs-composer-tools">
+              <button type="button" class="btn btn-sm" id="sup-log-customer" title="ثبت پیام دریافت‌شده از مشتری">📩 ثبت پیام مشتری</button>
+              ${
+                current.phone
+                  ? `<button type="button" class="btn btn-sm" id="sup-send-wa" title="کپی و ارسال مستقیم در واتساپ">🟢 ارسال واتساپ</button>`
+                  : ''
+              }
+            </div>
+          </form>
+        </div>
+      `;
+    } else {
+      mainPaneHtml = `
+        <div class="fs-chat-main is-mobile-active">
+          <div class="fs-empty-pane">
+            <strong>گفتگویی انتخاب نشده است</strong>
+            <span>برای شروع پشتیبانی، روی دکمه «＋ جدید» در بالا کلیک کنید.</span>
+          </div>
+        </div>
+      `;
+    }
+
+    bodyEl.innerHTML = `
+      <div class="fs-chat-shell">
+        <header class="fs-chat-header">
+          <div class="fs-chat-brand">
+            <span class="fs-chat-icon" aria-hidden="true">🎧</span>
+            <div class="fs-chat-titles">
+              <strong>چت پشتیبانی مشتریان</strong>
+              <span class="fs-chat-counter">
+                ${faNumber(openCount)} گفتگوی باز · ${faNumber(totalMessages)} پیام
+              </span>
+            </div>
+          </div>
+          <div class="fs-header-actions">
+            <button type="button" class="fs-hdr-btn is-gold" id="sup-new-thread">＋ جدید</button>
+            <button type="button" class="fs-hdr-close" id="sup-close-fs" aria-label="بستن پشتیبانی">✕</button>
+          </div>
+        </header>
+        <div class="fs-chat-body">
+          ${listHtml}
+          ${mainPaneHtml}
+        </div>
       </div>
     `;
 
-    // اسکرول خودکار به آخرین پیام
     const feedEl = bodyEl.querySelector('#sup-feed');
     if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
+
+    bodyEl.querySelector('#sup-close-fs')?.addEventListener('click', close);
+
+    bodyEl.querySelectorAll('[data-sup-flt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        filterStatus = btn.dataset.supFlt;
+        renderModal(bodyEl, close);
+      });
+    });
 
     bodyEl.querySelectorAll('[data-sup-thread]').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeThreadId = btn.dataset.supThread;
-        renderModal(bodyEl);
+        mobileView = 'chat';
+        renderModal(bodyEl, close);
       });
+    });
+
+    bodyEl.querySelector('#sup-back-list')?.addEventListener('click', () => {
+      mobileView = 'list';
+      renderModal(bodyEl, close);
+    });
+
+    bodyEl.querySelector('#sup-new-thread')?.addEventListener('click', () => {
+      mobileView = 'new';
+      renderModal(bodyEl, close);
+    });
+
+    const cancelNew = () => {
+      mobileView = activeThreadId ? 'chat' : 'list';
+      renderModal(bodyEl, close);
+    };
+    bodyEl.querySelector('#sup-cancel-new')?.addEventListener('click', cancelNew);
+    bodyEl.querySelector('#sup-cancel-new-2')?.addEventListener('click', cancelNew);
+
+    bodyEl.querySelector('#sup-create-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const name = cleanText(fd.get('customerName'), 80);
+      if (!name) return;
+      const firstMsg = cleanText(fd.get('firstMsg'), 600);
+      const id = uid('sup');
+      store.update((s) => {
+        s.supportChat.threads.unshift({
+          id,
+          customerName: name,
+          phone: normalizePhone(fd.get('phone')),
+          resolved: false,
+          updatedAt: Date.now(),
+          messages: firstMsg
+            ? [{ id: uid('sm'), from: 'customer', text: firstMsg, at: Date.now() }]
+            : [],
+        });
+      }, `ایجاد گفتگوی پشتیبانی برای ${name}`);
+      activeThreadId = id;
+      mobileView = 'chat';
+      renderModal(bodyEl, close);
     });
 
     bodyEl.querySelector('#sup-open-profile')?.addEventListener('click', () => {
       if (current?.phone) ctx?.actions?.openCustomerProfile?.(current.phone);
-    });
-
-    bodyEl.querySelector('#sup-new-thread')?.addEventListener('click', () => {
-      bodyEl.innerHTML = `
-        <form id="sup-create-form" class="stack">
-          <div class="form-grid">
-            <label class="field">
-              <span>نام مشتری *</span>
-              <input type="text" class="input" name="customerName" required />
-            </label>
-            <label class="field">
-              <span>موبایل مشتری</span>
-              <input type="tel" class="input ltr mono" name="phone" placeholder="0912..." />
-            </label>
-            <label class="field full">
-              <span>پیام یا سوال اولیه مشتری</span>
-              <textarea class="textarea" name="firstMsg" rows="3" placeholder="مثلاً: سلام، درباره سایز ۴۲ مدل دربی سوال دارم..."></textarea>
-            </label>
-          </div>
-          <div class="toolbar justify-end">
-            <button type="button" class="btn" id="sup-cancel-new">بازگشت</button>
-            <button type="submit" class="btn btn-primary">شروع گفتگو</button>
-          </div>
-        </form>
-      `;
-
-      bodyEl.querySelector('#sup-cancel-new')?.addEventListener('click', () => renderModal(bodyEl));
-      bodyEl.querySelector('#sup-create-form')?.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const name = cleanText(fd.get('customerName'), 80);
-        if (!name) return;
-        const firstMsg = cleanText(fd.get('firstMsg'), 600);
-        const id = uid('sup');
-        store.update((s) => {
-          s.supportChat.threads.unshift({
-            id,
-            customerName: name,
-            phone: normalizePhone(fd.get('phone')),
-            resolved: false,
-            updatedAt: Date.now(),
-            messages: firstMsg
-              ? [{ id: uid('sm'), from: 'customer', text: firstMsg, at: Date.now() }]
-              : [],
-          });
-        }, `ایجاد گفتگوی پشتیبانی برای ${name}`);
-        activeThreadId = id;
-        renderModal(bodyEl);
-      });
     });
 
     bodyEl.querySelector('#sup-toggle-resolved')?.addEventListener('click', () => {
@@ -233,7 +343,7 @@ export function openSupportChatModal(ctx = null) {
         const t = s.supportChat.threads.find((x) => x.id === current.id);
         if (t) t.resolved = !t.resolved;
       });
-      renderModal(bodyEl);
+      renderModal(bodyEl, close);
     });
 
     bodyEl.querySelectorAll('[data-sup-quick]').forEach((btn) => {
@@ -264,7 +374,7 @@ export function openSupportChatModal(ctx = null) {
       const input = bodyEl.querySelector('#sup-input');
       const text = cleanText(input?.value, 800);
       if (!text || !current) {
-        showToast('ابتدا متن پیام مشتری را در کادر بنویسید.', 'warn');
+        showToast('ابتدا متن پیام مشتری را در کادر پایین بنویسید.', 'warn');
         return;
       }
       store.update((s) => {
@@ -275,7 +385,7 @@ export function openSupportChatModal(ctx = null) {
           t.updatedAt = Date.now();
         }
       });
-      renderModal(bodyEl);
+      renderModal(bodyEl, close);
     });
 
     bodyEl.querySelector('#sup-send-wa')?.addEventListener('click', async () => {
@@ -286,10 +396,17 @@ export function openSupportChatModal(ctx = null) {
       window.open(url, '_blank', 'noopener,noreferrer');
     });
 
+    const inputEl = bodyEl.querySelector('#sup-input');
+    inputEl?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        bodyEl.querySelector('#sup-send-form')?.requestSubmit();
+      }
+    });
+
     bodyEl.querySelector('#sup-send-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
-      const input = bodyEl.querySelector('#sup-input');
-      const text = cleanText(input?.value, 800);
+      const text = cleanText(inputEl?.value, 800);
       if (!text || !current) return;
       store.update((s) => {
         const t = s.supportChat.threads.find((x) => x.id === current.id);
@@ -307,13 +424,16 @@ export function openSupportChatModal(ctx = null) {
       if (store.getState().settings.alerts?.sound !== false) {
         playNotificationChime('chat');
       }
-      renderModal(bodyEl);
+      renderModal(bodyEl, close);
+      bodyEl.querySelector('#sup-input')?.focus();
     });
   };
 
   openDialog({
-    title: '🎧 گفتگوی کارشناس و پشتیبانی',
+    title: 'چت پشتیبانی مشتریان',
     html: '',
-    onMount: (bodyEl) => renderModal(bodyEl),
+    fullScreen: true,
+    hideDefaultHeader: true,
+    onMount: (bodyEl, close) => renderModal(bodyEl, close),
   });
 }

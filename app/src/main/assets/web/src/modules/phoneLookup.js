@@ -19,6 +19,7 @@ import {
   formatDisplayPhone,
 } from '../core/crmEngine.js';
 import { ORDER_STATUSES } from '../core/store.js';
+import { renderTierBadgeButton } from '../core/tiers.js';
 import { buildMessengerUrl } from '../services/messaging.js';
 import { openDialog } from '../ui/feedback.js';
 
@@ -88,9 +89,7 @@ export function renderCallerPreviewCardHtml(p, { compact = false } = {}) {
             <div class="toolbar">
               <strong class="caller-name">${esc(p.name)}</strong>
               <span class="pill pill-muted">#${faNumber(p.code)}</span>
-              <span class="pill ${p.tier === 'Gold' ? 'pill-gold' : p.tier === 'Pro' ? 'pill-info' : 'pill-brand'}">
-                سطح ${esc(p.tier)}
-              </span>
+              ${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name })}
             </div>
             <div class="small muted">
               <span class="ltr mono">${esc(p.displayPhone)}</span>
@@ -151,6 +150,7 @@ export function renderCallerPreviewCardHtml(p, { compact = false } = {}) {
                 type="button"
                 class="btn btn-sm btn-gold"
                 data-lookup-new-order="${esc(p.displayPhone)}"
+                data-lookup-code="${esc(String(p.code || ''))}"
                 data-lookup-name="${esc(p.hasRealName ? p.name : '')}"
                 data-lookup-city="${esc(p.city || '')}"
                 data-lookup-color="${esc(topColor || '')}"
@@ -183,6 +183,7 @@ export function bindCallerPreviewEvents(container, ctx, onCloseModal = null) {
       ctx.actions.openOrderForm?.(null, {
         prefill: {
           phone: btn.dataset.lookupNewOrder,
+          customerCode: btn.dataset.lookupCode || '',
           customerName: btn.dataset.lookupName || '',
           city: btn.dataset.lookupCity || '',
           color: btn.dataset.lookupColor || '',
