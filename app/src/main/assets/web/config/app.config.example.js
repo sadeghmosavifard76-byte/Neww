@@ -23,7 +23,7 @@ export const APP_CONFIG = {
   },
 
   features: {
-    enableSampleDataOnEmpty: true,
+    enableSampleDataOnEmpty: false,
     autoBackupIntervalMinutes: 30,
     photoRetentionDays: 90,
   },

@@ -285,7 +285,8 @@ function createStarterState() {
     rev: 1,
     updatedAt: Date.now(),
     orders: demoOrders,
-    parcels: [
+    parcels: APP_CONFIG.features.enableSampleDataOnEmpty
+      ? [
       {
         id: 'prc_1',
         date: today,
@@ -295,7 +296,8 @@ function createStarterState() {
         orderId: 'ord_1001',
         source: 'manual',
       },
-    ],
+    ]
+      : [],
     customers: demoCustomers,
     calls: demoCalls,
     expenses: [
@@ -325,7 +327,8 @@ function createStarterState() {
         { id: 'ch_support', name: 'پشتیبانی و تماس', icon: '☎️', category: 'کار روزانه' },
         { id: 'ch_announcements', name: 'اعلان‌ها', icon: '📣', category: 'مدیریت' },
       ],
-      messages: [
+      messages: APP_CONFIG.features.enableSampleDataOnEmpty
+      ? [
         {
           id: 'msg_1',
           channelId: 'ch_orders',
@@ -340,8 +343,10 @@ function createStarterState() {
           body: 'لطفاً کد رهگیری تمام مرسولات امروز تا ساعت ۱۷ ثبت شود.',
           createdAt: Date.now() - 5400000,
         },
-      ],
-      dms: [
+      ]
+      : [],
+      dms: APP_CONFIG.features.enableSampleDataOnEmpty
+      ? [
         {
           id: 'dm_1',
           peer: 'فرشته',
@@ -349,8 +354,10 @@ function createStarterState() {
           body: 'سلام، بسته سفارش #۱۰۰۳ آماده شد؛ منتظر تسویه مانده بیعانه هستیم.',
           createdAt: Date.now() - 2400000,
         },
-      ],
-      tasks: [
+      ]
+      : [],
+      tasks: APP_CONFIG.features.enableSampleDataOnEmpty
+      ? [
         {
           id: 'tsk_1',
           title: 'ثبت بارکد ۲۴ رقمی مرسولات ارسالی امروز',
@@ -375,10 +382,12 @@ function createStarterState() {
           done: false,
           createdAt: Date.now() - 3600000,
         },
-      ],
+      ]
+      : [],
     },
     supportChat: {
-      threads: [
+      threads: APP_CONFIG.features.enableSampleDataOnEmpty
+      ? [
         {
           id: 'sup_1',
           customerName: 'امیرحسین رضایی',
@@ -394,7 +403,8 @@ function createStarterState() {
             },
           ],
         },
-      ],
+      ]
+      : [],
     },
     users: [
       { id: 'usr_1', name: 'مدیر کل', job: 'صاحب مغازه', roleKey: 'admin', canViewPrivate: true, active: true },
