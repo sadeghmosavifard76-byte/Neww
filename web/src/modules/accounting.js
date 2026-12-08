@@ -5,7 +5,7 @@
  * خلاصه · سفارش‌ها · هزینه‌ها · مطالبات · تأمین‌کننده‌ها · صندوق و چک · دفتر · گزارش‌ها · تنظیمات
  */
 
-import { esc, cleanText, hasPermission } from '../core/security.js';
+import { esc, safeImageDataUrl, cleanText, hasPermission } from '../core/security.js';
 import { faNumber, toJalaliISO } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast } from '../ui/feedback.js';
@@ -560,6 +560,17 @@ export function renderAccountingView(root, ctx) {
     uiState.startDate = '';
     uiState.endDate = '';
     renderAccountingView(root, ctx);
+  });
+  root.querySelector('#acc-month-inp')?.addEventListener('change', (ev) => {
+    const mVal = String(ev.target?.value || '').trim();
+    if (Dates.ymToInt(mVal) !== null) {
+      uiState.month = mVal;
+      uiState.startDate = '';
+      uiState.endDate = '';
+      renderAccountingView(root, ctx);
+    } else if (mVal) {
+      showToast('فرمت ماه باید به شکل YYYY/MM باشد (مثلاً 1405/09).', 'warn');
+    }
   });
   root.querySelector('#acc-apply-flt')?.addEventListener('click', () => {
     const mVal = root.querySelector('#acc-month-inp').value.trim();
@@ -1315,10 +1326,11 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
     btn.addEventListener('click', () => {
       const found = accData.expenses.find((x) => x.id === btn.dataset.expImg);
       const check = Validator.validateReceiptDataUrl(found?.receiptImg);
-      if (!check.ok || !check.value) return showToast('تصویر رسید معتبر نیست.', 'bad');
+      const safeReceipt = check.ok ? safeImageDataUrl(check.value) : '';
+      if (!safeReceipt) return showToast('تصویر رسید معتبر نیست.', 'bad');
       openDialog({
         title: 'تصویر رسید هزینه',
-        html: `<img src="${esc(check.value)}" alt="تصویر رسید هزینه" class="lightbox-img" />`,
+        html: `<img src="${esc(safeReceipt)}" alt="تصویر رسید هزینه" class="lightbox-img" />`,
       });
     });
   });
@@ -1580,6 +1592,11 @@ function renderSettingsTab(container, { accData, summary, role, actor }) {
   container.querySelector('#acc-import-file')?.addEventListener('change', async (ev) => {
     const file = ev.target.files?.[0];
     if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      showToast('حجم فایل پشتیبان حسابداری نباید بیش از ۲۰ مگابایت باشد.', 'bad');
+      ev.target.value = '';
+      return;
+    }
     try {
       const raw = await file.text();
       const pass = container.querySelector('#bk-pass')?.value || '';

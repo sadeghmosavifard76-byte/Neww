@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-4EUnENmdqXgW7VwlyQ8wt+bbQdxNM/lt/oNcnyG3IHo='; style-src 'sha256-I99mB9FsB46KqVkKOSufnLcMPiT6VYuziQE4Sm0iHdw='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-5JiOTSmQGuTqwUwdxdIaT7Q2bPWq+CcOfyFau+naVj4='; style-src 'sha256-I99mB9FsB46KqVkKOSufnLcMPiT6VYuziQE4Sm0iHdw='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="theme-color" content="#500719" />
@@ -15179,7 +15179,7 @@ __define("./src/modules/accounting.js", function(__require, __exports) {
  * خلاصه · سفارش‌ها · هزینه‌ها · مطالبات · تأمین‌کننده‌ها · صندوق و چک · دفتر · گزارش‌ها · تنظیمات
  */
 
-const { esc, cleanText, hasPermission } = __require("./src/core/security.js");
+const { esc, safeImageDataUrl, cleanText, hasPermission } = __require("./src/core/security.js");
 const { faNumber, toJalaliISO } = __require("./src/core/jalali.js");
 const { downloadBlob } = __require("./src/services/importExport.js");
 const { openDialog, showToast } = __require("./src/ui/feedback.js");
@@ -15709,6 +15709,17 @@ function renderAccountingView(root, ctx) {
     uiState.startDate = '';
     uiState.endDate = '';
     renderAccountingView(root, ctx);
+  });
+  root.querySelector('#acc-month-inp')?.addEventListener('change', (ev) => {
+    const mVal = String(ev.target?.value || '').trim();
+    if (Dates.ymToInt(mVal) !== null) {
+      uiState.month = mVal;
+      uiState.startDate = '';
+      uiState.endDate = '';
+      renderAccountingView(root, ctx);
+    } else if (mVal) {
+      showToast('فرمت ماه باید به شکل YYYY/MM باشد (مثلاً 1405/09).', 'warn');
+    }
   });
   root.querySelector('#acc-apply-flt')?.addEventListener('click', () => {
     const mVal = root.querySelector('#acc-month-inp').value.trim();
@@ -16464,10 +16475,11 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
     btn.addEventListener('click', () => {
       const found = accData.expenses.find((x) => x.id === btn.dataset.expImg);
       const check = Validator.validateReceiptDataUrl(found?.receiptImg);
-      if (!check.ok || !check.value) return showToast('تصویر رسید معتبر نیست.', 'bad');
+      const safeReceipt = check.ok ? safeImageDataUrl(check.value) : '';
+      if (!safeReceipt) return showToast('تصویر رسید معتبر نیست.', 'bad');
       openDialog({
         title: 'تصویر رسید هزینه',
-        html: `<img src="${esc(check.value)}" alt="تصویر رسید هزینه" class="lightbox-img" />`,
+        html: `<img src="${esc(safeReceipt)}" alt="تصویر رسید هزینه" class="lightbox-img" />`,
       });
     });
   });
@@ -16729,6 +16741,11 @@ function renderSettingsTab(container, { accData, summary, role, actor }) {
   container.querySelector('#acc-import-file')?.addEventListener('change', async (ev) => {
     const file = ev.target.files?.[0];
     if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      showToast('حجم فایل پشتیبان حسابداری نباید بیش از ۲۰ مگابایت باشد.', 'bad');
+      ev.target.value = '';
+      return;
+    }
     try {
       const raw = await file.text();
       const pass = container.querySelector('#bk-pass')?.value || '';
@@ -18337,6 +18354,7 @@ const { store } = __require("./src/core/store.js");
 const { esc, safeUrl, safeImageDataUrl, uid, safeJsonParse } = __require("./src/core/security.js");
 const { faNumber, daysUntilJalaliBirthday, toJalaliISO } = __require("./src/core/jalali.js");
 const { buildAllCustomerProfiles, toCanonicalPhone, formatDisplayPhone } = __require("./src/core/crmEngine.js");
+const { calculateCustomerTier } = __require("./src/core/tiers.js");
 const { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } = __require("./src/services/messaging.js");
 const { listPromoPhotos, savePromoPhoto, deletePromoPhoto, copyDataUrlImageToClipboard } = __require("./src/services/photoStore.js");
 const { openDialog, showToast } = __require("./src/ui/feedback.js");
@@ -18426,11 +18444,17 @@ function buildRecipientPool(segment, stateOverride = null) {
       .filter((o) => o.status === 'pending' || o.status === 'packing')
       .forEach(addEntry);
   } else if (segment === 'vip') {
+    const ordersByPhone = new Map();
+    for (const o of activeOrders) {
+      const p = toCanonicalPhone(o.phone);
+      if (!p) continue;
+      if (!ordersByPhone.has(p)) ordersByPhone.set(p, []);
+      ordersByPhone.get(p).push(o);
+    }
     activeCustomers.forEach((c) => {
       const p = toCanonicalPhone(c.phone);
-      const spend = spendByPhone.get(p) || 0;
-      const pts = Math.floor(spend / 1000000) * 10 + (Number(c.bonusPoints) || 0);
-      if (pts >= 80 || spend >= 6000000) addEntry(c);
+      const tierInfo = calculateCustomerTier(ordersByPhone.get(p) || []);
+      if (tierInfo.tier === 'Gold' || tierInfo.tier === 'Pro') addEntry(c);
     });
   } else if (segment === 'birthdays') {
     activeCustomers.forEach((c) => {
@@ -18677,7 +18701,7 @@ async function openBulkMessagingModal(initialSegment = 'all') {
               <option value="all" ${segment === 'all' ? 'selected' : ''}>همه مشتریان و خریداران فعال</option>
               <option value="lapsed_buyer" ${segment === 'lapsed_buyer' ? 'selected' : ''}>خریداران قدیمی (≥ ۲ خرید و مدت طولانی نیامده)</option>
               <option value="unshipped" ${segment === 'unshipped' ? 'selected' : ''}>سفارش‌های ارسال‌نشده</option>
-              <option value="vip" ${segment === 'vip' ? 'selected' : ''}>اعضای طلایی / پرو / VIP باشگاه</option>
+              <option value="vip" ${segment === 'vip' ? 'selected' : ''}>اعضای سطح Gold و Pro باشگاه (۵۰+ امتیاز)</option>
               <option value="birthdays" ${segment === 'birthdays' ? 'selected' : ''}>متولدین ۱۴ روز آینده</option>
             </select>
           </label>
@@ -26924,7 +26948,7 @@ function findProfilesByPhoneOrQuery(allProfiles, rawInput, maxResults = 6) {
  * رندر کارت خلاصه و خوانای پروفایل مشتری هنگام زدن شماره تلفن
  */
 function renderCallerPreviewCardHtml(p, { compact = false } = {}) {
-  const isVip = p.tier === 'Gold' || p.tier === 'VIP' || p.orderCount >= 3;
+  const isVip = p.tier === 'Gold' || p.orderCount >= 3;
   const initial = (p.name || 'م').trim().charAt(0) || 'م';
   const lastOrder = p.orders?.[0] || null;
   const unshippedCount = (p.orders || []).filter((o) => o.unshipped).length;

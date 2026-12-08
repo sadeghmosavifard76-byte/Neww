@@ -13,6 +13,7 @@ import { store } from '../core/store.js';
 import { esc, safeUrl, safeImageDataUrl, uid, safeJsonParse } from '../core/security.js';
 import { faNumber, daysUntilJalaliBirthday, toJalaliISO } from '../core/jalali.js';
 import { buildAllCustomerProfiles, toCanonicalPhone, formatDisplayPhone } from '../core/crmEngine.js';
+import { calculateCustomerTier } from '../core/tiers.js';
 import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import {
   listPromoPhotos,
@@ -107,11 +108,17 @@ export function buildRecipientPool(segment, stateOverride = null) {
       .filter((o) => o.status === 'pending' || o.status === 'packing')
       .forEach(addEntry);
   } else if (segment === 'vip') {
+    const ordersByPhone = new Map();
+    for (const o of activeOrders) {
+      const p = toCanonicalPhone(o.phone);
+      if (!p) continue;
+      if (!ordersByPhone.has(p)) ordersByPhone.set(p, []);
+      ordersByPhone.get(p).push(o);
+    }
     activeCustomers.forEach((c) => {
       const p = toCanonicalPhone(c.phone);
-      const spend = spendByPhone.get(p) || 0;
-      const pts = Math.floor(spend / 1000000) * 10 + (Number(c.bonusPoints) || 0);
-      if (pts >= 80 || spend >= 6000000) addEntry(c);
+      const tierInfo = calculateCustomerTier(ordersByPhone.get(p) || []);
+      if (tierInfo.tier === 'Gold' || tierInfo.tier === 'Pro') addEntry(c);
     });
   } else if (segment === 'birthdays') {
     activeCustomers.forEach((c) => {
@@ -358,7 +365,7 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
               <option value="all" ${segment === 'all' ? 'selected' : ''}>همه مشتریان و خریداران فعال</option>
               <option value="lapsed_buyer" ${segment === 'lapsed_buyer' ? 'selected' : ''}>خریداران قدیمی (≥ ۲ خرید و مدت طولانی نیامده)</option>
               <option value="unshipped" ${segment === 'unshipped' ? 'selected' : ''}>سفارش‌های ارسال‌نشده</option>
-              <option value="vip" ${segment === 'vip' ? 'selected' : ''}>اعضای طلایی / پرو / VIP باشگاه</option>
+              <option value="vip" ${segment === 'vip' ? 'selected' : ''}>اعضای سطح Gold و Pro باشگاه (۵۰+ امتیاز)</option>
               <option value="birthdays" ${segment === 'birthdays' ? 'selected' : ''}>متولدین ۱۴ روز آینده</option>
             </select>
           </label>

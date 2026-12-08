@@ -68,7 +68,7 @@ export function findProfilesByPhoneOrQuery(allProfiles, rawInput, maxResults = 6
  * رندر کارت خلاصه و خوانای پروفایل مشتری هنگام زدن شماره تلفن
  */
 export function renderCallerPreviewCardHtml(p, { compact = false } = {}) {
-  const isVip = p.tier === 'Gold' || p.tier === 'VIP' || p.orderCount >= 3;
+  const isVip = p.tier === 'Gold' || p.orderCount >= 3;
   const initial = (p.name || 'م').trim().charAt(0) || 'م';
   const lastOrder = p.orders?.[0] || null;
   const unshippedCount = (p.orders || []).filter((o) => o.unshipped).length;
