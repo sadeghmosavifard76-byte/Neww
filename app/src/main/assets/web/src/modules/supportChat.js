@@ -2,10 +2,10 @@
  * میز پشتیبانی و گفتگوی کارشناس با مشتریان (Support / Expert Chat Desk)
  *
  * امکانات:
- * - فهرست گفتگوهای مشتریان با وضعیت باز / حل‌شده
+ * - نوار گفتگوهای مشتریان با وضعیت باز / حل‌شده و ساخت گفتگوی جدید
+ * - هدر فشرده مشتری با نمایش سفارش‌های مرتبط و باز کردن مستقیم پروفایل مشتری
  * - پاسخ‌های آماده یک‌کلیکی کارشناس (سایزبندی چرم، نگهداری و واکس، پیگیری پست، تعویض سایز)
- * - جستجوی آنی سفارش‌های همان مشتری و درج خودکار کد رهگیری در پیام
- * - کپی یا ارسال مستقیم پاسخ در واتساپ / پیامک مشتری
+ * - کادر ارسال استاندارد با ثبت پیام دریافتی مشتری و ارسال مستقیم در واتساپ
  */
 
 import { store } from '../core/store.js';
@@ -17,11 +17,11 @@ import { openDialog, showToast } from '../ui/feedback.js';
 
 const SMART_REPLIES = [
   {
-    label: '📏 راهنمای سایزبندی',
+    label: '📏 سایزبندی',
     text: 'سلام عزیز 🌹 برای انتخاب دقیق سایز، لطفاً طول کف پا از پاشنه تا بلندترین انگشت را به سانتی‌متر اندازه بگیرید و ارسال کنید تا دقیق‌ترین سایز قالب چرم طبیعی را به شما پیشنهاد بدهیم.',
   },
   {
-    label: '🧴 نگهداری چرم طبیعی',
+    label: '🧴 نگهداری چرم',
     text: 'برای دوام چندساله چرم طبیعی، هر ۲ تا ۳ هفته یک‌بار با دستمال نرم گردگیری کرده و از واکس بی‌رنگ یا کرم تغذیه‌کننده چرم استفاده کنید و از حرارت مستقیم بخاری دور نگه دارید.',
   },
   {
@@ -29,12 +29,12 @@ const SMART_REPLIES = [
     text: 'سفارش شما تحویل پست پیشتاز شده است و معمولاً ظرف ۲ تا ۴ روز کاری به دست شما می‌رسد. کد رهگیری ۲۴ رقمی در سایت tracking.post.ir قابل مشاهده است.',
   },
   {
-    label: '🔄 قوانین تعویض سایز',
+    label: '🔄 تعویض سایز',
     text: 'در امپراطور چرم تا ۷ روز پس از تحویل، در صورت پوشیده‌نشدن در فضای بیرونی، امکان تعویض سایز یا مدل بدون دغدغه فراهم است.',
   },
 ];
 
-export function openSupportChatModal() {
+export function openSupportChatModal(ctx = null) {
   let activeThreadId = store.getState().supportChat?.threads?.[0]?.id || '';
 
   const renderModal = (bodyEl) => {
@@ -50,53 +50,67 @@ export function openSupportChatModal() {
         )
       : [];
 
+    const initial = (current?.customerName || 'م').trim().charAt(0) || 'م';
+
     bodyEl.innerHTML = `
-      <div class="stack">
-        <div class="toolbar justify-between">
-          <div class="toolbar">
-            ${threads
-              .map(
-                (t) => `
-              <button type="button" class="btn btn-sm ${t.id === activeThreadId ? 'btn-primary' : ''}" data-sup-thread="${esc(t.id)}">
-                ${t.resolved ? '✓' : '🟢'} ${esc(t.customerName)}
-              </button>`
-              )
-              .join('')}
+      <div class="sup-shell">
+        <div class="sup-thread-bar">
+          <div class="sup-thread-list" role="tablist" aria-label="گفتگوهای پشتیبانی">
+            ${
+              threads.length
+                ? threads
+                    .map(
+                      (t) => `
+                  <button type="button" class="chip ${t.id === activeThreadId ? 'active' : ''}" data-sup-thread="${esc(t.id)}">
+                    ${t.resolved ? '✓' : '●'} ${esc(t.customerName)}
+                  </button>`
+                    )
+                    .join('')
+                : '<span class="small muted">گفتگویی ثبت نشده</span>'
+            }
           </div>
-          <button type="button" class="btn btn-sm btn-gold" id="sup-new-thread">＋ گفتگوی جدید مشتری</button>
+          <button type="button" class="btn btn-sm btn-gold" id="sup-new-thread">＋ جدید</button>
         </div>
 
         ${
           current
             ? `
-          <div class="card">
-            <div class="toolbar justify-between">
-              <div>
-                <strong>${esc(current.customerName)}</strong>
-                <span class="muted small mono">${esc(current.phone || 'بدون شماره')}</span>
+          <div class="sup-customer-bar">
+            <div class="sup-customer-top">
+              <div class="row-head-flex">
+                <div class="avatar-badge">${esc(initial)}</div>
+                <div>
+                  <strong>${esc(current.customerName)}</strong>
+                  <div class="small muted mono ltr">${esc(current.phone || 'بدون شماره')}</div>
+                </div>
               </div>
               <div class="toolbar">
-                <button type="button" class="btn btn-sm" id="sup-toggle-resolved">
-                  ${current.resolved ? 'بازگشایی مجدد' : '✓ بستن به عنوان حل‌شده'}
+                ${
+                  current.phone && ctx?.actions?.openCustomerProfile
+                    ? `<button type="button" class="btn btn-sm btn-soft" id="sup-open-profile">👤 پروفایل</button>`
+                    : ''
+                }
+                <button type="button" class="btn btn-sm ${current.resolved ? '' : 'btn-soft'}" id="sup-toggle-resolved">
+                  ${current.resolved ? '↺ بازگشایی' : '✓ حل‌شده'}
                 </button>
               </div>
             </div>
 
             ${
               relatedOrders.length
-                ? `<div class="toolbar mt-2">
-                    <span class="small muted">سفارش‌های مشتری:</span>
+                ? `<div class="sup-orders-strip">
+                    <span class="small muted">سفارش‌ها:</span>
                     ${relatedOrders
-                      .slice(0, 3)
+                      .slice(0, 4)
                       .map(
                         (o) => `
-                      <button type="button" class="pill pill-info" data-sup-insert-order="${esc(o.id)}">
+                      <button type="button" class="pill pill-info" data-sup-insert-order="${esc(o.id)}" title="درج وضعیت و بارکد در پیام">
                         #${faNumber(o.code)} · ${esc(o.product)} (${formatToman(o.amount)})
                       </button>`
                       )
                       .join('')}
                   </div>`
-                : '<p class="muted small mt-1">سفارشی با این شماره هنوز ثبت نشده است.</p>'
+                : ''
             }
           </div>
 
@@ -108,8 +122,8 @@ export function openSupportChatModal() {
                       (m) => `
                   <div class="chat-bubble ${m.from === 'agent' ? 'self' : ''}">
                     <div class="chat-meta">
-                      <strong>${m.from === 'agent' ? esc(m.sender || state.settings.operatorName) : esc(current.customerName)}</strong>
-                      <span class="muted">${new Date(m.at).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })}</span>
+                      <strong>${m.from === 'agent' ? esc(m.sender || state.settings.operatorName || 'کارشناس') : esc(current.customerName)}</strong>
+                      <span>${new Date(m.at).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
                     <div>${esc(m.text)}</div>
                   </div>`
@@ -119,32 +133,39 @@ export function openSupportChatModal() {
             }
           </div>
 
-          <div class="toolbar">
+          <div class="sup-quick-strip" aria-label="پاسخ‌های آماده کارشناس">
             ${SMART_REPLIES.map(
-              (r, idx) => `<button type="button" class="btn btn-sm" data-sup-quick="${idx}">${esc(r.label)}</button>`
+              (r, idx) => `<button type="button" class="chip" data-sup-quick="${idx}">${esc(r.label)}</button>`
             ).join('')}
           </div>
 
-          <form id="sup-send-form" class="stack">
-            <div class="toolbar">
-              <textarea id="sup-input" rows="2" class="flex-1" placeholder="پاسخ کارشناس را بنویسید یا از پاسخ‌های آماده بالا انتخاب کنید..."></textarea>
-            </div>
-            <div class="toolbar justify-between">
-              <div class="toolbar">
-                <button type="button" class="btn btn-sm" id="sup-log-customer">📩 ثبت پیام دریافتی از مشتری</button>
+          <form id="sup-send-form" class="sup-composer">
+            <textarea
+              id="sup-input"
+              class="textarea"
+              rows="2"
+              placeholder="پاسخ کارشناس را بنویسید یا از پاسخ‌های آماده بالا انتخاب کنید..."
+            ></textarea>
+            <div class="sup-composer-actions">
+              <div class="sup-composer-tools">
+                <button type="button" class="btn btn-sm" id="sup-log-customer" title="ثبت پیام دریافت‌شده از مشتری">📩 پیام مشتری</button>
                 ${
                   current.phone
-                    ? `<button type="button" class="btn btn-sm" id="sup-send-wa">🟢 ارسال در واتساپ مشتری</button>`
+                    ? `<button type="button" class="btn btn-sm" id="sup-send-wa" title="کپی و ارسال مستقیم در واتساپ">🟢 واتساپ</button>`
                     : ''
                 }
               </div>
-              <button type="submit" class="btn btn-primary btn-sm">ارسال پاسخ کارشناس</button>
+              <button type="submit" class="btn btn-primary btn-sm sup-send-btn">ارسال پاسخ ➤</button>
             </div>
           </form>`
-            : '<div class="empty-state">هنوز گفتگوی پشتیبانی ثبت نشده است. روی «گفتگوی جدید مشتری» کلیک کنید.</div>'
+            : '<div class="empty-state"><strong>گفتگویی وجود ندارد</strong><span>برای شروع، دکمه «＋ جدید» در بالا را بزنید.</span></div>'
         }
       </div>
     `;
+
+    // اسکرول خودکار به آخرین پیام
+    const feedEl = bodyEl.querySelector('#sup-feed');
+    if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
 
     bodyEl.querySelectorAll('[data-sup-thread]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -153,21 +174,25 @@ export function openSupportChatModal() {
       });
     });
 
+    bodyEl.querySelector('#sup-open-profile')?.addEventListener('click', () => {
+      if (current?.phone) ctx?.actions?.openCustomerProfile?.(current.phone);
+    });
+
     bodyEl.querySelector('#sup-new-thread')?.addEventListener('click', () => {
       bodyEl.innerHTML = `
         <form id="sup-create-form" class="stack">
           <div class="form-grid">
             <label class="field">
               <span>نام مشتری *</span>
-              <input type="text" name="customerName" required />
+              <input type="text" class="input" name="customerName" required />
             </label>
             <label class="field">
               <span>موبایل مشتری</span>
-              <input type="tel" name="phone" class="mono" placeholder="0912..." />
+              <input type="tel" class="input ltr mono" name="phone" placeholder="0912..." />
             </label>
             <label class="field full">
               <span>پیام یا سوال اولیه مشتری</span>
-              <textarea name="firstMsg" rows="3" placeholder="مثلاً: سلام، درباره سایز ۴۲ مدل دربی سوال دارم..."></textarea>
+              <textarea class="textarea" name="firstMsg" rows="3" placeholder="مثلاً: سلام، درباره سایز ۴۲ مدل دربی سوال دارم..."></textarea>
             </label>
           </div>
           <div class="toolbar justify-end">
@@ -287,7 +312,7 @@ export function openSupportChatModal() {
   };
 
   openDialog({
-    title: '🎧 میز پشتیبانی و گفتگوی کارشناس با مشتری',
+    title: '🎧 گفتگوی کارشناس و پشتیبانی',
     html: '',
     onMount: (bodyEl) => renderModal(bodyEl),
   });

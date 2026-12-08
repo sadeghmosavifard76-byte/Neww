@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-yHnwnXZIadno7PgjJoBclmpnV4/yF4GauQtQ1DKti2E='; style-src 'sha256-ZSiRD3JAa/VQgrMlNmt4Ynz6wf3/28mCgsqXh6A/9BU='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-TW6ieyuQS23w5w84MP8YIg/Sg9ALSHqXEUANaHDHSJY='; style-src 'sha256-XheWDFxDqM7trzD3D8v5+dz+W2KLpDu/4yZqjF8L2p0='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="theme-color" content="#500719" />
@@ -1543,17 +1543,30 @@ button.kpi-card:hover {
 .bar-fill.ok { background: linear-gradient(90deg, #1d7a52, #32a876); }
 .bar-fill.bad { background: linear-gradient(90deg, var(--burgundy), var(--leather-red)); }
 
-/* Chat Bubbles */
+/* Chat Bubbles & Support / Team Chat Desk */
 .chat-layout {
   display: grid;
   grid-template-columns: 200px 1fr;
   gap: var(--space-3);
-  min-height: 420px;
+  min-height: 400px;
 }
 
 @media (max-width: 640px) {
   .chat-layout {
     grid-template-columns: 1fr;
+    min-height: auto;
+  }
+  .chat-sidebar {
+    border-inline-end: none;
+    padding-inline-end: 0;
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+  }
+  .chat-sidebar > * {
+    flex: none;
+    white-space: nowrap;
   }
 }
 
@@ -1568,31 +1581,193 @@ button.kpi-card:hover {
 .chat-feed {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 320px;
+  gap: 10px;
+  min-height: 200px;
+  max-height: 340px;
   overflow-y: auto;
-  padding: var(--space-3);
+  padding: 12px;
   background: var(--bg);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
+  scroll-behavior: smooth;
 }
 
 .chat-bubble {
-  max-width: 82%;
+  max-width: 86%;
   padding: 10px 14px;
-  border-radius: 16px;
+  border-radius: 16px 16px 4px 16px;
   background: var(--surface);
+  color: var(--ink);
   border: 1px solid var(--border);
   align-self: flex-start;
-  font-size: 0.88rem;
+  font-size: 0.87rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-shadow: var(--shadow-sm);
 }
 
 .chat-bubble.mine,
 .chat-bubble.self {
   align-self: flex-end;
+  border-radius: 16px 16px 16px 4px;
   background: linear-gradient(135deg, var(--burgundy), var(--wine));
   color: var(--warm-white);
   border-color: var(--burgundy);
+}
+
+.chat-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.74rem;
+  margin-bottom: 4px;
+  color: var(--ink-muted);
+}
+
+.chat-bubble.mine .chat-meta,
+.chat-bubble.self .chat-meta,
+.chat-bubble.mine .chat-meta .muted,
+.chat-bubble.self .chat-meta .muted {
+  color: rgba(255, 252, 248, 0.76);
+}
+
+/* Support Chat Desk Dedicated Luxury Layout */
+.sup-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sup-thread-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sup-thread-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.sup-thread-list > * {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sup-customer-bar {
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sup-customer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sup-orders-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}
+
+.sup-orders-strip > * {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sup-quick-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.sup-quick-strip .chip {
+  flex: none;
+  white-space: nowrap;
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 0.77rem;
+}
+
+.sup-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-tint);
+  border: 1px solid var(--border-strong);
+}
+
+.sup-composer .textarea {
+  min-height: 68px;
+  max-height: 150px;
+  resize: none;
+  background: var(--surface);
+  border-color: var(--border);
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.sup-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sup-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sup-send-btn {
+  min-height: 38px;
+  padding-inline: 16px;
+}
+
+@media (max-width: 520px) {
+  .sup-composer-actions {
+    flex-direction: row;
+    align-items: center;
+  }
+  .sup-composer-tools .btn {
+    padding-inline: 9px;
+    font-size: 0.76rem;
+  }
+  .sup-send-btn {
+    padding-inline: 13px;
+    font-size: 0.8rem;
+  }
+  .chat-feed {
+    max-height: 260px;
+  }
 }
 
 .empty-state {
@@ -1669,7 +1844,6 @@ button.kpi-card:hover {
 .pad-sm { padding: 14px; }
 .fw-bold { font-weight: 700; }
 .scroll-y-md { max-height: 290px; overflow-y: auto; }
-.chat-meta { opacity: 0.8; margin-bottom: 2px; }
 .stack { display: flex; flex-direction: column; gap: var(--space-3); }
 .card { background: var(--surface-tint); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4); }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
@@ -2435,7 +2609,7 @@ const ctx = {
     openTeamChat: () => openTeamChatModal(ctx, 'channels'),
     openTeamTasks: () => openTeamChatModal(ctx, 'tasks'),
     openBulkMessaging: (seg) => openBulkMessagingModal(seg),
-    openSupportChat: () => openSupportChatModal(),
+    openSupportChat: () => openSupportChatModal(ctx),
     refreshConnectionBadge,
     applyShellPreferences,
   },
@@ -20096,10 +20270,10 @@ __define("./src/modules/supportChat.js", function(__require, __exports) {
  * میز پشتیبانی و گفتگوی کارشناس با مشتریان (Support / Expert Chat Desk)
  *
  * امکانات:
- * - فهرست گفتگوهای مشتریان با وضعیت باز / حل‌شده
+ * - نوار گفتگوهای مشتریان با وضعیت باز / حل‌شده و ساخت گفتگوی جدید
+ * - هدر فشرده مشتری با نمایش سفارش‌های مرتبط و باز کردن مستقیم پروفایل مشتری
  * - پاسخ‌های آماده یک‌کلیکی کارشناس (سایزبندی چرم، نگهداری و واکس، پیگیری پست، تعویض سایز)
- * - جستجوی آنی سفارش‌های همان مشتری و درج خودکار کد رهگیری در پیام
- * - کپی یا ارسال مستقیم پاسخ در واتساپ / پیامک مشتری
+ * - کادر ارسال استاندارد با ثبت پیام دریافتی مشتری و ارسال مستقیم در واتساپ
  */
 
 const { store } = __require("./src/core/store.js");
@@ -20111,11 +20285,11 @@ const { openDialog, showToast } = __require("./src/ui/feedback.js");
 
 const SMART_REPLIES = [
   {
-    label: '📏 راهنمای سایزبندی',
+    label: '📏 سایزبندی',
     text: 'سلام عزیز 🌹 برای انتخاب دقیق سایز، لطفاً طول کف پا از پاشنه تا بلندترین انگشت را به سانتی‌متر اندازه بگیرید و ارسال کنید تا دقیق‌ترین سایز قالب چرم طبیعی را به شما پیشنهاد بدهیم.',
   },
   {
-    label: '🧴 نگهداری چرم طبیعی',
+    label: '🧴 نگهداری چرم',
     text: 'برای دوام چندساله چرم طبیعی، هر ۲ تا ۳ هفته یک‌بار با دستمال نرم گردگیری کرده و از واکس بی‌رنگ یا کرم تغذیه‌کننده چرم استفاده کنید و از حرارت مستقیم بخاری دور نگه دارید.',
   },
   {
@@ -20123,12 +20297,12 @@ const SMART_REPLIES = [
     text: 'سفارش شما تحویل پست پیشتاز شده است و معمولاً ظرف ۲ تا ۴ روز کاری به دست شما می‌رسد. کد رهگیری ۲۴ رقمی در سایت tracking.post.ir قابل مشاهده است.',
   },
   {
-    label: '🔄 قوانین تعویض سایز',
+    label: '🔄 تعویض سایز',
     text: 'در امپراطور چرم تا ۷ روز پس از تحویل، در صورت پوشیده‌نشدن در فضای بیرونی، امکان تعویض سایز یا مدل بدون دغدغه فراهم است.',
   },
 ];
 
-function openSupportChatModal() {
+function openSupportChatModal(ctx = null) {
   let activeThreadId = store.getState().supportChat?.threads?.[0]?.id || '';
 
   const renderModal = (bodyEl) => {
@@ -20144,53 +20318,67 @@ function openSupportChatModal() {
         )
       : [];
 
+    const initial = (current?.customerName || 'م').trim().charAt(0) || 'م';
+
     bodyEl.innerHTML = `
-      <div class="stack">
-        <div class="toolbar justify-between">
-          <div class="toolbar">
-            ${threads
-              .map(
-                (t) => `
-              <button type="button" class="btn btn-sm ${t.id === activeThreadId ? 'btn-primary' : ''}" data-sup-thread="${esc(t.id)}">
-                ${t.resolved ? '✓' : '🟢'} ${esc(t.customerName)}
-              </button>`
-              )
-              .join('')}
+      <div class="sup-shell">
+        <div class="sup-thread-bar">
+          <div class="sup-thread-list" role="tablist" aria-label="گفتگوهای پشتیبانی">
+            ${
+              threads.length
+                ? threads
+                    .map(
+                      (t) => `
+                  <button type="button" class="chip ${t.id === activeThreadId ? 'active' : ''}" data-sup-thread="${esc(t.id)}">
+                    ${t.resolved ? '✓' : '●'} ${esc(t.customerName)}
+                  </button>`
+                    )
+                    .join('')
+                : '<span class="small muted">گفتگویی ثبت نشده</span>'
+            }
           </div>
-          <button type="button" class="btn btn-sm btn-gold" id="sup-new-thread">＋ گفتگوی جدید مشتری</button>
+          <button type="button" class="btn btn-sm btn-gold" id="sup-new-thread">＋ جدید</button>
         </div>
 
         ${
           current
             ? `
-          <div class="card">
-            <div class="toolbar justify-between">
-              <div>
-                <strong>${esc(current.customerName)}</strong>
-                <span class="muted small mono">${esc(current.phone || 'بدون شماره')}</span>
+          <div class="sup-customer-bar">
+            <div class="sup-customer-top">
+              <div class="row-head-flex">
+                <div class="avatar-badge">${esc(initial)}</div>
+                <div>
+                  <strong>${esc(current.customerName)}</strong>
+                  <div class="small muted mono ltr">${esc(current.phone || 'بدون شماره')}</div>
+                </div>
               </div>
               <div class="toolbar">
-                <button type="button" class="btn btn-sm" id="sup-toggle-resolved">
-                  ${current.resolved ? 'بازگشایی مجدد' : '✓ بستن به عنوان حل‌شده'}
+                ${
+                  current.phone && ctx?.actions?.openCustomerProfile
+                    ? `<button type="button" class="btn btn-sm btn-soft" id="sup-open-profile">👤 پروفایل</button>`
+                    : ''
+                }
+                <button type="button" class="btn btn-sm ${current.resolved ? '' : 'btn-soft'}" id="sup-toggle-resolved">
+                  ${current.resolved ? '↺ بازگشایی' : '✓ حل‌شده'}
                 </button>
               </div>
             </div>
 
             ${
               relatedOrders.length
-                ? `<div class="toolbar mt-2">
-                    <span class="small muted">سفارش‌های مشتری:</span>
+                ? `<div class="sup-orders-strip">
+                    <span class="small muted">سفارش‌ها:</span>
                     ${relatedOrders
-                      .slice(0, 3)
+                      .slice(0, 4)
                       .map(
                         (o) => `
-                      <button type="button" class="pill pill-info" data-sup-insert-order="${esc(o.id)}">
+                      <button type="button" class="pill pill-info" data-sup-insert-order="${esc(o.id)}" title="درج وضعیت و بارکد در پیام">
                         #${faNumber(o.code)} · ${esc(o.product)} (${formatToman(o.amount)})
                       </button>`
                       )
                       .join('')}
                   </div>`
-                : '<p class="muted small mt-1">سفارشی با این شماره هنوز ثبت نشده است.</p>'
+                : ''
             }
           </div>
 
@@ -20202,8 +20390,8 @@ function openSupportChatModal() {
                       (m) => `
                   <div class="chat-bubble ${m.from === 'agent' ? 'self' : ''}">
                     <div class="chat-meta">
-                      <strong>${m.from === 'agent' ? esc(m.sender || state.settings.operatorName) : esc(current.customerName)}</strong>
-                      <span class="muted">${new Date(m.at).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })}</span>
+                      <strong>${m.from === 'agent' ? esc(m.sender || state.settings.operatorName || 'کارشناس') : esc(current.customerName)}</strong>
+                      <span>${new Date(m.at).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
                     <div>${esc(m.text)}</div>
                   </div>`
@@ -20213,32 +20401,39 @@ function openSupportChatModal() {
             }
           </div>
 
-          <div class="toolbar">
+          <div class="sup-quick-strip" aria-label="پاسخ‌های آماده کارشناس">
             ${SMART_REPLIES.map(
-              (r, idx) => `<button type="button" class="btn btn-sm" data-sup-quick="${idx}">${esc(r.label)}</button>`
+              (r, idx) => `<button type="button" class="chip" data-sup-quick="${idx}">${esc(r.label)}</button>`
             ).join('')}
           </div>
 
-          <form id="sup-send-form" class="stack">
-            <div class="toolbar">
-              <textarea id="sup-input" rows="2" class="flex-1" placeholder="پاسخ کارشناس را بنویسید یا از پاسخ‌های آماده بالا انتخاب کنید..."></textarea>
-            </div>
-            <div class="toolbar justify-between">
-              <div class="toolbar">
-                <button type="button" class="btn btn-sm" id="sup-log-customer">📩 ثبت پیام دریافتی از مشتری</button>
+          <form id="sup-send-form" class="sup-composer">
+            <textarea
+              id="sup-input"
+              class="textarea"
+              rows="2"
+              placeholder="پاسخ کارشناس را بنویسید یا از پاسخ‌های آماده بالا انتخاب کنید..."
+            ></textarea>
+            <div class="sup-composer-actions">
+              <div class="sup-composer-tools">
+                <button type="button" class="btn btn-sm" id="sup-log-customer" title="ثبت پیام دریافت‌شده از مشتری">📩 پیام مشتری</button>
                 ${
                   current.phone
-                    ? `<button type="button" class="btn btn-sm" id="sup-send-wa">🟢 ارسال در واتساپ مشتری</button>`
+                    ? `<button type="button" class="btn btn-sm" id="sup-send-wa" title="کپی و ارسال مستقیم در واتساپ">🟢 واتساپ</button>`
                     : ''
                 }
               </div>
-              <button type="submit" class="btn btn-primary btn-sm">ارسال پاسخ کارشناس</button>
+              <button type="submit" class="btn btn-primary btn-sm sup-send-btn">ارسال پاسخ ➤</button>
             </div>
           </form>`
-            : '<div class="empty-state">هنوز گفتگوی پشتیبانی ثبت نشده است. روی «گفتگوی جدید مشتری» کلیک کنید.</div>'
+            : '<div class="empty-state"><strong>گفتگویی وجود ندارد</strong><span>برای شروع، دکمه «＋ جدید» در بالا را بزنید.</span></div>'
         }
       </div>
     `;
+
+    // اسکرول خودکار به آخرین پیام
+    const feedEl = bodyEl.querySelector('#sup-feed');
+    if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
 
     bodyEl.querySelectorAll('[data-sup-thread]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -20247,21 +20442,25 @@ function openSupportChatModal() {
       });
     });
 
+    bodyEl.querySelector('#sup-open-profile')?.addEventListener('click', () => {
+      if (current?.phone) ctx?.actions?.openCustomerProfile?.(current.phone);
+    });
+
     bodyEl.querySelector('#sup-new-thread')?.addEventListener('click', () => {
       bodyEl.innerHTML = `
         <form id="sup-create-form" class="stack">
           <div class="form-grid">
             <label class="field">
               <span>نام مشتری *</span>
-              <input type="text" name="customerName" required />
+              <input type="text" class="input" name="customerName" required />
             </label>
             <label class="field">
               <span>موبایل مشتری</span>
-              <input type="tel" name="phone" class="mono" placeholder="0912..." />
+              <input type="tel" class="input ltr mono" name="phone" placeholder="0912..." />
             </label>
             <label class="field full">
               <span>پیام یا سوال اولیه مشتری</span>
-              <textarea name="firstMsg" rows="3" placeholder="مثلاً: سلام، درباره سایز ۴۲ مدل دربی سوال دارم..."></textarea>
+              <textarea class="textarea" name="firstMsg" rows="3" placeholder="مثلاً: سلام، درباره سایز ۴۲ مدل دربی سوال دارم..."></textarea>
             </label>
           </div>
           <div class="toolbar justify-end">
@@ -20381,7 +20580,7 @@ function openSupportChatModal() {
   };
 
   openDialog({
-    title: '🎧 میز پشتیبانی و گفتگوی کارشناس با مشتری',
+    title: '🎧 گفتگوی کارشناس و پشتیبانی',
     html: '',
     onMount: (bodyEl) => renderModal(bodyEl),
   });

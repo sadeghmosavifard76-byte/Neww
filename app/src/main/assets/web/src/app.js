@@ -87,7 +87,7 @@ const ctx = {
     openTeamChat: () => openTeamChatModal(ctx, 'channels'),
     openTeamTasks: () => openTeamChatModal(ctx, 'tasks'),
     openBulkMessaging: (seg) => openBulkMessagingModal(seg),
-    openSupportChat: () => openSupportChatModal(),
+    openSupportChat: () => openSupportChatModal(ctx),
     refreshConnectionBadge,
     applyShellPreferences,
   },
