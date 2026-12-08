@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-TW6ieyuQS23w5w84MP8YIg/Sg9ALSHqXEUANaHDHSJY='; style-src 'sha256-XheWDFxDqM7trzD3D8v5+dz+W2KLpDu/4yZqjF8L2p0='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-0yF4Zfp5JLjfKPDVnrLROe9ey9Jj1IKaEFZU4Pgclao='; style-src 'sha256-+cn7aC7VFY4MESitc8jBhUVnRhB6jKyZGEvALHA7Fuk='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="theme-color" content="#500719" />
@@ -2250,6 +2250,283 @@ button.kpi-card:hover {
 .qr-box { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: #fff; color: #111; }
 .qr-svg { width: 148px; height: 148px; display: block; shape-rendering: crispEdges; }
 .scan-video { width: 100%; max-height: 260px; border-radius: var(--radius-sm); background: #111; object-fit: cover; }
+
+/* Tools Page: Clean Collapsible Cards & Role Permission Toggles (Mobile 390px+) */
+.tools-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 820px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.tool-acc {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+
+.tool-acc[open] {
+  border-color: var(--gold);
+  box-shadow: var(--shadow-md);
+}
+
+.tool-acc-head {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  min-height: 58px;
+  user-select: none;
+  background: var(--surface);
+  transition: background var(--dur-fast) ease;
+}
+
+.tool-acc-head::-webkit-details-marker {
+  display: none;
+}
+
+.tool-acc-head:hover {
+  background: var(--surface-tint);
+}
+
+.tool-acc[open] > .tool-acc-head {
+  background: var(--surface-tint);
+  border-bottom: 1px solid var(--border);
+}
+
+.tool-acc-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.tool-acc-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  flex: none;
+}
+
+.tool-acc-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.tool-acc-chev {
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+  transition: transform var(--dur-fast) var(--ease-lux);
+}
+
+.tool-acc[open] > .tool-acc-head .tool-acc-chev {
+  transform: rotate(180deg);
+}
+
+.tool-acc-body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tool-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.tool-status.ok {
+  background: var(--ok-soft);
+  border-color: rgba(29, 122, 82, 0.25);
+  color: var(--ok);
+}
+
+.tool-status.warn {
+  background: var(--warn-soft);
+  border-color: rgba(180, 106, 10, 0.25);
+  color: var(--warn);
+}
+
+.tool-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ink-muted);
+  flex: none;
+}
+
+.tool-status.ok .tool-dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(29, 122, 82, 0.18);
+}
+
+.tool-status.warn .tool-dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px rgba(180, 106, 10, 0.18);
+}
+
+/* Equal 2-Column Large Action Buttons (Mobile 390px Friendly) */
+.tool-btn-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.btn-lg-eq {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  justify-content: center;
+  text-align: center;
+}
+
+/* Per-Role Collapsible Permission Rows */
+.role-acc {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-tint);
+  overflow: hidden;
+}
+
+.role-acc[open] {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.role-acc-head {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 13px;
+  min-height: 48px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink);
+  user-select: none;
+}
+
+.role-acc-head::-webkit-details-marker {
+  display: none;
+}
+
+.role-acc-head::after {
+  content: "▾";
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+}
+
+.role-acc[open] > .role-acc-head {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-tint);
+}
+
+.role-acc[open] > .role-acc-head::after {
+  content: "▴";
+}
+
+.role-acc-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tool-perm-group-title {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--brand-strong);
+  margin-bottom: 6px;
+}
+
+.tool-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+  gap: 8px;
+}
+
+.tool-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-tint);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.tool-toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--burgundy);
+  flex: none;
+  cursor: pointer;
+}
+
+.tool-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-tint);
+}
+
+@media (max-width: 420px) {
+  .tool-acc-head {
+    padding: 12px;
+  }
+  .tool-acc-body {
+    padding: 12px;
+  }
+  .tool-acc-title {
+    font-size: 0.88rem;
+  }
+  .tool-toggle-grid {
+    grid-template-columns: 1fr;
+  }
+}
 </style>
 </head>
 <body>
@@ -21202,15 +21479,14 @@ __exports.renderTodayView = renderTodayView;
 
 __define("./src/modules/tools.js", function(__require, __exports) {
 /**
- * ماژول «ابزارها، پشتیبان‌گیری، مهاجرت داده مرجع، قالب‌های پیام، بایگانی، تیم (PERMG) و اتصال سرور»
+ * ماژول «ابزارها، اتصال سرور، نقش‌ها و دسترسی‌ها، پشتیبان‌گیری و تنظیمات»
  *
- * شامل:
- * - تعویض تمیز بین حالت محلی و سرور داکر اختصاصی امپراطور چرم (Backend Adapter)
- * - ورود ایمن کاربر با نگهداری JWT صرفاً در حافظه RAM
- * - پشتیبان‌گیری JSON، اسنپ‌شات‌های IndexedDB با بازگردانی یک‌کلیکی و بکاپ روزانه روی سرور داکر
- * - ابزار مهاجرت داده از فایل پشتیبان اپ مرجع (پیش‌نمایش + حذف تکراری + حفظ oc/cc + برگشت Rollback)
- * - مدیریت اعضای تیم با ماتریس مجوزهای ریز PERMG و منع ویرایش نقش خود کاربر
- * - ویرایشگر قالب‌های پیام (CRUD)، مدیریت بایگانی و فهرست تأمین‌کنندگان مجاز تطبیق پستی
+ * چیدمان تمیز و جمع‌شونده (مناسب موبایل ۳۹۰ پیکسل و دسکتاپ):
+ * - هر بخش درون یک کارت جمع‌شونده (در حالت عادی بسته) با عنوان ساده فارسی و نشانه وضعیت
+ * - متن‌های ساده فارسی بدون اصطلاحات فنی
+ * - دکمه‌های بزرگ و هم‌اندازه (دو ستون در موبایل)
+ * - نمایش مجوزها به‌صورت یک ردیف برای هر نقش + کلید تیک‌دار ساده
+ * - حفظ کامل شناسه‌ها (id)، data-attributeها و منطق ورود، همگام‌سازی و دسترسی‌ها
  */
 
 const { esc, cleanText, uid, ROLE_PRESETS, PERMG, can, sessionStore } = __require("./src/core/security.js");
@@ -21222,6 +21498,7 @@ const { openDialog, showToast } = __require("./src/ui/feedback.js");
 
 let pendingMigrationPreview = null;
 let pendingMigrationFileName = '';
+const openToolCards = new Set();
 
 function isSameOperatorUser(u, state) {
   const activeOp = cleanText(state.settings.operatorName || '', 60).toLowerCase();
@@ -21231,10 +21508,20 @@ function isSameOperatorUser(u, state) {
   return Boolean((activeOp && uName && activeOp === uName) || (sessEmail && uEmail && sessEmail === uEmail));
 }
 
+function getEffectiveRolePerms(roleKey, state) {
+  const preset = ROLE_PRESETS[roleKey] || ROLE_PRESETS.operator;
+  const membersOfRole = (state.users || []).filter((u) => u.roleKey === roleKey && Array.isArray(u.permissions));
+  if (roleKey === 'admin') return new Set(['*']);
+  if (membersOfRole.length) {
+    return new Set(membersOfRole[0].permissions);
+  }
+  return new Set(preset.permissions || []);
+}
+
 function openUserPermsModal(ctx, user) {
   const state = ctx.store.getState();
   if (isSameOperatorUser(user, state)) {
-    showToast('برای حفظ امنیت، هیچ کاربری اجازه تغییر نقش یا مجوزهای حساب خودش را ندارد.', 'bad');
+    showToast('برای حفظ امنیت، امکان تغییر نقش یا مجوزهای حساب خودتان وجود ندارد.', 'bad');
     return;
   }
 
@@ -21243,21 +21530,21 @@ function openUserPermsModal(ctx, user) {
   const currentPerms = new Set(Array.isArray(user.permissions) ? user.permissions : preset.permissions || []);
 
   const sectionDefs = [
-    ['o', 'بخش سفارش‌ها (o)'],
-    ['p', 'کد رهگیری و تطبیق پستی (p)'],
-    ['w', 'بسته‌بندی و ارسال (w)'],
-    ['priv', 'داده‌های خصوصی، CRM و حسابداری (priv)'],
-    ['v2', 'حالت مجوزهای ریز (v2)'],
-    ['w1', 'اجازه ویرایش و ثبت تغییر (w1)'],
+    ['o', 'بخش سفارش‌ها'],
+    ['p', 'کد رهگیری و رسید پستی'],
+    ['w', 'بسته‌بندی و ارسال'],
+    ['priv', 'اطلاعات خصوصی، مشتریان و حسابداری'],
+    ['v2', 'تنظیم تک‌تک مجوزها'],
+    ['w1', 'اجازه ثبت و ویرایش'],
   ];
 
   openDialog({
-    title: `🔐 تنظیم مجوزهای ریز همکار: ${user.name}`,
+    title: `🔐 دسترسی‌های ${user.name}`,
     html: `
       <form id="usr-perm-form" class="view-container gap-sm">
         <div class="form-grid-2">
           <div class="field">
-            <label for="up-role">نقش پایه</label>
+            <label for="up-role">نقش همکار</label>
             <select class="select" id="up-role">
               ${Object.entries(ROLE_PRESETS)
                 .map(([k, p]) => `<option value="${esc(k)}" ${user.roleKey === k ? 'selected' : ''}>${esc(p.label)}</option>`)
@@ -21265,38 +21552,40 @@ function openUserPermsModal(ctx, user) {
             </select>
           </div>
           <div class="field">
-            <label for="up-email">ایمیل (اختیاری برای اتصال سرور)</label>
+            <label for="up-email">ایمیل همکار (اختیاری)</label>
             <input class="input ltr" id="up-email" value="${esc(user.email || '')}" placeholder="staff@domain.ir" />
           </div>
         </div>
 
-        <div class="panel">
-          <strong class="small">بخش‌های کلیدی (sections)</strong>
-          <div class="form-grid-2 mt-2">
+        <div class="card">
+          <strong class="small">بخش‌های اصلی</strong>
+          <div class="tool-toggle-grid mt-2">
             ${sectionDefs
               .map(
                 ([code, label]) => `
-              <label class="small"><input type="checkbox" data-sec-chk="${esc(code)}" ${currentSections.has(code) ? 'checked' : ''} /> ${esc(label)}</label>
-            `
+              <label class="tool-toggle">
+                <span>${esc(label)}</span>
+                <input type="checkbox" data-sec-chk="${esc(code)}" ${currentSections.has(code) ? 'checked' : ''} />
+              </label>`
               )
               .join('')}
           </div>
         </div>
 
-        <div class="panel scroll-y-md">
-          <strong class="small">جدول مجوزهای ریز (PERMG)</strong>
+        <div class="card scroll-y-md">
+          <strong class="small">دسترسی‌های جزئی</strong>
           <div class="stack mt-2">
             ${PERMG.map(
               (grp) => `
               <div>
-                <div class="small fw-bold mb-1">${esc(grp.group)}</div>
-                <div class="form-grid-2">
+                <div class="tool-perm-group-title">${esc(grp.group)}</div>
+                <div class="tool-toggle-grid">
                   ${grp.items
                     .map(
                       (item) => `
-                    <label class="small">
+                    <label class="tool-toggle">
+                      <span>${esc(item.label)}</span>
                       <input type="checkbox" data-perm-chk="${esc(item.key)}" ${currentPerms.has('*') || currentPerms.has(item.key) ? 'checked' : ''} />
-                      ${esc(item.label)} <span class="muted mono">(${esc(item.key)})</span>
                     </label>`
                     )
                     .join('')}
@@ -21306,9 +21595,9 @@ function openUserPermsModal(ctx, user) {
           </div>
         </div>
 
-        <div class="toolbar justify-end">
-          <button type="button" class="btn" id="up-cancel">انصراف</button>
-          <button type="submit" class="btn btn-primary">ذخیره مجوزهای همکار</button>
+        <div class="tool-btn-grid-2">
+          <button type="button" class="btn btn-lg-eq" id="up-cancel">انصراف</button>
+          <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره</button>
         </div>
       </form>
     `,
@@ -21343,11 +21632,11 @@ function openUserPermsModal(ctx, user) {
           target.sections = sections;
           target.permissions = permissions;
           target.canViewPrivate = canViewPrivate;
-        }, `به‌روزرسانی نقش و مجوزهای ریز همکار: ${user.name} (${roleKey})`);
+        }, `به‌روزرسانی نقش و دسترسی‌های همکار: ${user.name}`);
         getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
 
         close();
-        showToast('مجوزهای همکار ذخیره شد.', 'ok');
+        showToast('دسترسی‌های همکار ذخیره شد.', 'ok');
       });
     },
   });
@@ -21368,260 +21657,412 @@ async function renderToolsView(root, ctx) {
   const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
   const preMigrationSnap = snapshots.find((s) => s.key === 'snap_pre-legacy-migration');
 
+  const isLocalMode = state.settings.backendMode === 'local';
+  const connStatusTone = isLocalMode || isAuthed ? 'ok' : 'warn';
+  const connStatusLabel = isLocalMode
+    ? 'آفلاین روی دستگاه'
+    : isAuthed
+      ? 'متصل'
+      : 'نیاز به ورود';
+
+  const activeRoleLabel = ROLE_PRESETS[state.settings.activeRoleKey]?.label || role.label || 'مدیر';
+  const totalArchived = archivedOrders.length + archivedCustomers.length;
+
+  const isOpen = (key) => openToolCards.has(key);
+
   root.innerHTML = `
-    <div class="two-col">
-      <!-- Backend Connection & Docker Sync Panel -->
-      <section class="panel">
-        <div class="panel-header">
-          <h3>🐳 اتصال به سرور داکر اختصاصی (وب + اندروید)</h3>
-          <span class="pill ${state.settings.backendMode === 'local' ? 'pill-ok' : 'pill-info'}">
-            ${esc(state.settings.backendMode === 'local' ? 'حالت محلی' : 'سرور داکر')}
+    <div class="tools-stack">
+      <!-- ۱. اتصال و همگام‌سازی -->
+      <details class="tool-acc" data-tool-card="sync" ${isOpen('sync') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">☁️</span>
+            <span>اتصال و همگام‌سازی</span>
           </span>
-        </div>
-        <p class="small muted">
-          وب‌سایت و اپلیکیشن اندروید امپراطور چرم کاملاً یکسان هستند و با قفل نسخه خوش‌بینانه (rev) و ادغام بدون بازگرداندن بایگانی، روی سرور داکر همگام می‌مانند.
-        </p>
+          <span class="tool-acc-end">
+            <span class="tool-status ${esc(connStatusTone)}">
+              <span class="tool-dot" aria-hidden="true"></span>
+              ${esc(connStatusLabel)}
+            </span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <p class="small muted">تغییرات دو دستگاه با هم ادغام می‌شود و اطلاعات پاک‌شده دوباره برنمی‌گردد.</p>
 
-        <form id="backend-form" class="view-container gap-sm">
-          <div class="field">
-            <label for="bk-mode">حالت ذخیره‌سازی و همگام‌سازی</label>
-            <select class="select" id="bk-mode">
-              <option value="local" ${state.settings.backendMode === 'local' ? 'selected' : ''}>محلی و آفلاین روی همین دستگاه (+ IndexedDB)</option>
-              <option value="rest" ${state.settings.backendMode === 'rest' ? 'selected' : ''}>سرور داکر اختصاصی امپراطور چرم (REST API)</option>
-            </select>
-          </div>
-
-          <div class="field" id="grp-rest-url" ${state.settings.backendMode !== 'rest' ? 'hidden' : ''}>
-            <label for="bk-rest-url">آدرس API سرور داکر (روی همان سایت: /api/v1)</label>
-            <div class="toolbar">
-              <input class="input ltr flex-1" id="bk-rest-url" placeholder="/api/v1 یا https://yourdomain.ir/api/v1" value="${esc(state.settings.domesticBaseUrl || '/api/v1')}" />
-              <button type="button" class="btn btn-sm" id="bk-fill-self">همین سرور</button>
+          <form id="backend-form" class="stack">
+            <div class="field">
+              <label for="bk-mode">روش ذخیره اطلاعات</label>
+              <select class="select" id="bk-mode">
+                <option value="local" ${isLocalMode ? 'selected' : ''}>ذخیره روی همین دستگاه (آفلاین)</option>
+                <option value="rest" ${!isLocalMode ? 'selected' : ''}>اتصال به سرور فروشگاه (همگام‌سازی چند دستگاه)</option>
+              </select>
             </div>
-          </div>
 
-          <div class="toolbar">
-            <button type="submit" class="btn btn-primary btn-sm">ذخیره تنظیمات اتصال</button>
-            <button type="button" class="btn btn-sm" id="bk-test-btn">تست اتصال</button>
-            <button type="button" class="btn btn-sm" id="bk-pull-btn">⬇️ دریافت از سرور</button>
-            <button type="button" class="btn btn-sm" id="bk-push-btn">⬆️ ارسال به سرور</button>
-          </div>
-        </form>
+            <div class="field" id="grp-rest-url" ${isLocalMode ? 'hidden' : ''}>
+              <label for="bk-rest-url">آدرس سرور فروشگاه</label>
+              <div class="toolbar">
+                <input class="input ltr flex-1" id="bk-rest-url" placeholder="/api/v1 یا آدرس سایت شما" value="${esc(state.settings.domesticBaseUrl || '/api/v1')}" />
+                <button type="button" class="btn btn-sm" id="bk-fill-self">همین سرور</button>
+              </div>
+            </div>
 
-        ${
-          state.settings.backendMode !== 'local'
-            ? `<hr class="divider" />
-               <form id="auth-form" class="view-container gap-sm">
-                 <strong class="small">ورود امن به سرور (JWT فقط در رم مرورگر)</strong>
-                 ${
-                   isAuthed
-                     ? `<div class="toolbar">
-                          <span class="pill pill-ok">وارد شده: ${esc(userEmail)} (${esc(sessUser?.role || 'staff')})</span>
-                          ${sessUser?.role === 'admin' ? '<button type="button" class="btn btn-sm" id="bk-server-backup">🗄️ بکاپ سرور</button>' : ''}
-                          <button type="button" class="btn btn-sm btn-danger" id="auth-logout-btn">خروج امن</button>
-                        </div>`
-                     : `<div class="form-grid-2">
-                          <input class="input ltr" id="auth-email" type="email" required placeholder="email@domain.ir" />
-                          <input class="input ltr" id="auth-pass" type="password" required placeholder="رمز عبور" />
-                        </div>
-                        <button type="submit" class="btn btn-gold btn-sm">ورود و دریافت توکن نشست</button>`
-                 }
-               </form>`
-            : ''
-        }
-      </section>
+            <div class="tool-btn-grid-2">
+              <button type="button" class="btn btn-lg-eq" id="bk-test-btn">تست اتصال</button>
+              <button type="button" class="btn btn-lg-eq" id="bk-push-btn">ارسال به سرور</button>
+              <button type="button" class="btn btn-lg-eq" id="bk-pull-btn">دریافت از سرور</button>
+              <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره</button>
+            </div>
+          </form>
 
-      <!-- Security, RBAC & Operator Identity -->
-      <section class="panel">
-        <h3>🛡️ نقش کاربری (RBAC / can) و هویت اپراتور</h3>
-        <div class="field">
-          <label for="op-name-in">نام اپراتور فعال (برای ثبت در گزارش تماس و ممیزی)</label>
-          <input class="input" id="op-name-in" value="${esc(state.settings.operatorName || '')}" />
-        </div>
-        <div class="field">
-          <label for="role-select">پیش‌نمایش و انتخاب نقش دسترسی محلی</label>
-          <select class="select" id="role-select" ${isAuthed ? 'disabled' : ''}>
-            ${Object.entries(ROLE_PRESETS)
-              .map(([k, p]) => `<option value="${esc(k)}" ${state.settings.activeRoleKey === k ? 'selected' : ''}>${esc(p.label)}</option>`)
-              .join('')}
-          </select>
-          ${isAuthed ? '<span class="small muted">در حالت متصل به سرور، نقش کاربری از JWT سرور اعمال می‌شود و قابل تغییر توسط خود کاربر نیست.</span>' : ''}
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" id="save-identity-btn">ذخیره هویت و نقش</button>
-
-        <hr class="divider" />
-
-        <h3>💾 پشتیبان‌گیری و بازیابی امن</h3>
-        <div class="toolbar">
-          <button type="button" class="btn btn-sm btn-primary" id="bk-snap-now">📸 ثبت اسنپ‌شات فوری</button>
-          <button type="button" class="btn btn-sm" id="bk-dl-json">⬇️ دانلود بکاپ کامل JSON</button>
-          <button type="button" class="btn btn-sm" id="bk-up-json">⬆️ بازیابی از فایل JSON</button>
-        </div>
-        <p class="small muted">اسنپ‌شات‌های IndexedDB این دستگاه (${faNumber(snapshots.length)} نسخه):</p>
-        ${
-          snapshots.length
-            ? `<div class="stack mt-1">
-                ${snapshots
-                  .slice(0, 5)
-                  .map(
-                    (sp) => `
-                  <div class="toolbar">
-                    <span class="small flex-1">${esc(sp.label || sp.key)} · ${esc(new Date(sp.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
-                    <button type="button" class="btn btn-sm" data-snap-restore="${esc(sp.key)}">↩ بازگردانی</button>
-                  </div>`
-                  )
-                  .join('')}
-              </div>`
-            : '<p class="small muted">هنوز اسنپ‌شاتی ثبت نشده است.</p>'
-        }
-      </section>
-    </div>
-
-    <!-- Stage 10: Legacy Reference Backup Migration Tool -->
-    <section class="panel">
-      <div class="panel-header">
-        <h3>🚚 ابزار انتقال داده از فایل پشتیبان اپ مرجع (مرحله ۱۰)</h3>
-        <div class="toolbar">
-          <input type="file" id="legacy-mig-file" accept=".json,application/json" hidden />
-          <button type="button" class="btn btn-sm btn-gold" id="legacy-mig-pick">📂 انتخاب فایل بکاپ JSON مرجع</button>
           ${
-            preMigrationSnap
-              ? `<button type="button" class="btn btn-sm btn-danger" id="legacy-mig-rollback">↩ برگشت به پیش از انتقال (Rollback)</button>`
+            !isLocalMode
+              ? `<hr class="divider" />
+                 <form id="auth-form" class="stack">
+                   <strong class="small">ورود به حساب سرور</strong>
+                   ${
+                     isAuthed
+                       ? `<div class="toolbar justify-between">
+                            <span class="tool-status ok"><span class="tool-dot"></span>${esc(userEmail)}</span>
+                            <div class="toolbar">
+                              ${sessUser?.role === 'admin' ? '<button type="button" class="btn btn-sm" id="bk-server-backup">پشتیبان سرور</button>' : ''}
+                              <button type="button" class="btn btn-sm btn-danger" id="auth-logout-btn">خروج</button>
+                            </div>
+                          </div>`
+                       : `<div class="form-grid-2">
+                            <input class="input ltr" id="auth-email" type="email" required placeholder="ایمیل" />
+                            <input class="input ltr" id="auth-pass" type="password" required placeholder="رمز عبور" />
+                          </div>
+                          <button type="submit" class="btn btn-gold btn-lg-eq">ورود به سرور</button>`
+                   }
+                 </form>`
               : ''
           }
         </div>
-      </div>
-      <p class="small muted">
-        سفارش‌ها، مرسوله‌ها، یادداشت‌ها، ستاره‌ها و وضعیت‌های کاری فایل پشتیبان اپ مرجع را بدون ایجاد تکراری و با حفظ کامل کدهای یکتای سفارش (<code>oc</code>) و مشتری (<code>cc</code>) منتقل می‌کند. پیش از انتقال، اسنپ‌شات برگشت خودکار گرفته می‌شود.
-      </p>
-      ${
-        pendingMigrationPreview
-          ? `<div class="order-card mt-2">
-              <div class="order-card-top">
-                <strong>پیش‌نمایش فایل: ${esc(pendingMigrationFileName)}</strong>
-                <span class="pill pill-info">آماده انتقال</span>
-              </div>
-              <div class="kpi-grid mt-2">
-                <div class="kpi-card"><span class="kpi-label">کل رکورد فایل</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totalInFile)}</strong></div>
-                <div class="kpi-card ok"><span class="kpi-label">سفارش جدید برای انتقال</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.newCount)}</strong></div>
-                <div class="kpi-card warn"><span class="kpi-label">تکراری (رد شده)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.duplicateCount)}</strong></div>
-                <div class="kpi-card info"><span class="kpi-label">کد oc حفظ‌شده</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.preservedCodesCount)}</strong></div>
-              </div>
-              <div class="toolbar mt-2">
-                <button type="button" class="btn btn-primary btn-sm" id="legacy-mig-commit" ${pendingMigrationPreview.newCount === 0 ? 'disabled' : ''}>✔ تأیید و اجرای انتقال امن</button>
-                <button type="button" class="btn btn-sm" id="legacy-mig-cancel">انصراف</button>
-              </div>
-            </div>`
-          : ''
-      }
-    </section>
+      </details>
 
-    <!-- Message Templates CRUD + Alerts/QuickDial Settings -->
-    <div class="two-col">
-      <section class="panel">
-        <div class="panel-header">
-          <h3>📝 قالب‌های پیام آماده (${faNumber(state.templates.length)})</h3>
-          <button type="button" class="btn btn-primary btn-sm" id="tpl-add-btn">＋ قالب جدید</button>
-        </div>
-        <div class="stack">
-          ${state.templates
-            .map(
-              (t) => `
-            <div class="order-card">
-              <div class="order-card-top">
-                <strong>${esc(t.title)}</strong>
-                <div class="toolbar">
-                  <button type="button" class="btn btn-sm" data-tpl-edit="${esc(t.id)}">ویرایش</button>
-                  <button type="button" class="btn btn-sm btn-danger" data-tpl-del="${esc(t.id)}">حذف</button>
-                </div>
-              </div>
-              <p class="small muted">${esc(t.body)}</p>
-            </div>`
-            )
-            .join('')}
-        </div>
-      </section>
-
-      <section class="panel">
-        <h3>🔔 تنظیمات هشدارهای فوری و دکمه دسترسی سریع</h3>
-        <div class="stack">
-          <label class="small"><input type="checkbox" id="al-enabled" ${alerts.enabled ? 'checked' : ''} /> نمایش نوار هشدار فوری (سفارش‌های ارسال‌نشده، تماس از دست رفته و تولدها)</label>
-          <label class="small"><input type="checkbox" id="al-sound" ${alerts.sound ? 'checked' : ''} /> پخش صدای ملایم اعلان هنگام ثبت سفارش یا پیام جدید</label>
-          <label class="small"><input type="checkbox" id="al-unshipped" ${alerts.showUnshipped ? 'checked' : ''} /> هشدار سفارش‌های منتظر ارسال</label>
-          <label class="small"><input type="checkbox" id="al-missed" ${alerts.showMissed ? 'checked' : ''} /> هشدار تماس‌های از دست رفته (PBX)</label>
-          <label class="small"><input type="checkbox" id="al-bday" ${alerts.showBirthdays ? 'checked' : ''} /> هشدار تولدهای نزدیک مشتریان</label>
-          <hr class="divider" />
-          <label class="small"><input type="checkbox" id="dial-enabled" ${dial.enabled !== false ? 'checked' : ''} /> نمایش دکمه شناور دسترسی سریع (＋)</label>
+      <!-- ۲. نقش‌ها و نام همکار -->
+      <details class="tool-acc" data-tool-card="role" ${isOpen('role') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">👤</span>
+            <span>نقش‌ها و نام همکار</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${esc(state.settings.operatorName || 'همکار')} · ${esc(activeRoleLabel)}</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
           <div class="field">
-            <label for="dial-side">محل قرارگیری دکمه شناور</label>
-            <select class="select" id="dial-side">
-              <option value="left" ${dial.side !== 'right' ? 'selected' : ''}>پایین سمت چپ</option>
-              <option value="right" ${dial.side === 'right' ? 'selected' : ''}>پایین سمت راست</option>
+            <label for="op-name-in">نام شما (در ثبت سفارش و تماس نشان داده می‌شود)</label>
+            <input class="input" id="op-name-in" value="${esc(state.settings.operatorName || '')}" />
+          </div>
+          <div class="field">
+            <label for="role-select">نقش فعال شما</label>
+            <select class="select" id="role-select" ${isAuthed ? 'disabled' : ''}>
+              ${Object.entries(ROLE_PRESETS)
+                .map(([k, p]) => `<option value="${esc(k)}" ${state.settings.activeRoleKey === k ? 'selected' : ''}>${esc(p.label)}</option>`)
+                .join('')}
             </select>
+            ${isAuthed ? '<span class="small muted">در حالت متصل به سرور، نقش هر نفر توسط مدیر تعیین می‌شود.</span>' : ''}
           </div>
-          <div class="field">
-            <label for="lapsed-days-in">آستانه روز «خریدار قدیمی» (حداقل ۲ خرید و بدون خرید جدید)</label>
-            <input type="number" class="input ltr" id="lapsed-days-in" min="7" max="730" value="${esc(state.settings.lapsedBuyerDays || 60)}" />
-          </div>
-          <button type="button" class="btn btn-primary btn-sm" id="save-ux-btn">ذخیره تنظیمات هشدار، CRM و دکمه سریع</button>
+          <button type="button" class="btn btn-primary btn-lg-eq" id="save-identity-btn">ذخیره</button>
         </div>
-      </section>
-    </div>
+      </details>
 
-    <!-- Team Members & Granular Permissions (PERMG) + Archive Viewer -->
-    <div class="two-col">
-      <section class="panel">
-        <div class="panel-header">
-          <h3>👥 مدیریت اعضای تیم و مجوزهای ریز (PERMG)</h3>
-          ${isAdmin ? '<button type="button" class="btn btn-primary btn-sm" id="usr-add-btn">＋ افزودن همکار</button>' : '<span class="pill">فقط مدیر</span>'}
-        </div>
-        <div class="stack">
-          ${(state.users || [])
-            .map((u) => {
-              const isSelf = isSameOperatorUser(u, state);
-              const permCount = Array.isArray(u.permissions)
-                ? u.permissions.length
-                : (ROLE_PRESETS[u.roleKey]?.permissions || []).length;
-              return `
-            <div class="order-card">
-              <div class="order-card-top">
+      <!-- ۳. مجوزها و دسترسی‌ها (یک ردیف برای هر نقش + کلید تیک‌دار ساده + اعضا) -->
+      <details class="tool-acc" data-tool-card="perms" ${isOpen('perms') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🔐</span>
+            <span>مجوزها و دسترسی‌ها</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(Object.keys(ROLE_PRESETS).length)} نقش · ${faNumber((state.users || []).length)} همکار</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <p class="small muted">روی هر نقش بزنید تا دسترسی‌های آن با کلید تیک‌دار ساده باز شود.</p>
+
+          <!-- یک ردیف جمع‌شونده برای هر نقش -->
+          <div class="stack">
+            ${Object.entries(ROLE_PRESETS)
+              .map(([roleKey, preset]) => {
+                const effPerms = getEffectiveRolePerms(roleKey, state);
+                const isFull = roleKey === 'admin' || effPerms.has('*');
+                const hasPriv = (preset.sections || []).includes('priv');
+                const membersCount = (state.users || []).filter((u) => u.roleKey === roleKey).length;
+                return `
+              <details class="role-acc" data-role-acc="${esc(roleKey)}">
+                <summary class="role-acc-head">
+                  <span>${esc(preset.label)}</span>
+                  <span class="toolbar">
+                    <span class="pill ${hasPriv ? 'pill-gold' : 'pill-muted'}">${hasPriv ? '🔓 خصوصی باز' : '🌐 عمومی'}</span>
+                    <span class="small muted">${faNumber(membersCount)} نفر</span>
+                  </span>
+                </summary>
+                <div class="role-acc-body">
+                  ${
+                    isFull
+                      ? '<p class="small muted">مدیر کل به همه بخش‌های فروشگاه دسترسی کامل دارد.</p>'
+                      : PERMG.map(
+                          (grp) => `
+                        <div>
+                          <div class="tool-perm-group-title">${esc(grp.group)}</div>
+                          <div class="tool-toggle-grid">
+                            ${grp.items
+                              .map((item) => {
+                                const checked = effPerms.has('*') || effPerms.has(item.key);
+                                return `
+                                <label class="tool-toggle">
+                                  <span>${esc(item.label)}</span>
+                                  <input
+                                    type="checkbox"
+                                    data-role-perm-toggle="${esc(roleKey)}"
+                                    data-perm-key="${esc(item.key)}"
+                                    ${checked ? 'checked' : ''}
+                                    ${!isAdmin ? 'disabled' : ''}
+                                  />
+                                </label>`;
+                              })
+                              .join('')}
+                          </div>
+                        </div>`
+                        ).join('<hr class="divider" />')
+                  }
+                </div>
+              </details>`;
+              })
+              .join('')}
+          </div>
+
+          <hr class="divider" />
+
+          <!-- فهرست همکاران -->
+          <div class="toolbar justify-between">
+            <strong class="small">👥 اعضای تیم (${faNumber((state.users || []).length)})</strong>
+            ${isAdmin ? '<button type="button" class="btn btn-primary btn-sm" id="usr-add-btn">＋ افزودن همکار</button>' : '<span class="pill">فقط مدیر</span>'}
+          </div>
+          <div class="stack">
+            ${(state.users || [])
+              .map((u) => {
+                const isSelf = isSameOperatorUser(u, state);
+                return `
+              <div class="tool-member-row">
                 <div>
-                  <strong>${esc(u.name)} ${isSelf ? '<span class="pill pill-info">شما (قفل ویرایش نقش)</span>' : ''} ${u.active === false ? '<span class="pill pill-bad">غیرفعال</span>' : '<span class="pill pill-ok">فعال</span>'}</strong>
-                  <div class="small muted">نقش: ${esc(ROLE_PRESETS[u.roleKey]?.label || u.roleKey)} · ${faNumber(permCount)} مجوز · ${u.canViewPrivate ? 'محرمانه باز' : 'محدود عملیاتی'}</div>
+                  <strong>${esc(u.name)}</strong>
+                  ${isSelf ? '<span class="pill pill-info">شما</span>' : ''}
+                  <span class="pill ${u.active === false ? 'pill-bad' : 'pill-ok'}">${u.active === false ? 'غیرفعال' : 'فعال'}</span>
+                  <div class="small muted mt-1">${esc(ROLE_PRESETS[u.roleKey]?.label || u.roleKey)} · ${u.canViewPrivate ? '🔓 خصوصی باز' : '🌐 فقط عمومی'}</div>
                 </div>
                 ${
                   isAdmin
                     ? `<div class="toolbar">
-                        <button type="button" class="btn btn-sm" data-usr-perms="${esc(u.id)}" ${isSelf ? 'disabled title="تغییر نقش خود مجاز نیست"' : ''}>🔐 مجوزها</button>
-                        <button type="button" class="btn btn-sm" data-usr-active="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>${u.active === false ? '▶ فعال‌سازی' : '⏸ غیرفعال'}</button>
-                        <button type="button" class="btn btn-sm" data-usr-priv="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>${u.canViewPrivate ? '🔒 بستن محرمانه' : '🔓 محرمانه'}</button>
+                        <button type="button" class="btn btn-sm" data-usr-perms="${esc(u.id)}" ${isSelf ? 'disabled title="تغییر دسترسی خودتان مجاز نیست"' : ''}>🔐 دسترسی</button>
+                        <button type="button" class="btn btn-sm" data-usr-priv="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>${u.canViewPrivate ? '🔒 بستن خصوصی' : '🔓 خصوصی'}</button>
+                        <button type="button" class="btn btn-sm" data-usr-active="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>${u.active === false ? 'فعال‌سازی' : 'غیرفعال'}</button>
                         <button type="button" class="btn btn-sm btn-danger" data-usr-del="${esc(u.id)}" ${isSelf ? 'disabled' : ''}>حذف</button>
                       </div>`
                     : ''
                 }
-              </div>
-            </div>`;
-            })
-            .join('')}
+              </div>`;
+              })
+              .join('')}
+          </div>
         </div>
-      </section>
+      </details>
 
-      <section class="panel">
-        <h3>🗄️ مدیریت بایگانی (بازگردانی بدون حذف دائمی)</h3>
-        <div class="stack">
+      <!-- ۴. پشتیبان‌گیری و بازیابی -->
+      <details class="tool-acc" data-tool-card="backup" ${isOpen('backup') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">💾</span>
+            <span>پشتیبان‌گیری و بازیابی</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(snapshots.length)} نسخه ذخیره</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="tool-btn-grid-2">
+            <button type="button" class="btn btn-primary btn-lg-eq" id="bk-snap-now">ذخیره نسخه فوری</button>
+            <button type="button" class="btn btn-lg-eq" id="bk-dl-json">دانلود فایل پشتیبان</button>
+            <button type="button" class="btn btn-lg-eq" id="bk-up-json">بازیابی از فایل</button>
+          </div>
+
+          <p class="small muted">نسخه‌های خودکار روی همین دستگاه (${faNumber(snapshots.length)} مورد):</p>
+          ${
+            snapshots.length
+              ? `<div class="stack">
+                  ${snapshots
+                    .slice(0, 5)
+                    .map(
+                      (sp) => `
+                    <div class="tool-member-row">
+                      <span class="small">${esc(sp.label || sp.key)} · ${esc(new Date(sp.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
+                      <button type="button" class="btn btn-sm" data-snap-restore="${esc(sp.key)}">↩ بازگردانی</button>
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+              : '<p class="small muted">هنوز نسخه‌ای ذخیره نشده است.</p>'
+          }
+        </div>
+      </details>
+
+      <!-- ۵. انتقال اطلاعات از نسخه قدیمی -->
+      <details class="tool-acc" data-tool-card="migration" ${isOpen('migration') || pendingMigrationPreview ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🚚</span>
+            <span>انتقال اطلاعات از نسخه قدیمی</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status ${pendingMigrationPreview ? 'ok' : ''}">${pendingMigrationPreview ? 'آماده انتقال' : 'پشتیبان قدیمی'}</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <p class="small muted">
+            سفارش‌ها، رسیدها و یادداشت‌های فایل پشتیبان قدیمی را بدون تکراری و با حفظ شماره سفارش‌ها منتقل می‌کند. پیش از انتقال یک نسخه برگشت خودکار ذخیره می‌شود.
+          </p>
+          <input type="file" id="legacy-mig-file" accept=".json,application/json" hidden />
+          <div class="tool-btn-grid-2">
+            <button type="button" class="btn btn-gold btn-lg-eq" id="legacy-mig-pick">انتخاب فایل پشتیبان</button>
+            ${
+              preMigrationSnap
+                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="legacy-mig-rollback">برگشت به قبل</button>`
+                : ''
+            }
+          </div>
+          ${
+            pendingMigrationPreview
+              ? `<div class="order-card mt-2">
+                  <div class="order-card-top">
+                    <strong>فایل: ${esc(pendingMigrationFileName)}</strong>
+                    <span class="pill pill-info">آماده انتقال</span>
+                  </div>
+                  <div class="kpi-grid mt-2">
+                    <div class="kpi-card"><span class="kpi-label">کل موارد فایل</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totalInFile)}</strong></div>
+                    <div class="kpi-card ok"><span class="kpi-label">سفارش جدید</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.newCount)}</strong></div>
+                    <div class="kpi-card warn"><span class="kpi-label">تکراری (رد شده)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.duplicateCount)}</strong></div>
+                    <div class="kpi-card info"><span class="kpi-label">کد حفظ‌شده</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.preservedCodesCount)}</strong></div>
+                  </div>
+                  <div class="tool-btn-grid-2 mt-2">
+                    <button type="button" class="btn btn-primary btn-lg-eq" id="legacy-mig-commit" ${pendingMigrationPreview.newCount === 0 ? 'disabled' : ''}>تأیید و انتقال</button>
+                    <button type="button" class="btn btn-lg-eq" id="legacy-mig-cancel">انصراف</button>
+                  </div>
+                </div>`
+              : ''
+          }
+        </div>
+      </details>
+
+      <!-- ۶. قالب‌های پیام آماده -->
+      <details class="tool-acc" data-tool-card="templates" ${isOpen('templates') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📝</span>
+            <span>قالب‌های پیام آماده</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(state.templates.length)} قالب</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="toolbar justify-end">
+            <button type="button" class="btn btn-primary btn-sm" id="tpl-add-btn">＋ قالب جدید</button>
+          </div>
+          <div class="stack">
+            ${state.templates
+              .map(
+                (t) => `
+              <div class="order-card">
+                <div class="order-card-top">
+                  <strong>${esc(t.title)}</strong>
+                  <div class="toolbar">
+                    <button type="button" class="btn btn-sm" data-tpl-edit="${esc(t.id)}">ویرایش</button>
+                    <button type="button" class="btn btn-sm btn-danger" data-tpl-del="${esc(t.id)}">حذف</button>
+                  </div>
+                </div>
+                <p class="small muted">${esc(t.body)}</p>
+              </div>`
+              )
+              .join('')}
+          </div>
+        </div>
+      </details>
+
+      <!-- ۷. هشدارها و دکمه سریع -->
+      <details class="tool-acc" data-tool-card="alerts" ${isOpen('alerts') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🔔</span>
+            <span>هشدارها و دکمه سریع</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status ${alerts.enabled ? 'ok' : ''}">
+              <span class="tool-dot" aria-hidden="true"></span>
+              ${alerts.enabled ? 'فعال' : 'خاموش'}
+            </span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="tool-toggle-grid">
+            <label class="tool-toggle"><span>نوار هشدارهای فوری</span><input type="checkbox" id="al-enabled" ${alerts.enabled ? 'checked' : ''} /></label>
+            <label class="tool-toggle"><span>صدای اعلان جدید</span><input type="checkbox" id="al-sound" ${alerts.sound ? 'checked' : ''} /></label>
+            <label class="tool-toggle"><span>هشدار ارسال‌نشده‌ها</span><input type="checkbox" id="al-unshipped" ${alerts.showUnshipped ? 'checked' : ''} /></label>
+            <label class="tool-toggle"><span>هشدار تماس بی‌پاسخ</span><input type="checkbox" id="al-missed" ${alerts.showMissed ? 'checked' : ''} /></label>
+            <label class="tool-toggle"><span>هشدار تولد مشتریان</span><input type="checkbox" id="al-bday" ${alerts.showBirthdays ? 'checked' : ''} /></label>
+            <label class="tool-toggle"><span>دکمه شناور سریع (＋)</span><input type="checkbox" id="dial-enabled" ${dial.enabled !== false ? 'checked' : ''} /></label>
+          </div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="dial-side">محل دکمه شناور</label>
+              <select class="select" id="dial-side">
+                <option value="left" ${dial.side !== 'right' ? 'selected' : ''}>پایین سمت چپ</option>
+                <option value="right" ${dial.side === 'right' ? 'selected' : ''}>پایین سمت راست</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="lapsed-days-in">فاصله روز «خریدار قدیمی»</label>
+              <input type="number" class="input ltr" id="lapsed-days-in" min="7" max="730" value="${esc(state.settings.lapsedBuyerDays || 60)}" />
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary btn-lg-eq" id="save-ux-btn">ذخیره</button>
+        </div>
+      </details>
+
+      <!-- ۸. بایگانی -->
+      <details class="tool-acc" data-tool-card="archive" ${isOpen('archive') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🗄️</span>
+            <span>بایگانی و بازگردانی</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(totalArchived)} مورد</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
           <div class="small fw-bold">سفارش‌های بایگانی‌شده (${faNumber(archivedOrders.length)})</div>
           ${
             archivedOrders.length
               ? archivedOrders
                   .map(
                     (o) => `
-                <div class="order-card">
-                  <div class="order-card-top">
-                    <div>
-                      <strong>#${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)}</strong>
-                      <div class="small muted">${esc(o.product)} · ${displayJalali(o.date)} · ${formatToman(o.amount)}</div>
-                    </div>
-                    <button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>
+                <div class="tool-member-row">
+                  <div>
+                    <strong>#${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)}</strong>
+                    <div class="small muted">${esc(o.product)} · ${displayJalali(o.date)} · ${formatToman(o.amount)}</div>
                   </div>
+                  <button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>
                 </div>`
                   )
                   .join('')
@@ -21635,70 +22076,126 @@ async function renderToolsView(root, ctx) {
               ? archivedCustomers
                   .map(
                     (c) => `
-                <div class="order-card">
-                  <div class="order-card-top">
-                    <div>
-                      <strong>${esc(c.name)}</strong>
-                      <div class="small muted mono">${esc(c.phone)} · ${esc(c.city || '—')}</div>
-                    </div>
-                    <button type="button" class="btn btn-sm btn-primary" data-rest-cus="${esc(c.id)}">↩ بازگردانی</button>
+                <div class="tool-member-row">
+                  <div>
+                    <strong>${esc(c.name)}</strong>
+                    <div class="small muted mono">${esc(c.phone)} · ${esc(c.city || '—')}</div>
                   </div>
+                  <button type="button" class="btn btn-sm btn-primary" data-rest-cus="${esc(c.id)}">↩ بازگردانی</button>
                 </div>`
                   )
                   .join('')
               : '<p class="muted small">مشتری در بایگانی نیست.</p>'
           }
         </div>
-      </section>
-    </div>
+      </details>
 
-    <div class="two-col">
-      <!-- Editable Lists -->
-      <section class="panel">
-        <h3>📋 مدیریت فهرست‌های پایه و تطبیق پستی</h3>
-        <div class="field">
-          <label for="list-sellers">فروشندگان (با ویرگول جدا کنید)</label>
-          <input class="input" id="list-sellers" value="${esc(state.lists.sellers.join('، '))}" />
+      <!-- ۹. فهرست‌های پایه -->
+      <details class="tool-acc" data-tool-card="lists" ${isOpen('lists') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📋</span>
+            <span>فهرست‌های پایه فروشگاه</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(state.lists.sellers.length)} فروشنده · ${faNumber(state.lists.colors.length)} رنگ</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="field">
+            <label for="list-sellers">فروشندگان (با ویرگول جدا کنید)</label>
+            <input class="input" id="list-sellers" value="${esc(state.lists.sellers.join('، '))}" />
+          </div>
+          <div class="field">
+            <label for="list-suppliers">تأمین‌کنندگان (با ویرگول جدا کنید)</label>
+            <input class="input" id="list-suppliers" value="${esc(state.lists.suppliers.join('، '))}" />
+          </div>
+          <div class="field">
+            <label for="list-match-sups">تأمین‌کنندگان مجاز برای تطبیق رسید پستی</label>
+            <input class="input" id="list-match-sups" value="${esc(eligibleSuppliers.join('، '))}" />
+          </div>
+          <div class="field">
+            <label for="list-colors">رنگ‌های چرم (با ویرگول جدا کنید)</label>
+            <input class="input" id="list-colors" value="${esc(state.lists.colors.join('، '))}" />
+          </div>
+          <button type="button" class="btn btn-primary btn-lg-eq" id="save-lists-btn">ذخیره</button>
         </div>
-        <div class="field">
-          <label for="list-suppliers">تأمین‌کنندگان (با ویرگول جدا کنید)</label>
-          <input class="input" id="list-suppliers" value="${esc(state.lists.suppliers.join('، '))}" />
-        </div>
-        <div class="field">
-          <label for="list-match-sups">تأمین‌کنندگان مجاز برای تطبیق خودکار رسید پستی (مرحله ۵)</label>
-          <input class="input" id="list-match-sups" value="${esc(eligibleSuppliers.join('، '))}" />
-        </div>
-        <div class="field">
-          <label for="list-colors">رنگ‌های چرم (با ویرگول جدا کنید)</label>
-          <input class="input" id="list-colors" value="${esc(state.lists.colors.join('، '))}" />
-        </div>
-        <button type="button" class="btn btn-sm btn-primary" id="save-lists-btn">ذخیره فهرست‌ها</button>
-      </section>
+      </details>
 
-      <!-- Security Audit Log -->
-      <section class="panel">
-        <h3>📜 گزارش ممیزی فعالیت‌ها (Audit Log)</h3>
-        <div class="table-wrap scroll-y-md">
-          <table class="data-table">
-            <thead><tr><th>زمان</th><th>کاربر</th><th>عملیات</th></tr></thead>
-            <tbody>
-              ${state.auditLog
-                .slice(0, 30)
-                .map((entry) => {
-                  const dt = new Date(entry.at).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
-                  return `<tr>
-                    <td class="small muted">${esc(dt)}</td>
-                    <td class="small"><strong>${esc(entry.actor)}</strong></td>
-                    <td class="small">${esc(entry.action)}</td>
-                  </tr>`;
-                })
-                .join('')}
-            </tbody>
-          </table>
+      <!-- ۱۰. گزارش فعالیت‌ها -->
+      <details class="tool-acc" data-tool-card="audit" ${isOpen('audit') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📜</span>
+            <span>گزارش فعالیت‌ها</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(state.auditLog.length)} ثبت</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="table-wrap scroll-y-md">
+            <table class="data-table">
+              <thead><tr><th>زمان</th><th>کاربر</th><th>عملیات</th></tr></thead>
+              <tbody>
+                ${state.auditLog
+                  .slice(0, 30)
+                  .map((entry) => {
+                    const dt = new Date(entry.at).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
+                    return `<tr>
+                      <td class="small muted">${esc(dt)}</td>
+                      <td class="small"><strong>${esc(entry.actor)}</strong></td>
+                      <td class="small">${esc(entry.action)}</td>
+                    </tr>`;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </section>
+      </details>
     </div>
   `;
+
+  // حفظ وضعیت باز/بسته کارت‌ها حین کار کاربر در همین نشست
+  root.querySelectorAll('details[data-tool-card]').forEach((det) => {
+    det.addEventListener('toggle', () => {
+      if (det.open) openToolCards.add(det.dataset.toolCard);
+      else openToolCards.delete(det.dataset.toolCard);
+    });
+  });
+
+  // تغییر سریع کلید تیک‌دار مجوزها روی هر نقش
+  root.querySelectorAll('[data-role-perm-toggle]').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      if (!isAdmin) return;
+      const rKey = chk.dataset.rolePermToggle;
+      const pKey = chk.dataset.permKey;
+      const preset = ROLE_PRESETS[rKey];
+      if (!preset || rKey === 'admin') return;
+
+      let affected = 0;
+      ctx.store.update((s) => {
+        for (const u of s.users || []) {
+          if (u.roleKey !== rKey || isSameOperatorUser(u, s)) continue;
+          const set = new Set(Array.isArray(u.permissions) ? u.permissions : preset.permissions || []);
+          if (chk.checked) set.add(pKey);
+          else set.delete(pKey);
+          u.permissions = Array.from(set);
+          affected += 1;
+        }
+      }, `تغییر دسترسی نقش ${preset.label}`);
+
+      if (affected > 0) {
+        getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
+        showToast('تغییر دسترسی ذخیره شد.', 'ok');
+      } else {
+        showToast('همکاری با این نقش در فهرست نیست؛ پس از افزودن همکار اعمال می‌شود.', 'warn');
+      }
+    });
+  });
 
   // Mode toggle visibility
   const modeSel = root.querySelector('#bk-mode');
@@ -21718,8 +22215,8 @@ async function renderToolsView(root, ctx) {
     ctx.store.update((s) => {
       s.settings.backendMode = modeSel.value === 'rest' ? 'rest' : 'local';
       s.settings.domesticBaseUrl = cleanText(root.querySelector('#bk-rest-url').value, 200) || '/api/v1';
-    }, `تغییر حالت اتصال سرور به ${modeSel.value}`);
-    showToast('تنظیمات اتصال سرور ذخیره شد.', 'ok');
+    }, `تغییر روش ذخیره اطلاعات به ${modeSel.value === 'rest' ? 'سرور فروشگاه' : 'محلی'}`);
+    showToast('تنظیمات اتصال ذخیره شد.', 'ok');
     ctx.actions.refreshConnectionBadge();
   });
 
@@ -21749,13 +22246,13 @@ async function renderToolsView(root, ctx) {
     try {
       const adapter = getActiveAdapter();
       if (!adapter.createServerBackup) {
-        showToast('بکاپ سرور فقط در حالت متصل به سرور داکر در دسترس است.', 'warn');
+        showToast('پشتیبان سرور فقط در حالت متصل به سرور در دسترس است.', 'warn');
         return;
       }
       const res = await adapter.createServerBackup();
-      showToast(res.message || 'بکاپ روزانه روی سرور داکر ثبت شد.', 'ok');
+      showToast(res.message || 'نسخه پشتیبان روی سرور ذخیره شد.', 'ok');
     } catch (err) {
-      showToast(`خطای بکاپ سرور: ${err.message}`, 'bad');
+      showToast(`خطا در پشتیبان سرور: ${err.message}`, 'bad');
     }
   });
 
@@ -21767,7 +22264,7 @@ async function renderToolsView(root, ctx) {
     if (!email || !pass) return;
     try {
       await getActiveAdapter().login(email, pass);
-      showToast('ورود امن انجام شد (توکن فقط در رم مرورگر ذخیره است).', 'ok');
+      showToast('ورود به سرور با موفقیت انجام شد.', 'ok');
       ctx.actions.refreshConnectionBadge();
       renderToolsView(root, ctx);
     } catch (err) {
@@ -21776,7 +22273,7 @@ async function renderToolsView(root, ctx) {
   });
   root.querySelector('#auth-logout-btn')?.addEventListener('click', () => {
     sessionStore.clear();
-    showToast('نشست کاربری از حافظه پاک شد.', 'ok');
+    showToast('از حساب سرور خارج شدید.', 'ok');
     ctx.actions.refreshConnectionBadge();
     renderToolsView(root, ctx);
   });
@@ -21790,11 +22287,11 @@ async function renderToolsView(root, ctx) {
       if (!isAuthed) {
         s.settings.activeRoleKey = roleKey;
       }
-    }, `به‌روزرسانی هویت (${opName})`);
-    showToast('هویت اپراتور ذخیره شد.', 'ok');
+    }, `به‌روزرسانی نام و نقش (${opName})`);
+    showToast('نام و نقش شما ذخیره شد.', 'ok');
   });
 
-  // Stage 10 Legacy Reference Backup Migration
+  // Legacy Reference Backup Migration
   const migInput = root.querySelector('#legacy-mig-file');
   root.querySelector('#legacy-mig-pick')?.addEventListener('click', () => migInput?.click());
   migInput?.addEventListener('change', async (e) => {
@@ -21805,9 +22302,10 @@ async function renderToolsView(root, ctx) {
       const text = await file.text();
       pendingMigrationPreview = previewLegacyBackupMigration(text, ctx.store.getState());
       pendingMigrationFileName = file.name;
+      openToolCards.add('migration');
       renderToolsView(root, ctx);
     } catch (err) {
-      showToast(err.message || 'خطا در خواندن فایل بکاپ مرجع.', 'bad');
+      showToast(err.message || 'خطا در خواندن فایل پشتیبان.', 'bad');
     }
   });
 
@@ -21824,25 +22322,25 @@ async function renderToolsView(root, ctx) {
       pendingMigrationPreview = null;
       pendingMigrationFileName = '';
       showToast(
-        `انتقال امن انجام شد: ${faNumber(res.importedOrders)} سفارش وارد و ${faNumber(res.skippedDuplicates)} مورد تکراری رد شد.`,
+        `انتقال انجام شد: ${faNumber(res.importedOrders)} سفارش وارد و ${faNumber(res.skippedDuplicates)} مورد تکراری رد شد.`,
         'ok'
       );
       renderToolsView(root, ctx);
     } catch (err) {
-      showToast(err.message || 'خطا در اجرای انتقال داده.', 'bad');
+      showToast(err.message || 'خطا در انتقال اطلاعات.', 'bad');
     }
   });
 
   root.querySelector('#legacy-mig-rollback')?.addEventListener('click', async () => {
     const ok = await ctx.store.restoreSnapshot('snap_pre-legacy-migration');
-    showToast(ok ? 'داده‌ها دقیقاً به وضعیت پیش از انتقال بازگشت داده شدند.' : 'اسنپ‌شات برگشت یافت نشد.', ok ? 'ok' : 'warn');
+    showToast(ok ? 'اطلاعات دقیقاً به وضعیت قبل از انتقال برگشت داده شد.' : 'نسخه برگشت یافت نشد.', ok ? 'ok' : 'warn');
   });
 
   // Snapshot Restore Buttons
   root.querySelectorAll('[data-snap-restore]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const ok = await ctx.store.restoreSnapshot(btn.dataset.snapRestore);
-      showToast(ok ? 'اسنپ‌شات با موفقیت بازیابی شد.' : 'بازیابی اسنپ‌شات ناموفق بود.', ok ? 'ok' : 'bad');
+      showToast(ok ? 'نسخه پشتیبان با موفقیت بازگردانی شد.' : 'بازگردانی ناموفق بود.', ok ? 'ok' : 'bad');
     });
   });
 
@@ -21862,7 +22360,7 @@ async function renderToolsView(root, ctx) {
       };
       const lapsedVal = Math.max(7, Math.min(730, Number(root.querySelector('#lapsed-days-in')?.value) || 60));
       s.settings.lapsedBuyerDays = lapsedVal;
-    }, 'به‌روزرسانی تنظیمات هشدار، آستانه خریدار قدیمی و دکمه دسترسی سریع');
+    }, 'به‌روزرسانی تنظیمات هشدار و دکمه سریع');
     ctx.actions.applyShellPreferences?.();
     showToast('تنظیمات ذخیره شد.', 'ok');
   });
@@ -21878,9 +22376,9 @@ async function renderToolsView(root, ctx) {
             <label for="tf-body">متن پیام (متغیرها: {name} {code} {product} {barcode} {amount} {city}) *</label>
             <textarea class="textarea" id="tf-body" rows="5" required>${esc(existing?.body || '')}</textarea>
           </div>
-          <div class="toolbar justify-end">
-            <button type="button" class="btn" id="tf-cancel">انصراف</button>
-            <button type="submit" class="btn btn-primary">ذخیره قالب</button>
+          <div class="tool-btn-grid-2">
+            <button type="button" class="btn btn-lg-eq" id="tf-cancel">انصراف</button>
+            <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره</button>
           </div>
         </form>
       `,
@@ -21930,22 +22428,25 @@ async function renderToolsView(root, ctx) {
   root.querySelector('#usr-add-btn')?.addEventListener('click', () => {
     if (!isAdmin) return;
     openDialog({
-      title: 'افزودن عضو جدید به تیم',
+      title: 'افزودن همکار جدید',
       html: `
         <form id="usr-form" class="view-container gap-sm">
           <div class="field"><label for="uf-name">نام همکار *</label><input class="input" id="uf-name" required /></div>
           <div class="field">
-            <label for="uf-role">نقش دسترسی</label>
+            <label for="uf-role">نقش همکار</label>
             <select class="select" id="uf-role">
               ${Object.entries(ROLE_PRESETS)
                 .map(([k, p]) => `<option value="${esc(k)}">${esc(p.label)}</option>`)
                 .join('')}
             </select>
           </div>
-          <label class="small"><input type="checkbox" id="uf-priv" /> مجاز به مشاهده حسابداری و آمار محرمانه</label>
-          <div class="toolbar justify-end">
-            <button type="button" class="btn" id="uf-cancel">انصراف</button>
-            <button type="submit" class="btn btn-primary">افزودن همکار</button>
+          <label class="tool-toggle">
+            <span>دسترسی به اطلاعات خصوصی و حسابداری</span>
+            <input type="checkbox" id="uf-priv" />
+          </label>
+          <div class="tool-btn-grid-2">
+            <button type="button" class="btn btn-lg-eq" id="uf-cancel">انصراف</button>
+            <button type="submit" class="btn btn-primary btn-lg-eq">افزودن</button>
           </div>
         </form>
       `,
@@ -21974,7 +22475,7 @@ async function renderToolsView(root, ctx) {
           }, `افزودن همکار جدید: ${name}`);
           getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
           close();
-          showToast('عضو جدید به تیم اضافه شد.', 'ok');
+          showToast('همکار جدید اضافه شد.', 'ok');
         });
       },
     });
@@ -22003,7 +22504,7 @@ async function renderToolsView(root, ctx) {
         if (u) u.active = nextActive;
       }, `${nextActive ? 'فعال‌سازی' : 'غیرفعال‌سازی'} همکار: ${target.name}`);
       getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
-      showToast(nextActive ? 'عضو تیم فعال شد.' : 'عضو تیم غیرفعال شد.', 'ok');
+      showToast(nextActive ? 'همکار فعال شد.' : 'همکار غیرفعال شد.', 'ok');
     });
   });
 
@@ -22013,7 +22514,7 @@ async function renderToolsView(root, ctx) {
       const id = btn.dataset.usrPriv;
       const target = (state.users || []).find((x) => x.id === id);
       if (!target || isSameOperatorUser(target, state)) {
-        showToast('ویرایش دسترسی خود کاربر مجاز نیست.', 'bad');
+        showToast('تغییر دسترسی خودتان مجاز نیست.', 'bad');
         return;
       }
       ctx.store.update((s) => {
@@ -22024,7 +22525,7 @@ async function renderToolsView(root, ctx) {
         if (u.canViewPrivate) sec.add('priv');
         else sec.delete('priv');
         u.sections = Array.from(sec);
-      }, `تغییر سطح دسترسی محرمانه همکار: ${target.name}`);
+      }, `تغییر دسترسی خصوصی همکار: ${target.name}`);
       getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
     });
   });
@@ -22035,14 +22536,14 @@ async function renderToolsView(root, ctx) {
       const id = btn.dataset.usrDel;
       const target = (state.users || []).find((x) => x.id === id);
       if (!target || isSameOperatorUser(target, state)) {
-        showToast('حذف حساب کاربری خودتان مجاز نیست.', 'bad');
+        showToast('حذف حساب خودتان مجاز نیست.', 'bad');
         return;
       }
       ctx.store.update((s) => {
         s.users = (s.users || []).filter((x) => x.id !== id);
-      }, `حذف عضو تیم: ${target.name}`);
+      }, `حذف همکار: ${target.name}`);
       getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
-      showToast('کاربر از فهرست تیم حذف شد.', 'ok');
+      showToast('همکار از فهرست حذف شد.', 'ok');
     });
   });
 
@@ -22073,12 +22574,12 @@ async function renderToolsView(root, ctx) {
   // Backups
   root.querySelector('#bk-snap-now')?.addEventListener('click', async () => {
     const ok = await ctx.store.saveSnapshot();
-    showToast(ok ? 'اسنپ‌شات روزانه در IndexedDB ذخیره شد.' : 'IndexedDB در دسترس نیست.', ok ? 'ok' : 'warn');
+    showToast(ok ? 'نسخه پشتیبان روی همین دستگاه ذخیره شد.' : 'ذخیره نسخه روی دستگاه ممکن نشد.', ok ? 'ok' : 'warn');
     renderToolsView(root, ctx);
   });
   root.querySelector('#bk-dl-json')?.addEventListener('click', () => {
     exportFullBackupJson(ctx.store.getState());
-    showToast('فایل پشتیبان JSON دانلود شد.', 'ok');
+    showToast('فایل پشتیبان دانلود شد.', 'ok');
   });
   root.querySelector('#bk-up-json')?.addEventListener('click', () => {
     const fileInput = document.getElementById('global-file-json');
@@ -22093,7 +22594,7 @@ async function renderToolsView(root, ctx) {
           const text = await file.text();
           const parsed = parseBackupJson(text);
           await ctx.store.saveSnapshot('pre-restore');
-          ctx.store.replaceAll(parsed, `بازیابی بکاپ از فایل ${file.name}`);
+          ctx.store.replaceAll(parsed, `بازیابی پشتیبان از فایل ${file.name}`);
           showToast('پشتیبان با موفقیت بازیابی شد.', 'ok');
         } catch (err) {
           showToast(err.message, 'bad');
@@ -22122,7 +22623,7 @@ async function renderToolsView(root, ctx) {
       if (sellers.length) s.lists.sellers = sellers;
       if (suppliers.length) s.lists.suppliers = suppliers;
       if (colors.length) s.lists.colors = colors;
-    }, 'به‌روزرسانی فهرست‌های پایه و تأمین‌کنندگان مجاز تطبیق پستی');
+    }, 'به‌روزرسانی فهرست‌های پایه فروشگاه');
     showToast('فهرست‌ها ذخیره شدند.', 'ok');
   });
 }
