@@ -22,6 +22,14 @@ import { openDialog, showToast } from '../ui/feedback.js';
 let pendingMigrationPreview = null;
 let pendingMigrationFileName = '';
 const openToolCards = new Set();
+let pendingScrollCard = '';
+
+export function openToolsCard(cardKey) {
+  if (!cardKey) return;
+  openToolCards.clear();
+  openToolCards.add(cardKey);
+  pendingScrollCard = cardKey;
+}
 
 /* ============================================================================
  * ساختار بخش‌ها و ۴ سطح دسترسی (بدون / مشاهده / خروجی / ثبت و تغییر / حذف)
@@ -1220,6 +1228,14 @@ export async function renderToolsView(root, ctx) {
       else openToolCards.delete(det.dataset.toolCard);
     });
   });
+  if (pendingScrollCard) {
+    const targetCard = root.querySelector(`details[data-tool-card="${pendingScrollCard}"]`);
+    pendingScrollCard = '';
+    if (targetCard) {
+      targetCard.open = true;
+      requestAnimationFrame(() => targetCard.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    }
+  }
 
   // تغییر روش ذخیره (آفلاین / سرور)
   const modeSel = root.querySelector('#bk-mode');

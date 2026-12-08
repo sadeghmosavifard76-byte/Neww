@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-kR31yFt3xTqNJdVeM1GqslopTyh63/mSb6MmeuZhORY='; style-src 'sha256-H+u7qUkSe7jVfwxoUkXEV9sCSsdWj8g6mkR+cwvSolo='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-1oQwoaoAXaoKazXL9SMIDIjoW2ytMx2vzVtOWhlFiuo='; style-src 'sha256-Pr4YhUy1Zf3hr9xzoNHxbC4F8fPYbaParxXBLwBFU/A='; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="theme-color" content="#500719" />
@@ -390,6 +390,156 @@ button {
   color: #2a0d14;
 }
 
+/* User Account Menu (ناحیه کاربری) */
+.user-menu-wrap {
+  position: relative;
+}
+
+.user-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 4px 10px 4px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(197, 161, 91, 0.45);
+  background: rgba(255, 252, 248, 0.13);
+  color: var(--warm-white);
+  font-size: 0.79rem;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.user-menu-btn:hover {
+  background: rgba(255, 252, 248, 0.22);
+  border-color: var(--gold);
+}
+
+.user-menu-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--gold), #e2c588);
+  color: #2a0d14;
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.user-menu-chev {
+  font-size: 0.7rem;
+  opacity: 0.85;
+}
+
+.user-menu-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-end: 0;
+  width: min(272px, calc(100vw - 24px));
+  background: var(--surface-elevated);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--gold) 42%, var(--border));
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 10px;
+  z-index: calc(var(--z-header) + 20);
+  animation: luxDialogIn var(--dur-fast) var(--ease-lux);
+}
+
+.user-menu-popover[hidden] {
+  display: none;
+}
+
+.um-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 10px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+
+.um-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, var(--burgundy), var(--wine));
+  border: 1.5px solid var(--gold);
+  color: var(--gold);
+  font-size: 1rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.um-ident {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.um-ident strong {
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+
+.um-email {
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+  max-width: 185px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.um-role {
+  font-size: 0.7rem;
+  padding: 2px 8px;
+}
+
+.um-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.um-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: right;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.um-item:hover {
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+.um-item.um-danger {
+  color: var(--bad);
+}
+
+.um-item.um-danger:hover {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
 /* Primary Horizontal Navigation */
 .primary-nav {
   position: sticky;
@@ -690,7 +840,30 @@ button {
 /* Responsive Breakpoints */
 @media (max-width: 780px) {
   .topbar {
-    padding: 10px var(--space-3);
+    padding: 8px 10px;
+  }
+  .topbar-end {
+    gap: 5px;
+  }
+  .topbar .icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    font-size: 0.92rem;
+  }
+  .topbar .conn-pill {
+    min-height: 36px;
+    padding: 4px 9px;
+    gap: 6px;
+    font-size: 0.75rem;
+  }
+  .user-menu-btn {
+    min-height: 36px;
+    padding: 3px 6px;
+    gap: 3px;
+  }
+  .user-menu-name {
+    display: none;
   }
   .brand-sub, #btn-quick-new-order {
     display: none;
@@ -699,11 +872,14 @@ button {
     display: none;
   }
   .main-content {
-    padding: var(--space-3);
-    padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+    padding: 10px;
+    padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  }
+  .view-container {
+    gap: 10px;
   }
   .app-footer {
-    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
   }
   .bottom-nav {
     position: fixed;
@@ -714,10 +890,17 @@ button {
     grid-template-columns: repeat(5, 1fr);
     background: var(--surface);
     border-top: 1px solid var(--border);
-    border-top-left-radius: 22px;
-    border-top-right-radius: 22px;
+    border-top-left-radius: 20px;
+    border-top-right-radius: 20px;
     box-shadow: 0 -8px 26px rgba(80, 7, 25, 0.10);
-    padding: 7px 6px calc(7px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  body.has-quick-dial .bottom-nav {
+    padding-left: 62px;
+  }
+  body.has-quick-dial.quick-dial-side-right .bottom-nav {
+    padding-left: 6px;
+    padding-right: 62px;
   }
   .bnav-item {
     position: relative;
@@ -730,12 +913,12 @@ button {
     border: none;
     background: transparent;
     color: var(--ink-muted);
-    font-size: 1.05rem;
-    border-radius: 14px;
+    font-size: 1rem;
+    border-radius: 12px;
     transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
   }
   .bnav-item small {
-    font-size: 0.7rem;
+    font-size: 0.67rem;
     font-weight: 700;
   }
   .bnav-item.active {
@@ -746,18 +929,30 @@ button {
     content: '';
     position: absolute;
     top: 0;
-    width: 24px;
+    width: 22px;
     height: 3px;
     border-radius: var(--radius-pill);
     background: var(--burgundy);
   }
+  /* Dock Quick Dial cleanly inside bottom-nav side slot so it NEVER covers content cards */
   .quick-dial-wrap {
-    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
-    left: 14px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    z-index: calc(var(--z-header) + 2);
+  }
+  .quick-dial-wrap.quick-dial-right {
+    left: auto;
+    right: 8px;
+  }
+  .quick-dial-fab {
+    width: 46px;
+    height: 46px;
+    font-size: 1.3rem;
+    box-shadow: 0 4px 12px rgba(80, 7, 25, 0.24);
   }
   .toast-stack {
-    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
-    right: 14px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    right: 12px;
   }
 }
 
@@ -1316,10 +1511,6 @@ button.kpi-card:hover {
 }
 
 /* Instant Phone Lookup & Caller Dossier Card */
-.phone-lookup-panel {
-  border-inline-start: 4px solid var(--gold);
-  background: linear-gradient(135deg, var(--surface) 0%, var(--surface-tint) 100%);
-}
 .phone-lookup-row {
   display: flex;
   align-items: center;
@@ -2093,25 +2284,22 @@ button.kpi-card:hover {
   }
 }
 
-/* Subtabs */
+/* Subtabs — wrap cleanly without hidden horizontal clipping */
 .subtabs {
   display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .subtab-btn {
-  flex: none;
-  white-space: nowrap;
-  min-height: 40px;
-  padding: 8px 15px;
+  min-height: 38px;
+  padding: 6px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--surface-tint);
   color: var(--ink-secondary);
-  font-size: 0.83rem;
+  font-size: 0.81rem;
   font-weight: 700;
+  text-align: center;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 .subtab-btn:hover {
@@ -2123,6 +2311,60 @@ button.kpi-card:hover {
   border-color: var(--burgundy);
   color: var(--warm-white);
   box-shadow: 0 4px 12px rgba(80, 7, 25, 0.20);
+}
+
+/* Compact Today, Analytics & Accounting Helpers */
+.today-hero {
+  padding: 12px 16px;
+  gap: 8px;
+}
+.today-hero h2 {
+  font-size: 1.06rem;
+  margin-bottom: 2px;
+}
+.today-hero p {
+  font-size: 0.8rem;
+}
+.today-lookup-bar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--gold);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--shadow-sm);
+}
+.quick-tiles-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.quick-tiles-4 .quick-tile {
+  min-height: 68px;
+  padding: 8px 4px;
+  gap: 4px;
+  font-size: 0.76rem;
+}
+.quick-tiles-4 .quick-tile-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  font-size: 1rem;
+}
+.order-card.compact-row {
+  padding: 10px 12px;
+  gap: 6px;
+}
+.gap-xs { gap: 8px; }
+.min-w-0 { min-width: 0; }
+.an-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.analytics-acc-stack {
+  max-width: none;
 }
 
 /* Collapsible Accounting Filters */
@@ -2137,30 +2379,57 @@ button.kpi-card:hover {
 .sort-th { cursor: pointer; user-select: none; }
 .sort-th:hover { color: var(--brand); }
 
-/* Mobile Responsive Refinements (380px+) */
+/* Mobile Responsive Refinements (390px+) */
 @media (max-width: 780px) {
   #btn-link-orders, #btn-theme-toggle { display: none; }
-  .brand-copy h1 { white-space: nowrap; font-size: 0.96rem; }
+  .brand-copy h1 { white-space: nowrap; font-size: 0.94rem; }
   .topbar { gap: 6px; }
-  .brand-badge { width: 34px; height: 34px; border-radius: 10px; }
-  #conn-label { display: block; max-width: 74px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .urgent-banner { flex-wrap: nowrap; padding: 6px 8px; gap: 6px; }
-  .urgent-chips { flex: 1; min-width: 0; display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .urgent-chips > * { flex: none; white-space: nowrap; }
-  #urg-dismiss { flex: none; font-size: 0; }
-  #urg-dismiss::after { content: "✕"; font-size: 0.9rem; }
-  .chip-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 4px; }
-  .chip-bar > * { flex: none; white-space: nowrap; }
-  .main-content { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
-  .quick-dial-fab { width: 48px; height: 48px; }
+  .brand-badge { width: 32px; height: 32px; border-radius: 10px; }
+  #conn-label { display: inline; white-space: nowrap; }
+
+  /* Eliminate hidden horizontal scroll on urgent banner, chips, and subtabs */
+  .urgent-banner { flex-wrap: wrap; padding: 8px 10px; gap: 6px; margin-bottom: 10px; }
+  .urgent-chips { flex: 1 1 auto; min-width: 0; display: flex; gap: 6px; flex-wrap: wrap; overflow-x: visible; }
+  .urgent-chips .pill { white-space: normal; font-size: 0.73rem; padding: 4px 9px; }
+  #urg-dismiss { flex: none; font-size: 0; padding: 4px 8px; min-height: 30px; }
+  #urg-dismiss::after { content: "✕"; font-size: 0.85rem; }
+
+  .chip-bar { flex-wrap: wrap; overflow-x: visible; gap: 6px; padding-bottom: 0; }
+  .chip { padding: 5px 10px; min-height: 34px; font-size: 0.75rem; white-space: normal; }
+
+  .subtabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .subtab-btn {
+    min-height: 38px;
+    padding: 6px 4px;
+    font-size: 0.74rem;
+    border-radius: 12px;
+    white-space: normal;
+    line-height: 1.3;
+  }
+
+  /* Compact spacing & grids for 390px screens */
+  .panel { padding: 12px; gap: 10px; }
+  .panel-header { gap: 8px; }
+  .panel-header h3 { font-size: 0.94rem; }
+  .two-col { grid-template-columns: 1fr; gap: 10px; }
+  .card-grid { grid-template-columns: 1fr; gap: 8px; }
+  .search-grow { min-width: 0; width: 100%; }
+  .w-date { width: auto; flex: 1; min-width: 110px; }
+
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .kpi-grid .kpi-card { padding: 12px; min-width: 0; }
-  .kpi-grid .kpi-card.hero-kpi { grid-column: 1 / -1; }
-  .quick-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .quick-tile { min-height: 76px; padding: 10px 6px; font-size: 0.75rem; }
-  .hero-banner { padding: var(--space-4); }
-  .hero-banner .toolbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
-  .hero-banner .toolbar .btn { padding-inline: 4px; font-size: 0.76rem; }
+  .kpi-grid .kpi-card { padding: 10px 11px; gap: 3px; min-width: 0; }
+  .kpi-grid .kpi-label { font-size: 0.73rem; }
+  .kpi-grid .kpi-value { font-size: 1.08rem; }
+  .kpi-grid .kpi-sub { font-size: 0.71rem; }
+
+  .quick-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .quick-tile { min-height: 64px; padding: 8px 4px; font-size: 0.72rem; }
+  .hero-banner { padding: 12px 14px; }
+  .an-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 }
 
 /* Messenger Tiles */
@@ -2514,27 +2783,19 @@ button.kpi-card:hover {
 
 .perm-preset-row {
   display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 2px 0 4px;
-  scrollbar-width: none;
-}
-
-.perm-preset-row::-webkit-scrollbar {
-  display: none;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .perm-preset-chip {
-  flex: none;
-  min-height: 42px;
-  padding: 8px 14px;
+  min-height: 38px;
+  padding: 6px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
   background: var(--surface-tint);
   color: var(--ink);
-  font-size: 0.82rem;
+  font-size: 0.79rem;
   font-weight: 700;
-  white-space: nowrap;
   transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
@@ -2859,10 +3120,11 @@ button.kpi-card:hover {
           type="button"
           class="conn-pill"
           id="conn-status-btn"
+          title="وضعیت اتصال و همگام‌سازی"
           aria-label="وضعیت اتصال و همگام‌سازی"
         >
           <span class="conn-dot" id="conn-dot"></span>
-          <span id="conn-label">حالت محلی امن</span>
+          <span id="conn-label">محلی</span>
         </button>
 
         <button
@@ -2917,6 +3179,23 @@ button.kpi-card:hover {
         >
           🌓
         </button>
+
+        <div class="user-menu-wrap">
+          <button
+            type="button"
+            class="user-menu-btn"
+            id="btn-user-menu"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-label="ناحیه کاربری"
+            title="ناحیه کاربری"
+          >
+            <span class="user-menu-avatar" id="user-menu-avatar" aria-hidden="true">م</span>
+            <span class="user-menu-name" id="user-menu-name">حساب</span>
+            <span class="user-menu-chev" aria-hidden="true">▾</span>
+          </button>
+          <div class="user-menu-popover" id="user-menu-popover" role="menu" hidden></div>
+        </div>
 
         <button
           type="button"
@@ -3124,9 +3403,10 @@ const { store } = __require("./src/core/store.js");
 const { crmRepo, buildAllCustomerProfiles, buildDailyCallQueue } = __require("./src/core/crmEngine.js");
 const { accRepo } = __require("./src/core/accountingEngine.js");
 const { ordersMetaRepo } = __require("./src/core/ordersEngine.js");
-const { esc, hasPermission } = __require("./src/core/security.js");
+const { esc, hasPermission, can, sessionStore } = __require("./src/core/security.js");
 const { faNumber, todayLongPersian } = __require("./src/core/jalali.js");
 const { getActiveAdapter } = __require("./src/services/backendAdapter.js");
+const { exportFullBackupJson } = __require("./src/services/importExport.js");
 const { purgeExpiredOrderPhotos } = __require("./src/services/photoStore.js");
 const { showToast, closeDialog, openDialog } = __require("./src/ui/feedback.js");
 
@@ -3139,7 +3419,7 @@ const { openCustomerProfileModal, refreshOpenCustomerProfile } = __require("./sr
 const { renderCrmView, openCallFormModal, setCrmInitialState } = __require("./src/modules/crm.js");
 const { renderAnalyticsView } = __require("./src/modules/analytics.js");
 const { renderAccountingView, openOrderFinancialModal } = __require("./src/modules/accounting.js");
-const { renderToolsView } = __require("./src/modules/tools.js");
+const { renderToolsView, openToolsCard } = __require("./src/modules/tools.js");
 const { openTeamChatModal } = __require("./src/modules/teamChat.js");
 const { openBulkMessagingModal } = __require("./src/modules/bulkMessaging.js");
 const { openSupportChatModal } = __require("./src/modules/supportChat.js");
@@ -3205,11 +3485,15 @@ function applyTheme() {
 function applyShellPreferences() {
   const state = store.getState();
   const dial = state.settings.dial || { enabled: true, side: 'left' };
+  const dialEnabled = dial.enabled !== false;
+  const dialRight = dial.side === 'right';
   const wrap = document.getElementById('quick-dial-wrap');
   if (wrap) {
-    wrap.hidden = dial.enabled === false;
-    wrap.classList.toggle('quick-dial-right', dial.side === 'right');
+    wrap.hidden = !dialEnabled;
+    wrap.classList.toggle('quick-dial-right', dialRight);
   }
+  document.body.classList.toggle('has-quick-dial', dialEnabled);
+  document.body.classList.toggle('quick-dial-side-right', dialEnabled && dialRight);
   renderUrgentBanner();
 }
 
@@ -3277,6 +3561,12 @@ function updateHeaderAndBadges() {
   const roleEl = document.getElementById('footer-role-pill');
   if (roleEl) roleEl.textContent = `نقش فعال: ${role.label}`;
 
+  const opName = (state.settings.operatorName || 'کاربر').trim();
+  const avatarEl = document.getElementById('user-menu-avatar');
+  if (avatarEl) avatarEl.textContent = opName.charAt(0) || 'ک';
+  const nameEl = document.getElementById('user-menu-name');
+  if (nameEl) nameEl.textContent = opName.split(/\s+/)[0] || opName;
+
   const activeOrders = state.orders.filter((o) => !o.archived);
   const unshippedCount = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
   const profiles = buildAllCustomerProfiles(state);
@@ -3328,13 +3618,150 @@ function updateHeaderAndBadges() {
 }
 
 async function refreshConnectionBadge() {
+  const btn = document.getElementById('conn-status-btn');
   const dot = document.getElementById('conn-dot');
   const label = document.getElementById('conn-label');
   if (!dot || !label) return;
+  const state = store.getState();
+  const isLocal = state.settings.backendMode !== 'rest';
   const adapter = getActiveAdapter();
   const status = await adapter.healthCheck();
-  dot.className = `conn-dot ${status.ok ? '' : 'warn'}`;
-  label.textContent = status.ok ? adapter.name : 'نیاز به اتصال / ورود';
+  const isAuthed = sessionStore.isAuthenticated();
+
+  let shortLabel = 'محلی';
+  let fullTitle = 'ذخیره روی همین دستگاه';
+  let dotClass = 'conn-dot';
+
+  if (isLocal) {
+    shortLabel = 'محلی';
+    fullTitle = 'حالت محلی (ذخیره روی دستگاه)';
+    dotClass = 'conn-dot';
+  } else if (status.ok && isAuthed) {
+    shortLabel = 'متصل';
+    fullTitle = 'متصل به سرور فروشگاه';
+    dotClass = 'conn-dot';
+  } else {
+    shortLabel = 'ورود';
+    fullTitle = status.ok ? 'نیاز به ورود به حساب سرور' : 'سرور در دسترس نیست — نیاز به اتصال یا ورود';
+    dotClass = 'conn-dot warn';
+  }
+
+  dot.className = dotClass;
+  label.textContent = shortLabel;
+  if (btn) {
+    btn.title = fullTitle;
+    btn.setAttribute('aria-label', fullTitle);
+  }
+}
+
+function closeUserMenu() {
+  const pop = document.getElementById('user-menu-popover');
+  const btn = document.getElementById('btn-user-menu');
+  if (pop) pop.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function renderUserMenuPopover() {
+  const pop = document.getElementById('user-menu-popover');
+  if (!pop) return;
+  const state = store.getState();
+  const role = store.getRoleState();
+  const isAdmin = role.role === 'admin' || can(role, 'admin.roles');
+  const sessUser = sessionStore.getUser();
+  const opName = state.settings.operatorName || 'همکار';
+  const matchedUser = (state.users || []).find(
+    (u) => (u.name || '').trim().toLowerCase() === opName.trim().toLowerCase()
+  );
+  const email = sessUser?.email || matchedUser?.email || '';
+  const isRest = state.settings.backendMode === 'rest';
+  const isAuthed = sessionStore.isAuthenticated();
+
+  pop.innerHTML = `
+    <div class="um-head">
+      <div class="um-avatar" aria-hidden="true">${esc(opName.trim().charAt(0) || 'ک')}</div>
+      <div class="um-ident">
+        <strong>${esc(opName)}</strong>
+        ${email ? `<span class="um-email ltr">${esc(email)}</span>` : ''}
+        <span class="pill pill-gold um-role">${esc(role.label)}</span>
+      </div>
+    </div>
+    <div class="um-list">
+      ${
+        isAdmin
+          ? `<button type="button" class="um-item" id="um-members" role="menuitem"><span>👥</span><span>اعضا و دسترسی‌ها</span></button>
+             <button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>آمار فعالیت‌ها</span></button>`
+          : ''
+      }
+      <button type="button" class="um-item" id="um-sync-now" role="menuitem"><span>🔄</span><span>همگام‌سازی همین الان</span></button>
+      <button type="button" class="um-item" id="um-download-backup" role="menuitem"><span>⬇️</span><span>دانلود بکاپ</span></button>
+      <button type="button" class="um-item" id="um-daily-backups" role="menuitem"><span>💾</span><span>بکاپ‌های روزانه</span></button>
+      <hr class="divider" />
+      <button type="button" class="um-item um-danger" id="um-logout" role="menuitem">
+        <span>🚪</span><span>${isRest && !isAuthed ? 'ورود به حساب سرور' : 'خروج از حساب'}</span>
+      </button>
+    </div>
+  `;
+
+  pop.querySelector('#um-members')?.addEventListener('click', () => {
+    closeUserMenu();
+    openToolsCard('perms');
+    navigate('tools');
+  });
+  pop.querySelector('#um-audit')?.addEventListener('click', () => {
+    closeUserMenu();
+    openToolsCard('audit');
+    navigate('tools');
+  });
+  pop.querySelector('#um-daily-backups')?.addEventListener('click', () => {
+    closeUserMenu();
+    openToolsCard('backup');
+    navigate('tools');
+  });
+  pop.querySelector('#um-download-backup')?.addEventListener('click', () => {
+    closeUserMenu();
+    exportFullBackupJson(store.getState());
+    showToast('فایل پشتیبان دانلود شد.', 'ok');
+  });
+  pop.querySelector('#um-sync-now')?.addEventListener('click', async () => {
+    closeUserMenu();
+    try {
+      const adapter = getActiveAdapter();
+      if (store.getState().settings.backendMode === 'rest') {
+        if (!sessionStore.isAuthenticated()) {
+          showToast('ابتدا وارد حساب سرور شوید.', 'warn');
+          openToolsCard('sync');
+          navigate('tools');
+          return;
+        }
+        await adapter.pull();
+        const res = await adapter.push();
+        showToast(res.message || 'همگام‌سازی انجام شد.', 'ok');
+      } else {
+        const res = await adapter.push();
+        showToast(res.message || 'نسخه پشتیبان محلی ذخیره شد.', 'ok');
+      }
+      refreshConnectionBadge();
+    } catch (err) {
+      showToast(`خطا در همگام‌سازی: ${err.message}`, 'bad');
+    }
+  });
+  pop.querySelector('#um-logout')?.addEventListener('click', () => {
+    closeUserMenu();
+    if (sessionStore.isAuthenticated()) {
+      sessionStore.clear();
+      refreshConnectionBadge();
+      showToast('از حساب سرور خارج شدید.', 'ok');
+      openToolsCard('sync');
+      navigate('tools');
+    } else if (store.getState().settings.backendMode === 'rest') {
+      openToolsCard('sync');
+      navigate('tools');
+    } else {
+      openToolsCard('role');
+      navigate('tools');
+      showToast('برای تغییر کاربر یا خروج، نام و نقش را از بخش «نام و نقش شما» تغییر دهید.', 'ok');
+    }
+  });
 }
 
 function navigate(routeKey) {
@@ -3406,7 +3833,33 @@ function bindGlobalEvents() {
   document.getElementById('btn-team-chat')?.addEventListener('click', () => ctx.actions.openTeamChat());
   document.getElementById('btn-support-chat')?.addEventListener('click', () => ctx.actions.openSupportChat());
   document.getElementById('btn-link-orders')?.addEventListener('click', () => ctx.actions.openLinkOrdersModal());
-  document.getElementById('conn-status-btn')?.addEventListener('click', () => navigate('tools'));
+  document.getElementById('conn-status-btn')?.addEventListener('click', () => {
+    openToolsCard('sync');
+    navigate('tools');
+  });
+
+  // ناحیه کاربری (User Account Menu)
+  const userMenuBtn = document.getElementById('btn-user-menu');
+  const userMenuPop = document.getElementById('user-menu-popover');
+  userMenuBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!userMenuPop) return;
+    const willOpen = userMenuPop.hidden;
+    if (willOpen) {
+      renderUserMenuPopover();
+      userMenuPop.hidden = false;
+      userMenuBtn.setAttribute('aria-expanded', 'true');
+    } else {
+      closeUserMenu();
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (!userMenuPop || userMenuPop.hidden) return;
+    if (!e.target.closest('.user-menu-wrap')) closeUserMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeUserMenu();
+  });
 
   document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
     store.update((s) => {
@@ -11402,184 +11855,220 @@ function renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMa
       <p>بازه گزارش: ${esc(summary.startIso)} تا ${esc(summary.endIso)} · تاریخ چاپ: ${esc(toJalaliISO())}</p>
     </div>
 
-    <div class="panel pad-sm no-print">
-      <div class="toolbar justify-between">
-        <div class="toolbar">
-          <span class="pill pill-warn">ℹ️ سود تقریبی است</span>
-          <span class="small muted">میانگین سود قطعی (بدون سفارش‌های ناقص): <strong>${esc(fmt(curMonthly.avgProfitConfirmed, masked))}</strong> (${faNumber(curMonthly.confirmedCount)} سفارش قطعی)</span>
-        </div>
-        <label class="small toolbar">
-          <input type="checkbox" id="sum-deduct-comm" ${uiState.deductCommission ? 'checked' : ''} />
-          کسر پورسانت فروشندگان (${esc(fmt(periodSellerComm, masked))})
-        </label>
-      </div>
-    </div>
-
     <div class="kpi-grid">
-      <div class="kpi-card">
+      <div class="kpi-card hero-kpi">
         <span class="kpi-label">فروش خالص</span>
         <strong class="kpi-value">${esc(fmt(summary.netSales, masked))}</strong>
         <span class="kpi-sub">${faNumber(summary.orderCount)} سفارش · مرجوعی: ${esc(fmt(summary.totalReturns, masked))}</span>
       </div>
+      <div class="kpi-card ${displayFinalProfit >= 0 ? 'ok-bar' : 'bad-bar'}">
+        <span class="kpi-label">سود خالص دوره</span>
+        <strong class="kpi-value ${displayFinalProfit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(displayFinalProfit, masked, summary.estimatedCount > 0))}</strong>
+        <span class="kpi-sub">حاشیه: <strong>${Money.formatPctFromBp(summary.marginBp)}</strong> · ${uiState.deductCommission ? 'با کسر پورسانت' : 'پیش از پورسانت'}</span>
+      </div>
       <div class="kpi-card ${summary.ordersProfit >= 0 ? 'ok-bar' : 'bad-bar'}">
-        <span class="kpi-label">سود سفارش‌ها (قطعی / تخمینی)</span>
+        <span class="kpi-label">سود سفارش‌ها</span>
         <strong class="kpi-value ${summary.ordersProfit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(summary.ordersProfit, masked, summary.estimatedCount > 0))}</strong>
-        <span class="kpi-sub">قطعی: ${esc(fmt(summary.confirmedProfit, masked, false))} · تخمینی (${faNumber(summary.estimatedCount)}): ${esc(fmt(summary.estimatedProfit, masked, true))}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">کمیسیون درگاه و اقساط</span>
-        <strong class="kpi-value">${esc(fmt(summary.totalCommission, masked))}</strong>
-        <span class="kpi-sub">مالیات و ارزش افزوده: ${esc(fmt(summary.totalTax + summary.totalVat, masked))}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">بهای خرید + ارسال و بسته‌بندی</span>
-        <strong class="kpi-value">${esc(fmt(summary.totalBuy + summary.totalShipPack + summary.totalOtherOrderCosts, masked))}</strong>
-        <span class="kpi-sub">خرید: ${esc(fmt(summary.totalBuy, masked))} · ارسال: ${esc(fmt(summary.totalShipPack, masked))}</span>
+        <span class="kpi-sub">قطعی: ${esc(fmt(summary.confirmedProfit, masked, false))}</span>
       </div>
       <div class="kpi-card warn-bar">
-        <span class="kpi-label">هزینه‌های متفرقه + مشتریان</span>
+        <span class="kpi-label">هزینه‌های دوره</span>
         <strong class="kpi-value">${esc(fmt(summary.expensesTotal + summary.customerCostsTotal, masked))}</strong>
-        <span class="kpi-sub">متفرقه: ${esc(fmt(summary.expensesTotal, masked))} · مشتریان: ${esc(fmt(summary.customerCostsTotal, masked))}</span>
-      </div>
-      <div class="kpi-card ${displayFinalProfit >= 0 ? 'ok-bar' : 'bad-bar'}">
-        <span class="kpi-label">سود خالص دوره ${uiState.deductCommission ? '(پس از پورسانت)' : '(پیش از پورسانت)'}</span>
-        <strong class="kpi-value ${displayFinalProfit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(displayFinalProfit, masked, summary.estimatedCount > 0))}</strong>
-        <span class="kpi-sub">حاشیه سود: <strong>${Money.formatPctFromBp(summary.marginBp)}</strong> · سود تقریبی است</span>
+        <span class="kpi-sub">متفرقه: ${esc(fmt(summary.expensesTotal, masked))}</span>
       </div>
     </div>
 
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <span class="kpi-label">نقطه سربه‌سر ماهانه (Break-even)</span>
-        <strong class="kpi-value">${esc(fmt(summary.breakEvenSales, masked))}</strong>
-        <span class="kpi-sub">${summary.netSales >= summary.breakEvenSales ? '✅ از سربه‌سر عبور کرده‌اید' : '⏳ هنوز به سربه‌سر نرسیده'}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">پیش‌بینی پایان ماه (میانگین روزانه)</span>
-        <strong class="kpi-value">${esc(fmt(summary.forecastSales, masked, true))}</strong>
-        <span class="kpi-sub">سود پیش‌بینی‌شده: ${esc(fmt(summary.forecastProfit, masked, true))}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">مقایسه با ماه قبل (${esc(faMonth(prevYm))})</span>
-        <strong class="kpi-value">${deltaLabel(summary.netSales, prevSummary.netSales)} فروش</strong>
-        <span class="kpi-sub">سود: ${deltaLabel(summary.finalProfit, prevSummary.finalProfit)} · سال قبل (${esc(faNumber(yoyYm))}): ${deltaLabel(summary.netSales, yoySummary.netSales)}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">کنسلی و بیعانه‌های باز (خارج از سود)</span>
-        <strong class="kpi-value">${faNumber(summary.cancelledCount)} کنسل · ${faNumber(summary.openDepositsCount)} بیعانه</strong>
-        <span class="kpi-sub">بیعانه باز: ${esc(fmt(summary.openDepositsTotal, masked))}</span>
+    <div class="panel pad-sm no-print">
+      <div class="toolbar justify-between">
+        <span class="small muted">میانگین سود قطعی: <strong>${esc(fmt(curMonthly.avgProfitConfirmed, masked))}</strong> (${faNumber(curMonthly.confirmedCount)} سفارش)</span>
+        <label class="small toolbar">
+          <input type="checkbox" id="sum-deduct-comm" ${uiState.deductCommission ? 'checked' : ''} />
+          کسر پورسانت (${esc(fmt(periodSellerComm, masked))})
+        </label>
       </div>
     </div>
 
-    <!-- نمودار ۱۲ ماهه و تفکیک پرداخت -->
-    <div class="two-col">
-      <div class="panel">
-        <div class="panel-header">
-          <h3>📈 سود خالص ۱۲ ماه اخیر (شمسی)</h3>
-          <span class="small muted">سود تقریبی است</span>
+    <div class="tools-stack analytics-acc-stack">
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📊</span>
+            <span>شاخص‌های بیشتر و مقایسه ماهانه</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${deltaLabel(summary.netSales, prevSummary.netSales)} نسبت به ماه قبل</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">کمیسیون درگاه و اقساط</span>
+              <strong class="kpi-value">${esc(fmt(summary.totalCommission, masked))}</strong>
+              <span class="kpi-sub">مالیات و ارزش افزوده: ${esc(fmt(summary.totalTax + summary.totalVat, masked))}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">بهای خرید + ارسال و بسته‌بندی</span>
+              <strong class="kpi-value">${esc(fmt(summary.totalBuy + summary.totalShipPack + summary.totalOtherOrderCosts, masked))}</strong>
+              <span class="kpi-sub">خرید: ${esc(fmt(summary.totalBuy, masked))} · ارسال: ${esc(fmt(summary.totalShipPack, masked))}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">نقطه سربه‌سر ماهانه</span>
+              <strong class="kpi-value">${esc(fmt(summary.breakEvenSales, masked))}</strong>
+              <span class="kpi-sub">${summary.netSales >= summary.breakEvenSales ? '✅ از سربه‌سر عبور کرده‌اید' : '⏳ هنوز به سربه‌سر نرسیده'}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">پیش‌بینی پایان ماه</span>
+              <strong class="kpi-value">${esc(fmt(summary.forecastSales, masked, true))}</strong>
+              <span class="kpi-sub">سود پیش‌بینی: ${esc(fmt(summary.forecastProfit, masked, true))}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">مقایسه با ${esc(faMonth(prevYm))}</span>
+              <strong class="kpi-value">${deltaLabel(summary.netSales, prevSummary.netSales)} فروش</strong>
+              <span class="kpi-sub">سود: ${deltaLabel(summary.finalProfit, prevSummary.finalProfit)} · سال قبل: ${deltaLabel(summary.netSales, yoySummary.netSales)}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">کنسلی و بیعانه‌های باز</span>
+              <strong class="kpi-value">${faNumber(summary.cancelledCount)} کنسل · ${faNumber(summary.openDepositsCount)} بیعانه</strong>
+              <span class="kpi-sub">بیعانه باز: ${esc(fmt(summary.openDepositsTotal, masked))}</span>
+            </div>
+          </div>
         </div>
-        ${buildSvgTrendChart(monthly12.months, masked)}
-      </div>
+      </details>
 
-      <div class="panel">
-        <div class="panel-header">
-          <h3>💳 تفکیک فروش ماهانه بر اساس روش پرداخت</h3>
-          <span class="small muted">کلیک = مشاهده سفارش‌ها</span>
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📈</span>
+            <span>نمودار روند ۱۲ ماهه و روش پرداخت</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(paySplit.length)} روش پرداخت</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="two-col">
+            <div>
+              <h4 class="small muted mb-2">سود خالص ۱۲ ماه اخیر (شمسی)</h4>
+              ${buildSvgTrendChart(monthly12.months, masked)}
+            </div>
+            <div>
+              <h4 class="small muted mb-2">تفکیک فروش بر اساس روش پرداخت (کلیک = سفارش‌ها)</h4>
+              ${
+                paySplit.length
+                  ? `<div class="stack">
+                      ${paySplit
+                        .map(
+                          (ps) => `
+                        <button type="button" class="order-card clickable-card toolbar justify-between" data-pay-split="${esc(ps.payKey)}">
+                          <div>
+                            <strong>${esc(ps.label)}</strong>
+                            <div class="small muted">${faNumber(ps.ordersCount)} سفارش · سهم ${faNumber(ps.sharePct)}٪</div>
+                          </div>
+                          <div class="small">
+                            <strong>${esc(fmt(ps.sales, masked))}</strong>
+                            <div class="${ps.profit >= 0 ? 'ok-text' : 'bad-text'}">سود: ${esc(fmt(ps.profit, masked))}</div>
+                          </div>
+                        </button>`
+                        )
+                        .join('')}
+                    </div>`
+                  : '<div class="empty-state">فروشی در این دوره ثبت نشده است.</div>'
+              }
+            </div>
+          </div>
         </div>
-        ${
-          paySplit.length
-            ? `<div class="stack">
-                ${paySplit
-                  .map(
-                    (ps) => `
-                  <button type="button" class="order-card clickable-card toolbar justify-between" data-pay-split="${esc(ps.payKey)}">
-                    <div>
-                      <strong>${esc(ps.label)}</strong>
-                      <div class="small muted">${faNumber(ps.ordersCount)} سفارش · سهم ${faNumber(ps.sharePct)}٪</div>
-                    </div>
-                    <div class="small">
-                      <strong>${esc(fmt(ps.sales, masked))}</strong>
-                      <div class="${ps.profit >= 0 ? 'ok-text' : 'bad-text'}">سود: ${esc(fmt(ps.profit, masked))}</div>
-                    </div>
-                  </button>`
-                  )
-                  .join('')}
-              </div>`
-            : '<div class="empty-state">فروشی در این دوره ثبت نشده است.</div>'
-        }
-      </div>
-    </div>
+      </details>
 
-    <!-- جدول سودآوری ۵ بُعدی قابل مرتب‌سازی -->
-    <div class="panel">
-      <div class="panel-header">
-        <h3>📊 سودآوری ۵ بُعدی دوره (فروشنده، تأمین‌کننده، محصول، پرداخت، ماه)</h3>
-        <div class="chip-bar">
-          ${BREAKDOWN_DIMS.map(
-            (d) => `<button type="button" class="chip ${uiState.breakdownDim === d.key ? 'active' : ''}" data-bd-dim="${esc(d.key)}">${esc(d.label)}</button>`
-          ).join('')}
-        </div>
-      </div>
-      ${
-        sortedBreakdown.length
-          ? `<div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th><button type="button" class="sort-th" data-bd-sort="label">عنوان${sortArrow('label')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="orders">سفارش${sortArrow('orders')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="sales">فروش خالص${sortArrow('sales')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="buy">بهای خرید${sortArrow('buy')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="profit">سود${sortArrow('profit')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="marginBp">حاشیه سود٪${sortArrow('marginBp')}</button></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${sortedBreakdown
-                    .map(
-                      (row) => `<tr>
-                        <td><strong>${esc(row.label)}</strong></td>
-                        <td>${faNumber(row.orders)}</td>
-                        <td>${esc(fmt(row.sales, masked))}</td>
-                        <td>${esc(fmt(row.buy, masked))}</td>
-                        <td class="${row.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(row.profit, masked))}</strong></td>
-                        <td>${Money.formatPctFromBp(row.marginBp)}</td>
-                      </tr>`
-                    )
-                    .join('')}
-                  <tr>
-                    <td><strong>جمع کل (تطابق ۱۰۰٪ با سود سفارش‌ها)</strong></td>
-                    <td><strong>${faNumber(breakdown.totals.orders)}</strong></td>
-                    <td><strong>${esc(fmt(breakdown.totals.sales, masked))}</strong></td>
-                    <td><strong>${esc(fmt(breakdown.totals.buy, masked))}</strong></td>
-                    <td class="${breakdown.totals.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(breakdown.totals.profit, masked))}</strong></td>
-                    <td><strong>${Money.formatPctFromBp(breakdown.totals.marginBp)}</strong></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>`
-          : '<div class="empty-state">سفارشی برای تحلیل سودآوری در این بازه وجود ندارد.</div>'
-      }
-    </div>
-
-    <div class="panel">
-      <div class="panel-header">
-        <h3>🧠 تحلیل کوتاه خودکار و قفل دوره</h3>
-        <div class="toolbar no-print">
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🧮</span>
+            <span>سودآوری ۵ بُعدی (فروشنده، محصول، پرداخت...)</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(sortedBreakdown.length)} ردیف</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="chip-bar">
+            ${BREAKDOWN_DIMS.map(
+              (d) => `<button type="button" class="chip ${uiState.breakdownDim === d.key ? 'active' : ''}" data-bd-dim="${esc(d.key)}">${esc(d.label)}</button>`
+            ).join('')}
+          </div>
           ${
-            !isClosed && canClose
-              ? '<button type="button" class="btn btn-sm btn-danger" id="sum-close-period">🔒 بستن ماه</button>'
-              : isClosed && canUnlock
-                ? '<button type="button" class="btn btn-sm btn-gold" id="sum-reopen-period">🔓 باز کردن ماه (با دلیل)</button>'
-                : ''
+            sortedBreakdown.length
+              ? `<div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th><button type="button" class="sort-th" data-bd-sort="label">عنوان${sortArrow('label')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="orders">سفارش${sortArrow('orders')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="sales">فروش خالص${sortArrow('sales')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="buy">بهای خرید${sortArrow('buy')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="profit">سود${sortArrow('profit')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="marginBp">حاشیه سود٪${sortArrow('marginBp')}</button></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${sortedBreakdown
+                        .map(
+                          (row) => `<tr>
+                            <td><strong>${esc(row.label)}</strong></td>
+                            <td>${faNumber(row.orders)}</td>
+                            <td>${esc(fmt(row.sales, masked))}</td>
+                            <td>${esc(fmt(row.buy, masked))}</td>
+                            <td class="${row.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(row.profit, masked))}</strong></td>
+                            <td>${Money.formatPctFromBp(row.marginBp)}</td>
+                          </tr>`
+                        )
+                        .join('')}
+                      <tr>
+                        <td><strong>جمع کل</strong></td>
+                        <td><strong>${faNumber(breakdown.totals.orders)}</strong></td>
+                        <td><strong>${esc(fmt(breakdown.totals.sales, masked))}</strong></td>
+                        <td><strong>${esc(fmt(breakdown.totals.buy, masked))}</strong></td>
+                        <td class="${breakdown.totals.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(breakdown.totals.profit, masked))}</strong></td>
+                        <td><strong>${Money.formatPctFromBp(breakdown.totals.marginBp)}</strong></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>`
+              : '<div class="empty-state">سفارشی برای تحلیل سودآوری در این بازه وجود ندارد.</div>'
           }
         </div>
-      </div>
-      ${
-        insights.length
-          ? `<ul class="stack small">${insights.map((t) => `<li class="card">${esc(t)}</li>`).join('')}</ul>`
-          : '<div class="empty-state">با ثبت سفارش‌ها و هزینه‌ها، تحلیل‌های هوشمند اینجا نمایش داده می‌شوند.</div>'
-      }
+      </details>
+
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🧠</span>
+            <span>تحلیل کوتاه و قفل دوره</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status ${isClosed ? 'warn' : 'ok'}">${isClosed ? 'ماه بسته' : 'ماه باز'}</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="toolbar no-print">
+            ${
+              !isClosed && canClose
+                ? '<button type="button" class="btn btn-sm btn-danger" id="sum-close-period">🔒 بستن ماه</button>'
+                : isClosed && canUnlock
+                  ? '<button type="button" class="btn btn-sm btn-gold" id="sum-reopen-period">🔓 باز کردن ماه (با دلیل)</button>'
+                  : ''
+            }
+          </div>
+          ${
+            insights.length
+              ? `<ul class="stack small">${insights.map((t) => `<li class="card">${esc(t)}</li>`).join('')}</ul>`
+              : '<p class="small muted">با ثبت سفارش‌ها و هزینه‌ها، تحلیل‌های هوشمند اینجا نمایش داده می‌شوند.</p>'
+          }
+        </div>
+      </details>
     </div>
   `;
 
@@ -13347,7 +13836,7 @@ __exports.renderReportsAuditTab = renderReportsAuditTab;
 
 __define("./src/modules/analytics.js", function(__require, __exports) {
 /**
- * ماژول «نمای کلی و تحلیل» (با لینک‌های قابل کلیک data-go به سفارش‌ها با فیلتر آماده)
+ * ماژول «نمای کلی و تحلیل» (فشرده و موبایل‌محور، با کارت‌های جمع‌شونده و لینک‌های فیلتر سفارش)
  */
 
 const { esc } = __require("./src/core/security.js");
@@ -13433,134 +13922,177 @@ function renderAnalyticsView(root, ctx) {
     .map(([label, value]) => ({ label: `سایز ${label}`, value, display: `${faNumber(value)} عدد` }));
 
   root.innerHTML = `
-    <section class="panel">
+    <section class="panel pad-sm">
       <div class="panel-header">
-        <h3>📊 نمای کلی و تحلیل عملکرد (کلیک روی هر شاخص = فیلتر سفارش‌ها)</h3>
+        <h3>📊 نمای کلی و تحلیل</h3>
         <div class="toolbar">
           <input class="input ltr w-date" id="an-from" placeholder="از 1405/01/01" value="${esc(rangeFrom)}" />
           <input class="input ltr w-date" id="an-to" placeholder="تا 1405/12/29" value="${esc(rangeTo)}" />
-          <button type="button" class="btn btn-sm" id="an-reset">پاک‌سازی بازه</button>
+          ${rangeFrom || rangeTo ? '<button type="button" class="btn btn-sm" id="an-reset">پاک‌سازی</button>' : '<button type="button" class="btn btn-sm" id="an-reset" hidden>پاک‌سازی</button>'}
         </div>
       </div>
     </section>
 
     <section class="kpi-grid">
       <button type="button" class="kpi-card hero-kpi" data-go="all">
-        <span class="kpi-label">فروش ناخالص بازه</span>
+        <span class="kpi-label">فروش بازه</span>
         <strong class="kpi-value">${formatToman(grossSales)}</strong>
         <span class="kpi-sub">${faNumber(validOrders.length)} سفارش مؤثر</span>
       </button>
       <button type="button" class="kpi-card ok" data-go="ship:shipped">
-        <span class="kpi-label">نرخ ارسال موفق</span>
+        <span class="kpi-label">نرخ ارسال</span>
         <strong class="kpi-value">${faNumber(shipRate)}٪</strong>
         <span class="kpi-sub">${faNumber(shippedOrders.length)} مرسوله ارسال‌شده</span>
       </button>
       <button type="button" class="kpi-card warn" data-go="ship:unshipped">
         <span class="kpi-label">ارسال‌نشده / مشکوک</span>
         <strong class="kpi-value">${faNumber(unshippedOrders.length)} / ${faNumber(suspiciousOrders.length)}</strong>
-        <span class="kpi-sub">کلیک برای مشاهده صف ارسال‌نشده</span>
+        <span class="kpi-sub">مشاهده صف ارسال</span>
       </button>
       <div class="kpi-card">
-        <span class="kpi-label">فروش مرتبط با تماس‌های CRM</span>
+        <span class="kpi-label">فروش با سابقه تماس</span>
         <strong class="kpi-value">${formatToman(attributedRevenue)}</strong>
-        <span class="kpi-sub">${faNumber(attributedOrders.length)} سفارش با سابقه تماس</span>
+        <span class="kpi-sub">${faNumber(attributedOrders.length)} سفارش مرتبط</span>
       </div>
     </section>
 
-    <div class="two-col">
-      <section class="panel">
-        <h3>سهم وضعیت کاری سفارش‌ها</h3>
-        <div class="stack">
-          ${wsSummary
-            .map(
-              (item) => `
-            <button type="button" class="btn justify-between" data-go="wf:${esc(item.key)}">
-              <span>${esc(item.label)}</span>
-              <span class="pill pill-${esc(item.tone)}">${faNumber(item.count)} سفارش</span>
-            </button>`
-            )
-            .join('')}
-        </div>
-        <hr class="divider" />
-        <div class="toolbar">
-          ${Object.entries(SHIP_STATUSES)
-            .map(([k, meta]) => {
-              const cnt = orders.filter((o) => o.shipStatus === k).length;
-              return `<button type="button" class="btn btn-sm" data-go="ship:${esc(k)}">${esc(meta.label)} (${faNumber(cnt)})</button>`;
-            })
-            .join('')}
-        </div>
-      </section>
+    <section class="panel pad-sm">
+      <div class="panel-header">
+        <h3>سهم وضعیت سفارش‌ها</h3>
+      </div>
+      <div class="an-status-grid">
+        ${wsSummary
+          .map(
+            (item) => `
+          <button type="button" class="btn btn-sm justify-between" data-go="wf:${esc(item.key)}">
+            <span>${esc(item.label)}</span>
+            <span class="pill pill-${esc(item.tone)}">${faNumber(item.count)}</span>
+          </button>`
+          )
+          .join('')}
+      </div>
+      <div class="chip-bar">
+        ${Object.entries(SHIP_STATUSES)
+          .map(([k, meta]) => {
+            const cnt = orders.filter((o) => o.shipStatus === k).length;
+            return `<button type="button" class="chip" data-go="ship:${esc(k)}">${esc(meta.label)} (${faNumber(cnt)})</button>`;
+          })
+          .join('')}
+      </div>
+    </section>
 
-      <section class="panel">
-        <h3>عملکرد فروشندگان (کلیک برای فیلتر سفارش‌ها)</h3>
-        <div class="stack">
-          ${sellerList
-            .map(([seller, amt]) => {
-              const pct = Math.max(4, Math.round((amt / maxSeller) * 100));
-              return `
-            <button type="button" class="order-card" data-go="seller:${esc(seller)}">
-              <div class="order-card-top">
-                <strong>${esc(seller)}</strong>
-                <span class="small">${formatToman(amt)}</span>
-              </div>
-              <progress class="bar-progress" value="${pct}" max="100"></progress>
-            </button>`;
-            })
-            .join('')}
+    <div class="tools-stack analytics-acc-stack">
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">👤</span>
+            <span>عملکرد فروشندگان</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(sellerList.length)} فروشنده</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="stack">
+            ${
+              sellerList.length
+                ? sellerList
+                    .map(([seller, amt]) => {
+                      const pct = Math.max(4, Math.round((amt / maxSeller) * 100));
+                      return `
+                    <button type="button" class="order-card" data-go="seller:${esc(seller)}">
+                      <div class="order-card-top">
+                        <strong>${esc(seller)}</strong>
+                        <span class="small">${formatToman(amt)}</span>
+                      </div>
+                      <progress class="bar-progress" value="${pct}" max="100"></progress>
+                    </button>`;
+                    })
+                    .join('')
+                : '<p class="small muted">فروشی در این بازه ثبت نشده است.</p>'
+            }
+          </div>
         </div>
-      </section>
+      </details>
 
-      <section class="panel">
-        <h3>📆 سفارش‌های روزانه اخیر (کلیک روی روز)</h3>
-        <div class="stack">
-          ${
-            dailyRows.length
-              ? dailyRows
-                  .map(([day, count]) => {
-                    const pct = Math.max(8, Math.round((count / maxDaily) * 100));
-                    return `
-                  <button type="button" class="order-card" data-go="day:${esc(day)}">
-                    <div class="order-card-top">
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📆</span>
+            <span>روند روزانه و روزهای ارسال‌نشده</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status ${unshippedDays.length ? 'warn' : 'ok'}">${faNumber(unshippedDays.length)} روز باز</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="two-col">
+            <div class="stack">
+              <strong class="small muted">سفارش‌های روزانه اخیر</strong>
+              ${
+                dailyRows.length
+                  ? dailyRows
+                      .map(([day, count]) => {
+                        const pct = Math.max(8, Math.round((count / maxDaily) * 100));
+                        return `
+                      <button type="button" class="order-card" data-go="day:${esc(day)}">
+                        <div class="order-card-top">
+                          <span>${displayJalali(day)}</span>
+                          <span class="pill pill-info">${faNumber(count)} سفارش</span>
+                        </div>
+                        <progress class="bar-progress" value="${pct}" max="100"></progress>
+                      </button>`;
+                      })
+                      .join('')
+                  : '<p class="small muted">سفارشی در این بازه نیست.</p>'
+              }
+            </div>
+            <div class="stack">
+              <strong class="small muted">روزهای دارای ارسال‌نشده</strong>
+              ${
+                unshippedDays.length
+                  ? unshippedDays
+                      .map(
+                        ([day, count]) => `
+                    <button type="button" class="btn btn-sm justify-between" data-go="unshipped_day:${esc(day)}">
                       <span>${displayJalali(day)}</span>
-                      <span class="pill pill-info">${faNumber(count)} سفارش</span>
-                    </div>
-                    <progress class="bar-progress" value="${pct}" max="100"></progress>
-                  </button>`;
-                  })
-                  .join('')
-              : '<p class="small muted">سفارشی در این بازه نیست.</p>'
-          }
+                      <span class="pill pill-warn">${faNumber(count)} ارسال‌نشده</span>
+                    </button>`
+                      )
+                      .join('')
+                  : '<p class="small muted">🎉 هیچ روز ارسال‌نشده‌ای باقی نمانده است.</p>'
+              }
+            </div>
+          </div>
         </div>
-      </section>
+      </details>
 
-      <section class="panel">
-        <h3>⏳ روزهای دارای سفارش ارسال‌نشده</h3>
-        <div class="stack">
-          ${
-            unshippedDays.length
-              ? unshippedDays
-                  .map(
-                    ([day, count]) => `
-                <button type="button" class="btn justify-between" data-go="unshipped_day:${esc(day)}">
-                  <span>${displayJalali(day)}</span>
-                  <span class="pill pill-warn">${faNumber(count)} ارسال‌نشده</span>
-                </button>`
-                  )
-                  .join('')
-              : '<p class="small muted">🎉 هیچ روز ارسال‌نشده‌ای باقی نمانده است.</p>'
-          }
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🎨</span>
+            <span>رنگ‌ها و سایزهای پرطرفدار</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">آمار بیشتر</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="two-col">
+            <div>
+              <h4 class="small muted mb-2">رنگ‌های پرطرفدار چرم</h4>
+              ${renderBarList(colorBars)}
+            </div>
+            <div>
+              <h4 class="small muted mb-2">توزیع سایز سفارش‌ها</h4>
+              ${renderBarList(sizeBars)}
+            </div>
+          </div>
         </div>
-      </section>
-
-      <section class="panel">
-        <h3>رنگ‌های پرطرفدار چرم</h3>
-        ${renderBarList(colorBars)}
-      </section>
-      <section class="panel">
-        <h3>توزیع سایز سفارش‌ها</h3>
-        ${renderBarList(sizeBars)}
-      </section>
+      </details>
     </div>
   `;
 
@@ -21477,7 +22009,7 @@ __exports.openTeamChatModal = openTeamChatModal;
 
 __define("./src/modules/today.js", function(__require, __exports) {
 /**
- * ماژول «امروز» (میز کار روزانه لوکس، عملیات سریع و هشدارهای فوری)
+ * ماژول «امروز» (میز کار روزانه فشرده، استعلام فوری و هشدارهای امروز)
  */
 
 const { esc } = __require("./src/core/security.js");
@@ -21493,7 +22025,6 @@ function renderTodayView(root, ctx) {
   const unnotifiedBarcodes = activeOrders.filter((o) => o.barcode && !o.barcodeNotified);
   const openFollowUps = state.calls.filter((c) => !c.followUpDone && (c.followUpDate || c.missed));
   const newLinkOrders = state.linkOrders.filter((l) => l.status === 'new');
-  const openTasksCount = (state.teamChat?.tasks || []).filter((t) => !t.done).length;
   const upcomingBirthdays = state.customers
     .filter((c) => !c.archived && c.birthday)
     .map((c) => ({ ...c, daysLeft: daysUntilJalaliBirthday(c.birthday) }))
@@ -21504,191 +22035,168 @@ function renderTodayView(root, ctx) {
     .filter((o) => o.status !== 'cancelled')
     .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
 
+  const topUnshipped = unshipped.slice(0, 2);
+  const topBirthdays = upcomingBirthdays.slice(0, 2);
+  const topFollowUps = openFollowUps.slice(0, 2);
+
   root.innerHTML = `
-    <section class="hero-banner">
-      <div>
+    <section class="hero-banner today-hero">
+      <div class="today-hero-copy">
         <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} 👑</h2>
-        <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} سفارش در صف ارسال و ${faNumber(openFollowUps.length)} پیگیری باز</p>
+        <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} ارسال‌نشده · ${faNumber(openFollowUps.length)} پیگیری</p>
       </div>
-      <div class="toolbar">
-        <button type="button" class="btn btn-gold" data-today-act="new-order">＋ ثبت سفارش</button>
-        <button type="button" class="btn" data-today-act="phone-lookup">🔍 استعلام شماره</button>
-        <button type="button" class="btn" data-today-act="go-packing">📦 بسته‌بندی (${faNumber(unshipped.length)})</button>
-      </div>
+      ${
+        newLinkOrders.length
+          ? `<button type="button" class="btn btn-gold btn-sm" data-today-act="open-links">🔗 ${faNumber(newLinkOrders.length)} لینک جدید</button>`
+          : ''
+      }
     </section>
 
-    <section class="panel phone-lookup-panel">
-      <div class="panel-header">
-        <h3>🔍 استعلام سریع شماره و پروفایل مشتری</h3>
-        <span class="small muted">شماره کامل، ۴ رقم آخر یا نام مشتری را وارد کنید</span>
-      </div>
+    <section class="today-lookup-bar" aria-label="استعلام سریع شماره مشتری">
       <div class="phone-lookup-row">
         <input
           type="search"
           class="input ltr flex-1"
           id="today-phone-lookup"
-          placeholder="مثلاً 09123456789 یا 6789 یا نام مشتری..."
+          placeholder="🔍 استعلام شماره (مثلاً 0912... یا ۴ رقم آخر) یا نام مشتری..."
           autocomplete="off"
         />
-        <button type="button" class="btn btn-primary btn-sm" id="today-phone-lookup-clear" hidden>پاک کردن</button>
+        <button type="button" class="btn btn-primary btn-sm" id="today-phone-lookup-clear" hidden>پاک</button>
       </div>
       <div id="today-phone-lookup-results"></div>
     </section>
 
-    <section class="kpi-grid">
+    <section class="kpi-grid today-kpi-grid">
       <button type="button" class="kpi-card hero-kpi" data-today-act="go-analytics">
-        <span class="kpi-label">فروش فعال ثبت‌شده</span>
+        <span class="kpi-label">فروش فعال</span>
         <strong class="kpi-value">${formatToman(totalSales)}</strong>
-        <span class="kpi-sub">${faNumber(activeOrders.length)} سفارش فعال · مشاهده تحلیل</span>
+        <span class="kpi-sub">${faNumber(activeOrders.length)} سفارش فعال</span>
       </button>
 
       <button type="button" class="kpi-card warn" data-today-act="go-packing">
-        <span class="kpi-label">سفارش‌های ارسال‌نشده</span>
+        <span class="kpi-label">ارسال‌نشده</span>
         <strong class="kpi-value">${faNumber(unshipped.length)}</strong>
         <span class="kpi-sub">${formatToman(unshipped.reduce((s, o) => s + (o.amount || 0), 0))}</span>
       </button>
 
       <button type="button" class="kpi-card info" data-today-act="notify-barcodes">
-        <span class="kpi-label">بارکدهای اطلاع‌رسانی‌نشده</span>
+        <span class="kpi-label">بارکد منتظر پیام</span>
         <strong class="kpi-value">${faNumber(unnotifiedBarcodes.length)}</strong>
-        <span class="kpi-sub">آماده ارسال پیامک نوبتی</span>
+        <span class="kpi-sub">ارسال پیامک نوبتی</span>
       </button>
 
       <button type="button" class="kpi-card bad" data-today-act="go-crm">
-        <span class="kpi-label">پیگیری‌ها و تماس‌های باز</span>
+        <span class="kpi-label">پیگیری و تماس</span>
         <strong class="kpi-value">${faNumber(openFollowUps.length)}</strong>
-        <span class="kpi-sub">نیازمند تماس اپراتور</span>
+        <span class="kpi-sub">صف تماس اپراتور</span>
       </button>
     </section>
 
-    <section class="panel">
-      <div class="panel-header">
-        <h3>⚡ عملیات سریع</h3>
-        <span class="small muted">دسترسی فوری به بخش‌های پرکاربرد</span>
-      </div>
-      <div class="quick-tiles">
-        <button type="button" class="quick-tile accent" data-today-act="new-order">
-          <span class="quick-tile-ic">＋</span>
-          <span>ثبت سفارش</span>
-        </button>
-        <button type="button" class="quick-tile" data-today-act="phone-lookup">
-          <span class="quick-tile-ic">🔍</span>
-          <span>استعلام شماره</span>
-        </button>
-        <button type="button" class="quick-tile" data-today-act="go-packing">
-          <span class="quick-tile-ic">📦</span>
-          <span>بسته‌بندی (${faNumber(unshipped.length)})</span>
-        </button>
-        <button type="button" class="quick-tile" data-today-act="import-excel">
-          <span class="quick-tile-ic">📥</span>
-          <span>ورود اکسل</span>
-        </button>
-        <button type="button" class="quick-tile" data-today-act="bulk-msg">
-          <span class="quick-tile-ic">💬</span>
-          <span>پیام انبوه</span>
-        </button>
-        <button type="button" class="quick-tile" data-today-act="support-chat">
-          <span class="quick-tile-ic">🎧</span>
-          <span>پشتیبانی</span>
-        </button>
-        <button type="button" class="quick-tile" data-today-act="team-tasks">
-          <span class="quick-tile-ic">✅</span>
-          <span>وظایف (${faNumber(openTasksCount)})</span>
-        </button>
-      </div>
+    <section class="quick-tiles quick-tiles-4" aria-label="عملیات سریع">
+      <button type="button" class="quick-tile accent" data-today-act="new-order">
+        <span class="quick-tile-ic">＋</span>
+        <span>سفارش</span>
+      </button>
+      <button type="button" class="quick-tile" data-today-act="go-packing">
+        <span class="quick-tile-ic">📦</span>
+        <span>ارسال (${faNumber(unshipped.length)})</span>
+      </button>
+      <button type="button" class="quick-tile" data-today-act="import-excel">
+        <span class="quick-tile-ic">📥</span>
+        <span>ورود اکسل</span>
+      </button>
+      <button type="button" class="quick-tile" data-today-act="bulk-msg">
+        <span class="quick-tile-ic">💬</span>
+        <span>پیام انبوه</span>
+      </button>
     </section>
 
-    <div class="two-col">
-      <section class="panel">
+    <div class="two-col today-lists">
+      <section class="panel today-list-panel">
         <div class="panel-header">
-          <h3>📦 سفارش‌های فوری در صف ارسال</h3>
-          <button type="button" class="btn btn-sm" data-today-act="go-orders">مشاهده همه</button>
+          <h3>📦 سفارش‌های فوری (${faNumber(unshipped.length)})</h3>
+          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-orders">مشاهده همه</button>
         </div>
         ${
-          unshipped.length
-            ? `<div class="bar-list">
-                ${unshipped
-                  .slice(0, 6)
+          topUnshipped.length
+            ? `<div class="stack gap-xs">
+                ${topUnshipped
                   .map(
                     (o) => `
-                  <div class="order-card">
+                  <div class="order-card compact-row">
                     <div class="order-card-top">
-                      <div>
+                      <div class="min-w-0">
                         <strong>#${faNumber(o.code)} · ${esc(o.customerName)}</strong>
-                        <div class="muted small">${esc(o.product)} (${esc(o.color)} / ${esc(o.size)})</div>
+                        <div class="muted small">${esc(o.product)} · ${esc(o.city)} · ${displayJalali(o.date)}</div>
                       </div>
                       <span class="pill pill-${esc(ORDER_STATUSES[o.status]?.tone || 'muted')}">
                         ${esc(ORDER_STATUSES[o.status]?.label || o.status)}
                       </span>
                     </div>
-                    <div class="toolbar justify-between">
-                      <span class="small muted">${esc(o.city)} · ${displayJalali(o.date)}</span>
-                      <button type="button" class="btn btn-sm btn-soft" data-today-open-order="${esc(o.id)}">جزئیات سفارش</button>
+                    <div class="toolbar justify-end">
+                      <button type="button" class="btn btn-sm btn-soft" data-today-open-order="${esc(o.id)}">جزئیات</button>
                     </div>
                   </div>`
                   )
                   .join('')}
               </div>`
-            : `<div class="empty-state"><strong>عالی! 🎉</strong><span>همه سفارش‌های فعال ارسال شده‌اند.</span></div>`
+            : `<p class="muted small">🎉 همه سفارش‌های فعال ارسال شده‌اند.</p>`
         }
       </section>
 
-      <section class="panel">
+      <section class="panel today-list-panel">
         <div class="panel-header">
           <h3>🎂 تولدها و پیگیری‌های امروز</h3>
-          ${
-            newLinkOrders.length
-              ? `<button type="button" class="btn btn-sm btn-gold" data-today-act="open-links">🔗 ${faNumber(newLinkOrders.length)} سفارش لینک جدید</button>`
-              : ''
-          }
+          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">مشاهده همه</button>
         </div>
 
-        <div>
-          <h4 class="small muted mb-2">تولد مشتریان تا ۷ روز آینده</h4>
-          ${
-            upcomingBirthdays.length
-              ? upcomingBirthdays
+        ${
+          topBirthdays.length
+            ? `<div class="stack gap-xs">
+                ${topBirthdays
                   .map(
                     (c) => `
-                <div class="order-card mb-2">
+                <div class="order-card compact-row">
                   <div class="order-card-top">
-                    <div>
+                    <div class="min-w-0">
                       <strong>🎂 ${esc(c.name)}</strong>
-                      <div class="small muted">${c.daysLeft === 0 ? 'امروز تولد مشتری است!' : `${faNumber(c.daysLeft)} روز دیگر`} · <span class="ltr">${esc(c.phone)}</span></div>
+                      <div class="small muted">${c.daysLeft === 0 ? 'امروز تولدش است!' : `${faNumber(c.daysLeft)} روز دیگر`} · <span class="ltr">${esc(c.phone)}</span></div>
                     </div>
-                    <button type="button" class="btn btn-sm btn-gold" data-today-bday="${esc(c.id)}">ارسال تبریک</button>
+                    <button type="button" class="btn btn-sm btn-gold" data-today-bday="${esc(c.id)}">تبریک</button>
                   </div>
                 </div>`
                   )
-                  .join('')
-              : '<p class="muted small">تولدی در ۷ روز آینده ثبت نشده است.</p>'
-          }
-        </div>
+                  .join('')}
+              </div>`
+            : ''
+        }
 
-        <hr class="divider" />
-
-        <div>
-          <h4 class="small muted mb-2">صف تماس و پیگیری اپراتور</h4>
-          ${
-            openFollowUps.length
-              ? openFollowUps
-                  .slice(0, 5)
+        ${
+          topFollowUps.length
+            ? `<div class="stack gap-xs">
+                ${topFollowUps
                   .map(
                     (call) => `
-                <div class="order-card mb-2">
+                <div class="order-card compact-row">
                   <div class="order-card-top">
-                    <div>
+                    <div class="min-w-0">
                       <strong>☎️ ${esc(call.customerName)}</strong>
                       <div class="small muted">${esc(call.topic)} · ${esc(call.summary || call.result)}</div>
                     </div>
-                    <button type="button" class="btn btn-sm btn-primary" data-today-done-call="${esc(call.id)}">✔ انجام شد</button>
+                    <button type="button" class="btn btn-sm btn-primary" data-today-done-call="${esc(call.id)}">✔ انجام</button>
                   </div>
                 </div>`
                   )
-                  .join('')
-              : '<p class="muted small">پیگیری تماس باز ندارید.</p>'
-          }
-        </div>
+                  .join('')}
+              </div>`
+            : ''
+        }
+
+        ${
+          !topBirthdays.length && !topFollowUps.length
+            ? '<p class="muted small">تولد یا پیگیری باز برای امروز ثبت نشده است.</p>'
+            : ''
+        }
       </section>
     </div>
   `;
@@ -21699,21 +22207,8 @@ function renderTodayView(root, ctx) {
       if (act === 'new-order') ctx.actions.openOrderForm();
       else if (act === 'import-excel') ctx.actions.openExcelImport?.();
       else if (act === 'bulk-msg') ctx.actions.openBulkMessaging?.();
-      else if (act === 'support-chat') ctx.actions.openSupportChat?.();
-      else if (act === 'team-tasks') ctx.actions.openTeamTasks?.();
-      else if (act === 'phone-lookup') {
-        const inp = root.querySelector('#today-phone-lookup');
-        if (inp) {
-          inp.focus();
-          inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        } else {
-          ctx.actions.openPhoneLookup?.();
-        }
-      }
       else if (act === 'go-packing') ctx.navigate('packing');
-      else if (act === 'go-parcels') ctx.navigate('parcels');
       else if (act === 'go-orders') ctx.actions.openOrdersFiltered ? ctx.actions.openOrdersFiltered({}) : ctx.navigate('orders');
-      else if (act === 'go-unshipped') ctx.actions.openOrdersFiltered ? ctx.actions.openOrdersFiltered({ shipStatus: 'unshipped' }) : ctx.navigate('orders');
       else if (act === 'go-crm') ctx.navigate('crm');
       else if (act === 'go-analytics') ctx.navigate('analytics');
       else if (act === 'open-links') ctx.actions.openLinkOrdersModal();
@@ -21800,6 +22295,14 @@ const { openDialog, showToast } = __require("./src/ui/feedback.js");
 let pendingMigrationPreview = null;
 let pendingMigrationFileName = '';
 const openToolCards = new Set();
+let pendingScrollCard = '';
+
+function openToolsCard(cardKey) {
+  if (!cardKey) return;
+  openToolCards.clear();
+  openToolCards.add(cardKey);
+  pendingScrollCard = cardKey;
+}
 
 /* ============================================================================
  * ساختار بخش‌ها و ۴ سطح دسترسی (بدون / مشاهده / خروجی / ثبت و تغییر / حذف)
@@ -22998,6 +23501,14 @@ async function renderToolsView(root, ctx) {
       else openToolCards.delete(det.dataset.toolCard);
     });
   });
+  if (pendingScrollCard) {
+    const targetCard = root.querySelector(`details[data-tool-card="${pendingScrollCard}"]`);
+    pendingScrollCard = '';
+    if (targetCard) {
+      targetCard.open = true;
+      requestAnimationFrame(() => targetCard.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    }
+  }
 
   // تغییر روش ذخیره (آفلاین / سرور)
   const modeSel = root.querySelector('#bk-mode');
@@ -23381,6 +23892,7 @@ async function renderToolsView(root, ctx) {
   });
 }
 
+__exports.openToolsCard = openToolsCard;
 __exports.renderToolsView = renderToolsView;
 
 });

@@ -653,184 +653,220 @@ function renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMa
       <p>بازه گزارش: ${esc(summary.startIso)} تا ${esc(summary.endIso)} · تاریخ چاپ: ${esc(toJalaliISO())}</p>
     </div>
 
-    <div class="panel pad-sm no-print">
-      <div class="toolbar justify-between">
-        <div class="toolbar">
-          <span class="pill pill-warn">ℹ️ سود تقریبی است</span>
-          <span class="small muted">میانگین سود قطعی (بدون سفارش‌های ناقص): <strong>${esc(fmt(curMonthly.avgProfitConfirmed, masked))}</strong> (${faNumber(curMonthly.confirmedCount)} سفارش قطعی)</span>
-        </div>
-        <label class="small toolbar">
-          <input type="checkbox" id="sum-deduct-comm" ${uiState.deductCommission ? 'checked' : ''} />
-          کسر پورسانت فروشندگان (${esc(fmt(periodSellerComm, masked))})
-        </label>
-      </div>
-    </div>
-
     <div class="kpi-grid">
-      <div class="kpi-card">
+      <div class="kpi-card hero-kpi">
         <span class="kpi-label">فروش خالص</span>
         <strong class="kpi-value">${esc(fmt(summary.netSales, masked))}</strong>
         <span class="kpi-sub">${faNumber(summary.orderCount)} سفارش · مرجوعی: ${esc(fmt(summary.totalReturns, masked))}</span>
       </div>
+      <div class="kpi-card ${displayFinalProfit >= 0 ? 'ok-bar' : 'bad-bar'}">
+        <span class="kpi-label">سود خالص دوره</span>
+        <strong class="kpi-value ${displayFinalProfit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(displayFinalProfit, masked, summary.estimatedCount > 0))}</strong>
+        <span class="kpi-sub">حاشیه: <strong>${Money.formatPctFromBp(summary.marginBp)}</strong> · ${uiState.deductCommission ? 'با کسر پورسانت' : 'پیش از پورسانت'}</span>
+      </div>
       <div class="kpi-card ${summary.ordersProfit >= 0 ? 'ok-bar' : 'bad-bar'}">
-        <span class="kpi-label">سود سفارش‌ها (قطعی / تخمینی)</span>
+        <span class="kpi-label">سود سفارش‌ها</span>
         <strong class="kpi-value ${summary.ordersProfit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(summary.ordersProfit, masked, summary.estimatedCount > 0))}</strong>
-        <span class="kpi-sub">قطعی: ${esc(fmt(summary.confirmedProfit, masked, false))} · تخمینی (${faNumber(summary.estimatedCount)}): ${esc(fmt(summary.estimatedProfit, masked, true))}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">کمیسیون درگاه و اقساط</span>
-        <strong class="kpi-value">${esc(fmt(summary.totalCommission, masked))}</strong>
-        <span class="kpi-sub">مالیات و ارزش افزوده: ${esc(fmt(summary.totalTax + summary.totalVat, masked))}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">بهای خرید + ارسال و بسته‌بندی</span>
-        <strong class="kpi-value">${esc(fmt(summary.totalBuy + summary.totalShipPack + summary.totalOtherOrderCosts, masked))}</strong>
-        <span class="kpi-sub">خرید: ${esc(fmt(summary.totalBuy, masked))} · ارسال: ${esc(fmt(summary.totalShipPack, masked))}</span>
+        <span class="kpi-sub">قطعی: ${esc(fmt(summary.confirmedProfit, masked, false))}</span>
       </div>
       <div class="kpi-card warn-bar">
-        <span class="kpi-label">هزینه‌های متفرقه + مشتریان</span>
+        <span class="kpi-label">هزینه‌های دوره</span>
         <strong class="kpi-value">${esc(fmt(summary.expensesTotal + summary.customerCostsTotal, masked))}</strong>
-        <span class="kpi-sub">متفرقه: ${esc(fmt(summary.expensesTotal, masked))} · مشتریان: ${esc(fmt(summary.customerCostsTotal, masked))}</span>
-      </div>
-      <div class="kpi-card ${displayFinalProfit >= 0 ? 'ok-bar' : 'bad-bar'}">
-        <span class="kpi-label">سود خالص دوره ${uiState.deductCommission ? '(پس از پورسانت)' : '(پیش از پورسانت)'}</span>
-        <strong class="kpi-value ${displayFinalProfit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(displayFinalProfit, masked, summary.estimatedCount > 0))}</strong>
-        <span class="kpi-sub">حاشیه سود: <strong>${Money.formatPctFromBp(summary.marginBp)}</strong> · سود تقریبی است</span>
+        <span class="kpi-sub">متفرقه: ${esc(fmt(summary.expensesTotal, masked))}</span>
       </div>
     </div>
 
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <span class="kpi-label">نقطه سربه‌سر ماهانه (Break-even)</span>
-        <strong class="kpi-value">${esc(fmt(summary.breakEvenSales, masked))}</strong>
-        <span class="kpi-sub">${summary.netSales >= summary.breakEvenSales ? '✅ از سربه‌سر عبور کرده‌اید' : '⏳ هنوز به سربه‌سر نرسیده'}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">پیش‌بینی پایان ماه (میانگین روزانه)</span>
-        <strong class="kpi-value">${esc(fmt(summary.forecastSales, masked, true))}</strong>
-        <span class="kpi-sub">سود پیش‌بینی‌شده: ${esc(fmt(summary.forecastProfit, masked, true))}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">مقایسه با ماه قبل (${esc(faMonth(prevYm))})</span>
-        <strong class="kpi-value">${deltaLabel(summary.netSales, prevSummary.netSales)} فروش</strong>
-        <span class="kpi-sub">سود: ${deltaLabel(summary.finalProfit, prevSummary.finalProfit)} · سال قبل (${esc(faNumber(yoyYm))}): ${deltaLabel(summary.netSales, yoySummary.netSales)}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">کنسلی و بیعانه‌های باز (خارج از سود)</span>
-        <strong class="kpi-value">${faNumber(summary.cancelledCount)} کنسل · ${faNumber(summary.openDepositsCount)} بیعانه</strong>
-        <span class="kpi-sub">بیعانه باز: ${esc(fmt(summary.openDepositsTotal, masked))}</span>
+    <div class="panel pad-sm no-print">
+      <div class="toolbar justify-between">
+        <span class="small muted">میانگین سود قطعی: <strong>${esc(fmt(curMonthly.avgProfitConfirmed, masked))}</strong> (${faNumber(curMonthly.confirmedCount)} سفارش)</span>
+        <label class="small toolbar">
+          <input type="checkbox" id="sum-deduct-comm" ${uiState.deductCommission ? 'checked' : ''} />
+          کسر پورسانت (${esc(fmt(periodSellerComm, masked))})
+        </label>
       </div>
     </div>
 
-    <!-- نمودار ۱۲ ماهه و تفکیک پرداخت -->
-    <div class="two-col">
-      <div class="panel">
-        <div class="panel-header">
-          <h3>📈 سود خالص ۱۲ ماه اخیر (شمسی)</h3>
-          <span class="small muted">سود تقریبی است</span>
+    <div class="tools-stack analytics-acc-stack">
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📊</span>
+            <span>شاخص‌های بیشتر و مقایسه ماهانه</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${deltaLabel(summary.netSales, prevSummary.netSales)} نسبت به ماه قبل</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">کمیسیون درگاه و اقساط</span>
+              <strong class="kpi-value">${esc(fmt(summary.totalCommission, masked))}</strong>
+              <span class="kpi-sub">مالیات و ارزش افزوده: ${esc(fmt(summary.totalTax + summary.totalVat, masked))}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">بهای خرید + ارسال و بسته‌بندی</span>
+              <strong class="kpi-value">${esc(fmt(summary.totalBuy + summary.totalShipPack + summary.totalOtherOrderCosts, masked))}</strong>
+              <span class="kpi-sub">خرید: ${esc(fmt(summary.totalBuy, masked))} · ارسال: ${esc(fmt(summary.totalShipPack, masked))}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">نقطه سربه‌سر ماهانه</span>
+              <strong class="kpi-value">${esc(fmt(summary.breakEvenSales, masked))}</strong>
+              <span class="kpi-sub">${summary.netSales >= summary.breakEvenSales ? '✅ از سربه‌سر عبور کرده‌اید' : '⏳ هنوز به سربه‌سر نرسیده'}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">پیش‌بینی پایان ماه</span>
+              <strong class="kpi-value">${esc(fmt(summary.forecastSales, masked, true))}</strong>
+              <span class="kpi-sub">سود پیش‌بینی: ${esc(fmt(summary.forecastProfit, masked, true))}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">مقایسه با ${esc(faMonth(prevYm))}</span>
+              <strong class="kpi-value">${deltaLabel(summary.netSales, prevSummary.netSales)} فروش</strong>
+              <span class="kpi-sub">سود: ${deltaLabel(summary.finalProfit, prevSummary.finalProfit)} · سال قبل: ${deltaLabel(summary.netSales, yoySummary.netSales)}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">کنسلی و بیعانه‌های باز</span>
+              <strong class="kpi-value">${faNumber(summary.cancelledCount)} کنسل · ${faNumber(summary.openDepositsCount)} بیعانه</strong>
+              <span class="kpi-sub">بیعانه باز: ${esc(fmt(summary.openDepositsTotal, masked))}</span>
+            </div>
+          </div>
         </div>
-        ${buildSvgTrendChart(monthly12.months, masked)}
-      </div>
+      </details>
 
-      <div class="panel">
-        <div class="panel-header">
-          <h3>💳 تفکیک فروش ماهانه بر اساس روش پرداخت</h3>
-          <span class="small muted">کلیک = مشاهده سفارش‌ها</span>
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📈</span>
+            <span>نمودار روند ۱۲ ماهه و روش پرداخت</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(paySplit.length)} روش پرداخت</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="two-col">
+            <div>
+              <h4 class="small muted mb-2">سود خالص ۱۲ ماه اخیر (شمسی)</h4>
+              ${buildSvgTrendChart(monthly12.months, masked)}
+            </div>
+            <div>
+              <h4 class="small muted mb-2">تفکیک فروش بر اساس روش پرداخت (کلیک = سفارش‌ها)</h4>
+              ${
+                paySplit.length
+                  ? `<div class="stack">
+                      ${paySplit
+                        .map(
+                          (ps) => `
+                        <button type="button" class="order-card clickable-card toolbar justify-between" data-pay-split="${esc(ps.payKey)}">
+                          <div>
+                            <strong>${esc(ps.label)}</strong>
+                            <div class="small muted">${faNumber(ps.ordersCount)} سفارش · سهم ${faNumber(ps.sharePct)}٪</div>
+                          </div>
+                          <div class="small">
+                            <strong>${esc(fmt(ps.sales, masked))}</strong>
+                            <div class="${ps.profit >= 0 ? 'ok-text' : 'bad-text'}">سود: ${esc(fmt(ps.profit, masked))}</div>
+                          </div>
+                        </button>`
+                        )
+                        .join('')}
+                    </div>`
+                  : '<div class="empty-state">فروشی در این دوره ثبت نشده است.</div>'
+              }
+            </div>
+          </div>
         </div>
-        ${
-          paySplit.length
-            ? `<div class="stack">
-                ${paySplit
-                  .map(
-                    (ps) => `
-                  <button type="button" class="order-card clickable-card toolbar justify-between" data-pay-split="${esc(ps.payKey)}">
-                    <div>
-                      <strong>${esc(ps.label)}</strong>
-                      <div class="small muted">${faNumber(ps.ordersCount)} سفارش · سهم ${faNumber(ps.sharePct)}٪</div>
-                    </div>
-                    <div class="small">
-                      <strong>${esc(fmt(ps.sales, masked))}</strong>
-                      <div class="${ps.profit >= 0 ? 'ok-text' : 'bad-text'}">سود: ${esc(fmt(ps.profit, masked))}</div>
-                    </div>
-                  </button>`
-                  )
-                  .join('')}
-              </div>`
-            : '<div class="empty-state">فروشی در این دوره ثبت نشده است.</div>'
-        }
-      </div>
-    </div>
+      </details>
 
-    <!-- جدول سودآوری ۵ بُعدی قابل مرتب‌سازی -->
-    <div class="panel">
-      <div class="panel-header">
-        <h3>📊 سودآوری ۵ بُعدی دوره (فروشنده، تأمین‌کننده، محصول، پرداخت، ماه)</h3>
-        <div class="chip-bar">
-          ${BREAKDOWN_DIMS.map(
-            (d) => `<button type="button" class="chip ${uiState.breakdownDim === d.key ? 'active' : ''}" data-bd-dim="${esc(d.key)}">${esc(d.label)}</button>`
-          ).join('')}
-        </div>
-      </div>
-      ${
-        sortedBreakdown.length
-          ? `<div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th><button type="button" class="sort-th" data-bd-sort="label">عنوان${sortArrow('label')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="orders">سفارش${sortArrow('orders')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="sales">فروش خالص${sortArrow('sales')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="buy">بهای خرید${sortArrow('buy')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="profit">سود${sortArrow('profit')}</button></th>
-                    <th><button type="button" class="sort-th" data-bd-sort="marginBp">حاشیه سود٪${sortArrow('marginBp')}</button></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${sortedBreakdown
-                    .map(
-                      (row) => `<tr>
-                        <td><strong>${esc(row.label)}</strong></td>
-                        <td>${faNumber(row.orders)}</td>
-                        <td>${esc(fmt(row.sales, masked))}</td>
-                        <td>${esc(fmt(row.buy, masked))}</td>
-                        <td class="${row.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(row.profit, masked))}</strong></td>
-                        <td>${Money.formatPctFromBp(row.marginBp)}</td>
-                      </tr>`
-                    )
-                    .join('')}
-                  <tr>
-                    <td><strong>جمع کل (تطابق ۱۰۰٪ با سود سفارش‌ها)</strong></td>
-                    <td><strong>${faNumber(breakdown.totals.orders)}</strong></td>
-                    <td><strong>${esc(fmt(breakdown.totals.sales, masked))}</strong></td>
-                    <td><strong>${esc(fmt(breakdown.totals.buy, masked))}</strong></td>
-                    <td class="${breakdown.totals.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(breakdown.totals.profit, masked))}</strong></td>
-                    <td><strong>${Money.formatPctFromBp(breakdown.totals.marginBp)}</strong></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>`
-          : '<div class="empty-state">سفارشی برای تحلیل سودآوری در این بازه وجود ندارد.</div>'
-      }
-    </div>
-
-    <div class="panel">
-      <div class="panel-header">
-        <h3>🧠 تحلیل کوتاه خودکار و قفل دوره</h3>
-        <div class="toolbar no-print">
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🧮</span>
+            <span>سودآوری ۵ بُعدی (فروشنده، محصول، پرداخت...)</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(sortedBreakdown.length)} ردیف</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="chip-bar">
+            ${BREAKDOWN_DIMS.map(
+              (d) => `<button type="button" class="chip ${uiState.breakdownDim === d.key ? 'active' : ''}" data-bd-dim="${esc(d.key)}">${esc(d.label)}</button>`
+            ).join('')}
+          </div>
           ${
-            !isClosed && canClose
-              ? '<button type="button" class="btn btn-sm btn-danger" id="sum-close-period">🔒 بستن ماه</button>'
-              : isClosed && canUnlock
-                ? '<button type="button" class="btn btn-sm btn-gold" id="sum-reopen-period">🔓 باز کردن ماه (با دلیل)</button>'
-                : ''
+            sortedBreakdown.length
+              ? `<div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th><button type="button" class="sort-th" data-bd-sort="label">عنوان${sortArrow('label')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="orders">سفارش${sortArrow('orders')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="sales">فروش خالص${sortArrow('sales')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="buy">بهای خرید${sortArrow('buy')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="profit">سود${sortArrow('profit')}</button></th>
+                        <th><button type="button" class="sort-th" data-bd-sort="marginBp">حاشیه سود٪${sortArrow('marginBp')}</button></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${sortedBreakdown
+                        .map(
+                          (row) => `<tr>
+                            <td><strong>${esc(row.label)}</strong></td>
+                            <td>${faNumber(row.orders)}</td>
+                            <td>${esc(fmt(row.sales, masked))}</td>
+                            <td>${esc(fmt(row.buy, masked))}</td>
+                            <td class="${row.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(row.profit, masked))}</strong></td>
+                            <td>${Money.formatPctFromBp(row.marginBp)}</td>
+                          </tr>`
+                        )
+                        .join('')}
+                      <tr>
+                        <td><strong>جمع کل</strong></td>
+                        <td><strong>${faNumber(breakdown.totals.orders)}</strong></td>
+                        <td><strong>${esc(fmt(breakdown.totals.sales, masked))}</strong></td>
+                        <td><strong>${esc(fmt(breakdown.totals.buy, masked))}</strong></td>
+                        <td class="${breakdown.totals.profit >= 0 ? 'ok-text' : 'bad-text'}"><strong>${esc(fmt(breakdown.totals.profit, masked))}</strong></td>
+                        <td><strong>${Money.formatPctFromBp(breakdown.totals.marginBp)}</strong></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>`
+              : '<div class="empty-state">سفارشی برای تحلیل سودآوری در این بازه وجود ندارد.</div>'
           }
         </div>
-      </div>
-      ${
-        insights.length
-          ? `<ul class="stack small">${insights.map((t) => `<li class="card">${esc(t)}</li>`).join('')}</ul>`
-          : '<div class="empty-state">با ثبت سفارش‌ها و هزینه‌ها، تحلیل‌های هوشمند اینجا نمایش داده می‌شوند.</div>'
-      }
+      </details>
+
+      <details class="tool-acc">
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🧠</span>
+            <span>تحلیل کوتاه و قفل دوره</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status ${isClosed ? 'warn' : 'ok'}">${isClosed ? 'ماه بسته' : 'ماه باز'}</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="toolbar no-print">
+            ${
+              !isClosed && canClose
+                ? '<button type="button" class="btn btn-sm btn-danger" id="sum-close-period">🔒 بستن ماه</button>'
+                : isClosed && canUnlock
+                  ? '<button type="button" class="btn btn-sm btn-gold" id="sum-reopen-period">🔓 باز کردن ماه (با دلیل)</button>'
+                  : ''
+            }
+          </div>
+          ${
+            insights.length
+              ? `<ul class="stack small">${insights.map((t) => `<li class="card">${esc(t)}</li>`).join('')}</ul>`
+              : '<p class="small muted">با ثبت سفارش‌ها و هزینه‌ها، تحلیل‌های هوشمند اینجا نمایش داده می‌شوند.</p>'
+          }
+        </div>
+      </details>
     </div>
   `;
 

@@ -40,10 +40,11 @@
           type="button"
           class="conn-pill"
           id="conn-status-btn"
+          title="وضعیت اتصال و همگام‌سازی"
           aria-label="وضعیت اتصال و همگام‌سازی"
         >
           <span class="conn-dot" id="conn-dot"></span>
-          <span id="conn-label">حالت محلی امن</span>
+          <span id="conn-label">محلی</span>
         </button>
 
         <button
@@ -98,6 +99,23 @@
         >
           🌓
         </button>
+
+        <div class="user-menu-wrap">
+          <button
+            type="button"
+            class="user-menu-btn"
+            id="btn-user-menu"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-label="ناحیه کاربری"
+            title="ناحیه کاربری"
+          >
+            <span class="user-menu-avatar" id="user-menu-avatar" aria-hidden="true">م</span>
+            <span class="user-menu-name" id="user-menu-name">حساب</span>
+            <span class="user-menu-chev" aria-hidden="true">▾</span>
+          </button>
+          <div class="user-menu-popover" id="user-menu-popover" role="menu" hidden></div>
+        </div>
 
         <button
           type="button"

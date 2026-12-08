@@ -11,9 +11,10 @@ import { store } from './core/store.js';
 import { crmRepo, buildAllCustomerProfiles, buildDailyCallQueue } from './core/crmEngine.js';
 import { accRepo } from './core/accountingEngine.js';
 import { ordersMetaRepo } from './core/ordersEngine.js';
-import { esc, hasPermission } from './core/security.js';
+import { esc, hasPermission, can, sessionStore } from './core/security.js';
 import { faNumber, todayLongPersian } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
+import { exportFullBackupJson } from './services/importExport.js';
 import { purgeExpiredOrderPhotos } from './services/photoStore.js';
 import { showToast, closeDialog, openDialog } from './ui/feedback.js';
 
@@ -35,7 +36,7 @@ import { openCustomerProfileModal, refreshOpenCustomerProfile } from './modules/
 import { renderCrmView, openCallFormModal, setCrmInitialState } from './modules/crm.js';
 import { renderAnalyticsView } from './modules/analytics.js';
 import { renderAccountingView, openOrderFinancialModal } from './modules/accounting.js';
-import { renderToolsView } from './modules/tools.js';
+import { renderToolsView, openToolsCard } from './modules/tools.js';
 import { openTeamChatModal } from './modules/teamChat.js';
 import { openBulkMessagingModal } from './modules/bulkMessaging.js';
 import { openSupportChatModal } from './modules/supportChat.js';
@@ -101,11 +102,15 @@ function applyTheme() {
 function applyShellPreferences() {
   const state = store.getState();
   const dial = state.settings.dial || { enabled: true, side: 'left' };
+  const dialEnabled = dial.enabled !== false;
+  const dialRight = dial.side === 'right';
   const wrap = document.getElementById('quick-dial-wrap');
   if (wrap) {
-    wrap.hidden = dial.enabled === false;
-    wrap.classList.toggle('quick-dial-right', dial.side === 'right');
+    wrap.hidden = !dialEnabled;
+    wrap.classList.toggle('quick-dial-right', dialRight);
   }
+  document.body.classList.toggle('has-quick-dial', dialEnabled);
+  document.body.classList.toggle('quick-dial-side-right', dialEnabled && dialRight);
   renderUrgentBanner();
 }
 
@@ -173,6 +178,12 @@ function updateHeaderAndBadges() {
   const roleEl = document.getElementById('footer-role-pill');
   if (roleEl) roleEl.textContent = `نقش فعال: ${role.label}`;
 
+  const opName = (state.settings.operatorName || 'کاربر').trim();
+  const avatarEl = document.getElementById('user-menu-avatar');
+  if (avatarEl) avatarEl.textContent = opName.charAt(0) || 'ک';
+  const nameEl = document.getElementById('user-menu-name');
+  if (nameEl) nameEl.textContent = opName.split(/\s+/)[0] || opName;
+
   const activeOrders = state.orders.filter((o) => !o.archived);
   const unshippedCount = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
   const profiles = buildAllCustomerProfiles(state);
@@ -224,13 +235,150 @@ function updateHeaderAndBadges() {
 }
 
 async function refreshConnectionBadge() {
+  const btn = document.getElementById('conn-status-btn');
   const dot = document.getElementById('conn-dot');
   const label = document.getElementById('conn-label');
   if (!dot || !label) return;
+  const state = store.getState();
+  const isLocal = state.settings.backendMode !== 'rest';
   const adapter = getActiveAdapter();
   const status = await adapter.healthCheck();
-  dot.className = `conn-dot ${status.ok ? '' : 'warn'}`;
-  label.textContent = status.ok ? adapter.name : 'نیاز به اتصال / ورود';
+  const isAuthed = sessionStore.isAuthenticated();
+
+  let shortLabel = 'محلی';
+  let fullTitle = 'ذخیره روی همین دستگاه';
+  let dotClass = 'conn-dot';
+
+  if (isLocal) {
+    shortLabel = 'محلی';
+    fullTitle = 'حالت محلی (ذخیره روی دستگاه)';
+    dotClass = 'conn-dot';
+  } else if (status.ok && isAuthed) {
+    shortLabel = 'متصل';
+    fullTitle = 'متصل به سرور فروشگاه';
+    dotClass = 'conn-dot';
+  } else {
+    shortLabel = 'ورود';
+    fullTitle = status.ok ? 'نیاز به ورود به حساب سرور' : 'سرور در دسترس نیست — نیاز به اتصال یا ورود';
+    dotClass = 'conn-dot warn';
+  }
+
+  dot.className = dotClass;
+  label.textContent = shortLabel;
+  if (btn) {
+    btn.title = fullTitle;
+    btn.setAttribute('aria-label', fullTitle);
+  }
+}
+
+function closeUserMenu() {
+  const pop = document.getElementById('user-menu-popover');
+  const btn = document.getElementById('btn-user-menu');
+  if (pop) pop.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function renderUserMenuPopover() {
+  const pop = document.getElementById('user-menu-popover');
+  if (!pop) return;
+  const state = store.getState();
+  const role = store.getRoleState();
+  const isAdmin = role.role === 'admin' || can(role, 'admin.roles');
+  const sessUser = sessionStore.getUser();
+  const opName = state.settings.operatorName || 'همکار';
+  const matchedUser = (state.users || []).find(
+    (u) => (u.name || '').trim().toLowerCase() === opName.trim().toLowerCase()
+  );
+  const email = sessUser?.email || matchedUser?.email || '';
+  const isRest = state.settings.backendMode === 'rest';
+  const isAuthed = sessionStore.isAuthenticated();
+
+  pop.innerHTML = `
+    <div class="um-head">
+      <div class="um-avatar" aria-hidden="true">${esc(opName.trim().charAt(0) || 'ک')}</div>
+      <div class="um-ident">
+        <strong>${esc(opName)}</strong>
+        ${email ? `<span class="um-email ltr">${esc(email)}</span>` : ''}
+        <span class="pill pill-gold um-role">${esc(role.label)}</span>
+      </div>
+    </div>
+    <div class="um-list">
+      ${
+        isAdmin
+          ? `<button type="button" class="um-item" id="um-members" role="menuitem"><span>👥</span><span>اعضا و دسترسی‌ها</span></button>
+             <button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>آمار فعالیت‌ها</span></button>`
+          : ''
+      }
+      <button type="button" class="um-item" id="um-sync-now" role="menuitem"><span>🔄</span><span>همگام‌سازی همین الان</span></button>
+      <button type="button" class="um-item" id="um-download-backup" role="menuitem"><span>⬇️</span><span>دانلود بکاپ</span></button>
+      <button type="button" class="um-item" id="um-daily-backups" role="menuitem"><span>💾</span><span>بکاپ‌های روزانه</span></button>
+      <hr class="divider" />
+      <button type="button" class="um-item um-danger" id="um-logout" role="menuitem">
+        <span>🚪</span><span>${isRest && !isAuthed ? 'ورود به حساب سرور' : 'خروج از حساب'}</span>
+      </button>
+    </div>
+  `;
+
+  pop.querySelector('#um-members')?.addEventListener('click', () => {
+    closeUserMenu();
+    openToolsCard('perms');
+    navigate('tools');
+  });
+  pop.querySelector('#um-audit')?.addEventListener('click', () => {
+    closeUserMenu();
+    openToolsCard('audit');
+    navigate('tools');
+  });
+  pop.querySelector('#um-daily-backups')?.addEventListener('click', () => {
+    closeUserMenu();
+    openToolsCard('backup');
+    navigate('tools');
+  });
+  pop.querySelector('#um-download-backup')?.addEventListener('click', () => {
+    closeUserMenu();
+    exportFullBackupJson(store.getState());
+    showToast('فایل پشتیبان دانلود شد.', 'ok');
+  });
+  pop.querySelector('#um-sync-now')?.addEventListener('click', async () => {
+    closeUserMenu();
+    try {
+      const adapter = getActiveAdapter();
+      if (store.getState().settings.backendMode === 'rest') {
+        if (!sessionStore.isAuthenticated()) {
+          showToast('ابتدا وارد حساب سرور شوید.', 'warn');
+          openToolsCard('sync');
+          navigate('tools');
+          return;
+        }
+        await adapter.pull();
+        const res = await adapter.push();
+        showToast(res.message || 'همگام‌سازی انجام شد.', 'ok');
+      } else {
+        const res = await adapter.push();
+        showToast(res.message || 'نسخه پشتیبان محلی ذخیره شد.', 'ok');
+      }
+      refreshConnectionBadge();
+    } catch (err) {
+      showToast(`خطا در همگام‌سازی: ${err.message}`, 'bad');
+    }
+  });
+  pop.querySelector('#um-logout')?.addEventListener('click', () => {
+    closeUserMenu();
+    if (sessionStore.isAuthenticated()) {
+      sessionStore.clear();
+      refreshConnectionBadge();
+      showToast('از حساب سرور خارج شدید.', 'ok');
+      openToolsCard('sync');
+      navigate('tools');
+    } else if (store.getState().settings.backendMode === 'rest') {
+      openToolsCard('sync');
+      navigate('tools');
+    } else {
+      openToolsCard('role');
+      navigate('tools');
+      showToast('برای تغییر کاربر یا خروج، نام و نقش را از بخش «نام و نقش شما» تغییر دهید.', 'ok');
+    }
+  });
 }
 
 function navigate(routeKey) {
@@ -302,7 +450,33 @@ function bindGlobalEvents() {
   document.getElementById('btn-team-chat')?.addEventListener('click', () => ctx.actions.openTeamChat());
   document.getElementById('btn-support-chat')?.addEventListener('click', () => ctx.actions.openSupportChat());
   document.getElementById('btn-link-orders')?.addEventListener('click', () => ctx.actions.openLinkOrdersModal());
-  document.getElementById('conn-status-btn')?.addEventListener('click', () => navigate('tools'));
+  document.getElementById('conn-status-btn')?.addEventListener('click', () => {
+    openToolsCard('sync');
+    navigate('tools');
+  });
+
+  // ناحیه کاربری (User Account Menu)
+  const userMenuBtn = document.getElementById('btn-user-menu');
+  const userMenuPop = document.getElementById('user-menu-popover');
+  userMenuBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!userMenuPop) return;
+    const willOpen = userMenuPop.hidden;
+    if (willOpen) {
+      renderUserMenuPopover();
+      userMenuPop.hidden = false;
+      userMenuBtn.setAttribute('aria-expanded', 'true');
+    } else {
+      closeUserMenu();
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (!userMenuPop || userMenuPop.hidden) return;
+    if (!e.target.closest('.user-menu-wrap')) closeUserMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeUserMenu();
+  });
 
   document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
     store.update((s) => {

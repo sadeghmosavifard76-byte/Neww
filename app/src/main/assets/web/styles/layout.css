@@ -108,6 +108,156 @@
   color: #2a0d14;
 }
 
+/* User Account Menu (ناحیه کاربری) */
+.user-menu-wrap {
+  position: relative;
+}
+
+.user-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 4px 10px 4px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(197, 161, 91, 0.45);
+  background: rgba(255, 252, 248, 0.13);
+  color: var(--warm-white);
+  font-size: 0.79rem;
+  font-weight: 700;
+  backdrop-filter: blur(8px);
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.user-menu-btn:hover {
+  background: rgba(255, 252, 248, 0.22);
+  border-color: var(--gold);
+}
+
+.user-menu-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--gold), #e2c588);
+  color: #2a0d14;
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.user-menu-chev {
+  font-size: 0.7rem;
+  opacity: 0.85;
+}
+
+.user-menu-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-end: 0;
+  width: min(272px, calc(100vw - 24px));
+  background: var(--surface-elevated);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--gold) 42%, var(--border));
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 10px;
+  z-index: calc(var(--z-header) + 20);
+  animation: luxDialogIn var(--dur-fast) var(--ease-lux);
+}
+
+.user-menu-popover[hidden] {
+  display: none;
+}
+
+.um-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 10px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+
+.um-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, var(--burgundy), var(--wine));
+  border: 1.5px solid var(--gold);
+  color: var(--gold);
+  font-size: 1rem;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.um-ident {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.um-ident strong {
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+
+.um-email {
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+  max-width: 185px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.um-role {
+  font-size: 0.7rem;
+  padding: 2px 8px;
+}
+
+.um-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.um-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: right;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.um-item:hover {
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+.um-item.um-danger {
+  color: var(--bad);
+}
+
+.um-item.um-danger:hover {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
 /* Primary Horizontal Navigation */
 .primary-nav {
   position: sticky;
@@ -408,7 +558,30 @@
 /* Responsive Breakpoints */
 @media (max-width: 780px) {
   .topbar {
-    padding: 10px var(--space-3);
+    padding: 8px 10px;
+  }
+  .topbar-end {
+    gap: 5px;
+  }
+  .topbar .icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    font-size: 0.92rem;
+  }
+  .topbar .conn-pill {
+    min-height: 36px;
+    padding: 4px 9px;
+    gap: 6px;
+    font-size: 0.75rem;
+  }
+  .user-menu-btn {
+    min-height: 36px;
+    padding: 3px 6px;
+    gap: 3px;
+  }
+  .user-menu-name {
+    display: none;
   }
   .brand-sub, #btn-quick-new-order {
     display: none;
@@ -417,11 +590,14 @@
     display: none;
   }
   .main-content {
-    padding: var(--space-3);
-    padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+    padding: 10px;
+    padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  }
+  .view-container {
+    gap: 10px;
   }
   .app-footer {
-    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
   }
   .bottom-nav {
     position: fixed;
@@ -432,10 +608,17 @@
     grid-template-columns: repeat(5, 1fr);
     background: var(--surface);
     border-top: 1px solid var(--border);
-    border-top-left-radius: 22px;
-    border-top-right-radius: 22px;
+    border-top-left-radius: 20px;
+    border-top-right-radius: 20px;
     box-shadow: 0 -8px 26px rgba(80, 7, 25, 0.10);
-    padding: 7px 6px calc(7px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  body.has-quick-dial .bottom-nav {
+    padding-left: 62px;
+  }
+  body.has-quick-dial.quick-dial-side-right .bottom-nav {
+    padding-left: 6px;
+    padding-right: 62px;
   }
   .bnav-item {
     position: relative;
@@ -448,12 +631,12 @@
     border: none;
     background: transparent;
     color: var(--ink-muted);
-    font-size: 1.05rem;
-    border-radius: 14px;
+    font-size: 1rem;
+    border-radius: 12px;
     transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
   }
   .bnav-item small {
-    font-size: 0.7rem;
+    font-size: 0.67rem;
     font-weight: 700;
   }
   .bnav-item.active {
@@ -464,17 +647,29 @@
     content: '';
     position: absolute;
     top: 0;
-    width: 24px;
+    width: 22px;
     height: 3px;
     border-radius: var(--radius-pill);
     background: var(--burgundy);
   }
+  /* Dock Quick Dial cleanly inside bottom-nav side slot so it NEVER covers content cards */
   .quick-dial-wrap {
-    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
-    left: 14px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    z-index: calc(var(--z-header) + 2);
+  }
+  .quick-dial-wrap.quick-dial-right {
+    left: auto;
+    right: 8px;
+  }
+  .quick-dial-fab {
+    width: 46px;
+    height: 46px;
+    font-size: 1.3rem;
+    box-shadow: 0 4px 12px rgba(80, 7, 25, 0.24);
   }
   .toast-stack {
-    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
-    right: 14px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    right: 12px;
   }
 }
