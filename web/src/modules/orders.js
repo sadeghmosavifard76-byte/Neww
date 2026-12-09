@@ -60,7 +60,6 @@ import {
   getSavedViewMode,
   renderViewToggleHtml,
   bindViewToggleEvents,
-  renderEntityCard,
 } from '../ui/listCards.js';
 import { openOrderDetailModalUnified } from './ordersDetailModal.js';
 import { openLinkOrdersModal as openLinkOrdersModalImpl, syncLinkOrderBack } from './ordersLinkModal.js';
@@ -92,11 +91,56 @@ const filters = {
   onlyFlagged: false,
   showArchived: false,
   sort: 'newest', // newest | unshipped_first | oldest | amount_desc | name_asc
+  datePreset: '', // '' | 'today' | 'yesterday' | '7d' | '30d' | 'this_month' | 'prev_month' | 'this_year'
   viewMode: 'c', // 'c' کارت | 'r' فهرست
   showAdvanced: false,
   showMoreMenu: false,
   limit: PAGE_SIZE,
 };
+
+function computeDatePresetRange(presetKey) {
+  const now = new Date();
+  const todayIso = toJalaliISO(now);
+  const [jy, jm] = todayIso.split('/').map(Number);
+  const shiftIso = (days) => toJalaliISO(new Date(now.getTime() - days * 86400000));
+  const pad2 = (n) => String(n).padStart(2, '0');
+  if (presetKey === 'today') return { dateFrom: todayIso, dateTo: todayIso, month: '' };
+  if (presetKey === 'yesterday') {
+    const y = shiftIso(1);
+    return { dateFrom: y, dateTo: y, month: '' };
+  }
+  if (presetKey === '7d') return { dateFrom: shiftIso(6), dateTo: todayIso, month: '' };
+  if (presetKey === '30d') return { dateFrom: shiftIso(29), dateTo: todayIso, month: '' };
+  if (presetKey === 'this_month') return { dateFrom: '', dateTo: '', month: `${jy}/${pad2(jm)}` };
+  if (presetKey === 'prev_month') {
+    const py = jm === 1 ? jy - 1 : jy;
+    const pm = jm === 1 ? 12 : jm - 1;
+    return { dateFrom: '', dateTo: '', month: `${py}/${pad2(pm)}` };
+  }
+  if (presetKey === 'this_year') return { dateFrom: `${jy}/01/01`, dateTo: `${jy}/12/30`, month: '' };
+  return { dateFrom: '', dateTo: '', month: '' };
+}
+
+function formatCompactTomanSummary(amount) {
+  const n = Math.round(Number(amount) || 0);
+  if (n >= 1_000_000_000) {
+    const b = (n / 1_000_000_000).toFixed(2).replace(/\.00$/, '').replace('.', '٫');
+    return `${faNumber(b)} میلیارد تومان`;
+  }
+  return formatToman(n);
+}
+
+function getPaymentBadgeMeta(order) {
+  const key = String(order?.paymentMethod || '').trim().toLowerCase();
+  const label = PAYMENT_METHODS[key] || String(order?.paymentLabel || '').trim();
+  if (!label) return null;
+  if (key.includes('torob') || label.includes('ترب')) return { label: 'ترب‌پی', cls: 'pay-pill-torob' };
+  if (key.includes('snap') || label.includes('اسنپ')) return { label: 'اسنپ‌پی', cls: 'pay-pill-snapp' };
+  if (key.includes('digi') || label.includes('دیجی')) return { label: 'دیجی‌پی', cls: 'pay-pill-digi' };
+  if (key === 'deposit' || label.includes('بیعانه')) return { label: 'بیعانه', cls: 'pay-pill-deposit' };
+  if (key === 'card' || label.includes('کارت')) return { label: 'کارت‌به‌کارت', cls: 'pay-pill-card' };
+  return { label, cls: 'pay-pill-card' };
+}
 
 /**
  * اعمال فیلتر از نمای کلی / داشبورد (data-go) پیش از رفتن به تب سفارش‌ها
@@ -237,39 +281,48 @@ export function renderOrdersView(root, ctx) {
   const getPayForOrder = (ord) =>
     calculateOrderPaymentStatus(ord, crmOmMap[ord.id] || {}, accFinMap[ord.id] || null);
 
+  const DATE_PRESETS = [
+    { key: 'today', label: 'امروز' },
+    { key: 'yesterday', label: 'دیروز' },
+    { key: '7d', label: '۷ روز اخیر' },
+    { key: '30d', label: '۳۰ روز اخیر' },
+    { key: 'this_month', label: 'این ماه' },
+    { key: 'prev_month', label: 'ماه قبل' },
+    { key: 'this_year', label: 'امسال' },
+  ];
+
   root.innerHTML = `
-    <section class="panel stack">
-      <div class="panel-header">
-        <div>
-          <h3>🛍️ مدیریت سفارش‌ها (${faNumber(list.length)} مورد)</h3>
-          <p class="muted small">جمع مبلغ این نمایش: <strong>${formatToman(totalAmount)}</strong></p>
+    <section class="panel stack ord-controls-panel">
+      <div class="ord-top-head">
+        <div class="ord-top-title">
+          <h3>🛍️ سفارش‌ها</h3>
+          <span class="ord-top-stat">${faNumber(list.length)} سفارش · <strong>${formatCompactTomanSummary(totalAmount)}</strong></span>
         </div>
-        <div class="toolbar">
-          ${canManual ? '<button type="button" class="btn btn-primary btn-sm" id="manualb">＋ سفارش دستی</button>' : ''}
-          ${canImport ? '<button type="button" class="btn btn-gold btn-sm" id="ord-import-xlsx-btn">📥 ورود اکسل</button>' : ''}
-          ${canSms ? '<button type="button" class="btn btn-sm" id="ord-barcode-queue-btn">📲 صف بارکد</button>' : ''}
-          ${renderViewToggleHtml('orders', viewMode)}
-          <button type="button" class="btn btn-sm ${filters.showMoreMenu ? 'btn-primary' : ''}" id="ord-more-btn" aria-label="منوی بیشتر">⋯</button>
+        <div class="ord-top-actions">
+          ${canManual ? '<button type="button" class="btn btn-primary btn-xs" id="manualb">＋ سفارش</button>' : ''}
+          ${canImport ? '<button type="button" class="btn btn-gold btn-xs" id="ord-import-xlsx-btn">📥 اکسل</button>' : ''}
+          ${canSms ? '<button type="button" class="btn btn-xs" id="ord-barcode-queue-btn">📲 بارکد</button>' : ''}
+          <button type="button" class="btn btn-xs ${filters.showMoreMenu ? 'btn-primary' : ''}" id="ord-more-btn" aria-label="منوی بیشتر">⋯</button>
         </div>
       </div>
 
       ${
         filters.showMoreMenu
-          ? `<div class="panel pad-sm toolbar">
-              ${canExport ? '<button type="button" class="btn btn-sm" id="ord-export-csv-btn">📊 خروجی اکسل (CSV)</button>' : ''}
-              ${canCopy ? '<button type="button" class="btn btn-sm" id="ord-copy-excel-btn">📋 کپی برای اکسل</button>' : ''}
-              ${canExport ? '<button type="button" class="btn btn-sm" id="ord-share-btn">📤 اشتراک گزارش</button>' : ''}
-              ${canPrint ? '<button type="button" class="btn btn-sm" id="ord-print-btn">🖨️ چاپ / PDF</button>' : ''}
-              ${canImport ? '<button type="button" class="btn btn-sm" id="ord-load-file-btn">📂 بارگذاری فایل دیگر</button>' : ''}
-              <button type="button" class="btn btn-sm ${filters.onlyFlagged ? 'btn-gold' : ''}" id="ord-flag-btn">★ فقط نشان‌شده‌ها</button>
-              <button type="button" class="btn btn-sm ${filters.showArchived ? 'btn-primary' : ''}" id="ord-arch-btn">🗄️ بایگانی‌شده‌ها</button>
-              ${canSms ? '<button type="button" class="btn btn-sm" id="ord-bulk-msg-btn">💬 ارسال انبوه</button>' : ''}
+          ? `<div class="ord-more-grid">
+              ${canExport ? '<button type="button" class="ord-more-tile" id="ord-export-csv-btn"><span>📊</span><span>خروجی اکسل</span></button>' : ''}
+              ${canCopy ? '<button type="button" class="ord-more-tile" id="ord-copy-excel-btn"><span>📋</span><span>کپی اکسل</span></button>' : ''}
+              ${canExport ? '<button type="button" class="ord-more-tile" id="ord-share-btn"><span>📤</span><span>اشتراک گزارش</span></button>' : ''}
+              ${canPrint ? '<button type="button" class="ord-more-tile" id="ord-print-btn"><span>🖨️</span><span>چاپ / PDF</span></button>' : ''}
+              ${canImport ? '<button type="button" class="ord-more-tile" id="ord-load-file-btn"><span>📂</span><span>بارگذاری فایل</span></button>' : ''}
+              <button type="button" class="ord-more-tile ${filters.onlyFlagged ? 'is-active-gold' : ''}" id="ord-flag-btn"><span>★</span><span>نشان‌شده‌ها</span></button>
+              <button type="button" class="ord-more-tile ${filters.showArchived ? 'is-active' : ''}" id="ord-arch-btn"><span>🗄️</span><span>بایگانی‌شده‌ها</span></button>
+              ${canSms ? '<button type="button" class="ord-more-tile" id="ord-bulk-msg-btn"><span>💬</span><span>ارسال انبوه</span></button>' : ''}
             </div>`
           : ''
       }
 
-      <!-- نوار وضعیت کاری (data-wf) -->
-      <div class="chip-bar" id="ord-wf-bar">
+      <!-- نوار وضعیت کاری فشرده (data-wf) -->
+      <div class="chip-bar ord-compact-chips" id="ord-wf-bar">
         <button type="button" class="chip ${!filters.wf ? 'active' : ''}" data-wf="">
           همه (${faNumber(activePool.length)})
         </button>
@@ -299,40 +352,47 @@ export function renderOrdersView(root, ctx) {
           </select>
           ${
             canFilter
-              ? `<button type="button" class="btn btn-sm ${filters.showAdvanced ? 'btn-primary' : ''}" id="advbtn">⚙️ فیلتر پیشرفته</button>`
+              ? `<button type="button" class="btn btn-sm ${filters.showAdvanced ? 'btn-primary' : ''}" id="advbtn">${filters.showAdvanced ? 'بستن فیلتر' : '⚙️ فیلتر پیشرفته'}</button>`
               : ''
           }
         </div>
       </div>
 
+      <!-- چیپ‌های سریع بازه تاریخ (مثل نسخه old) -->
+      <div class="ord-date-presets" role="group" aria-label="بازه تاریخ سریع">
+        ${DATE_PRESETS.map(
+          (p) => `<button type="button" class="ord-date-chip ${filters.datePreset === p.key ? 'active' : ''}" data-date-preset="${esc(p.key)}">${esc(p.label)}</button>`
+        ).join('')}
+      </div>
+
       ${
         filters.showAdvanced && canFilter
-          ? `<div class="filter-grid">
+          ? `<div class="filter-grid ord-adv-grid">
               <div class="field">
                 <label for="f-seller">فروشنده</label>
                 <select class="select" id="f-seller">
-                  <option value="">همه فروشندگان</option>
+                  <option value="">همه</option>
                   ${state.lists.sellers.map((s) => `<option value="${esc(s)}" ${filters.seller === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
                 </select>
               </div>
               <div class="field">
                 <label for="f-supplier">تأمین‌کننده</label>
                 <select class="select" id="f-supplier">
-                  <option value="">همه تأمین‌کنندگان</option>
+                  <option value="">همه</option>
                   ${state.lists.suppliers.map((s) => `<option value="${esc(s)}" ${filters.supplier === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
                 </select>
               </div>
               <div class="field">
-                <label for="f-tag">نیاز به بررسی (برچسب)</label>
+                <label for="f-tag">نیاز به بررسی</label>
                 <select class="select" id="f-tag">
-                  <option value="">همه برچسب‌ها</option>
+                  <option value="">همه</option>
                   ${REVIEW_TAGS.map((t) => `<option value="${esc(t)}" ${filters.tag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
                 </select>
               </div>
               <div class="field">
                 <label for="f-fup">پیگیری دستی</label>
                 <select class="select" id="f-fup">
-                  <option value="">همه وضعیت‌ها</option>
+                  <option value="">همه</option>
                   ${Object.entries(FOLLOWUP_STATUSES)
                     .filter(([k]) => Boolean(k))
                     .map(([k, m]) => `<option value="${esc(k)}" ${filters.followup === k ? 'selected' : ''}>${esc(m.label)}</option>`)
@@ -342,15 +402,15 @@ export function renderOrdersView(root, ctx) {
               <div class="field">
                 <label for="f-color">رنگ</label>
                 <select class="select" id="f-color">
-                  <option value="">همه رنگ‌ها</option>
+                  <option value="">همه</option>
                   ${state.lists.colors.map((c) => `<option value="${esc(c)}" ${filters.color === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
                 </select>
               </div>
               <div class="field">
                 <label for="f-size">سایز</label>
                 <select class="select" id="f-size">
-                  <option value="">همه سایزها</option>
-                  ${state.lists.sizes.map((sz) => `<option value="${esc(sz)}" ${filters.size === sz ? 'selected' : ''}>${esc(sz)}</option>`).join('')}
+                  <option value="">همه</option>
+                  ${state.lists.sizes.map((sz) => `<option value="${esc(sz)}" ${filters.size === sz ? 'selected' : ''}>${faNumber(sz)}</option>`).join('')}
                 </select>
               </div>
               ${
@@ -358,7 +418,7 @@ export function renderOrdersView(root, ctx) {
                   ? `<div class="field">
                       <label for="f-payment">روش پرداخت</label>
                       <select class="select" id="f-payment">
-                        <option value="">همه روش‌ها</option>
+                        <option value="">همه</option>
                         ${Object.entries(PAYMENT_METHODS).map(([k, lbl]) => `<option value="${esc(k)}" ${filters.payment === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
                       </select>
                     </div>`
@@ -375,24 +435,23 @@ export function renderOrdersView(root, ctx) {
                 </select>
               </div>
               <div class="field">
-                <label for="f-from">از تاریخ (شمسی)</label>
-                <div class="toolbar">
-                  <input class="input ltr flex-1" id="f-from" placeholder="1405/01/01" value="${esc(filters.dateFrom)}" />
-                  <button type="button" class="btn btn-sm" data-jalali-trigger="f-from" aria-label="انتخاب تاریخ شروع">📅</button>
+                <label for="f-from">از تاریخ</label>
+                <div class="ord-date-input-wrap">
+                  <input class="input ltr" id="f-from" placeholder="1405/01/01" value="${esc(filters.dateFrom)}" />
+                  <button type="button" class="btn btn-xs" data-jalali-trigger="f-from" aria-label="انتخاب تاریخ شروع">📅</button>
                 </div>
               </div>
               <div class="field">
-                <label for="f-to">تا تاریخ (شمسی)</label>
-                <div class="toolbar">
-                  <input class="input ltr flex-1" id="f-to" placeholder="1405/12/29" value="${esc(filters.dateTo)}" />
-                  <button type="button" class="btn btn-sm" data-jalali-trigger="f-to" aria-label="انتخاب تاریخ پایان">📅</button>
+                <label for="f-to">تا تاریخ</label>
+                <div class="ord-date-input-wrap">
+                  <input class="input ltr" id="f-to" placeholder="1405/12/29" value="${esc(filters.dateTo)}" />
+                  <button type="button" class="btn btn-xs" data-jalali-trigger="f-to" aria-label="انتخاب تاریخ پایان">📅</button>
                 </div>
               </div>
               ${
                 canPayFilter
-                  ? `<div class="field">
-                      <label>بیعانه</label>
-                      <label class="small"><input type="checkbox" id="f-dep" ${filters.onlyDeposit ? 'checked' : ''} /> فقط سفارش‌های بیعانه‌ای</label>
+                  ? `<div class="field ord-adv-full">
+                      <label class="ord-dep-check"><input type="checkbox" id="f-dep" ${filters.onlyDeposit ? 'checked' : ''} /> فقط سفارش‌های بیعانه‌ای</label>
                     </div>`
                   : ''
               }
@@ -402,15 +461,24 @@ export function renderOrdersView(root, ctx) {
 
       ${
         activeChips.length
-          ? `<div class="toolbar">
+          ? `<div class="ord-active-chips">
               ${activeChips
                 .map((c) => `<button type="button" class="pill pill-info" data-clear-filter="${esc(c.key)}">${esc(c.label)} ✕</button>`)
                 .join('')}
-              <button type="button" class="btn btn-sm" id="ord-clear-all-filters">پاک‌سازی همه فیلترها</button>
+              <button type="button" class="btn btn-xs" id="ord-clear-all-filters">پاک‌سازی همه</button>
             </div>`
           : ''
       }
     </section>
+
+    <!-- نوار خلاصه و تغییر نما (کارت / فهرست) دقیقاً مثل نسخه old -->
+    <div class="ord-summary-strip">
+      <div class="ord-summary-text">
+        <strong>${faNumber(list.length)} سفارش</strong>
+        <span class="muted">، ${formatCompactTomanSummary(totalAmount)}</span>
+      </div>
+      ${renderViewToggleHtml('orders', viewMode)}
+    </div>
 
     <section id="ord-list-area" class="stack">
       ${
@@ -505,8 +573,29 @@ export function renderOrdersView(root, ctx) {
     }
   });
 
+  root.querySelectorAll('[data-date-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.datePreset || '';
+      if (filters.datePreset === key) {
+        filters.datePreset = '';
+        filters.dateFrom = '';
+        filters.dateTo = '';
+        filters.month = '';
+      } else {
+        filters.datePreset = key;
+        const range = computeDatePresetRange(key);
+        filters.dateFrom = range.dateFrom;
+        filters.dateTo = range.dateTo;
+        filters.month = range.month;
+      }
+      filters.limit = PAGE_SIZE;
+      renderOrdersView(root, ctx);
+    });
+  });
+
   root.querySelector('#month')?.addEventListener('change', (e) => {
     filters.month = e.target.value;
+    filters.datePreset = '';
     filters.limit = PAGE_SIZE;
     renderOrdersView(root, ctx);
   });
@@ -514,6 +603,7 @@ export function renderOrdersView(root, ctx) {
   const bindSelect = (sel, key) => {
     root.querySelector(sel)?.addEventListener('change', (e) => {
       filters[key] = e.target.value;
+      if (key === 'dateFrom' || key === 'dateTo') filters.datePreset = '';
       filters.limit = PAGE_SIZE;
       renderOrdersView(root, ctx);
     });
@@ -540,6 +630,7 @@ export function renderOrdersView(root, ctx) {
       const k = btn.dataset.clearFilter;
       if (k === 'onlyDeposit' || k === 'onlyFlagged' || k === 'showArchived') filters[k] = false;
       else filters[k] = '';
+      if (k === 'month' || k === 'dateFrom' || k === 'dateTo') filters.datePreset = '';
       filters.limit = PAGE_SIZE;
       renderOrdersView(root, ctx);
     });
@@ -547,6 +638,7 @@ export function renderOrdersView(root, ctx) {
 
   root.querySelector('#ord-clear-all-filters')?.addEventListener('click', () => {
     applyOrdersFilterFromOverview({});
+    filters.datePreset = '';
     filters.color = '';
     filters.size = '';
     filters.payment = '';
@@ -652,10 +744,11 @@ export function renderOrdersView(root, ctx) {
   });
 }
 
-function renderOrderCard(o, { canSms, payStatus = null }) {
+function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null }) {
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
   const pay = payStatus || calculateOrderPaymentStatus(o);
   const bc = String(o.parcel?.barcode || o.barcode || '').trim();
+  const payBadge = getPaymentBadgeMeta(o);
 
   const cardTone = pay.cancelled
     ? 'bad'
@@ -665,58 +758,95 @@ function renderOrderCard(o, { canSms, payStatus = null }) {
         ? 'warn'
         : 'info';
 
+  const prodParts = [
+    o.product || 'محصول ثبت‌نشده',
+    o.color ? String(o.color).trim() : '',
+    o.size ? faNumber(o.size) : '',
+  ].filter(Boolean);
+  const prodLine = prodParts.join(' ');
+
+  const subMetaParts = [
+    o.displayPhone ? `<span class="ltr">${esc(o.displayPhone)}</span>` : '',
+    o.cc ? `مشتری ${faNumber(o.cc)}` : '',
+    o.date ? displayJalali(o.date) : '',
+    o.city ? esc(o.city) : '',
+  ].filter(Boolean);
+
+  const tagsHtml =
+    Array.isArray(o.tags) && o.tags.length
+      ? `<div class="oc-tags-row">
+          ${o.tags.map((tg) => `<span class="oc-warn-tag">${esc(tg)}</span>`).join('')}
+        </div>`
+      : '';
+
   const productPriceHtml = `
-    <div class="u-ord-simple-line">
-      <span class="u-ord-prod-name">${esc(o.product || 'محصول ثبت‌نشده')}</span>
-      <strong class="u-ord-amount">${formatToman(pay.gross)}</strong>
+    <div class="oc-prod-row">
+      <span class="oc-prod-title">${esc(prodLine)}</span>
+      <strong class="oc-prod-price">${formatToman(pay.gross)}</strong>
     </div>
-    ${
-      pay.hasRemaining
-        ? `<div class="u-ord-pay-pills mt-1">
-            ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false })}
-          </div>`
-        : ''
-    }
   `;
 
-  const stripHtml = bc
-    ? `<div class="u-parcel-bar u-parcel-one-line ${o.shipStatus === 'suspicious' ? 'is-warn' : 'is-ok'}">
-        <span class="u-bc-inline mono ltr">📦 ${esc(bc)}</span>
-        <button type="button" class="btn btn-sm u-bc-copy-btn" data-ord-act="copy-bc" data-id="${esc(o.id)}">📋 کپی بارکد</button>
-      </div>`
-    : '';
+  const footerBadgesHtml = [
+    payBadge ? `<span class="oc-pay-pill ${esc(payBadge.cls)}">${esc(payBadge.label)}</span>` : '',
+    pay.hasRemaining ? renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false }) : '',
+    o.seller ? `<span class="oc-seller-chip">👤 ${esc(o.seller)}</span>` : '',
+    bc
+      ? `<button type="button" class="oc-bc-chip ltr" data-ord-act="copy-bc" data-id="${esc(o.id)}" title="کپی بارکد">📦 ${esc(bc.slice(-8))} 📋</button>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('');
 
-  const actionsHtml = `
-    <div class="u-ord-two-btns">
+  const quickBtnsHtml = `
+    <div class="oc-foot-acts">
       ${
         o.displayPhone
-          ? `<a class="btn u-ord-big-btn" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>`
-          : `<span class="small muted">بدون شماره تماس</span>`
+          ? `<a class="oc-mini-btn" href="${safeUrl(`tel:${o.displayPhone}`)}" aria-label="تماس" title="تماس">📞</a>`
+          : ''
       }
       ${
         canSms
-          ? `<button type="button" class="btn btn-primary u-ord-big-btn" data-ord-act="message" data-id="${esc(o.id)}">💬 پیام</button>`
+          ? `<button type="button" class="oc-mini-btn is-primary" data-ord-act="message" data-id="${esc(o.id)}" aria-label="ارسال پیام" title="پیام">💬</button>`
           : ''
       }
     </div>
   `;
 
-  return renderEntityCard({
-    tone: cardTone,
-    classes: `clickable-row u-order-card u-order-card-simple ${o.flagged ? 'is-flagged' : ''}`,
-    attrs: `data-id="${esc(o.id)}"`,
-    codeHtml: `<span class="u-code-pill">#${faNumber(o.oc || o.code)}</span>`,
-    titleHtml: `${o.flagged ? '<span class="u-star-mark" aria-label="نشان‌شده">★</span> ' : ''}${esc(o.customerName)}`,
-    statusHtml: `<span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>`,
-    highlightHtml: productPriceHtml,
-    stripHtml,
-    actionsHtml,
-  });
+  return `
+    <article class="oc-compact tone-${esc(cardTone)} clickable-row ${o.flagged ? 'is-flagged' : ''}" data-id="${esc(o.id)}">
+      <div class="oc-top-row">
+        <div class="oc-top-right">
+          <span class="oc-code-box">${faNumber(o.oc || o.code)}</span>
+          <div class="oc-cust-stack">
+            <div class="oc-cust-name-row">
+              ${o.flagged ? '<span class="u-star-mark" aria-label="نشان‌شده">★</span>' : ''}
+              <strong class="oc-cust-name">${esc(o.customerName)}</strong>
+              ${tierInfo && tierInfo.tier !== 'VIP' ? renderTierBadgeButton(tierInfo, { compact: true, showPoints: false, customerName: o.customerName }) : ''}
+            </div>
+            ${subMetaParts.length ? `<div class="oc-cust-sub">${subMetaParts.join(' · ')}</div>` : ''}
+          </div>
+        </div>
+        <span class="oc-ship-pill is-${esc(shipMeta.tone)}"><span class="oc-ship-dot" aria-hidden="true"></span>${esc(shipMeta.label)}</span>
+      </div>
+      ${tagsHtml}
+      ${productPriceHtml}
+      <div class="oc-foot-row">
+        <div class="oc-foot-badges">${footerBadgesHtml}</div>
+        ${quickBtnsHtml}
+      </div>
+    </article>
+  `;
 }
 
-function renderOrdersCompactList(list, { canSms, getPayForOrder = null }) {
+function renderOrdersCompactList(list, { canSms, getTierForOrder = null, getPayForOrder = null }) {
   const mobileCardsHtml = list
-    .map((o) => renderOrderCard(o, { canSms, payStatus: getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o) }))
+    .map((o) =>
+      renderOrderCard(o, {
+        canSms,
+        tierInfo: getTierForOrder ? getTierForOrder(o) : null,
+        payStatus: getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o),
+      })
+    )
     .join('');
 
   return `

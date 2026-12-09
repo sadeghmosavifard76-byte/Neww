@@ -55,8 +55,9 @@ test('Stage 1: Brand logo assets, FAB + menu (all 8 actions), More sheet, and Fl
   assert.ok(appJs.includes('!dialWrap.contains(e.target)'));
   assert.ok(appJs.includes("e.key === 'Escape' && menu && !menu.hidden"));
 
-  // More sheet ("سایر بخش‌های سامانه") has 2-column grid and wired buttons
-  assert.ok(appJs.includes('more-grid'));
+  // More sheet ("منوی کامل و ابزارها") has categorized 2-column compact grids and wired buttons
+  assert.ok(appJs.includes('old-menu-grid'));
+  assert.ok(appJs.includes('old-cat-head'));
   assert.ok(appJs.includes('data-more-go'));
   assert.ok(appJs.includes('#more-link-orders'));
   assert.ok(appJs.includes('#more-widget-cfg'));

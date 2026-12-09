@@ -245,7 +245,7 @@ function updateHeaderAndBadges() {
   const urgentTotal = unshippedCount + missedCount + bdaysCount;
   const bellBadge = document.getElementById('alerts-bell-badge');
   if (bellBadge) {
-    bellBadge.textContent = faNumber(urgentTotal);
+    bellBadge.textContent = urgentTotal > 99 ? '۹۹+' : faNumber(urgentTotal);
     bellBadge.hidden = urgentTotal === 0;
   }
 
@@ -427,100 +427,61 @@ function renderCurrentView() {
   def.render(root, ctx);
 }
 
-const MORE_ROUTE_META = Object.freeze({
-  parcels: { icon: '📮', title: 'کد رهگیری پست', desc: 'ثبت، پیگیری و ارسال کد مرسوله' },
-  customers: { icon: '👥', title: 'مشتریان و باشگاه', desc: 'پرونده، تولدها، امتیاز و یادداشت' },
-  analytics: { icon: '📊', title: 'نمای کلی و تحلیل', desc: 'نمودار فروش، شهرها و عملکرد' },
-  accounting: { icon: '🧮', title: 'حسابداری', desc: 'درآمد، هزینه‌ها و سود خالص' },
-  tools: { icon: '⚙️', title: 'ابزارها و امنیت', desc: 'اتصال سرور، پشتیبان و دسترسی‌ها' },
-});
-
 function openMobileMoreSheet() {
   const role = store.getRoleState();
   const isDark = (store.getState().settings.theme || 'light') === 'dark';
-  const extraRoutes = ['parcels', 'customers', 'analytics', 'accounting', 'tools'].filter((r) =>
-    hasPermission(role, ROUTES[r].permission)
-  );
-  const routeCards = extraRoutes
-    .map((r) => {
-      const m = MORE_ROUTE_META[r] || { icon: '📌', title: ROUTES[r].title, desc: 'مشاهده بخش' };
-      return `
-        <button type="button" class="more-card" data-more-go="${esc(r)}">
-          <span class="more-ic" aria-hidden="true">${m.icon}</span>
-          <strong class="more-title">${esc(m.title)}</strong>
-          <span class="more-desc">${esc(m.desc)}</span>
-        </button>
-      `;
-    })
-    .join('');
+  const hasRoute = (r) => ROUTES[r] && hasPermission(role, ROUTES[r].permission);
+  const tileBtn = ({ icon, title, attr = '', id = '' }) => `
+    <button type="button" class="old-menu-tile" ${id ? `id="${id}"` : ''} ${attr}>
+      <span class="old-menu-ic" aria-hidden="true">${icon}</span>
+      <span class="old-menu-lbl">${esc(title)}</span>
+    </button>
+  `;
 
-  const quickActionsHtml = `
-    <div class="more-section-title">⚡ ثبت و دسترسی سریع</div>
-    <div class="more-quick-grid">
-      <button type="button" class="dial-action dial-tile" data-more-dial="new-order">
-        <span class="dial-circle" aria-hidden="true">🛍️</span>
-        <span class="dial-label">ثبت سفارش</span>
-      </button>
-      <button type="button" class="dial-action dial-tile" data-more-dial="phone-lookup">
-        <span class="dial-circle" aria-hidden="true">🔍</span>
-        <span class="dial-label">استعلام شماره</span>
-      </button>
-      <button type="button" class="dial-action dial-tile" data-more-dial="import-excel">
-        <span class="dial-circle" aria-hidden="true">📥</span>
-        <span class="dial-label">ورود اکسل</span>
-      </button>
-      <button type="button" class="dial-action dial-tile" data-more-dial="new-call">
-        <span class="dial-circle" aria-hidden="true">☎️</span>
-        <span class="dial-label">ثبت تماس</span>
-      </button>
-      <button type="button" class="dial-action dial-tile" data-more-dial="import-receipt">
-        <span class="dial-circle" aria-hidden="true">📄</span>
-        <span class="dial-label">رسید پست</span>
-      </button>
-      <button type="button" class="dial-action dial-tile" data-more-dial="bulk-msg">
-        <span class="dial-circle" aria-hidden="true">💬</span>
-        <span class="dial-label">پیام انبوه</span>
-      </button>
-      <button type="button" class="dial-action dial-tile" data-more-dial="support-chat">
-        <span class="dial-circle" aria-hidden="true">🎧</span>
-        <span class="dial-label">پشتیبانی</span>
-      </button>
-      <button type="button" class="dial-action dial-tile" data-more-dial="team-chat">
-        <span class="dial-circle" aria-hidden="true">👥</span>
-        <span class="dial-label">چت تیمی</span>
-      </button>
+  const catHead = (icon, title) => `
+    <div class="old-cat-head">
+      <span class="old-cat-gem" aria-hidden="true">◆</span>
+      <span class="old-cat-ic" aria-hidden="true">${icon}</span>
+      <span class="old-cat-lbl">${esc(title)}</span>
+      <span class="old-cat-line" aria-hidden="true"></span>
     </div>
   `;
 
   openDialog({
-    title: 'منو و دسترسی سریع',
+    title: '☰ منو',
     html: `
-      <div class="more-sheet-banner">
-        <img src="./assets/emperor-logo.webp" alt="" class="more-sheet-logo" width="38" height="38" />
-        <div>
-          <strong>امپراطور چرم</strong>
-          <span class="more-sheet-sub">ثبت سریع، بخش‌ها و تنظیمات سامانه</span>
+      <div class="old-menu-sheet">
+        ${catHead('💬', 'ارتباط و تیم')}
+        <div class="old-menu-grid">
+          ${tileBtn({ icon: '👥', title: 'گروه و چت تیم', attr: 'data-more-dial="team-chat"' })}
+          ${tileBtn({ icon: '📨', title: 'ارسال انبوه پیام', attr: 'data-more-dial="bulk-msg"' })}
+          ${tileBtn({ icon: '🎧', title: 'میز پشتیبانی', attr: 'data-more-dial="support-chat"' })}
+          ${tileBtn({ icon: '☎️', title: 'ثبت تماس CRM', attr: 'data-more-dial="new-call"' })}
         </div>
-      </div>
-      ${quickActionsHtml}
-      <div class="more-section-title">📂 بخش‌ها و تنظیمات</div>
-      <div class="more-grid">
-        ${routeCards}
-        <button type="button" class="more-card is-gold" id="more-link-orders">
-          <span class="more-ic" aria-hidden="true">🔗</span>
-          <strong class="more-title">سفارش‌های لینک</strong>
-          <span class="more-desc">بررسی و تأیید سفارش‌های آنلاین</span>
-        </button>
-        <button type="button" class="more-card is-accent" id="more-widget-cfg">
-          <span class="more-ic" aria-hidden="true">✨</span>
-          <strong class="more-title">ویجت من</strong>
-          <span class="more-desc">شخصی‌سازی آیکون و شکل دکمه شناور</span>
-        </button>
-        <button type="button" class="more-card" id="more-theme-toggle">
-          <span class="more-ic" aria-hidden="true">${isDark ? '☀️' : '🌙'}</span>
-          <strong class="more-title">${isDark ? 'حالت روشن' : 'حالت تاریک'}</strong>
-          <span class="more-desc">تغییر پوسته روشن و تاریک سامانه</span>
-        </button>
+
+        ${catHead('🧾', 'سفارش‌ها و ارسال')}
+        <div class="old-menu-grid">
+          ${tileBtn({ icon: '➕', title: 'ثبت سفارش دستی', attr: 'data-more-dial="new-order"' })}
+          ${tileBtn({ icon: '📎', title: 'افزودن فایل / رسید', attr: 'data-more-dial="import-receipt"' })}
+          ${tileBtn({ icon: '📥', title: 'ورود اکسل سفارش', attr: 'data-more-dial="import-excel"' })}
+          ${tileBtn({ icon: '🔍', title: 'استعلام شماره', attr: 'data-more-dial="phone-lookup"' })}
+          ${hasRoute('parcels') ? tileBtn({ icon: '📮', title: 'کد رهگیری پست', attr: 'data-more-go="parcels"' }) : ''}
+          ${tileBtn({ icon: '🔗', title: 'سفارش‌های لینکی', id: 'more-link-orders' })}
+        </div>
+
+        ${catHead('💾', 'مدیریت، مالی و داده')}
+        <div class="old-menu-grid">
+          ${hasRoute('accounting') ? tileBtn({ icon: '🧮', title: 'حسابداری', attr: 'data-more-go="accounting"' }) : ''}
+          ${hasRoute('customers') ? tileBtn({ icon: '👤', title: 'مشتریان و باشگاه', attr: 'data-more-go="customers"' }) : ''}
+          ${hasRoute('analytics') ? tileBtn({ icon: '📊', title: 'نمای کلی و تحلیل', attr: 'data-more-go="analytics"' }) : ''}
+          ${hasRoute('tools') ? tileBtn({ icon: '💾', title: 'پشتیبان و ابزارها', attr: 'data-more-go="tools"' }) : ''}
+        </div>
+
+        ${catHead('⋯', 'سایر')}
+        <div class="old-menu-grid">
+          ${tileBtn({ icon: '✨', title: 'ویجت من', id: 'more-widget-cfg' })}
+          ${tileBtn({ icon: isDark ? '☀️' : '🌙', title: isDark ? 'حالت روشن' : 'حالت تاریک', id: 'more-theme-toggle' })}
+        </div>
       </div>
     `,
     onMount(body, close) {
