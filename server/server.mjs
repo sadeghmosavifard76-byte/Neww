@@ -19,6 +19,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -455,7 +456,17 @@ function readJsonBody(req, limit = MAX_BODY_BYTES) {
       chunks.push(chunk);
     });
     req.on('end', () => {
-      const text = Buffer.concat(chunks).toString('utf8').trim();
+      let raw = Buffer.concat(chunks);
+      if (String(req.headers['content-encoding'] || '').toLowerCase() === 'gzip') {
+        try {
+          raw = zlib.gunzipSync(raw, { maxOutputLength: limit });
+        } catch (e) {
+          const tooBig = e && e.code === 'ERR_BUFFER_TOO_LARGE';
+          reject(Object.assign(new Error(tooBig ? 'حجم درخواست بیش از حد مجاز است.' : 'فشرده‌سازی نامعتبر است.'), { status: tooBig ? 413 : 400 }));
+          return;
+        }
+      }
+      const text = raw.toString('utf8').trim();
       if (!text) {
         resolve({});
         return;
@@ -494,12 +505,19 @@ function setCommonHeaders(req, res) {
 
 function sendJson(req, res, status, payload) {
   setCommonHeaders(req, res);
-  res.writeHead(status, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-  });
-  res.end(JSON.stringify(payload));
+  };
+  let body = Buffer.from(JSON.stringify(payload), 'utf8');
+  if (body.length > 65536 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
+    body = zlib.gzipSync(body);
+    headers['Content-Encoding'] = 'gzip';
+    headers.Vary = 'Accept-Encoding';
+  }
+  res.writeHead(status, headers);
+  res.end(body);
 }
 
 // اثر انگشت رمز: با تغییر رمز، ورودهای قبلی همان نقش باطل می‌شوند

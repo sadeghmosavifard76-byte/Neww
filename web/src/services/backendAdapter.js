@@ -177,8 +177,25 @@ class DockerRestAdapter {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), String(path).startsWith("/sync") ? 300000 : 12000);
     try {
+      let body = options.body;
+      // بدنه‌های بزرگ همگام‌سازی فشرده می‌شوند تا روی اینترنت موبایل قطع نشوند
+      if (
+        typeof body === 'string' &&
+        body.length > 200000 &&
+        String(path).startsWith('/sync') &&
+        typeof CompressionStream === 'function'
+      ) {
+        try {
+          const stream = new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'));
+          body = new Uint8Array(await new Response(stream).arrayBuffer());
+          headers['Content-Encoding'] = 'gzip';
+        } catch {
+          body = options.body;
+        }
+      }
       const res = await fetch(`${this.baseUrl}${path}`, {
         ...options,
+        body,
         headers,
         signal: controller.signal,
       });
