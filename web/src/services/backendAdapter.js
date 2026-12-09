@@ -175,7 +175,7 @@ class DockerRestAdapter {
       ...(options.headers || {}),
     };
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), String(path).startsWith("/sync") ? 300000 : 12000);
     try {
       const res = await fetch(`${this.baseUrl}${path}`, {
         ...options,
