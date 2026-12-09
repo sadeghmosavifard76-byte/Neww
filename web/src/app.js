@@ -18,6 +18,7 @@ import { getActiveAdapter } from './services/backendAdapter.js';
 import { exportFullBackupJson } from './services/importExport.js';
 import { purgeExpiredOrderPhotos } from './services/photoStore.js';
 import { showToast, closeDialog, openDialog } from './ui/feedback.js';
+import { installMessageLinkLogger } from './services/messaging.js';
 import { serverIsReachable, requireLogin, logoutAndReload } from './ui/loginGate.js';
 
 import { renderTodayView } from './modules/today.js';
@@ -674,6 +675,7 @@ async function bootstrap() {
     await requireLogin();
   }
   bindGlobalEvents();
+  installMessageLinkLogger();
   bindGlobalTierBadgeHandler();
   const handleStateChange = () => {
     renderCurrentView();
