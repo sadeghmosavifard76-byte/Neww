@@ -4924,3 +4924,12 @@ button.kpi-card:hover {
 
 
 
+
+/* صفحه ورود اجباری */
+.login-gate{position:fixed;inset:0;z-index:99999;background:var(--bg,#14110f);display:flex;align-items:center;justify-content:center;padding:16px}
+.login-gate-card{width:100%;max-width:340px;display:flex;flex-direction:column;gap:12px;text-align:center}
+.login-gate-card img{margin:0 auto;border-radius:20px}
+.login-gate-card h2{margin:0}
+.login-gate-card p{margin:0;opacity:.8}
+.login-gate-err{color:#e5484d;opacity:1!important}
+body.gate-locked .main-content,body.gate-locked header,body.gate-locked nav{visibility:hidden}

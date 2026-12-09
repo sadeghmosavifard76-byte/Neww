@@ -18,6 +18,7 @@ import { getActiveAdapter } from './services/backendAdapter.js';
 import { exportFullBackupJson } from './services/importExport.js';
 import { purgeExpiredOrderPhotos } from './services/photoStore.js';
 import { showToast, closeDialog, openDialog } from './ui/feedback.js';
+import { serverIsReachable, requireLogin, logoutAndReload } from './ui/loginGate.js';
 
 import { renderTodayView } from './modules/today.js';
 import {
@@ -391,12 +392,8 @@ function renderUserMenuPopover() {
   });
   pop.querySelector('#um-logout')?.addEventListener('click', () => {
     closeUserMenu();
-    if (sessionStore.isAuthenticated()) {
-      sessionStore.clear();
-      refreshConnectionBadge();
-      showToast('از حساب سرور خارج شدید.', 'ok');
-      openToolsCard('sync');
-      navigate('tools');
+    if (sessionStore.isAuthenticated() || store.getState().settings.backendMode === 'rest') {
+      logoutAndReload();
     } else if (store.getState().settings.backendMode === 'rest') {
       openToolsCard('sync');
       navigate('tools');
@@ -710,7 +707,11 @@ function dismissBrandSplash() {
   window.setTimeout(hideNow, 480);
 }
 
-function bootstrap() {
+async function bootstrap() {
+  if (await serverIsReachable()) {
+    dismissBrandSplash();
+    await requireLogin();
+  }
   bindGlobalEvents();
   bindGlobalTierBadgeHandler();
   const handleStateChange = () => {
