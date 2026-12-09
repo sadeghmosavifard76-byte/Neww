@@ -91,9 +91,24 @@ const ACCOUNTANT_EMAIL = (process.env.ACCOUNTANT_EMAIL || 'accountant@emperor.lo
 const ACCOUNTANT_PASSWORD = (process.env.ACCOUNTANT_PASSWORD || '').trim();
 const STAFF_EMAIL = (process.env.STAFF_EMAIL || 'staff@emperor.local').trim().toLowerCase();
 const STAFF_PASSWORD = (process.env.STAFF_PASSWORD || '').trim();
+const VIEWER_EMAIL = (process.env.VIEWER_EMAIL || 'viewer@emperor.local').trim().toLowerCase();
+const VIEWER_PASSWORD = (process.env.VIEWER_PASSWORD || '').trim();
+
+const ROUTE_ROLES = Object.freeze({
+  'GET:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff', 'viewer'],
+  'PUT:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff'],
+  'GET:/api/v1/link-orders': ['admin', 'accountant', 'staff', 'viewer'],
+  'GET:/api/v1/backups': ['admin'],
+  'POST:/api/v1/backups': ['admin'],
+});
 
 function canAccessPrivate(user) {
   return Boolean(user && (user.role === 'admin' || user.role === 'accountant'));
+}
+
+function hasRouteRole(user, routeKey) {
+  const allowed = ROUTE_ROLES[routeKey];
+  return Boolean(user && Array.isArray(allowed) && allowed.includes(user.role));
 }
 
 function isValidLinkImageDataUrl(val) {
@@ -489,7 +504,12 @@ function sendJson(req, res, status, payload) {
 
 // اثر انگشت رمز: با تغییر رمز، ورودهای قبلی همان نقش باطل می‌شوند
 function passwordVersion(role) {
-  const pw = { admin: ADMIN_PASSWORD, accountant: ACCOUNTANT_PASSWORD, staff: STAFF_PASSWORD }[role];
+  const pw = {
+    admin: ADMIN_PASSWORD,
+    accountant: ACCOUNTANT_PASSWORD,
+    staff: STAFF_PASSWORD,
+    viewer: VIEWER_PASSWORD,
+  }[role];
   return pw ? crypto.createHmac('sha256', JWT_SECRET).update(`pv:${role}:${pw}`).digest('hex').slice(0, 16) : '';
 }
 
@@ -554,6 +574,8 @@ async function handleApi(req, res, pathname) {
       role = 'accountant';
     } else if (STAFF_PASSWORD && email === STAFF_EMAIL && safeCompare(password, STAFF_PASSWORD)) {
       role = 'staff';
+    } else if (VIEWER_PASSWORD && email === VIEWER_EMAIL && safeCompare(password, VIEWER_PASSWORD)) {
+      role = 'viewer';
     }
 
     if (!role) {
@@ -643,6 +665,9 @@ async function handleApi(req, res, pathname) {
     if (!user) {
       return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
     }
+    if (!hasRouteRole(user, 'GET:/api/v1/link-orders')) {
+      return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه مشاهده سفارش‌های آنلاین را ندارد.' });
+    }
     const db = readDb();
     return sendJson(req, res, 200, {
       ok: true,
@@ -656,7 +681,7 @@ async function handleApi(req, res, pathname) {
     if (!user) {
       return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
     }
-    if (user.role !== 'admin') {
+    if (!hasRouteRole(user, 'POST:/api/v1/backups')) {
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به ایجاد پشتیبان سرور است.' });
     }
     const db = readDb();
@@ -674,7 +699,7 @@ async function handleApi(req, res, pathname) {
     if (!user) {
       return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
     }
-    if (user.role !== 'admin') {
+    if (!hasRouteRole(user, 'GET:/api/v1/backups')) {
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به مشاهده فهرست پشتیبان‌های سرور است.' });
     }
     const files = fs
@@ -691,6 +716,9 @@ async function handleApi(req, res, pathname) {
     if (!user) {
       return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
     }
+    if (!hasRouteRole(user, 'GET:/api/v1/sync/snapshot')) {
+      return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه دریافت اطلاعات سرور را ندارد.' });
+    }
     const db = readDb();
     return sendJson(req, res, 200, {
       publicPart: db.publicPart || {},
@@ -704,6 +732,9 @@ async function handleApi(req, res, pathname) {
     const user = authenticate(req);
     if (!user) {
       return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    if (!hasRouteRole(user, 'PUT:/api/v1/sync/snapshot')) {
+      return sendJson(req, res, 403, { error: 'حساب کاربری شما فقط دسترسی مشاهده دارد و مجاز به ثبت تغییر روی سرور نیست.' });
     }
     const body = await readJsonBody(req);
     const prev = readDb();

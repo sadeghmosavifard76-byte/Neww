@@ -21,7 +21,6 @@ import {
   normalizePersian,
   displayJalali,
   toJalaliISO,
-  toIntlPhone,
   toLatinDigits,
 } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
@@ -651,15 +650,10 @@ export function renderOrdersView(root, ctx) {
   });
 }
 
-function renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo = null, payStatus = null }) {
+function renderOrderCard(o, { canSms, payStatus = null }) {
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
   const pay = payStatus || calculateOrderPaymentStatus(o);
-  const intlPhone = toIntlPhone(o.displayPhone || o.phone);
-  const waUrl = intlPhone ? `https://wa.me/${intlPhone}` : '#';
-  const noteText = o.manualNote?.t || o.notes || '';
-  const badgeHtml = tierInfo
-    ? renderTierBadgeButton(tierInfo, { compact: true, customerName: o.customerName })
-    : '';
+  const bc = String(o.parcel?.barcode || o.barcode || '').trim();
 
   const cardTone = pay.cancelled
     ? 'bad'
@@ -669,111 +663,72 @@ function renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo = null, payStat
         ? 'warn'
         : 'info';
 
-  const metaItems = [
-    `<span>📅 ${displayJalali(o.date)}</span>`,
-    `<span>🏭 ${esc(o.sups.join(' + ') || o.supplier || 'نامشخص')}</span>`,
-    `<span>👤 ${esc(o.seller || '—')}</span>`,
-    o.city ? `<span>📍 ${esc(o.city)}</span>` : '',
-    o.cc ? `<span class="u-code-muted">مشتری #${faNumber(o.cc)}</span>` : '',
-  ];
-
-  const highlightHtml = `
-    <div class="u-ord-product">
-      <span class="u-ord-prod-name">👞 ${esc(o.product || 'محصول ثبت‌نشده')}</span>
-      ${
-        o.color || o.size
-          ? `<span class="small muted">(${esc([o.color, o.size ? `سایز ${o.size}` : ''].filter(Boolean).join(' · '))})</span>`
-          : ''
-      }
+  const productPriceHtml = `
+    <div class="u-ord-simple-line">
+      <span class="u-ord-prod-name">${esc(o.product || 'محصول ثبت‌نشده')}</span>
+      <strong class="u-ord-amount">${formatToman(pay.gross)}</strong>
     </div>
     ${
-      o.rt === 'x' || o.tags.length
-        ? `<div class="toolbar gap-xs mt-1">
-            ${o.rt === 'x' ? '<span class="pill pill-bad">🔄 نیاز به تعویض</span>' : ''}
-            ${o.tags.map((t) => `<span class="pill pill-warn">${esc(t)}</span>`).join('')}
+      pay.hasRemaining
+        ? `<div class="u-ord-pay-pills mt-1">
+            ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false })}
           </div>`
         : ''
     }
   `;
 
-  const financeHtml = `
-    <div class="u-ord-amount-wrap">
-      <strong class="u-ord-amount">${formatToman(pay.gross)}</strong>
-      <div class="u-ord-pay-pills">
-        ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: true })}
-      </div>
-    </div>
-  `;
-
-  const stripParts = [];
-  if (o.parcel?.barcode) {
-    stripParts.push(`
-      <div class="u-parcel-bar ${o.shipStatus === 'suspicious' ? 'is-warn' : 'is-ok'}">
-        <button type="button" class="u-bc-copy mono ltr" data-ord-act="copy-bc" data-id="${esc(o.id)}" title="کپی کد رهگیری">
-          📦 ${esc(o.parcel.barcode)} 📋
-        </button>
-        <div class="toolbar gap-xs small">
-          <span class="muted">${displayJalali(o.parcel.date)}${o.delay !== null ? ` (${faNumber(o.delay)} روز)` : ''}</span>
-          <a class="u-track-link" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(o.parcel.barcode)}`)}" target="_blank" rel="noopener noreferrer">پیگیری ↗</a>
-        </div>
-      </div>
-    `);
-  }
-  if (noteText) {
-    stripParts.push(`<div class="u-note-line small muted">📝 ${esc(noteText.slice(0, 110))}</div>`);
-  }
+  const stripHtml = bc
+    ? `<div class="u-parcel-bar u-parcel-one-line ${o.shipStatus === 'suspicious' ? 'is-warn' : 'is-ok'}">
+        <span class="u-bc-inline mono ltr">📦 ${esc(bc)}</span>
+        <button type="button" class="btn btn-sm u-bc-copy-btn" data-ord-act="copy-bc" data-id="${esc(o.id)}">📋 کپی بارکد</button>
+      </div>`
+    : '';
 
   const actionsHtml = `
-    <div class="u-ord-act-row">
-      <div class="toolbar gap-xs">
-        ${o.displayPhone ? `<a class="btn btn-sm" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>` : ''}
-        ${canSms ? `<button type="button" class="btn btn-sm" data-ord-act="message" data-id="${esc(o.id)}">💬 پیام</button>` : ''}
-        ${intlPhone && canSms ? `<a class="btn btn-sm btn-gold" href="${safeUrl(waUrl)}" target="_blank" rel="noopener noreferrer">واتساپ</a>` : ''}
-        <button type="button" class="btn btn-sm" data-ord-act="copy-addr" data-id="${esc(o.id)}" title="کپی آدرس">📋 آدرس</button>
-      </div>
-      <select class="select u-ws-select" data-ws="${esc(o.id)}" aria-label="وضعیت کاری" ${canEdit ? '' : 'disabled'}>
-        ${Object.values(WORK_STATUSES)
-          .map((w) => `<option value="${esc(w.key)}" ${o.ws === w.key ? 'selected' : ''}>${esc(w.label)}</option>`)
-          .join('')}
-      </select>
+    <div class="u-ord-two-btns">
+      ${
+        o.displayPhone
+          ? `<a class="btn u-ord-big-btn" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>`
+          : `<span class="small muted">بدون شماره تماس</span>`
+      }
+      ${
+        canSms
+          ? `<button type="button" class="btn btn-primary u-ord-big-btn" data-ord-act="message" data-id="${esc(o.id)}">💬 پیام</button>`
+          : ''
+      }
     </div>
   `;
 
   return renderEntityCard({
     tone: cardTone,
-    classes: `clickable-row u-order-card ${o.flagged ? 'is-flagged' : ''}`,
+    classes: `clickable-row u-order-card u-order-card-simple ${o.flagged ? 'is-flagged' : ''}`,
     attrs: `data-id="${esc(o.id)}"`,
     codeHtml: `<span class="u-code-pill">#${faNumber(o.oc || o.code)}</span>`,
     titleHtml: `${o.flagged ? '<span class="u-star-mark" aria-label="نشان‌شده">★</span> ' : ''}${esc(o.customerName)}`,
-    badgeHtml,
-    statusHtml: `
-      <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
-      ${
-        canFlag
-          ? `<button type="button" class="btn btn-sm u-flag-btn ${o.flagged ? 'btn-gold' : ''}" data-ord-act="flag" data-id="${esc(o.id)}" title="نشان‌گذاری">${o.flagged ? '★' : '☆'}</button>`
-          : ''
-      }
-    `,
-    metaItems,
-    highlightHtml,
-    financeHtml,
-    stripHtml: stripParts.join(''),
+    statusHtml: `<span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>`,
+    highlightHtml: productPriceHtml,
+    stripHtml,
     actionsHtml,
   });
 }
 
-function renderOrdersCompactList(list, { canEdit, canFlag, canSms, getTierForOrder = null, getPayForOrder = null }) {
+function renderOrdersCompactList(list, { canSms, getPayForOrder = null }) {
+  const mobileCardsHtml = list
+    .map((o) => renderOrderCard(o, { canSms, payStatus: getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o) }))
+    .join('');
+
   return `
-    <div class="panel pad-xs">
+    <div class="u-list-mobile-cards u-card-grid">
+      ${mobileCardsHtml}
+    </div>
+    <div class="panel pad-xs u-list-desktop-table">
       <div class="table-wrap">
         <table class="data-table u-list-table">
           <thead>
             <tr>
-              <th>کد / مشتری</th>
-              <th class="col-hide-sm">محصول</th>
+              <th>شماره و مشتری</th>
+              <th>محصول و وضعیت</th>
               <th>مبلغ و تسویه</th>
-              <th class="col-hide-sm">وضعیت کاری</th>
-              <th class="col-hide-sm">مرسوله</th>
               <th>عملیات</th>
             </tr>
           </thead>
@@ -781,47 +736,34 @@ function renderOrdersCompactList(list, { canEdit, canFlag, canSms, getTierForOrd
             ${list
               .map((o) => {
                 const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
-                const tInfo = getTierForOrder ? getTierForOrder(o) : null;
                 const pay = getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o);
                 return `<tr class="clickable-row" data-id="${esc(o.id)}">
                   <td>
                     <div class="toolbar gap-xs">
                       <strong class="u-code-pill">#${faNumber(o.oc || o.code)}</strong>
                       <strong>${esc(o.customerName)}</strong>
-                      ${tInfo ? renderTierBadgeButton(tInfo, { compact: true, customerName: o.customerName }) : ''}
                     </div>
-                    <div class="small muted">${displayJalali(o.date)} · ${esc(o.product)}</div>
-                    <div class="small muted show-sm-only">
-                      <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
-                      ${o.cc ? ` · مشتری #${faNumber(o.cc)}` : ''}
-                    </div>
-                  </td>
-                  <td class="col-hide-sm">
-                    <strong>${esc(o.product)}</strong>
-                    <div class="small muted">${esc(o.sups.join(' + ') || o.supplier)} · ${esc(o.seller)}</div>
-                  </td>
-                  <td>
-                    <strong>${formatToman(pay.gross)}</strong>
-                    <div class="toolbar gap-xs mt-1">
-                      ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: true })}
-                    </div>
-                  </td>
-                  <td class="col-hide-sm">
-                    <select class="select u-ws-select" data-ws="${esc(o.id)}" aria-label="وضعیت کاری" ${canEdit ? '' : 'disabled'}>
-                      ${Object.values(WORK_STATUSES)
-                        .map((w) => `<option value="${esc(w.key)}" ${o.ws === w.key ? 'selected' : ''}>${esc(w.label)}</option>`)
-                        .join('')}
-                    </select>
-                  </td>
-                  <td class="col-hide-sm">
-                    <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
-                    <div class="mono small ltr">${esc(o.parcel?.barcode || '—')}</div>
                   </td>
                   <td>
                     <div class="toolbar gap-xs">
-                      ${canFlag ? `<button type="button" class="btn btn-sm ${o.flagged ? 'btn-gold' : ''}" data-ord-act="flag" data-id="${esc(o.id)}">${o.flagged ? '★' : '☆'}</button>` : ''}
-                      ${o.displayPhone ? `<a class="btn btn-sm" href="${safeUrl(`tel:${o.displayPhone}`)}">📞</a>` : ''}
-                      ${canSms ? `<button type="button" class="btn btn-sm" data-ord-act="message" data-id="${esc(o.id)}">💬</button>` : ''}
+                      <span>${esc(o.product || 'محصول ثبت‌نشده')}</span>
+                      <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
+                    </div>
+                  </td>
+                  <td>
+                    <strong>${formatToman(pay.gross)}</strong>
+                    ${
+                      pay.hasRemaining
+                        ? `<div class="toolbar gap-xs mt-1">
+                            ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false })}
+                          </div>`
+                        : ''
+                    }
+                  </td>
+                  <td>
+                    <div class="toolbar gap-xs">
+                      ${o.displayPhone ? `<a class="btn btn-sm" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>` : ''}
+                      ${canSms ? `<button type="button" class="btn btn-sm btn-primary" data-ord-act="message" data-id="${esc(o.id)}">💬 پیام</button>` : ''}
                     </div>
                   </td>
                 </tr>`;
@@ -1970,70 +1912,97 @@ export function openBarcodeQueueModal(ctx) {
     }
 
     pool = getPendingPool();
-    body.innerHTML = `
-      <div class="stack">
-        ${
-          saved
-            ? `<div class="alert-warn-panel toolbar justify-between">
-                <span class="small"><strong>⏸ صف بارکد ناتمام ذخیره شده است</strong> (${faNumber(saved.sentIds?.length || 0)} از ${faNumber(saved.orderIds.length)} ارسال شده)</span>
-                <div class="toolbar">
-                  <button type="button" class="btn btn-primary btn-sm" id="bq-resume">▶ ادامه صف قبلی</button>
-                  <button type="button" class="btn btn-sm btn-danger" id="bq-discard">حذف</button>
-                </div>
-              </div>`
-            : ''
-        }
+    const firstOrder = pool[0] || null;
+    const livePreviewText = firstOrder ? buildBarcodeText(firstOrder) : '';
 
-        <div class="toolbar justify-between">
-          <strong class="small">سفارش‌های دارای بارکد و اطلاع‌رسانی‌نشده: ${faNumber(pool.length)} مورد</strong>
-          <div class="toolbar">
+    if (!pool.length && !saved) {
+      body.innerHTML = `
+        <div class="stack bq-empty-compact">
+          <div class="bq-empty-box">
+            <strong>همهٔ بارکدها اطلاع‌رسانی شده‌اند ✓</strong>
+            <span class="small muted">سفارش ارسال‌نشده‌ای در صف پیام بارکد نیست.</span>
+          </div>
+          <div class="toolbar justify-center">
             <button type="button" class="btn btn-sm btn-gold" id="bq-cam-scan">📷 اسکن بارکد با دوربین</button>
-            <select class="select" id="bq-channel" aria-label="پیام‌رسان">
-              ${MESSENGERS.map((m) => `<option value="${esc(m.id)}" ${channel === m.id ? 'selected' : ''}>${esc(m.icon)} ${esc(m.label)}</option>`).join('')}
-            </select>
           </div>
         </div>
-
-        <label class="field">
-          <span>قالب پیام بارکد (متغیرها: {name} {code} {product} {barcode})</span>
-          <textarea class="textarea" id="bq-tpl-body" rows="4">${esc(templateBody)}</textarea>
-        </label>
-
-        ${
-          pool.length
-            ? `<div class="card stack">
-                <div class="toolbar justify-between">
-                  <strong class="small">انتخاب‌شده: ${faNumber(selectedIds.size)} از ${faNumber(pool.length)}</strong>
+      `;
+    } else {
+      body.innerHTML = `
+        <div class="stack">
+          ${
+            saved
+              ? `<div class="alert-warn-panel toolbar justify-between">
+                  <span class="small"><strong>⏸ صف بارکد ناتمام ذخیره شده است</strong> (${faNumber(saved.sentIds?.length || 0)} از ${faNumber(saved.orderIds.length)} ارسال شده)</span>
                   <div class="toolbar">
-                    <button type="button" class="btn btn-sm" id="bq-sel-all">انتخاب همه</button>
-                    <button type="button" class="btn btn-sm" id="bq-sel-none">لغو همه</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="bq-resume">▶ ادامه صف قبلی</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="bq-discard">حذف صف</button>
+                  </div>
+                </div>`
+              : ''
+          }
+
+          ${
+            pool.length
+              ? `<div class="toolbar justify-between">
+                  <strong>سفارش‌های آماده اطلاع‌رسانی: ${faNumber(pool.length)} مورد</strong>
+                  <div class="toolbar">
+                    <button type="button" class="btn btn-sm btn-gold" id="bq-cam-scan">📷 اسکن بارکد</button>
+                    <select class="select" id="bq-channel" aria-label="پیام‌رسان">
+                      ${MESSENGERS.map((m) => `<option value="${esc(m.id)}" ${channel === m.id ? 'selected' : ''}>${esc(m.icon)} ${esc(m.label)}</option>`).join('')}
+                    </select>
                   </div>
                 </div>
-                <div class="scroll-y-md stack">
-                  ${pool
-                    .map(
-                      (o) => `
-                    <label class="toolbar justify-between item-check-row">
-                      <span>
-                        <input type="checkbox" data-bq-chk="${esc(o.id)}" ${selectedIds.has(o.id) ? 'checked' : ''} />
-                        <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
-                        <span class="small muted mono ltr">${esc(o.parcel?.barcode || o.barcode)}</span>
-                      </span>
-                      <button type="button" class="btn btn-sm" data-bq-single="${esc(o.id)}">ارسال تکی</button>
-                    </label>`
-                    )
-                    .join('')}
+
+                <div class="card stack bq-preview-card">
+                  <div class="toolbar justify-between">
+                    <strong class="small">👁️ پیش‌نمایش پیام برای ${esc(firstOrder.customerName)} (#${faNumber(firstOrder.oc || firstOrder.code)})</strong>
+                  </div>
+                  <div class="bq-live-preview" id="bq-live-preview">${esc(livePreviewText)}</div>
+                  <details class="od-acc">
+                    <summary class="small">✏️ ویرایش متن پیش‌فرض پیام</summary>
+                    <div class="mt-2">
+                      <textarea class="textarea" id="bq-tpl-body" rows="4">${esc(templateBody)}</textarea>
+                    </div>
+                  </details>
                 </div>
-              </div>
-              <div class="toolbar justify-end">
-                <button type="button" class="btn btn-primary" id="bq-start" ${selectedIds.size === 0 ? 'disabled' : ''}>
-                  🚀 شروع ارسال نوبتی بارکد (${faNumber(selectedIds.size)} سفارش)
-                </button>
-              </div>`
-            : '<div class="empty-state"><strong>همه بارکدها اطلاع‌رسانی شده‌اند ✔</strong><span class="small muted">سفارش جدیدی با بارکد ارسال‌نشده در صف نیست.</span></div>'
-        }
-      </div>
-    `;
+
+                <div class="card stack">
+                  <div class="toolbar justify-between">
+                    <strong class="small">انتخاب‌شده: ${faNumber(selectedIds.size)} از ${faNumber(pool.length)}</strong>
+                    <div class="toolbar">
+                      <button type="button" class="btn btn-sm" id="bq-sel-all">انتخاب همه</button>
+                      <button type="button" class="btn btn-sm" id="bq-sel-none">لغو همه</button>
+                    </div>
+                  </div>
+                  <div class="scroll-y-md stack">
+                    ${pool
+                      .map(
+                        (o) => `
+                      <label class="toolbar justify-between item-check-row">
+                        <span>
+                          <input type="checkbox" data-bq-chk="${esc(o.id)}" ${selectedIds.has(o.id) ? 'checked' : ''} />
+                          <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
+                          <span class="small muted mono ltr">${esc(o.parcel?.barcode || o.barcode)}</span>
+                        </span>
+                        <button type="button" class="btn btn-sm" data-bq-single="${esc(o.id)}">ارسال تکی</button>
+                      </label>`
+                      )
+                      .join('')}
+                  </div>
+                </div>
+                <div class="toolbar justify-end">
+                  <button type="button" class="btn btn-primary" id="bq-start" ${selectedIds.size === 0 ? 'disabled' : ''}>
+                    🚀 شروع ارسال نوبتی بارکد (${faNumber(selectedIds.size)} سفارش)
+                  </button>
+                </div>`
+              : `<div class="bq-empty-box">
+                  <strong>همهٔ بارکدها اطلاع‌رسانی شده‌اند ✓</strong>
+                </div>`
+          }
+        </div>
+      `;
+    }
 
     body.querySelector('#bq-resume')?.addEventListener('click', () => {
       if (!saved) return;
@@ -2056,6 +2025,10 @@ export function openBarcodeQueueModal(ctx) {
 
     body.querySelector('#bq-tpl-body')?.addEventListener('input', (e) => {
       templateBody = e.target.value;
+      const previewEl = body.querySelector('#bq-live-preview');
+      if (previewEl && firstOrder) {
+        previewEl.textContent = buildBarcodeText(firstOrder);
+      }
     });
 
     body.querySelector('#bq-cam-scan')?.addEventListener('click', () => {

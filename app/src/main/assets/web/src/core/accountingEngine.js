@@ -33,7 +33,7 @@ export const PAYMENT_METHOD_KEYS = Object.freeze([
   { key: 'other', label: 'سایر' },
 ]);
 
-export const INSTALLMENT_PLATFORMS = Object.freeze(['snap', 'digi', 'torob']);
+const INSTALLMENT_PLATFORMS = Object.freeze(['snap', 'digi', 'torob']);
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   { key: 'pack', label: 'بسته‌بندی', icon: '📦' },
@@ -97,7 +97,7 @@ export function detectProductCategory(productName) {
   return 'سایر محصولات';
 }
 
-export function newUuid() {
+function newUuid() {
   if (globalThis.crypto?.randomUUID) {
     return crypto.randomUUID();
   }

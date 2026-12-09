@@ -11,11 +11,11 @@ import { esc } from '../core/security.js';
 import { toLatinDigits, faNumber } from '../core/jalali.js';
 import { showToast } from '../ui/feedback.js';
 
-export function isCameraScanSupported() {
+function isCameraScanSupported() {
   return Boolean(globalThis.navigator?.mediaDevices?.getUserMedia);
 }
 
-export function isNativeBarcodeDetectorSupported() {
+function isNativeBarcodeDetectorSupported() {
   return typeof globalThis.BarcodeDetector === 'function';
 }
 

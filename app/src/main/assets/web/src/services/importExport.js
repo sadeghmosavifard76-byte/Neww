@@ -28,7 +28,7 @@ export function downloadBlob(filename, content, mimeType = 'text/plain;charset=u
 /**
  * ستون‌های استاندارد خروجی سفارش‌ها (مطابق جدول HD سامانه مرجع)
  */
-export const ORDER_EXPORT_HEADERS = Object.freeze([
+const ORDER_EXPORT_HEADERS = Object.freeze([
   'کد سفارش', 'کد مشتری', 'تاریخ', 'نام مشتری', 'موبایل', 'شهر', 'کدپستی', 'آدرس',
   'محصول', 'رنگ', 'سایز', 'مبلغ (تومان)', 'بیعانه (تومان)',
   'روش پرداخت', 'فروشنده', 'تأمین‌کننده', 'وضعیت ارسال', 'وضعیت کاری',

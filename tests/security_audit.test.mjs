@@ -30,6 +30,8 @@ function startTestServer(envOverrides = {}) {
       ADMIN_PASSWORD: 'AdminTestPassword!99',
       STAFF_EMAIL: 'staff@test.local',
       STAFF_PASSWORD: 'StaffTestPassword!99',
+      VIEWER_EMAIL: 'viewer@test.local',
+      VIEWER_PASSWORD: 'ViewerTestPassword!99',
       ...envOverrides,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -52,6 +54,7 @@ function startTestServer(envOverrides = {}) {
 
   return {
     baseUrl,
+    tmpDir,
     ready,
     async stop() {
       child.kill('SIGTERM');
@@ -278,3 +281,134 @@ test('server.mjs security hardening: headers, no wildcard CORS, 128-bit link IDs
     await srv.stop();
   }
 });
+
+test('server.mjs Prompt 2 verification: viewer RBAC 403, missing expectedRev 409, corrupt DB 503, 50 wrong-password lockout, and bulk link-order rate limit', async () => {
+  const srv = startTestServer({ LINK_RATE_MAX: '5', API_RATE_MAX: '400' });
+  await srv.ready;
+
+  try {
+    // 1. Admin seeds public + private data (including an XSS string to confirm escaping on output)
+    const adminLoginRes = await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@test.local', password: 'AdminTestPassword!99' }),
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const { accessToken: adminToken } = await adminLoginRes.json();
+
+    const seedPut = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        expectedRev: 1,
+        publicPart: {
+          orders: [{ id: 'ord_xss', customerName: '<img src=x onerror=alert(1)>', product: 'کیف چرم' }],
+        },
+        privatePart: {
+          accData: { expenses: [{ id: 'exp_1', amount: 9000000, note: 'محرمانه مدیر' }] },
+        },
+      }),
+    });
+    assert.equal(seedPut.status, 200);
+    const seeded = await seedPut.json();
+    assert.equal(seeded.rev, 2);
+
+    // 2. PUT without expectedRev on rev > 1 must be rejected with 409 Conflict
+    const noRevPut = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ publicPart: { orders: [] } }),
+    });
+    assert.equal(noRevPut.status, 409);
+
+    // 3. Read-only viewer role: GET allowed (publicPart only, privatePart empty), PUT & backups rejected with 403
+    const viewerLoginRes = await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'viewer@test.local', password: 'ViewerTestPassword!99' }),
+    });
+    assert.equal(viewerLoginRes.status, 200);
+    const { accessToken: viewerToken, user: viewerUser } = await viewerLoginRes.json();
+    assert.equal(viewerUser.role, 'viewer');
+    assert.equal(viewerUser.hasPrivateAccess, false);
+
+    const viewerSnapRes = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      headers: { Authorization: `Bearer ${viewerToken}` },
+    });
+    assert.equal(viewerSnapRes.status, 200);
+    const viewerSnap = await viewerSnapRes.json();
+    assert.equal(viewerSnap.publicPart.orders.length, 1);
+    assert.deepEqual(viewerSnap.privatePart, {});
+    assert.equal(esc(viewerSnap.publicPart.orders[0].customerName).includes('<img'), false);
+
+    const viewerPutRes = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${viewerToken}` },
+      body: JSON.stringify({ expectedRev: viewerSnap.rev, publicPart: { orders: [] } }),
+    });
+    assert.equal(viewerPutRes.status, 403);
+
+    const viewerBackupPost = await fetch(`${srv.baseUrl}/api/v1/backups`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${viewerToken}` },
+    });
+    assert.equal(viewerBackupPost.status, 403);
+
+    const viewerBackupGet = await fetch(`${srv.baseUrl}/api/v1/backups`, {
+      headers: { Authorization: `Bearer ${viewerToken}` },
+    });
+    assert.equal(viewerBackupGet.status, 403);
+
+    // 4. Bulk fake link-orders flood must hit 429 rate-limit
+    const linkStatuses = [];
+    for (let i = 0; i < 8; i += 1) {
+      const r = await fetch(`${srv.baseUrl}/api/v1/link-orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: `تست ${i}`,
+          phone: '09120000001',
+          product: 'کمربند چرم',
+          amount: 500000,
+        }),
+      });
+      linkStatuses.push(r.status);
+    }
+    assert.equal(linkStatuses.filter((s) => s === 201).length, 5);
+    assert.equal(linkStatuses.filter((s) => s === 429).length, 3);
+
+    // 5. Corrupt db.json returns 503 and never wipes or overwrites the file
+    const dbPath = path.join(srv.tmpDir, 'db.json');
+    const corruptPayload = '{corrupt_json_backup_check';
+    fs.writeFileSync(dbPath, corruptPayload, 'utf8');
+
+    const corruptGet = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(corruptGet.status, 503);
+
+    const corruptPut = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ expectedRev: 2, publicPart: { orders: [] } }),
+    });
+    assert.equal(corruptPut.status, 503);
+    assert.equal(fs.readFileSync(dbPath, 'utf8'), corruptPayload);
+
+    // 6. 50 wrong password attempts trigger 429 lockout after 8 fails
+    const loginStatuses = [];
+    for (let i = 0; i < 50; i += 1) {
+      const r = await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@test.local', password: `WrongPass_${i}` }),
+      });
+      loginStatuses.push(r.status);
+    }
+    assert.equal(loginStatuses.slice(0, 8).every((s) => s === 401), true);
+    assert.equal(loginStatuses.slice(8).every((s) => s === 429), true);
+  } finally {
+    await srv.stop();
+  }
+});
+

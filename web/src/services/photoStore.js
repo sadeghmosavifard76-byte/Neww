@@ -43,7 +43,7 @@ function openPhotoDb() {
  * @param {File} file
  * @returns {Promise<string>} dataURL
  */
-export function compressImageFile(file) {
+function compressImageFile(file) {
   return new Promise((resolve, reject) => {
     const mime = String(file?.type || '').toLowerCase();
     if (!file || !ALLOWED_IMAGE_MIME.has(mime)) {

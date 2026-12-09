@@ -31,7 +31,7 @@ function writePrefs(map) {
   }
 }
 
-export function isMobileViewport() {
+function isMobileViewport() {
   return typeof window !== 'undefined' && Number(window.innerWidth) > 0 && window.innerWidth <= 768;
 }
 

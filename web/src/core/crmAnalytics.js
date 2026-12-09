@@ -30,7 +30,7 @@ import {
 } from './crmEngine.js';
 import { openDialog } from '../ui/feedback.js';
 
-export const WEEKDAY_LABELS = Object.freeze([
+const WEEKDAY_LABELS = Object.freeze([
   'شنبه',
   'یکشنبه',
   'دوشنبه',
@@ -40,14 +40,14 @@ export const WEEKDAY_LABELS = Object.freeze([
   'جمعه',
 ]);
 
-export function normalizeJalaliDateStr(raw) {
+function normalizeJalaliDateStr(raw) {
   const clean = toLatinDigits(String(raw || '')).trim().replace(/-/g, '/');
   const m = clean.match(/(\d{4})\/(\d{1,2})\/(\d{1,2})/);
   if (!m) return '';
   return `${m[1]}/${m[2].padStart(2, '0')}/${m[3].padStart(2, '0')}`;
 }
 
-export function extractTimeHHMM(rawTime, rawDate = '') {
+function extractTimeHHMM(rawTime, rawDate = '') {
   const fromTime = toLatinDigits(String(rawTime || '')).trim();
   const m1 = fromTime.match(/^(\d{1,2}):(\d{2})/);
   if (m1) {
@@ -72,7 +72,7 @@ export function extractTimeHHMM(rawTime, rawDate = '') {
 /**
  * استخراج ساعت تماس (۰ تا ۲۳)؛ در صورت نبود ساعت معتبر، null برمی‌گرداند تا در سطل «نامشخص» قرار گیرد.
  */
-export function parseCallHour(call) {
+function parseCallHour(call) {
   const hhmm = extractTimeHHMM(call?.time, call?.date);
   if (hhmm) return Number(hhmm.slice(0, 2));
   const ts = Number(call?.ts);
@@ -86,7 +86,7 @@ export function parseCallHour(call) {
 /**
  * اندیس روز هفته ایرانی برای تاریخ جلالی: ۰=شنبه، ۱=یکشنبه، ...، ۶=جمعه
  */
-export function getJalaliWeekdayIndex(jalaliDate) {
+function getJalaliWeekdayIndex(jalaliDate) {
   const norm = normalizeJalaliDateStr(jalaliDate);
   if (!norm) return null;
   const [jy, jm, jd] = norm.split('/').map(Number);
@@ -96,14 +96,14 @@ export function getJalaliWeekdayIndex(jalaliDate) {
   return (utcDay + 1) % 7; // 0=Sat..6=Fri
 }
 
-export function isCallMissed(call) {
+function isCallMissed(call) {
   if (!call) return false;
   if (call.missed === true) return true;
   const res = String(call.result || '').trim();
   return res === 'بی‌پاسخ' || res === 'عدم پاسخ';
 }
 
-export function normalizeCallRecord(raw, defaultDirection = 'outbound', source = 'manual') {
+function normalizeCallRecord(raw, defaultDirection = 'outbound', source = 'manual') {
   const date = normalizeJalaliDateStr(raw?.date);
   const time = extractTimeHHMM(raw?.time, raw?.date);
   const phone = toCanonicalPhone(raw?.phone);
@@ -437,7 +437,7 @@ export function buildCallToOrderImpact(filteredCalls, orders = [], omMap = {}, m
   };
 }
 
-export function formatDurationSec(sec) {
+function formatDurationSec(sec) {
   const n = Math.max(0, Math.round(Number(sec) || 0));
   if (n === 0) return '۰ ثانیه';
   if (n < 60) return `${faNumber(n)} ثانیه`;
@@ -547,7 +547,7 @@ export function buildHistogramSvg(histogram) {
 /**
  * مودال نمایش لیست دقیق تماس‌های یک سطل (کلیک روی ستون نمودار یا ردیف اپراتور)
  */
-export function openCallsDrilldownDialog(title, calls, { onOpenProfile, onRegisterCallback } = {}) {
+function openCallsDrilldownDialog(title, calls, { onOpenProfile, onRegisterCallback } = {}) {
   openDialog({
     title: `${title} (${faNumber(calls.length)} تماس)`,
     html: calls.length

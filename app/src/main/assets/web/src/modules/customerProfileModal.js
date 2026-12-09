@@ -283,34 +283,39 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   const favProduct = p.taste?.favProduct || p.topProducts?.[0]?.[0] || '';
 
   dialog.innerHTML = `
-    <div class="dialog-header">
-      <div class="row-head-flex">
-        <div class="avatar-badge ${isVip ? 'vip' : ''}">
-          ${esc(initial)}
-          ${isVip ? '<span class="avatar-crown" title="مشتری ویژه">👑</span>' : ''}
-        </div>
-        <div class="stack">
-          <div class="toolbar">
-            <h2>${esc(p.name)}</h2>
-            <span class="prof-header-pill">#${faNumber(p.code)}</span>
-            ${renderTierBadgeButton(tierInfo, { compact: false, showPoints: true, customerName: p.name })}
-            ${p.totalRemaining > 0 ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span>` : ''}
+    <div class="dialog-header prof-header-clean">
+      <div class="prof-header-top-row">
+        <div class="row-head-flex prof-header-ident">
+          <div class="avatar-badge ${isVip ? 'vip' : ''}">
+            ${esc(initial)}
           </div>
-          <div class="toolbar prof-header-meta">
-            <span class="mono ltr">${esc(p.displayPhone)}</span>
-            ${p.city ? `<span>· 📍 ${esc(p.city)}</span>` : ''}
-            ${p.instagram ? `<span class="ltr">· @${esc(p.instagram)}</span>` : ''}
-            ${p.orders.length ? `<span>· ${faNumber(p.orderCount)} سفارش</span>` : '<span>· سرنخ / بدون سفارش</span>'}
+          <div class="stack prof-ident-copy">
+            <div class="toolbar gap-xs">
+              <h2>${esc(p.name)}</h2>
+              <span class="prof-header-pill">#${faNumber(p.code)}</span>
+              ${renderTierBadgeButton(tierInfo, { compact: true, showPoints: true, customerName: p.name })}
+            </div>
+            <div class="toolbar prof-header-meta">
+              <span class="mono ltr">${esc(p.displayPhone)}</span>
+              ${p.city ? `<span>· 📍 ${esc(p.city)}</span>` : ''}
+              ${p.instagram ? `<span class="ltr prof-ig-handle">· @${esc(p.instagram)}</span>` : ''}
+            </div>
           </div>
         </div>
+        <button type="button" class="icon-btn prof-close-corner" id="prof-close-x" aria-label="بستن پروفایل">✕</button>
       </div>
-      <div class="prof-header-actions">
-        <button type="button" class="btn btn-sm btn-gold" id="prof-new-order">＋ سفارش جدید</button>
-        <button type="button" class="btn btn-sm" id="prof-copy-phone" title="کپی شماره موبایل">📋 کپی</button>
-        <a class="btn btn-sm" href="${safeUrl(`tel:${p.displayPhone}`)}" title="تماس مستقیم">📞 تماس</a>
-        <a class="btn btn-sm" href="${safeUrl(buildMessengerUrl('sms', p.displayPhone, ''))}" title="پیامک">💬 پیامک</a>
-        <a class="btn btn-sm" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>
-        <button type="button" class="icon-btn" id="prof-close-x" aria-label="بستن پروفایل">✕</button>
+      <div class="prof-header-actions prof-actions-two-plus">
+        <a class="btn prof-primary-act" href="${safeUrl(`tel:${p.displayPhone}`)}" title="تماس مستقیم">📞 تماس</a>
+        <button type="button" class="btn btn-gold prof-primary-act" id="prof-msg-btn">💬 پیام</button>
+        <details class="prof-more-menu" id="prof-more-menu">
+          <summary class="btn prof-more-btn" aria-label="عملیات بیشتر">⋯ بیشتر</summary>
+          <div class="prof-more-popover">
+            <button type="button" class="btn btn-sm btn-gold" id="prof-new-order">＋ سفارش جدید</button>
+            <button type="button" class="btn btn-sm" id="prof-copy-phone">📋 کپی شماره</button>
+            <a class="btn btn-sm" href="${safeUrl(buildMessengerUrl('sms', p.displayPhone, ''))}">📩 پیامک مستقیم</a>
+            <a class="btn btn-sm" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -319,27 +324,30 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         p.tags.length
           ? `<div class="toolbar">
               ${p.tags.map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('')}
+              ${p.totalRemaining > 0 ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span>` : ''}
             </div>`
-          : ''
+          : p.totalRemaining > 0
+            ? `<div class="toolbar"><span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span></div>`
+            : ''
       }
 
-      <!-- 1.5. خلاصه سریع مکالمه (همه‌چیز در یک نگاه بدون نیاز به اسکرول) -->
-      <section class="card">
-        <div class="prof-glance-grid">
-          <div class="prof-glance-item">
+      <!-- 1.5. خلاصه ۳ کارتی در یک ردیف فشرده -->
+      <section class="card prof-glance-card">
+        <div class="prof-glance-row">
+          <div class="prof-glance-cell">
             <span class="small muted">🛍️ آخرین خرید</span>
-            <strong>${lastOrder ? esc(lastOrder.product) : 'هنوز خرید ثبت نشده'}</strong>
-            <span class="small muted">${lastOrder ? `${displayJalali(lastOrder.date)} · ${esc(ORDER_STATUSES[lastOrder.status]?.label || lastOrder.status)}` : 'مخاطب / سرنخ CRM'}</span>
+            <strong>${lastOrder ? esc(lastOrder.product) : 'بدون خرید'}</strong>
+            <span class="small muted">${lastOrder ? displayJalali(lastOrder.date) : 'سرنخ CRM'}</span>
           </div>
-          <div class="prof-glance-item">
-            <span class="small muted">🎨 سایز و رنگ پرتکرار</span>
-            <strong>${esc([topColor, topSize ? `سایز ${topSize}` : ''].filter(Boolean).join(' · ') || 'ثبت‌نشده')}</strong>
-            <span class="small muted">${favProduct ? `علاقه: ${esc(favProduct)}` : 'سلیقه از پایین قابل تکمیل است'}</span>
+          <div class="prof-glance-cell">
+            <span class="small muted">🎨 سلیقه</span>
+            <strong>${esc([topColor, topSize ? `سایز ${topSize}` : ''].filter(Boolean).join(' · ') || favProduct || 'ثبت‌نشده')}</strong>
+            <span class="small muted">${favProduct ? esc(favProduct) : 'قابل تکمیل'}</span>
           </div>
-          <div class="prof-glance-item">
-            <span class="small muted">📦 وضعیت ارسال و پیگیری</span>
-            <strong>${unshippedCnt ? `${faNumber(unshippedCnt)} سفارش ارسال‌نشده` : 'ارسال‌ها تکمیل است'}</strong>
-            <span class="small muted">${p.openReminders.length ? `${faNumber(p.openReminders.length)} یادآوری باز` : `${faNumber(p.callsStats.total)} تماس ثبت‌شده`}</span>
+          <div class="prof-glance-cell">
+            <span class="small muted">📦 وضعیت ارسال</span>
+            <strong>${unshippedCnt ? `${faNumber(unshippedCnt)} ارسال‌نشده` : 'ارسال تکمیل'}</strong>
+            <span class="small muted">${p.openReminders.length ? `${faNumber(p.openReminders.length)} یادآوری` : `${faNumber(p.callsStats.total)} تماس`}</span>
           </div>
         </div>
       </section>
@@ -397,27 +405,25 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           : ''
       }
 
-      <!-- 3. جعبه باشگاه مشتریان -->
+      <!-- 3. جعبه باشگاه مشتریان (بدون تکرار نشان سطح) -->
       <section class="card club-box club-${esc(clubTone)} stack">
         <div class="toolbar justify-between">
           <div class="stack">
-            <div class="toolbar gap-xs">
-              ${renderTierBadgeButton(tierInfo, { compact: false, showPoints: true, customerName: p.name })}
-              <strong>باشگاه مشتریان امپراطور چرم</strong>
-            </div>
-            <div class="small muted">
-              فرمول: (${faNumber(tierInfo.orderCount)} خرید غیرلغو × ۵) + (${faNumber(tierInfo.amountPoints)} امتیاز مبلغ) = ${faNumber(tierInfo.points)} امتیاز · ${esc(clubStatusLine)}
-            </div>
+            <strong>🏅 باشگاه مشتریان · سطح ${esc(tierInfo.tier)} (${faNumber(tierInfo.points)} امتیاز)</strong>
+            <div class="small muted">${esc(clubStatusLine)}</div>
           </div>
-          <button type="button" class="btn btn-sm btn-gold" id="prof-club-msg">🏅 ارسال پیام امتیاز و جایگاه</button>
+          <button type="button" class="btn btn-sm btn-gold" id="prof-club-msg">ارسال پیام امتیاز</button>
         </div>
         ${renderTierProgressBarHtml(tierInfo)}
       </section>
 
-      <!-- 4. یادداشت هوشمند خودکار -->
+      <!-- 4. یادداشت هوشمند خودکار (حداکثر ۳ خط با دکمه بیشتر/کمتر) -->
       <section class="card smart-note-box">
-        <strong>💡 تحلیل هوشمند خودکار</strong>
-        <p class="small mt-1">${esc(p.smartNote)}</p>
+        <div class="toolbar justify-between">
+          <strong>💡 تحلیل هوشمند</strong>
+          <button type="button" class="btn btn-sm" id="prof-smart-toggle" aria-expanded="false">بیشتر</button>
+        </div>
+        <p class="small mt-1 smart-note-text is-clamped" id="prof-smart-text">${esc(p.smartNote)}</p>
       </section>
 
       <!-- 5. منابع اطلاعات + تولد کامل و سن -->
@@ -773,9 +779,24 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   dialog.querySelector('#prof-close-x')?.addEventListener('click', () => dialog.close());
   dialog.querySelector('#prof-close-btn')?.addEventListener('click', () => dialog.close());
 
+  dialog.querySelector('#prof-msg-btn')?.addEventListener('click', () => {
+    ctx.actions.openMessageCenter({ phone: p.displayPhone, name: p.name });
+  });
+
+  const smartToggle = dialog.querySelector('#prof-smart-toggle');
+  const smartText = dialog.querySelector('#prof-smart-text');
+  smartToggle?.addEventListener('click', () => {
+    if (!smartText) return;
+    const expanded = !smartText.classList.toggle('is-clamped');
+    smartToggle.textContent = expanded ? 'کمتر' : 'بیشتر';
+    smartToggle.setAttribute('aria-expanded', String(expanded));
+  });
+
   dialog.querySelector('#prof-copy-phone')?.addEventListener('click', async () => {
     const ok = await copyToClipboard(p.displayPhone);
     showToast(ok ? `شماره ${p.displayPhone} کپی شد.` : 'کپی شماره انجام نشد.', ok ? 'ok' : 'warn');
+    const more = dialog.querySelector('#prof-more-menu');
+    if (more) more.open = false;
   });
 
   dialog.querySelector('#prof-new-order')?.addEventListener('click', () => {

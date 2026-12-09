@@ -22,6 +22,7 @@ const MAX_ITEMS = 8;
 const DEFAULT_SELECTED = ['call', 'order', 'team', 'notes', 'flagged', 'pricing'];
 
 const DEFAULT_CFG = Object.freeze({
+  enabled: false, // به‌طور پیش‌فرض غیرفعال تا لبه صفحه را نپوشاند؛ از «ویجت من» قابل فعال‌سازی است
   shape: 'edge', // 'edge' (فلش کنار صفحه) | 'round' (دکمه‌ی گرد)
   size: 56,      // 42..84
   op: 95,        // 5..100
@@ -204,6 +205,7 @@ export function initFloatingWidget(ctx) {
   // بارگذاری تنظیمات از localStorage
   const savedCfg = readStorage(STORAGE_CFG, {});
   const cfg = {
+    enabled: savedCfg?.enabled === true,
     shape: savedCfg?.shape === 'round' ? 'round' : 'edge',
     size: clamp(Number(savedCfg?.size) || DEFAULT_CFG.size, 42, 84),
     op: clamp(Number(savedCfg?.op) || DEFAULT_CFG.op, 5, 100),
@@ -311,6 +313,7 @@ export function initFloatingWidget(ctx) {
     root.style.setProperty('--hc-cf', cf);
     root.style.setProperty('--hc-op', String(clamp(cfg.op, 5, 100) / 100));
 
+    btn.hidden = !cfg.enabled;
     btn.classList.toggle('is-edge', cfg.shape === 'edge');
     btn.classList.toggle('is-round', cfg.shape !== 'edge');
     btn.classList.toggle('is-left', pos.side === 'left');
@@ -602,6 +605,10 @@ export function initFloatingWidget(ctx) {
 
       <div class="hc-dchecks">
         <label class="hc-dck">
+          <input type="checkbox" id="hc-chk-enabled" ${cfg.enabled ? 'checked' : ''} />
+          <span>نمایش دکمه شناور روی لبه صفحه</span>
+        </label>
+        <label class="hc-dck">
           <input type="checkbox" id="hc-chk-snap" ${cfg.snap ? 'checked' : ''} />
           <span>بعد از رها کردن، به نزدیک‌ترین لبه بچسبد</span>
         </label>
@@ -760,6 +767,13 @@ export function initFloatingWidget(ctx) {
       cfg.color = normalizeHex(customColor.value);
       applyThemeVars();
       updateLivePreview();
+      saveAll();
+    });
+
+    sheet.querySelector('#hc-chk-enabled')?.addEventListener('change', (e) => {
+      cfg.enabled = Boolean(e.target.checked);
+      applyThemeVars();
+      if (cfg.enabled) placeButton(false);
       saveAll();
     });
 

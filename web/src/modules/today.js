@@ -4,7 +4,6 @@
 
 import { esc } from '../core/security.js';
 import { faNumber, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali } from '../core/jalali.js';
-import { ORDER_STATUSES } from '../core/store.js';
 import { buildAllCustomerProfiles } from '../core/crmEngine.js';
 import { renderPhoneLookupResults } from './phoneLookup.js';
 
@@ -30,10 +29,10 @@ export function renderTodayView(root, ctx) {
   const topFollowUps = openFollowUps.slice(0, 2);
 
   root.innerHTML = `
-    <section class="hero-banner today-hero">
+    <section class="hero-banner today-hero today-hero-compact">
       <div class="today-hero-copy">
         <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} 👑</h2>
-        <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} ارسال‌نشده · ${faNumber(openFollowUps.length)} پیگیری</p>
+        <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} ارسال‌نشده</p>
       </div>
       ${
         newLinkOrders.length
@@ -48,7 +47,7 @@ export function renderTodayView(root, ctx) {
           type="search"
           class="input ltr flex-1"
           id="today-phone-lookup"
-          placeholder="🔍 استعلام شماره (مثلاً 0912... یا ۴ رقم آخر) یا نام مشتری..."
+          placeholder="🔍 استعلام شماره (0912...) یا نام مشتری..."
           autocomplete="off"
         />
         <button type="button" class="btn btn-primary btn-sm" id="today-phone-lookup-clear" hidden>پاک</button>
@@ -56,11 +55,11 @@ export function renderTodayView(root, ctx) {
       <div id="today-phone-lookup-results"></div>
     </section>
 
-    <section class="kpi-grid today-kpi-grid">
+    <section class="kpi-grid today-kpi-grid today-kpi-compact">
       <button type="button" class="kpi-card hero-kpi" data-today-act="go-analytics">
         <span class="kpi-label">فروش فعال</span>
         <strong class="kpi-value">${formatToman(totalSales)}</strong>
-        <span class="kpi-sub">${faNumber(activeOrders.length)} سفارش فعال</span>
+        <span class="kpi-sub">${faNumber(activeOrders.length)} سفارش</span>
       </button>
 
       <button type="button" class="kpi-card warn" data-today-act="go-packing">
@@ -72,20 +71,20 @@ export function renderTodayView(root, ctx) {
       <button type="button" class="kpi-card info" data-today-act="notify-barcodes">
         <span class="kpi-label">بارکد منتظر پیام</span>
         <strong class="kpi-value">${faNumber(unnotifiedBarcodes.length)}</strong>
-        <span class="kpi-sub">ارسال پیامک نوبتی</span>
+        <span class="kpi-sub">صف پیامک بارکد</span>
       </button>
 
       <button type="button" class="kpi-card bad" data-today-act="go-crm">
         <span class="kpi-label">پیگیری و تماس</span>
         <strong class="kpi-value">${faNumber(openFollowUps.length)}</strong>
-        <span class="kpi-sub">صف تماس اپراتور</span>
+        <span class="kpi-sub">صف تماس امروز</span>
       </button>
     </section>
 
-    <section class="quick-tiles quick-tiles-4" aria-label="عملیات سریع">
+    <section class="quick-tiles quick-tiles-2x2" aria-label="عملیات سریع">
       <button type="button" class="quick-tile accent" data-today-act="new-order">
         <span class="quick-tile-ic">＋</span>
-        <span>سفارش</span>
+        <span>سفارش جدید</span>
       </button>
       <button type="button" class="quick-tile" data-today-act="go-packing">
         <span class="quick-tile-ic">📦</span>
@@ -102,97 +101,91 @@ export function renderTodayView(root, ctx) {
     </section>
 
     <div class="two-col today-lists">
-      <section class="panel today-list-panel">
-        <div class="panel-header">
+      <details class="panel today-list-panel od-acc" ${topUnshipped.length ? 'open' : ''}>
+        <summary class="panel-header">
           <h3>📦 سفارش‌های فوری (${faNumber(unshipped.length)})</h3>
-          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-orders">مشاهده همه</button>
-        </div>
-        ${
-          topUnshipped.length
-            ? `<div class="stack gap-xs">
-                ${topUnshipped
-                  .map(
-                    (o) => `
-                  <div class="order-card compact-row">
-                    <div class="order-card-top">
-                      <div class="min-w-0">
-                        <strong>#${faNumber(o.code)} · ${esc(o.customerName)}</strong>
-                        <div class="muted small">${esc(o.product)} · ${esc(o.city)} · ${displayJalali(o.date)}</div>
+          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-orders">همه سفارش‌ها</button>
+        </summary>
+        <div class="mt-2">
+          ${
+            topUnshipped.length
+              ? `<div class="stack gap-xs">
+                  ${topUnshipped
+                    .map(
+                      (o) => `
+                    <div class="order-card compact-row">
+                      <div class="order-card-top">
+                        <div class="min-w-0">
+                          <strong>#${faNumber(o.code)} · ${esc(o.customerName)}</strong>
+                          <div class="muted small">${esc(o.product)} · ${displayJalali(o.date)}</div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-soft" data-today-open-order="${esc(o.id)}">جزئیات</button>
                       </div>
-                      <span class="pill pill-${esc(ORDER_STATUSES[o.status]?.tone || 'muted')}">
-                        ${esc(ORDER_STATUSES[o.status]?.label || o.status)}
-                      </span>
-                    </div>
-                    <div class="toolbar justify-end">
-                      <button type="button" class="btn btn-sm btn-soft" data-today-open-order="${esc(o.id)}">جزئیات</button>
-                    </div>
-                  </div>`
-                  )
-                  .join('')}
-              </div>`
-            : `<p class="muted small">🎉 همه سفارش‌های فعال ارسال شده‌اند.</p>`
-        }
-      </section>
-
-      <section class="panel today-list-panel">
-        <div class="panel-header">
-          <h3>🎂 تولدها و پیگیری‌های امروز</h3>
-          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">مشاهده همه</button>
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+              : `<p class="muted small">🎉 همه سفارش‌های فعال ارسال شده‌اند.</p>`
+          }
         </div>
+      </details>
 
-        ${
-          topBirthdays.length
-            ? `<div class="stack gap-xs">
-                ${topBirthdays
+      <details class="panel today-list-panel od-acc" ${topBirthdays.length || topFollowUps.length ? 'open' : ''}>
+        <summary class="panel-header">
+          <h3>🎂 تولدها و پیگیری‌های امروز (${faNumber(upcomingBirthdays.length + openFollowUps.length)})</h3>
+          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">بخش CRM</button>
+        </summary>
+        <div class="stack gap-xs mt-2">
+          ${
+            topBirthdays.length
+              ? topBirthdays
                   .map(
                     (c) => `
                 <div class="order-card compact-row">
                   <div class="order-card-top">
                     <div class="min-w-0">
                       <strong>🎂 ${esc(c.name)}</strong>
-                      <div class="small muted">${c.daysLeft === 0 ? 'امروز تولدش است!' : `${faNumber(c.daysLeft)} روز دیگر`} · <span class="ltr">${esc(c.phone)}</span></div>
+                      <div class="small muted">${c.daysLeft === 0 ? 'امروز تولدش است!' : `${faNumber(c.daysLeft)} روز دیگر`}</div>
                     </div>
                     <button type="button" class="btn btn-sm btn-gold" data-today-bday="${esc(c.id)}">تبریک</button>
                   </div>
                 </div>`
                   )
-                  .join('')}
-              </div>`
-            : ''
-        }
-
-        ${
-          topFollowUps.length
-            ? `<div class="stack gap-xs">
-                ${topFollowUps
+                  .join('')
+              : ''
+          }
+          ${
+            topFollowUps.length
+              ? topFollowUps
                   .map(
                     (call) => `
                 <div class="order-card compact-row">
                   <div class="order-card-top">
                     <div class="min-w-0">
                       <strong>☎️ ${esc(call.customerName)}</strong>
-                      <div class="small muted">${esc(call.topic)} · ${esc(call.summary || call.result)}</div>
+                      <div class="small muted">${esc(call.topic)}</div>
                     </div>
-                    <button type="button" class="btn btn-sm btn-primary" data-today-done-call="${esc(call.id)}">✔ انجام</button>
+                    <button type="button" class="btn btn-sm btn-primary" data-today-done-call="${esc(call.id)}">✔ انجام شد</button>
                   </div>
                 </div>`
                   )
-                  .join('')}
-              </div>`
-            : ''
-        }
-
-        ${
-          !topBirthdays.length && !topFollowUps.length
-            ? '<p class="muted small">تولد یا پیگیری باز برای امروز ثبت نشده است.</p>'
-            : ''
-        }
-      </section>
+                  .join('')
+              : ''
+          }
+          ${
+            !topBirthdays.length && !topFollowUps.length
+              ? '<p class="muted small">تولد یا پیگیری باز برای امروز ثبت نشده است.</p>'
+              : ''
+          }
+        </div>
+      </details>
     </div>
   `;
 
   root.querySelectorAll('[data-today-act]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       const act = btn.dataset.todayAct;
       if (act === 'new-order') ctx.actions.openOrderForm();
       else if (act === 'import-excel') ctx.actions.openExcelImport?.();

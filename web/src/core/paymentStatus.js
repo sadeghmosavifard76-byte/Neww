@@ -11,7 +11,7 @@ import { formatToman, faNumber } from './jalali.js';
 /**
  * استخراج مبلغ کل سفارش به تومان (پشتیبانی یکپارچه از ریال و تومان)
  */
-export function orderGrossToman(order) {
+function orderGrossToman(order) {
   if (!order) return 0;
   if (Number(order.amountRial) > 0) return Math.round(Number(order.amountRial) / 10);
   if (Number(order.amountToman) > 0) return Math.round(Number(order.amountToman));
@@ -21,7 +21,7 @@ export function orderGrossToman(order) {
 /**
  * استخراج مبلغ بیعانه / پرداختی اولیه سفارش به تومان (پشتیبانی از ریال و تومان)
  */
-export function orderDepositToman(order) {
+function orderDepositToman(order) {
   if (!order) return 0;
   if (Number(order.depositRial) > 0) return Math.round(Number(order.depositRial) / 10);
   if (Number(order.depositToman) > 0) return Math.round(Number(order.depositToman));

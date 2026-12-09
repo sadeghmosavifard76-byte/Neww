@@ -13,7 +13,7 @@
  */
 
 import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can } from '../core/security.js';
-import { faNumber, formatToman, parseAmount, displayJalali, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatToman, parseAmount, displayJalali, toJalaliISO, toIntlPhone } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
 import {
   SHIP_STATUSES,
@@ -25,6 +25,7 @@ import {
   validateOrderInput,
 } from '../core/ordersEngine.js';
 import { toCanonicalPhone, crmRepo } from '../core/crmEngine.js';
+import { calculateCustomerTier, renderTierBadgeButton } from '../core/tiers.js';
 import { RETURN_REASONS, accRepo } from '../core/accountingEngine.js';
 import { calculateOrderPaymentStatus } from '../core/paymentStatus.js';
 import { getOrderPhotos, addOrderPhoto, deleteOrderPhoto, daysUntilPhotoExpiry } from '../services/photoStore.js';
@@ -101,6 +102,14 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         .slice(0, 6)
     : [];
 
+  const custOrders = o.canonicalPhone
+    ? state.orders.filter((x) => !x.archived && toCanonicalPhone(x.phone) === o.canonicalPhone)
+    : [rawOrder];
+  const tierInfo = calculateCustomerTier(custOrders, { omMap: crmRepo.getData().om || {} });
+  const intlPhone = toIntlPhone(o.displayPhone || o.phone);
+  const waUrl = intlPhone ? `https://wa.me/${intlPhone}` : '';
+  const barcodeVal = String(o.parcel?.barcode || o.barcode || '').trim();
+
   openDialog({
     title: `سفارش #${faNumber(o.oc || o.code)} · ${o.customerName}`,
     html: `
@@ -109,8 +118,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           <div class="toolbar">
             <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
             <span class="pill pill-${esc(payStatus.tone)}">${esc(payStatus.label)}</span>
-            <span class="pill pill-info">کد سفارش: #${faNumber(o.oc || o.code)}</span>
-            ${o.cc ? `<span class="pill pill-gold">کد مشتری: #${faNumber(o.cc)}</span>` : ''}
+            ${renderTierBadgeButton(tierInfo, { compact: true, customerName: o.customerName })}
+            ${o.cc ? `<span class="pill pill-gold">مشتری #${faNumber(o.cc)}</span>` : ''}
             ${o.rt === 'x' ? '<span class="pill pill-bad">🔄 نیاز به تعویض</span>' : ''}
             ${o.archived ? '<span class="pill pill-muted">🗄️ بایگانی‌شده</span>' : ''}
           </div>
@@ -177,6 +186,29 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           </div>
         </div>
 
+        <!-- نمایش یک‌باره و واضح بارکد پستی بدون بیرون‌زدگی -->
+        ${
+          barcodeVal
+            ? `<div class="od-barcode-box">
+                <div class="toolbar justify-between">
+                  <strong>📮 کد رهگیری مرسوله</strong>
+                  ${
+                    o.delay !== null && o.delay !== undefined
+                      ? `<span class="pill ${o.delay > 7 ? 'pill-warn' : 'pill-ok'}">${faNumber(o.delay)} روز تا ارسال</span>`
+                      : ''
+                  }
+                </div>
+                <div class="od-barcode-code mono ltr">${esc(barcodeVal)}</div>
+                <div class="toolbar">
+                  <button type="button" class="btn btn-sm btn-primary" data-cp="${esc(barcodeVal)}" data-cp-lbl="بارکد">📋 کپی بارکد</button>
+                  <a class="btn btn-sm" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(barcodeVal)}`)}" target="_blank" rel="noopener noreferrer">🌐 استعلام پست ↗</a>
+                  ${canSms ? '<button type="button" class="btn btn-sm btn-gold" id="od-send-barcode">💬 ارسال بارکد</button>' : ''}
+                  ${canClearBarcode ? '<button type="button" class="btn btn-sm btn-danger" id="od-clear-barcode">حذف بارکد</button>' : ''}
+                </div>
+              </div>`
+            : ''
+        }
+
         <div class="order-meta">
           <span><strong>موبایل:</strong> <span class="ltr mono">${esc(o.displayPhone || o.phone || '—')}</span></span>
           <span><strong>شهر:</strong> ${esc(o.city || 'نامشخص')}</span>
@@ -192,124 +224,112 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         </div>
 
         <div class="toolbar">
+          ${o.displayPhone ? `<a class="btn btn-sm btn-primary" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>` : ''}
+          ${canSms ? '<button type="button" class="btn btn-sm" id="od-msg-center">💬 پیام</button>' : ''}
+          ${waUrl && canSms ? `<a class="btn btn-sm btn-gold" href="${safeUrl(waUrl)}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>` : ''}
           <button type="button" class="btn btn-sm" data-cp="${esc(o.displayPhone || o.phone || '')}" data-cp-lbl="تلفن">📋 کپی تلفن</button>
           <button type="button" class="btn btn-sm" data-cp="${esc(o.address || '')}" data-cp-lbl="آدرس">📋 کپی آدرس</button>
-          ${
-            o.parcel?.barcode
-              ? `<button type="button" class="btn btn-sm" data-cp="${esc(o.parcel.barcode)}" data-cp-lbl="بارکد">📋 کپی بارکد</button>`
-              : ''
-          }
-          ${o.displayPhone ? `<a class="btn btn-sm" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>` : ''}
         </div>
 
-        <!-- بخش مرسوله و ثبت دستی بارکد -->
-        <div class="panel pad-sm stack">
-          <div class="toolbar justify-between">
-            <strong>📮 اطلاعات مرسوله و بارکد پستی</strong>
+        <!-- بخش‌های فرعی تاشو (به‌طور پیش‌فرض بسته) -->
+        <details class="panel pad-sm stack od-acc">
+          <summary class="toolbar justify-between">
+            <strong>📮 ثبت یا ویرایش بارکد و جزئیات مرسوله</strong>
+          </summary>
+          <div class="stack mt-2">
             ${
-              o.delay !== null && o.delay !== undefined
-                ? `<span class="pill ${o.delay > 7 ? 'pill-warn' : 'pill-ok'}">فاصله تا ارسال: ${faNumber(o.delay)} روز</span>`
+              o.parcel
+                ? `<div class="order-meta">
+                     <span><strong>گیرنده:</strong> ${esc(o.parcel.receiver || o.customerName)}</span>
+                     <span><strong>شهر مقصد:</strong> ${esc(o.parcel.city || o.city || '—')}</span>
+                     <span><strong>تاریخ ارسال:</strong> ${displayJalali(o.parcel.date)}</span>
+                   </div>`
+                : '<p class="small muted">هنوز مرسوله‌ای برای این سفارش ثبت نشده است.</p>'
+            }
+            ${
+              canBarcode
+                ? `<div class="form-grid-2">
+                     <div class="field">
+                       <label for="od-barcode">کد رهگیری ۲۴ رقمی</label>
+                       <div class="toolbar">
+                         <input class="input ltr mono flex-1" id="od-barcode" maxlength="30" placeholder="۲۴ رقم کد رهگیری پست" value="${esc(barcodeVal)}" />
+                         <button type="button" class="btn btn-sm" id="od-scan-barcode" title="اسکن با دوربین">📷 اسکن</button>
+                       </div>
+                     </div>
+                     <div class="field">
+                       <label for="od-ship-date">تاریخ ارسال (شمسی)</label>
+                       <div class="toolbar">
+                         <input class="input ltr flex-1" id="od-ship-date" value="${esc(o.parcel?.date || toJalaliISO())}" />
+                         <button type="button" class="btn btn-sm" data-jalali-trigger="od-ship-date" aria-label="انتخاب تاریخ">📅 تقویم</button>
+                       </div>
+                     </div>
+                   </div>
+                   <div class="toolbar justify-end">
+                     <button type="button" class="btn btn-primary btn-sm" id="od-save-barcode">💾 ذخیره بارکد و ارسال‌شده</button>
+                   </div>`
                 : ''
             }
           </div>
-          ${
-            o.parcel
-              ? `<div class="order-meta">
-                   <span><strong>گیرنده:</strong> ${esc(o.parcel.receiver || o.customerName)}</span>
-                   <span><strong>شهر مقصد:</strong> ${esc(o.parcel.city || o.city || '—')}</span>
-                   <span><strong>تاریخ ارسال:</strong> ${displayJalali(o.parcel.date)}</span>
-                   <span><strong>بارکد:</strong> <span class="mono ltr">${esc(o.parcel.barcode)}</span></span>
-                 </div>
-                 <div class="toolbar">
-                   <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(o.parcel.barcode)}`)}" target="_blank" rel="noopener noreferrer">🌐 استعلام در سایت پست ↗</a>
-                   ${canSms ? '<button type="button" class="btn btn-sm btn-gold" id="od-send-barcode">💬 ارسال بارکد به مشتری</button>' : ''}
-                   ${canClearBarcode ? '<button type="button" class="btn btn-sm btn-danger" id="od-clear-barcode">پاک کردن بارکد</button>' : ''}
-                 </div>`
-              : '<p class="small muted">هنوز مرسوله‌ای برای این سفارش ثبت نشده است.</p>'
-          }
-          ${
-            canBarcode
-              ? `<div class="form-grid-2">
-                   <div class="field">
-                     <label for="od-barcode">کد رهگیری ۲۴ رقمی</label>
-                     <div class="toolbar">
-                       <input class="input ltr mono flex-1" id="od-barcode" maxlength="30" placeholder="۲۴ رقم کد رهگیری پست" value="${esc(o.parcel?.barcode || '')}" />
-                       <button type="button" class="btn btn-sm" id="od-scan-barcode" title="اسکن با دوربین">📷 اسکن</button>
-                     </div>
-                   </div>
-                   <div class="field">
-                     <label for="od-ship-date">تاریخ ارسال (شمسی)</label>
-                     <div class="toolbar">
-                       <input class="input ltr flex-1" id="od-ship-date" value="${esc(o.parcel?.date || toJalaliISO())}" />
-                       <button type="button" class="btn btn-sm" data-jalali-trigger="od-ship-date" aria-label="انتخاب تاریخ">📅</button>
-                     </div>
-                   </div>
-                 </div>
-                 <div class="toolbar justify-end">
-                   <button type="button" class="btn btn-primary btn-sm" id="od-save-barcode">💾 ذخیره بارکد و ارسال‌شده</button>
-                 </div>`
-              : ''
-          }
-        </div>
+        </details>
 
-        <!-- پیگیری دستی و یادداشت -->
-        <div class="panel pad-sm stack">
-          <div class="toolbar justify-between">
-            <strong>📝 پیگیری دستی و یادداشت</strong>
+        <details class="panel pad-sm stack od-acc">
+          <summary class="toolbar justify-between">
+            <strong>📝 پیگیری دستی و یادداشت${o.manualNote?.t || o.notes ? ' (ثبت‌شده)' : ''}</strong>
             ${
               o.manualNote?.u
-                ? `<span class="small muted">آخرین ثبت: ${esc(new Date(o.manualNote.u).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>`
+                ? `<span class="small muted">${esc(new Date(o.manualNote.u).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>`
                 : ''
             }
-          </div>
-          <div class="form-grid-2">
-            <div class="field">
-              <label for="od-fup-status">وضعیت پیگیری</label>
-              <select class="select" id="od-fup-status" ${canNote ? '' : 'disabled'}>
-                ${Object.entries(FOLLOWUP_STATUSES)
-                  .map(([k, m]) => `<option value="${esc(k)}" ${(o.manualNote?.s || '') === k ? 'selected' : ''}>${esc(m.label)}</option>`)
-                  .join('')}
-              </select>
+          </summary>
+          <div class="stack mt-2">
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="od-fup-status">وضعیت پیگیری</label>
+                <select class="select" id="od-fup-status" ${canNote ? '' : 'disabled'}>
+                  ${Object.entries(FOLLOWUP_STATUSES)
+                    .map(([k, m]) => `<option value="${esc(k)}" ${(o.manualNote?.s || '') === k ? 'selected' : ''}>${esc(m.label)}</option>`)
+                    .join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="od-fup-text">متن یادداشت پیگیری</label>
+                <input class="input" id="od-fup-text" value="${esc(o.manualNote?.t || o.notes || '')}" ${canNote ? '' : 'disabled'} />
+              </div>
             </div>
-            <div class="field">
-              <label for="od-fup-text">متن یادداشت پیگیری</label>
-              <input class="input" id="od-fup-text" value="${esc(o.manualNote?.t || o.notes || '')}" ${canNote ? '' : 'disabled'} />
-            </div>
+            ${canNote ? '<div class="toolbar justify-end"><button type="button" class="btn btn-sm btn-primary" id="od-save-note">ذخیره یادداشت</button></div>' : ''}
           </div>
-          ${canNote ? '<div class="toolbar justify-end"><button type="button" class="btn btn-sm btn-primary" id="od-save-note">ذخیره یادداشت پیگیری</button></div>' : ''}
-        </div>
+        </details>
 
-        <!-- گالری عکس سفارش -->
-        <div class="panel pad-sm">
-          <div class="toolbar justify-between mb-2">
-            <strong>📷 گالری عکس‌های سفارش (حداکثر ۸ عکس · نگهداری ۹۰ روزه روی دستگاه)</strong>
+        <details class="panel pad-sm od-acc">
+          <summary class="toolbar justify-between">
+            <strong>📷 گالری عکس‌های سفارش (حداکثر ۸ عکس)</strong>
+          </summary>
+          <div class="stack mt-2">
             ${
               canImg
-                ? `<label class="btn btn-sm">＋ افزودن عکس<input type="file" id="od-photo-input" accept="image/jpeg,image/png,image/webp" hidden /></label>`
+                ? `<div class="toolbar justify-end"><label class="btn btn-sm">＋ افزودن عکس<input type="file" id="od-photo-input" accept="image/jpeg,image/png,image/webp" hidden /></label></div>`
                 : ''
             }
+            <div id="od-photos-area"><p class="muted small">در حال بارگذاری عکس‌ها...</p></div>
           </div>
-          <div id="od-photos-area"><p class="muted small">در حال بارگذاری عکس‌ها...</p></div>
-        </div>
+        </details>
 
-        <!-- سفارش‌های دیگر همین مشتری -->
         ${
           otherOrders.length
-            ? `<div class="panel pad-sm stack">
-                 <strong class="small">🛍️ سفارش‌های دیگر این مشتری (${faNumber(otherOrders.length)})</strong>
-                 <div class="toolbar">
+            ? `<details class="panel pad-sm stack od-acc">
+                 <summary><strong class="small">🛍️ سفارش‌های دیگر این مشتری (${faNumber(otherOrders.length)})</strong></summary>
+                 <div class="toolbar mt-2">
                    ${otherOrders
                      .map(
                        (ot) => `<button type="button" class="chip" data-od-jump="${esc(ot.id)}">#${faNumber(ot.oc || ot.code)} · ${esc(ot.product)} (${displayJalali(ot.date)})</button>`
                      )
                      .join('')}
                  </div>
-               </div>`
+               </details>`
             : ''
         }
 
-        <!-- مرجوعی کامل و جزئی (فاز ۴.۵) -->
-        <details class="panel pad-sm stack" ${returnsList.length ? 'open' : ''}>
+        <details class="panel pad-sm stack od-acc">
           <summary class="toolbar justify-between">
             <strong class="small">↩️ مرجوعی کامل / جزئی (${faNumber(returnsList.length)} ثبت · جمع بازپرداخت: ${formatToman(totalRefunded)})</strong>
           </summary>
@@ -370,10 +390,9 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           }
         </details>
 
-        <!-- سابقه این سفارش (تغییرات فیلدی + سابقه ویرایش‌ها) -->
         ${
           fieldHistory.length || edits.length
-            ? `<details class="panel pad-sm stack" ${fieldHistory.length ? 'open' : ''}>
+            ? `<details class="panel pad-sm stack od-acc">
                  <summary><strong class="small">📜 سابقه این سفارش (${faNumber(fieldHistory.length + edits.length)} رویداد)</strong></summary>
                  <div class="timeline-list mt-2">
                    ${fieldHistory
@@ -408,9 +427,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         <!-- دکمه‌های پایانی -->
         <div class="toolbar">
           <button type="button" class="btn btn-sm btn-gold" id="od-customer-profile">👤 پروفایل مشتری</button>
-          <button type="button" class="btn btn-sm" id="od-qr-label">🖨️ برچسب QR سفارش</button>
-          ${canAcc ? '<button type="button" class="btn btn-sm btn-primary" id="od-acc-edit">🧮 اعداد حسابداری</button>' : ''}
-          ${canSms ? '<button type="button" class="btn btn-sm" id="od-msg-center">💬 مرکز پیام</button>' : ''}
+          <button type="button" class="btn btn-sm" id="od-qr-label">🖨️ برچسب QR</button>
+          ${canAcc ? '<button type="button" class="btn btn-sm btn-primary" id="od-acc-edit">🧮 حسابداری</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-sm" id="od-edit">✏️ ویرایش کامل</button>' : ''}
           ${
             canArchive

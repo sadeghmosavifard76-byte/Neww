@@ -24,7 +24,7 @@ import {
   orderAmountToman,
 } from './crmEngine.js';
 
-export const LEGACY_ORDER_KEYS = Object.freeze({
+const LEGACY_ORDER_KEYS = Object.freeze({
   extra: 'hc_extra',
   ships: 'hc_ships',
   notes: 'hc_notes',
@@ -68,7 +68,7 @@ export const REVIEW_TAGS = Object.freeze([
   'لینک',
 ]);
 
-export const IRAN_CITIES = Object.freeze([
+const IRAN_CITIES = Object.freeze([
   'تهران', 'مشهد', 'اصفهان', 'کرج', 'شیراز', 'تبریز', 'قم', 'اهواز', 'کرمانشاه', 'ارومیه',
   'رشت', 'زاهدان', 'همدان', 'کرمان', 'یزد', 'اردبیل', 'بندرعباس', 'اراک', 'اسلامشهر', 'زنجان',
   'سنندج', 'قزوین', 'خرم‌آباد', 'گرگان', 'ساری', 'بجنورد', 'بوشهر', 'بیرجند', 'ایلام', 'شهرکرد',
@@ -146,7 +146,7 @@ export function getShipStatus(order) {
   return 'unshipped';
 }
 
-export function getDefaultWorkStatus(order) {
+function getDefaultWorkStatus(order) {
   if (!order) return 'review';
   if (order.status === 'cancelled') return 'cancelled';
   if (getShipStatus(order) === 'shipped') return 'sent';
@@ -645,7 +645,7 @@ function levenshtein(a, b) {
   return prev[n];
 }
 
-export function nameSimilarityPct(nameA, nameB) {
+function nameSimilarityPct(nameA, nameB) {
   const a = normalizePersian(nameA).replace(/\s+/g, ' ').trim();
   const b = normalizePersian(nameB).replace(/\s+/g, ' ').trim();
   if (!a || !b) return 0;

@@ -22,7 +22,7 @@ import { downloadBlob } from '../services/importExport.js';
 import { calculateCustomerTier } from './tiers.js';
 import { calculateOrderPaymentStatus, calculateCustomerPaymentTotals } from './paymentStatus.js';
 
-export const CRM_KEYS = Object.freeze({
+const CRM_KEYS = Object.freeze({
   crm: 'emperor_crm_v4',
   rem: 'emperor_rem_v4',
   cx: 'emperor_cx_v4',
@@ -34,7 +34,7 @@ export const CRM_KEYS = Object.freeze({
   uiDetails: 'emperor_profile_details_v4',
 });
 
-export const SOURCE_FLAGS = Object.freeze([
+const SOURCE_FLAGS = Object.freeze([
   { bit: 1, label: 'دفترچه کل' },
   { bit: 2, label: 'دفترچه تولد' },
   { bit: 4, label: 'تولد تا ۴ آذر' },
@@ -156,7 +156,7 @@ export function parseBirthdayInput(raw) {
 /**
  * تبدیل تاریخ شمسی (YYYY/MM/DD) به عدد تقریبی روز برای محاسبه فاصله روزها
  */
-export function jalaliToOrdinalDays(iso) {
+function jalaliToOrdinalDays(iso) {
   const clean = toLatinDigits(String(iso || '')).replace(/-/g, '/');
   const m = clean.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
   if (!m) return null;

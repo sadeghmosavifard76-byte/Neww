@@ -61,7 +61,7 @@ const ROUTES = Object.freeze({
 });
 
 let currentRoute = 'today';
-let urgentBannerDismissed = false;
+let urgentBannerDismissed = true;
 
 const ctx = {
   store,
@@ -236,6 +236,16 @@ function updateHeaderAndBadges() {
   if (supBadge) {
     supBadge.textContent = faNumber(openSupport);
     supBadge.hidden = openSupport === 0;
+  }
+
+  const missedCount =
+    state.calls.filter((c) => c.missed && !c.followUpDone).length + queueBuckets.pbx_missed.length;
+  const bdaysCount = profiles.filter((p) => p.daysToBirthday !== null && p.daysToBirthday <= 3).length;
+  const urgentTotal = unshippedCount + missedCount + bdaysCount;
+  const bellBadge = document.getElementById('alerts-bell-badge');
+  if (bellBadge) {
+    bellBadge.textContent = faNumber(urgentTotal);
+    bellBadge.hidden = urgentTotal === 0;
   }
 
   // اعمال نمایش دکمه‌های ناوبری بر اساس نقش کاربری
@@ -509,6 +519,15 @@ function bindGlobalEvents() {
 
   document.getElementById('bnav-more-btn')?.addEventListener('click', openMobileMoreSheet);
   document.getElementById('btn-phone-lookup')?.addEventListener('click', () => ctx.actions.openPhoneLookup());
+  document.getElementById('btn-alerts-bell')?.addEventListener('click', () => {
+    urgentBannerDismissed = !urgentBannerDismissed;
+    renderUrgentBanner();
+    const banner = document.getElementById('urgent-banner');
+    if (!urgentBannerDismissed && banner?.hidden) {
+      showToast('هشدار فوری یا یادآوری بازی ثبت نشده است ✔', 'ok');
+      urgentBannerDismissed = true;
+    }
+  });
   document.getElementById('btn-quick-new-order')?.addEventListener('click', () => ctx.actions.openOrderForm());
   document.getElementById('btn-team-chat')?.addEventListener('click', () => ctx.actions.openTeamChat());
   document.getElementById('btn-support-chat')?.addEventListener('click', () => ctx.actions.openSupportChat());

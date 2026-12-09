@@ -34,7 +34,7 @@ export const PAYMENT_METHODS = Object.freeze({
   cash: 'نقدی حضوری',
 });
 
-export function createInitialLists() {
+function createInitialLists() {
   return {
     sellers: ['فرشته', 'بهار', 'سارا', 'مدیر فروش'],
     suppliers: ['کارگاه مرکزی', 'تأمین تبریز', 'تأمین مشهد', 'تأمین تهران'],
@@ -45,7 +45,7 @@ export function createInitialLists() {
   };
 }
 
-export function createDefaultTemplates() {
+function createDefaultTemplates() {
   return [
     {
       id: 'tpl_barcode',

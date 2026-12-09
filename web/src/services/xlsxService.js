@@ -17,7 +17,7 @@ import { downloadBlob } from './importExport.js';
  * @param {string} text
  * @returns {string[][]}
  */
-export function parseCsvRows(text) {
+function parseCsvRows(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
   const rows = [];
   let row = [];

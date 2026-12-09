@@ -31,7 +31,7 @@ function parseJalaliParts(iso) {
 /**
  * باز کردن پنجره انتخاب تاریخ شمسی روی یک فیلد ورودی
  */
-export function openJalaliDatePicker(initialValue, onSelect) {
+function openJalaliDatePicker(initialValue, onSelect) {
   const cur = parseJalaliParts(initialValue);
   let viewYear = cur.y;
   let viewMonth = cur.m;

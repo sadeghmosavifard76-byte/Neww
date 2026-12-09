@@ -52,7 +52,7 @@ export const TIER_CONFIG = Object.freeze({
   ]),
 });
 
-export function getTierMeta(tierId) {
+function getTierMeta(tierId) {
   return TIER_CONFIG.levels.find((l) => l.id === tierId) || TIER_CONFIG.levels[0];
 }
 
@@ -63,7 +63,7 @@ export function getTierRank(tierId) {
 /**
  * تشخیص لغوشده بودن یک سفارش (برای حذف از امتیازدهی)
  */
-export function isOrderCancelledForTier(order, omEntry = null) {
+function isOrderCancelledForTier(order, omEntry = null) {
   if (!order || order.archived) return true;
   if (order.status === 'cancelled') return true;
   if (omEntry?.cancelled || omEntry?.ws === 'cancelled') return true;
@@ -268,7 +268,7 @@ export function renderTierProgressBarHtml(tierInfo) {
 
 let breakdownDialogEl = null;
 
-export function closeTierBreakdownPopover() {
+function closeTierBreakdownPopover() {
   if (breakdownDialogEl?.open) {
     breakdownDialogEl.close();
   }
@@ -278,7 +278,7 @@ export function closeTierBreakdownPopover() {
  * نمایش پنجره کوچک و تمیز جزئیات امتیاز هنگام کلیک روی هر نشان سطح در کل سامانه
  * (روی Top Layer باز می‌شود تا حتی روی مودال‌های باز مانند پروفایل و فرم سفارش هم دیده شود)
  */
-export function showTierBreakdownCard(dataset) {
+function showTierBreakdownCard(dataset) {
   if (!breakdownDialogEl) {
     breakdownDialogEl = document.createElement('dialog');
     breakdownDialogEl.id = 'tier-breakdown-dialog';
