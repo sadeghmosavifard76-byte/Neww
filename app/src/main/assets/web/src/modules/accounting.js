@@ -455,6 +455,11 @@ export function renderAccountingView(root, ctx) {
 
   root.innerHTML = `
     <div class="view-container acc-root">
+      <div class="ws-link-strip no-print" aria-label="بخش‌های مرتبط با گزارش و مالی">
+        <button type="button" class="ws-link-pill" data-ws-nav="analytics">📊 نمای کلی و تحلیل</button>
+        <button type="button" class="ws-link-pill active" data-ws-nav="accounting">🧮 حسابداری</button>
+        <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
+      </div>
       <!-- نوار ابزار اصلی حسابداری -->
       <div class="panel pad-sm no-print">
         <div class="toolbar justify-between">
@@ -535,6 +540,12 @@ export function renderAccountingView(root, ctx) {
   `;
 
   // رویدادهای نوار بالا و فیلترها
+  root.querySelectorAll('[data-ws-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.wsNav;
+      if (target && target !== 'accounting') ctx.navigate(target);
+    });
+  });
   root.querySelector('#acc-mask-btn')?.addEventListener('click', () => {
     uiState.masked = !uiState.masked;
     renderAccountingView(root, ctx);

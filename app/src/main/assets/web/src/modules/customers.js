@@ -49,6 +49,7 @@ import {
   bindViewToggleEvents,
   renderEntityCard,
 } from '../ui/listCards.js';
+import { openSupabaseCustomerSyncModal } from './supabaseSyncModal.js';
 
 const ui = {
   subTab: 'list', // 'list' | 'birthdays' | 'club' | 'sales' | 'report' | 'notes' | 'calls'
@@ -215,12 +216,24 @@ export function renderCustomersView(root, ctx) {
   else bodyHtml = renderCallStatsTab(filteredCalls, analyticsBundle);
 
   root.innerHTML = `
+    <div class="ws-link-strip" aria-label="فضای کاری مشتریان و CRM">
+      <button type="button" class="ws-link-pill is-active" data-cus-ws="customers">👥 مشتریان و باشگاه</button>
+      <button type="button" class="ws-link-pill" data-cus-ws="crm">☎️ صف تماس و CRM</button>
+      <button type="button" class="ws-link-pill" data-cus-ws="orders">🛍️ سفارش‌ها</button>
+    </div>
     ${shortcutBar}
     <section class="panel">
       ${subTabsBar}
     </section>
     ${bodyHtml}
   `;
+
+  root.querySelectorAll('[data-cus-ws]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.cusWs;
+      if (target && target !== 'customers') ctx.navigate(target);
+    });
+  });
 
   // پرش به صف تماس در CRM
   root.querySelectorAll('[data-jump-queue]').forEach((btn) => {
@@ -284,6 +297,7 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
           ${ui.segment === 'churn' && filtered.length ? '<button type="button" class="btn btn-gold btn-sm" id="cus-remind-churn">⏰ یادآوری فردا برای همه</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-primary btn-sm" id="cus-add-contact">＋ مخاطب جدید</button>' : ''}
           ${canExportCsv ? '<button type="button" class="btn btn-sm" id="cus-export-csv">⬇️ خروجی CSV</button>' : ''}
+          ${canEdit ? '<button type="button" class="btn btn-gold btn-sm" id="cus-supabase-sync">☁️ Supabase</button>' : ''}
           <button type="button" class="btn btn-sm" id="cus-go-import">⬆️ ایمپورت CRM</button>
         </div>
       </div>
@@ -741,6 +755,10 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
     const filtered = allProfiles.filter((p) => matchesSegment(p, ui.segment) && matchesSearch(p, ui.query));
     exportCrm18Csv(filtered);
     showToast('خروجی استاندارد CSV (UTF-8 با BOM) دانلود شد.', 'ok');
+  });
+
+  root.querySelector('#cus-supabase-sync')?.addEventListener('click', () => {
+    openSupabaseCustomerSyncModal(ctx);
   });
 
   root.querySelector('#cus-go-import')?.addEventListener('click', () => {

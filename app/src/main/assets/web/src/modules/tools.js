@@ -18,6 +18,7 @@ import {
 import { exportFullBackupJson, parseBackupJson } from '../services/importExport.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { openSupabaseCustomerSyncModal } from './supabaseSyncModal.js';
 
 let pendingMigrationPreview = null;
 let pendingMigrationFileName = '';
@@ -757,14 +758,25 @@ export async function renderToolsView(root, ctx) {
 
   const isOpen = (key) => openToolCards.has(key);
 
+  const secHead = (icon, title) => `
+    <div class="tools-sec-head">
+      <span class="old-cat-gem" aria-hidden="true">◆</span>
+      <span aria-hidden="true">${icon}</span>
+      <span>${esc(title)}</span>
+      <span class="old-cat-line" aria-hidden="true"></span>
+    </div>
+  `;
+
   root.innerHTML = `
     <div class="tools-stack">
-      <!-- ۱. اتصال به سرور -->
+      ${secHead('☁️', 'سرور، پشتیبان‌گیری و انتقال داده')}
+
+      <!-- ۱. اتصال به سرور و Supabase -->
       <details class="tool-acc" data-tool-card="sync" ${isOpen('sync') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
             <span class="tool-acc-icon" aria-hidden="true">☁️</span>
-            <span>اتصال به سرور</span>
+            <span>اتصال به سرور و Supabase</span>
           </span>
           <span class="tool-acc-end">
             <span class="tool-status ${esc(connStatusTone)}">
@@ -800,6 +812,9 @@ export async function renderToolsView(root, ctx) {
               <button type="button" class="btn btn-lg-eq" id="bk-pull-btn">دریافت از سرور</button>
               <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره</button>
             </div>
+            <button type="button" class="btn btn-gold btn-lg-eq" id="bk-supabase-btn">
+              ☁️ اتصال و استخراج دقیق مشتریان و خریدها از Supabase
+            </button>
           </form>
 
           ${
@@ -834,7 +849,148 @@ export async function renderToolsView(root, ctx) {
         </div>
       </details>
 
-      <!-- ۲. اعضا و دسترسی‌ها (الگوی ساده و منظم مرجع) -->
+      <!-- ۲. پشتیبان‌گیری و بازیابی (JSON) -->
+      <details class="tool-acc" data-tool-card="backup" ${isOpen('backup') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">💾</span>
+            <span>پشتیبان‌گیری و بازیابی (JSON)</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(snapshots.length)} نسخه ذخیره</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="tool-btn-grid-2">
+            <button type="button" class="btn btn-primary btn-lg-eq" id="bk-snap-now">ذخیره نسخه فوری</button>
+            <button type="button" class="btn btn-lg-eq" id="bk-dl-json">دانلود فایل پشتیبان</button>
+            <button type="button" class="btn btn-lg-eq" id="bk-up-json">بارگذاری / بازیابی از فایل</button>
+          </div>
+
+          <p class="small muted">نسخه‌های خودکار روی همین دستگاه (${faNumber(snapshots.length)} مورد):</p>
+          ${
+            snapshots.length
+              ? `<div class="stack">
+                  ${snapshots
+                    .slice(0, 5)
+                    .map(
+                      (sp) => `
+                    <div class="tool-member-row">
+                      <span class="small">${esc(sp.label || sp.key)} · ${esc(new Date(sp.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
+                      <button type="button" class="btn btn-sm" data-snap-restore="${esc(sp.key)}">↩ بازگردانی</button>
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+              : '<p class="small muted">هنوز نسخه‌ای ذخیره نشده است.</p>'
+          }
+        </div>
+      </details>
+
+      <!-- ۳. انتقال اطلاعات از نسخه قدیمی -->
+      <details class="tool-acc" data-tool-card="migration" ${isOpen('migration') || pendingMigrationPreview ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🚚</span>
+            <span>انتقال اطلاعات از نسخه قدیمی</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status ${pendingMigrationPreview ? 'ok' : ''}">${pendingMigrationPreview ? 'آماده انتقال' : 'پشتیبان قدیمی'}</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <p class="small muted">
+            سفارش‌ها، رسیدها و یادداشت‌های فایل پشتیبان قدیمی را بدون تکراری و با حفظ شماره سفارش‌ها منتقل می‌کند. پیش از انتقال یک نسخه برگشت خودکار ذخیره می‌شود.
+          </p>
+          <input type="file" id="legacy-mig-file" accept=".json,application/json" hidden />
+          <div class="tool-btn-grid-2">
+            <button type="button" class="btn btn-gold btn-lg-eq" id="legacy-mig-pick">انتخاب فایل پشتیبان</button>
+            ${
+              preMigrationSnap
+                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="legacy-mig-rollback">برگشت به قبل</button>`
+                : ''
+            }
+          </div>
+          ${
+            pendingMigrationPreview
+              ? `<div class="order-card mt-2">
+                  <div class="order-card-top">
+                    <strong>فایل: ${esc(pendingMigrationFileName)}</strong>
+                    <span class="pill pill-info">آماده انتقال</span>
+                  </div>
+                  <div class="kpi-grid mt-2">
+                    <div class="kpi-card"><span class="kpi-label">کل موارد فایل</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totalInFile)}</strong></div>
+                    <div class="kpi-card ok"><span class="kpi-label">سفارش جدید</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.newCount)}</strong></div>
+                    <div class="kpi-card warn"><span class="kpi-label">تکراری (رد شده)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.duplicateCount)}</strong></div>
+                    <div class="kpi-card info"><span class="kpi-label">کد حفظ‌شده</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.preservedCodesCount)}</strong></div>
+                  </div>
+                  <div class="tool-btn-grid-2 mt-2">
+                    <button type="button" class="btn btn-primary btn-lg-eq" id="legacy-mig-commit" ${pendingMigrationPreview.newCount === 0 ? 'disabled' : ''}>تأیید و انتقال</button>
+                    <button type="button" class="btn btn-lg-eq" id="legacy-mig-cancel">انصراف</button>
+                  </div>
+                </div>`
+              : ''
+          }
+        </div>
+      </details>
+
+      <!-- ۴. بایگانی و بازگردانی -->
+      <details class="tool-acc" data-tool-card="archive" ${isOpen('archive') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🗄️</span>
+            <span>بایگانی و بازگردانی</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(totalArchived)} مورد</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="small fw-bold">سفارش‌های بایگانی‌شده (${faNumber(archivedOrders.length)})</div>
+          ${
+            archivedOrders.length
+              ? archivedOrders
+                  .map(
+                    (o) => `
+                <div class="tool-member-row">
+                  <div>
+                    <strong>#${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)}</strong>
+                    <div class="small muted">${esc(o.product)} · ${displayJalali(o.date)} · ${formatToman(o.amount)}</div>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>
+                </div>`
+                  )
+                  .join('')
+              : '<p class="muted small">سفارشی در بایگانی نیست.</p>'
+          }
+
+          <hr class="divider" />
+          <div class="small fw-bold">مشتریان بایگانی‌شده (${faNumber(archivedCustomers.length)})</div>
+          ${
+            archivedCustomers.length
+              ? archivedCustomers
+                  .map(
+                    (c) => `
+                <div class="tool-member-row">
+                  <div>
+                    <strong>${esc(c.name)}</strong>
+                    <div class="small muted mono">${esc(c.phone)} · ${esc(c.city || '—')}</div>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-primary" data-rest-cus="${esc(c.id)}">↩ بازگردانی</button>
+                </div>`
+                  )
+                  .join('')
+              : '<p class="muted small">مشتری در بایگانی نیست.</p>'
+          }
+        </div>
+      </details>
+
+      ${secHead('👥', 'تیم، دسترسی‌ها و امنیت')}
+
+      <!-- ۵. اعضا و دسترسی‌ها (الگوی ساده و منظم مرجع) -->
       <details class="tool-acc" data-tool-card="perms" ${isOpen('perms') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
@@ -912,7 +1068,7 @@ export async function renderToolsView(root, ctx) {
         </div>
       </details>
 
-      <!-- ۳. نام و نقش شما -->
+      <!-- ۶. نام و نقش شما -->
       <details class="tool-acc" data-tool-card="role" ${isOpen('role') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
@@ -942,94 +1098,43 @@ export async function renderToolsView(root, ctx) {
         </div>
       </details>
 
-      <!-- ۴. پشتیبان‌گیری و بازیابی -->
-      <details class="tool-acc" data-tool-card="backup" ${isOpen('backup') ? 'open' : ''}>
+      <!-- ۷. گزارش فعالیت‌ها -->
+      <details class="tool-acc" data-tool-card="audit" ${isOpen('audit') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">💾</span>
-            <span>پشتیبان‌گیری و بازیابی</span>
+            <span class="tool-acc-icon" aria-hidden="true">📜</span>
+            <span>گزارش فعالیت‌ها</span>
           </span>
           <span class="tool-acc-end">
-            <span class="tool-status">${faNumber(snapshots.length)} نسخه ذخیره</span>
+            <span class="tool-status">${faNumber(state.auditLog.length)} ثبت</span>
             <span class="tool-acc-chev" aria-hidden="true">▾</span>
           </span>
         </summary>
         <div class="tool-acc-body">
-          <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-primary btn-lg-eq" id="bk-snap-now">ذخیره نسخه فوری</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-dl-json">دانلود فایل پشتیبان</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-up-json">بازیابی از فایل</button>
+          <div class="table-wrap scroll-y-md">
+            <table class="data-table">
+              <thead><tr><th>زمان</th><th>کاربر</th><th>عملیات</th></tr></thead>
+              <tbody>
+                ${state.auditLog
+                  .slice(0, 30)
+                  .map((entry) => {
+                    const dt = new Date(entry.at).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
+                    return `<tr>
+                      <td class="small muted">${esc(dt)}</td>
+                      <td class="small"><strong>${esc(entry.actor)}</strong></td>
+                      <td class="small">${esc(entry.action)}</td>
+                    </tr>`;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
           </div>
-
-          <p class="small muted">نسخه‌های خودکار روی همین دستگاه (${faNumber(snapshots.length)} مورد):</p>
-          ${
-            snapshots.length
-              ? `<div class="stack">
-                  ${snapshots
-                    .slice(0, 5)
-                    .map(
-                      (sp) => `
-                    <div class="tool-member-row">
-                      <span class="small">${esc(sp.label || sp.key)} · ${esc(new Date(sp.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
-                      <button type="button" class="btn btn-sm" data-snap-restore="${esc(sp.key)}">↩ بازگردانی</button>
-                    </div>`
-                    )
-                    .join('')}
-                </div>`
-              : '<p class="small muted">هنوز نسخه‌ای ذخیره نشده است.</p>'
-          }
         </div>
       </details>
 
-      <!-- ۵. انتقال اطلاعات از نسخه قدیمی -->
-      <details class="tool-acc" data-tool-card="migration" ${isOpen('migration') || pendingMigrationPreview ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">🚚</span>
-            <span>انتقال اطلاعات از نسخه قدیمی</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status ${pendingMigrationPreview ? 'ok' : ''}">${pendingMigrationPreview ? 'آماده انتقال' : 'پشتیبان قدیمی'}</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <p class="small muted">
-            سفارش‌ها، رسیدها و یادداشت‌های فایل پشتیبان قدیمی را بدون تکراری و با حفظ شماره سفارش‌ها منتقل می‌کند. پیش از انتقال یک نسخه برگشت خودکار ذخیره می‌شود.
-          </p>
-          <input type="file" id="legacy-mig-file" accept=".json,application/json" hidden />
-          <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-gold btn-lg-eq" id="legacy-mig-pick">انتخاب فایل پشتیبان</button>
-            ${
-              preMigrationSnap
-                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="legacy-mig-rollback">برگشت به قبل</button>`
-                : ''
-            }
-          </div>
-          ${
-            pendingMigrationPreview
-              ? `<div class="order-card mt-2">
-                  <div class="order-card-top">
-                    <strong>فایل: ${esc(pendingMigrationFileName)}</strong>
-                    <span class="pill pill-info">آماده انتقال</span>
-                  </div>
-                  <div class="kpi-grid mt-2">
-                    <div class="kpi-card"><span class="kpi-label">کل موارد فایل</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totalInFile)}</strong></div>
-                    <div class="kpi-card ok"><span class="kpi-label">سفارش جدید</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.newCount)}</strong></div>
-                    <div class="kpi-card warn"><span class="kpi-label">تکراری (رد شده)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.duplicateCount)}</strong></div>
-                    <div class="kpi-card info"><span class="kpi-label">کد حفظ‌شده</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.preservedCodesCount)}</strong></div>
-                  </div>
-                  <div class="tool-btn-grid-2 mt-2">
-                    <button type="button" class="btn btn-primary btn-lg-eq" id="legacy-mig-commit" ${pendingMigrationPreview.newCount === 0 ? 'disabled' : ''}>تأیید و انتقال</button>
-                    <button type="button" class="btn btn-lg-eq" id="legacy-mig-cancel">انصراف</button>
-                  </div>
-                </div>`
-              : ''
-          }
-        </div>
-      </details>
+      ${secHead('🧩', 'قالب‌ها، فهرست‌ها و تنظیمات برنامه')}
 
-      <!-- ۶. قالب‌های پیام آماده -->
+      <!-- ۸. قالب‌های پیام آماده -->
       <details class="tool-acc" data-tool-card="templates" ${isOpen('templates') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
@@ -1065,7 +1170,40 @@ export async function renderToolsView(root, ctx) {
         </div>
       </details>
 
-      <!-- ۷. هشدارها و دکمه سریع -->
+      <!-- ۹. فهرست‌های پایه -->
+      <details class="tool-acc" data-tool-card="lists" ${isOpen('lists') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📋</span>
+            <span>فهرست‌های پایه فروشگاه</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(state.lists.sellers.length)} فروشنده · ${faNumber(state.lists.colors.length)} رنگ</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="field">
+            <label for="list-sellers">فروشندگان (با ویرگول جدا کنید)</label>
+            <input class="input" id="list-sellers" value="${esc(state.lists.sellers.join('، '))}" />
+          </div>
+          <div class="field">
+            <label for="list-suppliers">تأمین‌کنندگان (با ویرگول جدا کنید)</label>
+            <input class="input" id="list-suppliers" value="${esc(state.lists.suppliers.join('، '))}" />
+          </div>
+          <div class="field">
+            <label for="list-match-sups">تأمین‌کنندگان مجاز برای تطبیق رسید پستی</label>
+            <input class="input" id="list-match-sups" value="${esc(eligibleSuppliers.join('، '))}" />
+          </div>
+          <div class="field">
+            <label for="list-colors">رنگ‌های چرم (با ویرگول جدا کنید)</label>
+            <input class="input" id="list-colors" value="${esc(state.lists.colors.join('، '))}" />
+          </div>
+          <button type="button" class="btn btn-primary btn-lg-eq" id="save-lists-btn">ذخیره</button>
+        </div>
+      </details>
+
+      <!-- ۱۰. هشدارها و دکمه سریع -->
       <details class="tool-acc" data-tool-card="alerts" ${isOpen('alerts') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
@@ -1105,125 +1243,6 @@ export async function renderToolsView(root, ctx) {
           <div class="tool-btn-grid-2">
             <button type="button" class="btn btn-primary btn-lg-eq" id="save-ux-btn">ذخیره</button>
             <button type="button" class="btn btn-gold btn-lg-eq" id="open-widget-settings-btn">✨ تنظیمات ویجت من</button>
-          </div>
-        </div>
-      </details>
-
-      <!-- ۸. بایگانی -->
-      <details class="tool-acc" data-tool-card="archive" ${isOpen('archive') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">🗄️</span>
-            <span>بایگانی و بازگردانی</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status">${faNumber(totalArchived)} مورد</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <div class="small fw-bold">سفارش‌های بایگانی‌شده (${faNumber(archivedOrders.length)})</div>
-          ${
-            archivedOrders.length
-              ? archivedOrders
-                  .map(
-                    (o) => `
-                <div class="tool-member-row">
-                  <div>
-                    <strong>#${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)}</strong>
-                    <div class="small muted">${esc(o.product)} · ${displayJalali(o.date)} · ${formatToman(o.amount)}</div>
-                  </div>
-                  <button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>
-                </div>`
-                  )
-                  .join('')
-              : '<p class="muted small">سفارشی در بایگانی نیست.</p>'
-          }
-
-          <hr class="divider" />
-          <div class="small fw-bold">مشتریان بایگانی‌شده (${faNumber(archivedCustomers.length)})</div>
-          ${
-            archivedCustomers.length
-              ? archivedCustomers
-                  .map(
-                    (c) => `
-                <div class="tool-member-row">
-                  <div>
-                    <strong>${esc(c.name)}</strong>
-                    <div class="small muted mono">${esc(c.phone)} · ${esc(c.city || '—')}</div>
-                  </div>
-                  <button type="button" class="btn btn-sm btn-primary" data-rest-cus="${esc(c.id)}">↩ بازگردانی</button>
-                </div>`
-                  )
-                  .join('')
-              : '<p class="muted small">مشتری در بایگانی نیست.</p>'
-          }
-        </div>
-      </details>
-
-      <!-- ۹. فهرست‌های پایه -->
-      <details class="tool-acc" data-tool-card="lists" ${isOpen('lists') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">📋</span>
-            <span>فهرست‌های پایه فروشگاه</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status">${faNumber(state.lists.sellers.length)} فروشنده · ${faNumber(state.lists.colors.length)} رنگ</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <div class="field">
-            <label for="list-sellers">فروشندگان (با ویرگول جدا کنید)</label>
-            <input class="input" id="list-sellers" value="${esc(state.lists.sellers.join('، '))}" />
-          </div>
-          <div class="field">
-            <label for="list-suppliers">تأمین‌کنندگان (با ویرگول جدا کنید)</label>
-            <input class="input" id="list-suppliers" value="${esc(state.lists.suppliers.join('، '))}" />
-          </div>
-          <div class="field">
-            <label for="list-match-sups">تأمین‌کنندگان مجاز برای تطبیق رسید پستی</label>
-            <input class="input" id="list-match-sups" value="${esc(eligibleSuppliers.join('، '))}" />
-          </div>
-          <div class="field">
-            <label for="list-colors">رنگ‌های چرم (با ویرگول جدا کنید)</label>
-            <input class="input" id="list-colors" value="${esc(state.lists.colors.join('، '))}" />
-          </div>
-          <button type="button" class="btn btn-primary btn-lg-eq" id="save-lists-btn">ذخیره</button>
-        </div>
-      </details>
-
-      <!-- ۱۰. گزارش فعالیت‌ها -->
-      <details class="tool-acc" data-tool-card="audit" ${isOpen('audit') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">📜</span>
-            <span>گزارش فعالیت‌ها</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status">${faNumber(state.auditLog.length)} ثبت</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <div class="table-wrap scroll-y-md">
-            <table class="data-table">
-              <thead><tr><th>زمان</th><th>کاربر</th><th>عملیات</th></tr></thead>
-              <tbody>
-                ${state.auditLog
-                  .slice(0, 30)
-                  .map((entry) => {
-                    const dt = new Date(entry.at).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
-                    return `<tr>
-                      <td class="small muted">${esc(dt)}</td>
-                      <td class="small"><strong>${esc(entry.actor)}</strong></td>
-                      <td class="small">${esc(entry.action)}</td>
-                    </tr>`;
-                  })
-                  .join('')}
-              </tbody>
-            </table>
           </div>
         </div>
       </details>
@@ -1303,6 +1322,10 @@ export async function renderToolsView(root, ctx) {
     } catch (err) {
       showToast(`خطا در پشتیبان سرور: ${err.message}`, 'bad');
     }
+  });
+
+  root.querySelector('#bk-supabase-btn')?.addEventListener('click', () => {
+    openSupabaseCustomerSyncModal(ctx);
   });
 
   // ورود و خروج سرور

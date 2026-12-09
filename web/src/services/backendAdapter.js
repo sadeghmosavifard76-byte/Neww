@@ -314,6 +314,151 @@ class DockerRestAdapter {
     const res = await this.#request('/backups', { method: 'POST', body: '{}' });
     return { ok: true, file: res?.file, message: `نسخه پشتیبان روی سرور ذخیره شد (${res?.file || 'ok'}).` };
   }
+
+  async getSupabaseStatus() {
+    return this.#request('/supabase/status');
+  }
+
+  async extractSupabaseCustomers({ tables = null, persistToServer = false, applyToLocal = false } = {}) {
+    const res = await this.#request('/supabase/customers/extract', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(Array.isArray(tables) && tables.length ? { tables } : {}),
+        persistToServer: Boolean(persistToServer),
+      }),
+    });
+    if (applyToLocal && Array.isArray(res?.customers) && res.customers.length > 0) {
+      applyExtractedSupabaseCustomers(res);
+    }
+    if (Number.isInteger(res?.rev)) {
+      writeRev(this.baseUrl, res.rev);
+    }
+    return res;
+  }
+}
+
+export function applyExtractedSupabaseCustomers(res) {
+  if (!res || (!Array.isArray(res.customers) && !Array.isArray(res.orders))) {
+    return { added: 0, updated: 0, ordersAdded: 0 };
+  }
+  let added = 0;
+  let updated = 0;
+  let ordersAdded = 0;
+
+  store.update((s) => {
+    // ۱) ادغام سفارش‌ها و خریدهای استخراج‌شده بدون بازگردانی بایگانی‌ها
+    const incomingOrders = Array.isArray(res.backupPayload?.orders)
+      ? res.backupPayload.orders
+      : Array.isArray(res.orders)
+        ? res.orders
+        : [];
+    if (incomingOrders.length) {
+      const curOrders = Array.isArray(s.orders) ? [...s.orders] : [];
+      const byOrdId = new Map();
+      const byOrdCode = new Map();
+      for (const o of curOrders) {
+        if (!o) continue;
+        if (o.id) byOrdId.set(o.id, o);
+        if (Number(o.code) >= 1001) byOrdCode.set(Number(o.code), o);
+      }
+      for (const incOrd of incomingOrders) {
+        if (!incOrd) continue;
+        const hit =
+          (incOrd.id && byOrdId.get(incOrd.id)) ||
+          (Number(incOrd.code) >= 1001 && byOrdCode.get(Number(incOrd.code))) ||
+          null;
+        if (!hit) {
+          const cleanOrd = { ...incOrd, updatedAt: Date.now() };
+          curOrders.push(cleanOrd);
+          if (cleanOrd.id) byOrdId.set(cleanOrd.id, cleanOrd);
+          if (Number(cleanOrd.code) >= 1001) byOrdCode.set(Number(cleanOrd.code), cleanOrd);
+          ordersAdded += 1;
+        } else {
+          if (!hit.barcode && incOrd.barcode) hit.barcode = incOrd.barcode;
+          if (!hit.city && incOrd.city) hit.city = incOrd.city;
+          if (!hit.address && incOrd.address) hit.address = incOrd.address;
+          if (!hit.postalCode && incOrd.postalCode) hit.postalCode = incOrd.postalCode;
+          if (!hit.notes && incOrd.notes) hit.notes = incOrd.notes;
+          hit.updatedAt = Date.now();
+        }
+      }
+      s.orders = curOrders;
+    }
+
+    // ۲) ادغام سفارش‌های لینکی
+    if (Array.isArray(res.linkOrders) && res.linkOrders.length) {
+      s.linkOrders = mergeById(s.linkOrders, res.linkOrders);
+    }
+
+    // ۳) ادغام مشتریان یکتا
+    const current = Array.isArray(s.customers) ? [...s.customers] : [];
+    const byPhone = new Map();
+    const byId = new Map();
+
+    for (const c of current) {
+      if (!c) continue;
+      const digits = String(c.phone || '').replace(/\D/g, '');
+      const key = digits.length >= 10 ? digits.slice(-10) : '';
+      if (key) byPhone.set(key, c);
+      if (c.id) byId.set(c.id, c);
+    }
+
+    for (const inc of res.customers || []) {
+      if (!inc) continue;
+      const digits = String(inc.canonicalPhone || inc.phone || '').replace(/\D/g, '');
+      const key = digits.length >= 10 ? digits.slice(-10) : '';
+      const existing = (key && byPhone.get(key)) || (inc.id && byId.get(inc.id)) || null;
+      if (!existing) {
+        const created = {
+          id: inc.id,
+          code: inc.code,
+          name: inc.name || 'مشتری',
+          phone: inc.phone || '',
+          city: inc.city || '',
+          address: inc.address || '',
+          postalCode: inc.postalCode || '',
+          birthday: inc.birthday || '',
+          instagram: inc.instagram || '',
+          email: inc.email || '',
+          favoriteColor: inc.favoriteColor || '',
+          favoriteStyle: inc.favoriteStyle || '',
+          shoeSize: inc.shoeSize || '',
+          bonusPoints: Number(inc.bonusPoints) || 0,
+          archived: Boolean(inc.archived),
+          notes: inc.notes || '',
+          updatedAt: Date.now(),
+        };
+        current.push(created);
+        if (key) byPhone.set(key, created);
+        if (created.id) byId.set(created.id, created);
+        added += 1;
+      } else {
+        if ((!existing.code || existing.code < 1001) && inc.code >= 1001) existing.code = inc.code;
+        if ((!existing.name || existing.name === 'مشتری') && inc.name) existing.name = inc.name;
+        if (!existing.phone && inc.phone) existing.phone = inc.phone;
+        if (!existing.city && inc.city) existing.city = inc.city;
+        if (!existing.address && inc.address) existing.address = inc.address;
+        if (!existing.postalCode && inc.postalCode) existing.postalCode = inc.postalCode;
+        if (!existing.birthday && inc.birthday) existing.birthday = inc.birthday;
+        if (!existing.instagram && inc.instagram) existing.instagram = inc.instagram;
+        if (!existing.email && inc.email) existing.email = inc.email;
+        if (!existing.favoriteColor && inc.favoriteColor) existing.favoriteColor = inc.favoriteColor;
+        if (!existing.favoriteStyle && inc.favoriteStyle) existing.favoriteStyle = inc.favoriteStyle;
+        if (!existing.shoeSize && inc.shoeSize) existing.shoeSize = inc.shoeSize;
+        if (!existing.notes && inc.notes) existing.notes = inc.notes;
+        existing.updatedAt = Date.now();
+        updated += 1;
+      }
+    }
+
+    s.customers = current;
+  }, `استخراج و ادغام ${(res.customers || []).length} مشتری و ${(res.orders || []).length} سفارش از Supabase`);
+
+  if (res.crmData && typeof res.crmData === 'object') {
+    crmRepo.importSnapshot(res.crmData);
+  }
+
+  return { added, updated, ordersAdded };
 }
 
 export function getActiveAdapter() {
@@ -322,4 +467,9 @@ export function getActiveAdapter() {
     return new DockerRestAdapter(settings.domesticBaseUrl || '/api/v1');
   }
   return new LocalAdapter();
+}
+
+export function getSupabaseAdapter() {
+  const { settings } = store.getState();
+  return new DockerRestAdapter(settings.domesticBaseUrl || '/api/v1');
 }

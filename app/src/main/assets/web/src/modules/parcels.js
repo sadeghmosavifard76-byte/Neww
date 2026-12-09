@@ -53,6 +53,12 @@ export function renderParcelsView(root, ctx) {
   const viewMode = getSavedViewMode('parcels', 'c');
 
   root.innerHTML = `
+    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با فروش و ارسال">
+      <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
+      <button type="button" class="ws-link-pill" data-ws-nav="packing">📦 بسته‌بندی و ارسال</button>
+      <button type="button" class="ws-link-pill active" data-ws-nav="parcels">📮 کد رهگیری پست</button>
+    </div>
+
     <section class="kpi-grid">
       <div class="kpi-card info">
         <span class="kpi-label">کل مرسوله‌های ثبت‌شده</span>
@@ -162,6 +168,13 @@ export function renderParcelsView(root, ctx) {
       ${renderBarList(cityBars)}
     </section>
   `;
+
+  root.querySelectorAll('[data-ws-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.wsNav;
+      if (target && target !== 'parcels') ctx.navigate(target);
+    });
+  });
 
   // تطبیق مجدد سفارش‌های ارسال‌نشده قدیمی با کل مرسوله‌های ثبت‌شده
   root.querySelector('#prc-rematch-btn')?.addEventListener('click', () => {

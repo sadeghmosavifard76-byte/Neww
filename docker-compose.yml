@@ -18,6 +18,11 @@ services:
       STAFF_PASSWORD: "${STAFF_PASSWORD:-}"
       JWT_SECRET: "${JWT_SECRET:-}"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-https://appassets.androidplatform.net}"
+      SUPABASE_URL: "${SUPABASE_URL:-}"
+      SUPABASE_SERVICE_ROLE_KEY: "${SUPABASE_SERVICE_ROLE_KEY:-}"
+      SUPABASE_ANON_KEY: "${SUPABASE_ANON_KEY:-}"
+      SUPABASE_SCHEMA: "${SUPABASE_SCHEMA:-public}"
+      SUPABASE_CUSTOMERS_TABLE: "${SUPABASE_CUSTOMERS_TABLE:-}"
     volumes:
       - emperor_data:/data
 

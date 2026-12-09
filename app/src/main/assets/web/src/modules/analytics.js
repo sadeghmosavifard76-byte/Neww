@@ -85,6 +85,12 @@ export function renderAnalyticsView(root, ctx) {
     .map(([label, value]) => ({ label: `سایز ${label}`, value, display: `${faNumber(value)} عدد` }));
 
   root.innerHTML = `
+    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با گزارش و مالی">
+      <button type="button" class="ws-link-pill active" data-ws-nav="analytics">📊 نمای کلی و تحلیل</button>
+      <button type="button" class="ws-link-pill" data-ws-nav="accounting">🧮 حسابداری</button>
+      <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
+    </div>
+
     <section class="panel pad-sm">
       <div class="panel-header">
         <h3>📊 نمای کلی و تحلیل</h3>
@@ -258,6 +264,13 @@ export function renderAnalyticsView(root, ctx) {
       </details>
     </div>
   `;
+
+  root.querySelectorAll('[data-ws-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.wsNav;
+      if (target && target !== 'analytics') ctx.navigate(target);
+    });
+  });
 
   root.querySelector('#an-from')?.addEventListener('change', (e) => {
     rangeFrom = e.target.value.trim();

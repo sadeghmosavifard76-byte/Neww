@@ -43,6 +43,7 @@ import { openTeamChatModal } from './modules/teamChat.js';
 import { openBulkMessagingModal } from './modules/bulkMessaging.js';
 import { openSupportChatModal } from './modules/supportChat.js';
 import { openQuickPhoneLookupModal } from './modules/phoneLookup.js';
+import { openSupabaseCustomerSyncModal } from './modules/supabaseSyncModal.js';
 import {
   initFloatingWidget,
   openMyWidgetSettings,
@@ -105,6 +106,8 @@ const ctx = {
       navigate('tools');
     },
     openWidgetSettings: (tab) => openMyWidgetSettings(tab || 'icons'),
+    openSupabaseSync: () => openSupabaseCustomerSyncModal(ctx),
+    rerenderCurrentView: () => renderCurrentView(),
     refreshConnectionBadge,
     applyShellPreferences,
   },
@@ -448,36 +451,38 @@ function openMobileMoreSheet() {
   `;
 
   openDialog({
-    title: '☰ منو',
+    title: '☰ منوی یکپارچه',
     html: `
       <div class="old-menu-sheet">
-        ${catHead('💬', 'ارتباط و تیم')}
-        <div class="old-menu-grid">
-          ${tileBtn({ icon: '👥', title: 'گروه و چت تیم', attr: 'data-more-dial="team-chat"' })}
-          ${tileBtn({ icon: '📨', title: 'ارسال انبوه پیام', attr: 'data-more-dial="bulk-msg"' })}
-          ${tileBtn({ icon: '🎧', title: 'میز پشتیبانی', attr: 'data-more-dial="support-chat"' })}
-          ${tileBtn({ icon: '☎️', title: 'ثبت تماس CRM', attr: 'data-more-dial="new-call"' })}
-        </div>
-
-        ${catHead('🧾', 'سفارش‌ها و ارسال')}
+        ${catHead('🛍️', 'فروش، سفارش و ارسال')}
         <div class="old-menu-grid">
           ${tileBtn({ icon: '➕', title: 'ثبت سفارش دستی', attr: 'data-more-dial="new-order"' })}
-          ${tileBtn({ icon: '📎', title: 'افزودن فایل / رسید', attr: 'data-more-dial="import-receipt"' })}
           ${tileBtn({ icon: '📥', title: 'ورود اکسل سفارش', attr: 'data-more-dial="import-excel"' })}
-          ${tileBtn({ icon: '🔍', title: 'استعلام شماره', attr: 'data-more-dial="phone-lookup"' })}
-          ${hasRoute('parcels') ? tileBtn({ icon: '📮', title: 'کد رهگیری پست', attr: 'data-more-go="parcels"' }) : ''}
           ${tileBtn({ icon: '🔗', title: 'سفارش‌های لینکی', id: 'more-link-orders' })}
+          ${hasRoute('packing') ? tileBtn({ icon: '📦', title: 'بسته‌بندی و ارسال', attr: 'data-more-go="packing"' }) : ''}
+          ${hasRoute('parcels') ? tileBtn({ icon: '📮', title: 'کد رهگیری پست', attr: 'data-more-go="parcels"' }) : ''}
+          ${tileBtn({ icon: '📎', title: 'ورود رسید / فایل', attr: 'data-more-dial="import-receipt"' })}
         </div>
 
-        ${catHead('💾', 'مدیریت، مالی و داده')}
+        ${catHead('👥', 'مشتریان، CRM و ارتباط')}
+        <div class="old-menu-grid">
+          ${hasRoute('customers') ? tileBtn({ icon: '👤', title: 'مشتریان و باشگاه', attr: 'data-more-go="customers"' }) : ''}
+          ${tileBtn({ icon: '🔍', title: 'استعلام شماره', attr: 'data-more-dial="phone-lookup"' })}
+          ${tileBtn({ icon: '☎️', title: 'ثبت تماس CRM', attr: 'data-more-dial="new-call"' })}
+          ${tileBtn({ icon: '📨', title: 'ارسال انبوه پیام', attr: 'data-more-dial="bulk-msg"' })}
+          ${tileBtn({ icon: '🎧', title: 'میز پشتیبانی', attr: 'data-more-dial="support-chat"' })}
+          ${tileBtn({ icon: '💬', title: 'گروه و چت تیم', attr: 'data-more-dial="team-chat"' })}
+        </div>
+
+        ${catHead('💰', 'مالی، تحلیل و همگام‌سازی')}
         <div class="old-menu-grid">
           ${hasRoute('accounting') ? tileBtn({ icon: '🧮', title: 'حسابداری', attr: 'data-more-go="accounting"' }) : ''}
-          ${hasRoute('customers') ? tileBtn({ icon: '👤', title: 'مشتریان و باشگاه', attr: 'data-more-go="customers"' }) : ''}
           ${hasRoute('analytics') ? tileBtn({ icon: '📊', title: 'نمای کلی و تحلیل', attr: 'data-more-go="analytics"' }) : ''}
-          ${hasRoute('tools') ? tileBtn({ icon: '💾', title: 'پشتیبان و ابزارها', attr: 'data-more-go="tools"' }) : ''}
+          ${tileBtn({ icon: '☁️', title: 'استخراج از Supabase', id: 'more-supabase-sync' })}
+          ${hasRoute('tools') ? tileBtn({ icon: '💾', title: 'پشتیبان و تنظیمات', attr: 'data-more-go="tools"' }) : ''}
         </div>
 
-        ${catHead('⋯', 'سایر')}
+        ${catHead('⚙️', 'تنظیمات سریع')}
         <div class="old-menu-grid">
           ${tileBtn({ icon: '✨', title: 'ویجت من', id: 'more-widget-cfg' })}
           ${tileBtn({ icon: isDark ? '☀️' : '🌙', title: isDark ? 'حالت روشن' : 'حالت تاریک', id: 'more-theme-toggle' })}
@@ -508,6 +513,10 @@ function openMobileMoreSheet() {
       body.querySelector('#more-link-orders')?.addEventListener('click', () => {
         close();
         ctx.actions.openLinkOrdersModal();
+      });
+      body.querySelector('#more-supabase-sync')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openSupabaseSync();
       });
       body.querySelector('#more-widget-cfg')?.addEventListener('click', () => {
         close();

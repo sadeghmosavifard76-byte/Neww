@@ -143,6 +143,12 @@ export function renderPackingView(root, ctx) {
   const accFinMap = accRepo.getData().orderFin || {};
 
   root.innerHTML = `
+    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با فروش و ارسال">
+      <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
+      <button type="button" class="ws-link-pill active" data-ws-nav="packing">📦 بسته‌بندی و ارسال</button>
+      <button type="button" class="ws-link-pill" data-ws-nav="parcels">📮 کد رهگیری پست</button>
+    </div>
+
     <section class="panel stack">
       <div class="panel-header">
         <div>
@@ -262,6 +268,12 @@ export function renderPackingView(root, ctx) {
     }
   `;
 
+  root.querySelectorAll('[data-ws-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.wsNav;
+      if (target && target !== 'packing') ctx.navigate(target);
+    });
+  });
   bindViewToggleEvents(root, 'packing', () => renderPackingView(root, ctx));
 
   root.querySelector('#pk-scan-btn')?.addEventListener('click', () => {

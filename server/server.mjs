@@ -21,6 +21,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import {
+  getSupabaseConfig,
+  checkSupabaseHealth,
+  extractSupabaseCustomers,
+  normalizeIranPhone,
+} from './supabaseCustomers.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -101,6 +107,8 @@ const ROUTE_ROLES = Object.freeze({
   'GET:/api/v1/link-orders': ['admin', 'accountant', 'staff', 'viewer'],
   'GET:/api/v1/backups': ['admin'],
   'POST:/api/v1/backups': ['admin'],
+  'GET:/api/v1/supabase/status': ['admin', 'accountant'],
+  'POST:/api/v1/supabase/customers/extract': ['admin', 'accountant'],
 });
 
 function canAccessPrivate(user) {
@@ -789,6 +797,197 @@ async function handleApi(req, res, pathname) {
     };
     writeDbAtomic(next);
     return sendJson(req, res, 200, { ok: true, rev: next.rev, updatedAt: next.updatedAt });
+  }
+
+  // وضعیت اتصال Supabase (فقط مدیر و حسابدار — بدون افشای کلیدها)
+  if (pathname === '/api/v1/supabase/status' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    if (!hasRouteRole(user, 'GET:/api/v1/supabase/status')) {
+      return sendJson(req, res, 403, { error: 'فقط مدیر سیستم و حسابدار مجاز به بررسی اتصال Supabase هستند.' });
+    }
+    const cfg = getSupabaseConfig(process.env);
+    const health = await checkSupabaseHealth(cfg, { timeoutMs: 12000 });
+    return sendJson(req, res, 200, { ok: true, ...health });
+  }
+
+  // استخراج دقیق و صفحه‌بندی‌شده داده مشتریان از Supabase (فقط مدیر و حسابدار)
+  if (pathname === '/api/v1/supabase/customers/extract' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    if (!hasRouteRole(user, 'POST:/api/v1/supabase/customers/extract')) {
+      return sendJson(req, res, 403, { error: 'فقط مدیر سیستم و حسابدار مجاز به استخراج داده مشتریان از Supabase هستند.' });
+    }
+    const cfg = getSupabaseConfig(process.env);
+    if (!cfg.configured) {
+      return sendJson(req, res, 503, { error: cfg.reason });
+    }
+
+    const body = await readJsonBody(req, 64 * 1024);
+    const requestedTables = Array.isArray(body?.tables)
+      ? body.tables.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 25)
+      : null;
+    const persistToServer = body?.persistToServer === true;
+
+    let result;
+    try {
+      result = await extractSupabaseCustomers(cfg, { tables: requestedTables });
+    } catch (err) {
+      const msg = cleanStr(err?.message, 220) || 'خطا در دریافت داده از Supabase';
+      const status = msg.includes('نام جدول غیرمجاز') ? 400 : 502;
+      return sendJson(req, res, status, { error: msg });
+    }
+
+    let persisted = false;
+    let newRev = null;
+    if (persistToServer && (result.customers.length > 0 || result.orders.length > 0)) {
+      const prev = readDb();
+      const prevPub = prev.publicPart && typeof prev.publicPart === 'object' ? prev.publicPart : {};
+      const prevPriv = prev.privatePart && typeof prev.privatePart === 'object' ? prev.privatePart : {};
+
+      // ۱) ادغام ایمن سفارش‌ها بدون بازگردانی بایگانی‌ها
+      const existingOrders = Array.isArray(prevPub.orders) ? prevPub.orders : [];
+      const ordersById = new Map();
+      const ordersByCode = new Map();
+      for (const o of existingOrders) {
+        if (!o || typeof o !== 'object') continue;
+        const copy = { ...o };
+        if (copy.id) ordersById.set(copy.id, copy);
+        if (Number(copy.code) >= 1001) ordersByCode.set(Number(copy.code), copy);
+      }
+      for (const incOrd of result.backupPayload?.orders || []) {
+        const cur = (incOrd.id && ordersById.get(incOrd.id)) || (Number(incOrd.code) >= 1001 && ordersByCode.get(Number(incOrd.code))) || null;
+        if (!cur) {
+          const added = { ...incOrd, updatedAt: Date.now() };
+          ordersById.set(added.id, added);
+          if (Number(added.code) >= 1001) ordersByCode.set(Number(added.code), added);
+        } else {
+          const mergedOrd = {
+            ...incOrd,
+            ...cur,
+            archived: Boolean(cur.archived || incOrd.archived),
+            updatedAt: Date.now(),
+          };
+          ordersById.set(cur.id, mergedOrd);
+        }
+      }
+
+      // ۲) ادغام ایمن سفارش‌های لینکی
+      const existingLinks = Array.isArray(prevPub.linkOrders) ? prevPub.linkOrders : [];
+      const linksById = new Map(existingLinks.filter((l) => l && l.id).map((l) => [l.id, { ...l }]));
+      for (const lnk of result.linkOrders || []) {
+        if (lnk && lnk.id && !linksById.has(lnk.id)) {
+          linksById.set(lnk.id, { ...lnk });
+        }
+      }
+
+      // ۳) ادغام ایمن مشتریان
+      const existingCustomers = Array.isArray(prevPriv.customers) ? prevPriv.customers : [];
+      const byPhoneOrId = new Map();
+
+      for (const c of existingCustomers) {
+        if (!c || typeof c !== 'object') continue;
+        const ph = normalizeIranPhone(c.phone);
+        const k = ph ? `ph:${ph}` : c.id ? `id:${c.id}` : '';
+        if (k) byPhoneOrId.set(k, { ...c });
+      }
+
+      for (const incoming of result.customers) {
+        const ph = incoming.canonicalPhone || normalizeIranPhone(incoming.phone);
+        const k = ph ? `ph:${ph}` : `id:${incoming.id}`;
+        const cur = byPhoneOrId.get(k);
+        if (!cur) {
+          byPhoneOrId.set(k, {
+            id: incoming.id,
+            code: incoming.code,
+            name: incoming.name,
+            phone: incoming.phone,
+            city: incoming.city,
+            address: incoming.address,
+            postalCode: incoming.postalCode,
+            birthday: incoming.birthday,
+            instagram: incoming.instagram,
+            email: incoming.email,
+            favoriteColor: incoming.favoriteColor,
+            favoriteStyle: incoming.favoriteStyle,
+            shoeSize: incoming.shoeSize,
+            bonusPoints: incoming.bonusPoints,
+            archived: incoming.archived,
+            notes: incoming.notes,
+            updatedAt: Date.now(),
+          });
+        } else {
+          byPhoneOrId.set(k, {
+            ...cur,
+            code: cur.code >= 1001 ? cur.code : incoming.code,
+            name: cur.name && cur.name !== 'مشتری' ? cur.name : incoming.name,
+            phone: cur.phone || incoming.phone,
+            city: cur.city || incoming.city,
+            address: cur.address || incoming.address,
+            postalCode: cur.postalCode || incoming.postalCode,
+            birthday: cur.birthday || incoming.birthday,
+            instagram: cur.instagram || incoming.instagram,
+            email: cur.email || incoming.email,
+            favoriteColor: cur.favoriteColor || incoming.favoriteColor,
+            favoriteStyle: cur.favoriteStyle || incoming.favoriteStyle,
+            shoeSize: cur.shoeSize || incoming.shoeSize,
+            notes: cur.notes || incoming.notes,
+            updatedAt: Date.now(),
+          });
+        }
+      }
+
+      const prevCrm = prevPriv.crmData && typeof prevPriv.crmData === 'object' ? prevPriv.crmData : {};
+      const mergedCrmData = {
+        ...prevCrm,
+        crm: { ...(result.crmData?.crm || {}), ...(prevCrm.crm || {}) },
+        cx: { ...(result.crmData?.cx || {}), ...(prevCrm.cx || {}) },
+        cd: { ...(result.crmData?.cd || {}), ...(prevCrm.cd || {}) },
+        codes: {
+          ...(prevCrm.codes || {}),
+          customers: { ...(result.crmData?.codes?.customers || {}), ...(prevCrm.codes?.customers || {}) },
+        },
+      };
+
+      const prevAudit = Array.isArray(prevPriv.auditLog) ? prevPriv.auditLog : [];
+      const auditEntry = {
+        id: `aud_${crypto.randomBytes(6).toString('hex')}`,
+        at: Date.now(),
+        actor: user.email,
+        action: `استخراج و ادغام ${result.customers.length} مشتری و ${result.orders.length} سفارش از Supabase (${cfg.host})`,
+      };
+
+      const next = {
+        ...prev,
+        publicPart: {
+          ...prevPub,
+          orders: Array.from(ordersById.values()),
+          linkOrders: Array.from(linksById.values()),
+        },
+        privatePart: {
+          ...prevPriv,
+          customers: Array.from(byPhoneOrId.values()),
+          crmData: mergedCrmData,
+          auditLog: [auditEntry, ...prevAudit].slice(0, 500),
+        },
+        rev: (prev.rev || 1) + 1,
+        updatedAt: Date.now(),
+        updatedBy: user.email,
+      };
+      writeDbAtomic(next);
+      persisted = true;
+      newRev = next.rev;
+    }
+
+    return sendJson(req, res, 200, {
+      ...result,
+      persisted,
+      rev: newRev,
+    });
   }
 
   return sendJson(req, res, 404, { error: 'مسیر API یافت نشد.' });

@@ -134,6 +134,12 @@ export function renderCrmView(root, ctx) {
   else tabBody = renderImportTab();
 
   root.innerHTML = `
+    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با مشتریان و CRM">
+      <button type="button" class="ws-link-pill" data-ws-nav="customers">👥 مشتریان و باشگاه</button>
+      <button type="button" class="ws-link-pill active" data-ws-nav="crm">☎️ صف تماس و CRM</button>
+      <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
+    </div>
+
     <section class="panel">
       <div class="panel-header">
         <h3>☎️ میز کار عملیات CRM امپراطور چرم</h3>
@@ -152,6 +158,12 @@ export function renderCrmView(root, ctx) {
     ${tabBody}
   `;
 
+  root.querySelectorAll('[data-ws-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.wsNav;
+      if (target && target !== 'crm') ctx.navigate(target);
+    });
+  });
   root.querySelector('#crm-new-call-btn')?.addEventListener('click', () => openCallFormModal(ctx));
   root.querySelectorAll('[data-ksub]').forEach((btn) => {
     btn.addEventListener('click', () => {

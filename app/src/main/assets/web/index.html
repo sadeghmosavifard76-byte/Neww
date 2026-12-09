@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="./styles/tokens.css?v=5.3" />
   <link rel="stylesheet" href="./styles/base.css?v=5.3" />
   <link rel="stylesheet" href="./styles/layout.css?v=5.3" />
-  <link rel="stylesheet" href="./styles/components.css?v=5.5" />
+  <link rel="stylesheet" href="./styles/components.css?v=5.6" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">رفتن به محتوای اصلی</a>
@@ -149,12 +149,13 @@
       </div>
     </header>
 
-    <!-- Primary Navigation (Desktop Tabs / Sidebar) -->
+    <!-- Primary Navigation (Desktop Tabs / Sidebar — گروه‌بندی منطقی بخش‌های مرتبط) -->
     <nav class="primary-nav" id="primary-nav" aria-label="بخش‌های اصلی سامانه">
       <button type="button" class="nav-item active" data-route="today">
         <span class="nav-ic" aria-hidden="true">☀️</span>
         <span>امروز</span>
       </button>
+      <span class="nav-group-sep" aria-hidden="true"></span>
       <button type="button" class="nav-item" data-route="orders">
         <span class="nav-ic" aria-hidden="true">🛍️</span>
         <span>سفارش‌ها</span>
@@ -169,6 +170,7 @@
         <span class="nav-ic" aria-hidden="true">📮</span>
         <span>کد رهگیری</span>
       </button>
+      <span class="nav-group-sep" aria-hidden="true"></span>
       <button type="button" class="nav-item" data-route="customers">
         <span class="nav-ic" aria-hidden="true">👥</span>
         <span>مشتریان و باشگاه</span>
@@ -178,6 +180,7 @@
         <span>CRM و تماس‌ها</span>
         <span class="nav-count bad" id="nav-count-crm" hidden>۰</span>
       </button>
+      <span class="nav-group-sep" aria-hidden="true"></span>
       <button type="button" class="nav-item" data-route="analytics">
         <span class="nav-ic" aria-hidden="true">📊</span>
         <span>نمای کلی و تحلیل</span>
@@ -292,6 +295,6 @@
   <!-- Hidden File Input -->
   <input type="file" id="global-file-json" accept=".json" hidden />
 
-  <script type="module" src="./src/app.js?v=5.5"></script>
+  <script type="module" src="./src/app.js?v=5.6"></script>
 </body>
 </html>
