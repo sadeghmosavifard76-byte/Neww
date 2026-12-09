@@ -818,7 +818,8 @@ function serveStatic(req, res, pathname) {
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';"
   );
-  res.setHeader('Cache-Control', ext === '.html' ? 'no-cache' : 'public, max-age=3600');
+  const isCodeAsset = ext === '.html' || ext === '.js' || ext === '.mjs' || ext === '.css';
+  res.setHeader('Cache-Control', isCodeAsset ? 'no-cache' : 'public, max-age=86400');
   res.writeHead(200, { 'Content-Type': contentType });
 
   if (req.method === 'HEAD') {

@@ -13,10 +13,10 @@
   <link rel="icon" type="image/png" href="./assets/emperor-favicon.png" />
   <link rel="apple-touch-icon" href="./assets/emperor-apple-touch-icon.png" />
 
-  <link rel="stylesheet" href="./styles/tokens.css" />
-  <link rel="stylesheet" href="./styles/base.css" />
-  <link rel="stylesheet" href="./styles/layout.css" />
-  <link rel="stylesheet" href="./styles/components.css" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=5.3" />
+  <link rel="stylesheet" href="./styles/base.css?v=5.3" />
+  <link rel="stylesheet" href="./styles/layout.css?v=5.3" />
+  <link rel="stylesheet" href="./styles/components.css?v=5.3" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">رفتن به محتوای اصلی</a>
@@ -212,8 +212,8 @@
       <button type="button" class="bnav-item" data-route="crm">
         <span>☎️</span><small>CRM</small>
       </button>
-      <button type="button" class="bnav-item" id="bnav-more-btn">
-        <span>☰</span><small>بیشتر</small>
+      <button type="button" class="bnav-item bnav-menu-plus" id="bnav-more-btn" aria-label="منو و اقدامات سریع">
+        <span class="bnav-plus-dot" aria-hidden="true">＋</span><small>منو</small>
       </button>
     </nav>
 
@@ -292,6 +292,6 @@
   <!-- Hidden File Input -->
   <input type="file" id="global-file-json" accept=".json" hidden />
 
-  <script type="module" src="./src/app.js"></script>
+  <script type="module" src="./src/app.js?v=5.3"></script>
 </body>
 </html>

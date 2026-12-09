@@ -4136,7 +4136,7 @@ button.kpi-card:hover {
 
 .u-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
@@ -4144,9 +4144,9 @@ button.kpi-card:hover {
 
 .u-card-head-main {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -4154,13 +4154,16 @@ button.kpi-card:hover {
 .u-code-pill {
   display: inline-flex;
   align-items: center;
+  flex: none;
+  white-space: nowrap;
   padding: 2px 8px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--burgundy) 11%, var(--surface-tint));
   border: 1px solid color-mix(in srgb, var(--burgundy) 22%, var(--border));
   color: var(--burgundy);
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
   font-weight: 800;
   direction: ltr;
   unicode-bidi: isolate;
@@ -4478,23 +4481,29 @@ button.kpi-card:hover {
 
 .u-ord-simple-line {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
-  padding: 8px 11px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--brand-soft) 48%, var(--surface-tint));
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--brand-soft) 44%, var(--surface-tint));
   border: 1px solid color-mix(in srgb, var(--gold) 26%, var(--border));
 }
 
 .u-ord-simple-line .u-ord-prod-name {
-  font-size: 0.92rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.9rem;
   font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink);
 }
 
 .u-ord-simple-line .u-ord-amount {
-  font-size: 0.94rem;
+  flex: none;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--brand-strong);
   white-space: nowrap;
 }
 
@@ -4717,29 +4726,90 @@ button.kpi-card:hover {
 }
 
 .prof-glance-cell {
-  padding: 8px;
+  padding: 9px 8px;
   border-radius: var(--radius-sm);
   background: var(--surface-tint);
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 
 .prof-glance-cell strong {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
   color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.prof-glance-cell .small {
+  font-size: 0.72rem;
+  line-height: 1.35;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.prof-glance-cell .small {
-  font-size: 0.72rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Clean Orders 2-Row Filter Bar & Profile Meta Chips & Unified + Menu Sheet */
+.ord-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.ord-search-input {
+  width: 100%;
+}
+
+.ord-filter-subrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+  width: 100%;
+}
+
+.ord-filter-subrow .select {
+  width: 100%;
+  min-width: 0;
+}
+
+.ord-filter-subrow .btn {
   white-space: nowrap;
+}
+
+.prof-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 252, 248, 0.12);
+  color: rgba(255, 252, 248, 0.92);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.more-section-title {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  padding: 2px 2px 0;
+}
+
+.more-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 6px;
+  padding: 10px 6px;
+  border-radius: var(--radius-md);
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
 }
 
 /* Smart Note 3-Line Clamp */

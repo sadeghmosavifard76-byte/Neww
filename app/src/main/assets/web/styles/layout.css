@@ -67,7 +67,7 @@
   font-size: 1.08rem;
   font-weight: 800;
   color: var(--warm-white);
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 
 .brand-sub {
@@ -742,13 +742,13 @@
   }
   .main-content {
     padding: 10px;
-    padding-bottom: calc(136px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   }
   .view-container {
     gap: 10px;
   }
   .app-footer {
-    padding-bottom: calc(136px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   }
   .bottom-nav {
     position: fixed;
@@ -756,7 +756,9 @@
     bottom: 0;
     z-index: var(--z-header);
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: center;
+    gap: 2px;
     background: var(--surface);
     border-top: 1px solid var(--border);
     border-top-left-radius: 20px;
@@ -777,11 +779,12 @@
     color: var(--ink-muted);
     font-size: 1rem;
     border-radius: 12px;
-    transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+    transition: background var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-fast) ease;
   }
   .bnav-item small {
     font-size: 0.72rem;
     font-weight: 700;
+    line-height: 1.2;
   }
   .bnav-item.active {
     color: var(--brand);
@@ -796,25 +799,71 @@
     border-radius: var(--radius-pill);
     background: var(--burgundy);
   }
-  /* Position round + FAB cleanly 16px above bottom-nav so it never collides with nav or content */
+  /* Unified + & Menu button inside bottom-nav (replaces duplicate floating + FAB on mobile) */
+  .bnav-item.bnav-menu-plus {
+    gap: 3px;
+    color: var(--burgundy);
+  }
+  .bnav-plus-dot {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 1.18rem;
+    font-weight: 800;
+    line-height: 1;
+    background: linear-gradient(145deg, var(--burgundy), #6d241b 60%, var(--wine));
+    color: var(--warm-white);
+    border: 1.5px solid rgba(197, 161, 91, 0.78);
+    box-shadow: 0 4px 12px rgba(80, 7, 25, 0.24);
+  }
+  .bnav-item.bnav-menu-plus:active .bnav-plus-dot {
+    transform: scale(0.92);
+  }
+  [data-theme="dark"] .bnav-item.bnav-menu-plus {
+    color: var(--gold);
+  }
+  /* Hide duplicate floating + FAB on mobile since + and Menu are unified in bottom-nav */
   .quick-dial-wrap {
-    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
-    left: 16px;
-    z-index: calc(var(--z-header) + 2);
-  }
-  .quick-dial-wrap.quick-dial-right {
-    left: auto;
-    right: 16px;
-  }
-  .quick-dial-fab {
-    width: 50px;
-    height: 50px;
-    font-size: 1.38rem;
-    box-shadow: 0 6px 16px rgba(80, 7, 25, 0.28);
+    display: none !important;
   }
   .toast-stack {
-    bottom: calc(134px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
     right: 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .topbar {
+    padding: calc(7px + env(safe-area-inset-top, 0px)) 8px 7px;
+    gap: 4px;
+  }
+  .topbar-start {
+    gap: 6px;
+  }
+  .topbar-end {
+    gap: 4px;
+  }
+  .topbar .icon-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 0.88rem;
+  }
+  .topbar .conn-pill {
+    min-height: 34px;
+    padding: 4px 7px;
+    gap: 4px;
+    font-size: 0.72rem;
+  }
+  .brand-copy h1 {
+    font-size: 0.88rem;
+  }
+}
+
+@media (max-width: 380px) {
+  #conn-label {
+    display: none;
   }
 }
 

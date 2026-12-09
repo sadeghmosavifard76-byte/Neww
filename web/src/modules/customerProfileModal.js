@@ -296,9 +296,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
               ${renderTierBadgeButton(tierInfo, { compact: true, showPoints: true, customerName: p.name })}
             </div>
             <div class="toolbar prof-header-meta">
-              <span class="mono ltr">${esc(p.displayPhone)}</span>
-              ${p.city ? `<span>· 📍 ${esc(p.city)}</span>` : ''}
-              ${p.instagram ? `<span class="ltr prof-ig-handle">· @${esc(p.instagram)}</span>` : ''}
+              <span class="prof-meta-chip ltr">${faNumber(p.displayPhone)}</span>
+              ${p.city ? `<span class="prof-meta-chip">📍 ${esc(p.city)}</span>` : ''}
+              ${p.instagram ? `<span class="prof-meta-chip ltr prof-ig-handle">@${esc(p.instagram)}</span>` : ''}
             </div>
           </div>
         </div>
@@ -341,7 +341,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           </div>
           <div class="prof-glance-cell">
             <span class="small muted">🎨 سلیقه</span>
-            <strong>${esc([topColor, topSize ? `سایز ${topSize}` : ''].filter(Boolean).join(' · ') || favProduct || 'ثبت‌نشده')}</strong>
+            <strong>${esc([topColor, topSize ? `سایز ${faNumber(topSize)}` : ''].filter(Boolean).join(' · ') || favProduct || 'ثبت‌نشده')}</strong>
             <span class="small muted">${favProduct ? esc(favProduct) : 'قابل تکمیل'}</span>
           </div>
           <div class="prof-glance-cell">

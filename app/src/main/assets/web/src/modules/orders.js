@@ -284,23 +284,25 @@ export function renderOrdersView(root, ctx) {
       </div>
 
       <!-- جستجو (#q)، ماه (#month) و فیلتر پیشرفته (#advbtn) -->
-      <div class="toolbar">
+      <div class="ord-filter-bar">
         <input
           type="search"
-          class="input search-grow"
+          class="input ord-search-input"
           id="q"
-          placeholder="جستجو با نام، تلفن، محصول، آدرس، بارکد، کد سفارش یا کد مشتری..."
+          placeholder="جستجو با نام، تلفن، محصول، بارکد یا کد سفارش..."
           value="${esc(filters.query)}"
         />
-        <select class="select" id="month" aria-label="فیلتر ماه">
-          <option value="">همه ماه‌ها</option>
-          ${months.map((m) => `<option value="${esc(m)}" ${filters.month === m ? 'selected' : ''}>${displayJalali(m)}</option>`).join('')}
-        </select>
-        ${
-          canFilter
-            ? `<button type="button" class="btn btn-sm ${filters.showAdvanced ? 'btn-primary' : ''}" id="advbtn">⚙️ فیلتر پیشرفته</button>`
-            : ''
-        }
+        <div class="ord-filter-subrow">
+          <select class="select" id="month" aria-label="فیلتر ماه">
+            <option value="">همه ماه‌ها</option>
+            ${months.map((m) => `<option value="${esc(m)}" ${filters.month === m ? 'selected' : ''}>${displayJalali(m)}</option>`).join('')}
+          </select>
+          ${
+            canFilter
+              ? `<button type="button" class="btn btn-sm ${filters.showAdvanced ? 'btn-primary' : ''}" id="advbtn">⚙️ فیلتر پیشرفته</button>`
+              : ''
+          }
+        </div>
       </div>
 
       ${

@@ -155,26 +155,36 @@ ${moduleDefs.join('\n\n')}
 })();`
   .replace(/<\/script/gi, '<\\/script');
 
-// 2b. Prepare inline data URIs for brand logo & favicon assets so standalone works 100% offline
+// 2b. Prepare inline data URIs for brand logo, favicon & bundled Vazirmatn fonts so standalone works 100% offline
 const ASSET_MIME = {
   '.webp': 'image/webp',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
 };
 const inlineAssets = new Map();
-const assetsDir = path.join(WEB_DIR, 'assets');
-if (fs.existsSync(assetsDir)) {
-  for (const entry of fs.readdirSync(assetsDir, { withFileTypes: true })) {
+function collectInlineAssets(dir, relPrefix) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectInlineAssets(full, `${relPrefix}${entry.name}/`);
+      continue;
+    }
     if (!entry.isFile()) continue;
     const ext = path.extname(entry.name).toLowerCase();
     const mime = ASSET_MIME[ext];
     if (!mime) continue;
-    const b64 = fs.readFileSync(path.join(assetsDir, entry.name)).toString('base64');
-    inlineAssets.set(`./assets/${entry.name}`, `data:${mime};base64,${b64}`);
+    const b64 = fs.readFileSync(full).toString('base64');
+    const dataUri = `data:${mime};base64,${b64}`;
+    inlineAssets.set(`./${relPrefix}${entry.name}`, dataUri);
+    inlineAssets.set(`../${relPrefix}${entry.name}`, dataUri);
   }
 }
+collectInlineAssets(path.join(WEB_DIR, 'assets'), 'assets/');
 
 function replaceInlineAssets(text) {
   let res = text;
@@ -184,10 +194,11 @@ function replaceInlineAssets(text) {
   return res;
 }
 
+const finalBundledCss = replaceInlineAssets(bundledCss);
 const finalRuntimeScript = replaceInlineAssets(runtimeScript);
 
 // 3. Build strict SHA-256 CSP hashes for the single bundled <style> and <script>
-const styleHash = crypto.createHash('sha256').update(bundledCss, 'utf8').digest('base64');
+const styleHash = crypto.createHash('sha256').update(finalBundledCss, 'utf8').digest('base64');
 const scriptHash = crypto.createHash('sha256').update(finalRuntimeScript, 'utf8').digest('base64');
 
 // 4. Assemble standalone HTML from web/index.html
@@ -202,12 +213,12 @@ html = html.replace(
 );
 
 html = html.replace(
-  /\s*<link rel="stylesheet" href="\.\/styles\/tokens\.css" \/>\s*<link rel="stylesheet" href="\.\/styles\/base\.css" \/>\s*<link rel="stylesheet" href="\.\/styles\/layout\.css" \/>\s*<link rel="stylesheet" href="\.\/styles\/components\.css" \/>/,
-  `\n  <style>${bundledCss}</style>`
+  /\s*<link rel="stylesheet" href="\.\/styles\/tokens\.css(?:\?[^"]*)?" \/>\s*<link rel="stylesheet" href="\.\/styles\/base\.css(?:\?[^"]*)?" \/>\s*<link rel="stylesheet" href="\.\/styles\/layout\.css(?:\?[^"]*)?" \/>\s*<link rel="stylesheet" href="\.\/styles\/components\.css(?:\?[^"]*)?" \/>/,
+  `\n  <style>${finalBundledCss}</style>`
 );
 
 html = html.replace(
-  /<script type="module" src="\.\/src\/app\.js"><\/script>/,
+  /<script type="module" src="\.\/src\/app\.js(?:\?[^"]*)?"><\/script>/,
   `<script>${finalRuntimeScript}</script>`
 );
 

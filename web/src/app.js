@@ -457,16 +457,56 @@ function openMobileMoreSheet() {
     })
     .join('');
 
+  const quickActionsHtml = `
+    <div class="more-section-title">⚡ ثبت و دسترسی سریع</div>
+    <div class="more-quick-grid">
+      <button type="button" class="dial-action dial-tile" data-more-dial="new-order">
+        <span class="dial-circle" aria-hidden="true">🛍️</span>
+        <span class="dial-label">ثبت سفارش</span>
+      </button>
+      <button type="button" class="dial-action dial-tile" data-more-dial="phone-lookup">
+        <span class="dial-circle" aria-hidden="true">🔍</span>
+        <span class="dial-label">استعلام شماره</span>
+      </button>
+      <button type="button" class="dial-action dial-tile" data-more-dial="import-excel">
+        <span class="dial-circle" aria-hidden="true">📥</span>
+        <span class="dial-label">ورود اکسل</span>
+      </button>
+      <button type="button" class="dial-action dial-tile" data-more-dial="new-call">
+        <span class="dial-circle" aria-hidden="true">☎️</span>
+        <span class="dial-label">ثبت تماس</span>
+      </button>
+      <button type="button" class="dial-action dial-tile" data-more-dial="import-receipt">
+        <span class="dial-circle" aria-hidden="true">📄</span>
+        <span class="dial-label">رسید پست</span>
+      </button>
+      <button type="button" class="dial-action dial-tile" data-more-dial="bulk-msg">
+        <span class="dial-circle" aria-hidden="true">💬</span>
+        <span class="dial-label">پیام انبوه</span>
+      </button>
+      <button type="button" class="dial-action dial-tile" data-more-dial="support-chat">
+        <span class="dial-circle" aria-hidden="true">🎧</span>
+        <span class="dial-label">پشتیبانی</span>
+      </button>
+      <button type="button" class="dial-action dial-tile" data-more-dial="team-chat">
+        <span class="dial-circle" aria-hidden="true">👥</span>
+        <span class="dial-label">چت تیمی</span>
+      </button>
+    </div>
+  `;
+
   openDialog({
-    title: 'سایر بخش‌های سامانه',
+    title: 'منو و دسترسی سریع',
     html: `
       <div class="more-sheet-banner">
         <img src="./assets/emperor-logo.webp" alt="" class="more-sheet-logo" width="38" height="38" />
         <div>
           <strong>امپراطور چرم</strong>
-          <span class="more-sheet-sub">دسترسی سریع به بخش‌ها و تنظیمات سامانه</span>
+          <span class="more-sheet-sub">ثبت سریع، بخش‌ها و تنظیمات سامانه</span>
         </div>
       </div>
+      ${quickActionsHtml}
+      <div class="more-section-title">📂 بخش‌ها و تنظیمات</div>
       <div class="more-grid">
         ${routeCards}
         <button type="button" class="more-card is-gold" id="more-link-orders">
@@ -487,6 +527,20 @@ function openMobileMoreSheet() {
       </div>
     `,
     onMount(body, close) {
+      body.querySelectorAll('[data-more-dial]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const act = btn.dataset.moreDial;
+          close();
+          if (act === 'phone-lookup') ctx.actions.openPhoneLookup();
+          else if (act === 'new-order') ctx.actions.openOrderForm();
+          else if (act === 'import-excel') ctx.actions.openExcelImport();
+          else if (act === 'new-call') ctx.actions.openCallForm();
+          else if (act === 'import-receipt') ctx.actions.openReceiptImport();
+          else if (act === 'bulk-msg') ctx.actions.openBulkMessaging();
+          else if (act === 'support-chat') ctx.actions.openSupportChat();
+          else if (act === 'team-chat') ctx.actions.openTeamChat();
+        });
+      });
       body.querySelectorAll('[data-more-go]').forEach((btn) => {
         btn.addEventListener('click', () => {
           close();
