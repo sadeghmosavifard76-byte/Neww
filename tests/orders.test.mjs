@@ -66,7 +66,7 @@ test('مرحله ۱: کدگذاری یکتا و ثابت oc از ۱۰۰۱ بر �
   assert.equal(ordersMetaRepo.getOrderCode(sampleOrders[1]), cEarly, 'کد تخصیص‌یافته نباید هرگز تغییر کند');
 
   assert.equal(normalizeSellerCode('F'), 'فرشته');
-  assert.equal(normalizeSellerCode('FB'), 'فرشته + بنفشه');
+  assert.equal(normalizeSellerCode('FB'), 'فرشته + بهار');
   assert.equal(detectCityFromAddress('اصفهان، خیابان چهارباغ بالا', ''), 'اصفهان');
 });
 

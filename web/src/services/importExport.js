@@ -168,7 +168,7 @@ export function parsePostalReceiptText(rawText, orders = []) {
     if (seenBarcodes.has(barcode)) continue;
     seenBarcodes.add(barcode);
 
-    const rest = cleanText(line.replace(barcodeMatch[0], '').replace(/[|,;\t]+/g, ' '), 120);
+    const rest = cleanText(line.replace(barcodeMatch[0], '').replace(/[|,;\t]+/g, ' ').replace(/^\s*\d{1,4}[.)\-]?\s+/, ''), 120);
     const tokens = rest.split(' ').filter(Boolean);
     const guessCity = tokens.length > 1 ? tokens[tokens.length - 1] : '';
     const guessName = tokens.length > 1 ? tokens.slice(0, -1).join(' ') : rest;

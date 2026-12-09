@@ -82,6 +82,84 @@ function extractReadableTokens(pdfText) {
  */
 const MAX_RECEIPT_FILE_BYTES = 15 * 1024 * 1024; // 15MB
 
+/** خواندن درست متن PDF با pdf.js (فونت‌های فارسی، ترتیب راست‌به‌چپ، ردیف‌ها) */
+export async function extractTextWithPdfJs(buffer) {
+  const pdfjs = await import('../../vendor/pdfjs/pdf.min.js');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('../../vendor/pdfjs/pdf.worker.min.js', import.meta.url).href;
+  const doc = await pdfjs.getDocument({
+    data: new Uint8Array(buffer.slice(0)),
+    isEvalSupported: false,
+    useSystemFonts: false,
+    disableFontFace: true,
+  }).promise;
+  const lines = [];
+  const maxPages = Math.min(doc.numPages, 60);
+  for (let n = 1; n <= maxPages; n += 1) {
+    const page = await doc.getPage(n);
+    const content = await page.getTextContent();
+    const rows = [];
+    for (const it of content.items) {
+      const raw = String(it.str || '');
+      if (!raw || !it.transform) continue;
+      const y = it.transform[5];
+      const x = it.transform[4];
+      let row = rows.find((r) => Math.abs(r.y - y) <= 3);
+      if (!row) {
+        row = { y, parts: [] };
+        rows.push(row);
+      }
+      row.parts.push({
+        x,
+        w: Number(it.width) || 0,
+        size: Math.abs(Number(it.height) || Number(it.transform[0]) || 10),
+        // اشکال ارائه‌ی عربی (ﺘ ﺴ ﯿ) به حروف معمولی تبدیل می‌شوند
+        str: raw.normalize('NFKC'),
+      });
+    }
+    rows.sort((a, b) => b.y - a.y);
+    for (const r of rows) {
+      // فارسی راست‌به‌چپ است؛ ارقام و لاتین داخل متن چپ‌به‌راست‌اند
+      r.parts.sort((a, b) => b.x - a.x);
+      const isLtr = (t) => /^[0-9\u06F0-\u06F9\u0660-\u0669A-Za-z.:/\-]+$/.test(t.trim());
+      const tokens = [];
+      let run = [];
+      const flush = () => {
+        if (run.length) {
+          tokens.push(run.reverse().map((q) => q.str.trim()).join(''));
+          run = [];
+        }
+      };
+      let prev = null;
+      for (const part of r.parts) {
+        const gap = prev ? prev.x - (part.x + part.w) : 0;
+        const wide = prev && gap > prev.size * 0.35;
+        if (isLtr(part.str)) {
+          if (wide) {
+            flush();
+            tokens.push(' ');
+          }
+          run.push(part);
+        } else {
+          flush();
+          const t = part.str;
+          if (t.trim() === '') {
+            tokens.push(' ');
+          } else {
+            if (wide) tokens.push(' ');
+            tokens.push(t);
+          }
+        }
+        prev = part;
+      }
+      flush();
+      const line = tokens.join('').replace(/\s+/g, ' ').trim();
+      if (line) lines.push(line);
+    }
+  }
+  try { await (doc.destroy ? doc.destroy() : null); } catch { /* مهم نیست */ }
+  return toLatinDigits(lines.join('\n'));
+}
+
 export async function extractReceiptFromFile(file) {
   if (!file) throw new Error('فایلی انتخاب نشده است.');
   if (Number(file.size) > MAX_RECEIPT_FILE_BYTES) {
@@ -94,6 +172,13 @@ export async function extractReceiptFromFile(file) {
   }
 
   const buffer = await file.arrayBuffer();
+  try {
+    const text = await extractTextWithPdfJs(buffer);
+    const entries = parsePostalReceiptText(text);
+    if (entries.length) return { entries, rawText: text };
+  } catch {
+    // اگر pdf.js اجرا نشد، روش قدیمی زیر امتحان می‌شود
+  }
   const bytes = new Uint8Array(buffer);
   const latin = new TextDecoder('latin1').decode(bytes);
   const collected = [extractReadableTokens(latin)];

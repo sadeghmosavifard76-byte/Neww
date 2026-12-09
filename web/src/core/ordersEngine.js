@@ -103,7 +103,7 @@ function writeLs(key, val) {
 export function normalizeSellerCode(raw) {
   const s = cleanText(raw, 60);
   if (!s) return 'نامشخص';
-  const map = { F: 'فرشته', B: 'بنفشه', K: 'کیمیا', FB: 'فرشته + بنفشه' };
+  const map = { F: 'فرشته', B: 'بهار', K: 'بنفشه', FB: 'فرشته + بهار' };
   return map[s.toUpperCase()] || s;
 }
 
