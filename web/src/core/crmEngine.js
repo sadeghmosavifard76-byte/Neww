@@ -97,7 +97,21 @@ const NO_ANSWER_REGEX = /(جواب\s*نداد|برنداشت|خاموش|قطع\s
 /**
  * تبدیل هر فرمت شماره موبایل ایران به کلید یکتای 989xxxxxxxxx
  */
+const PHONE_CACHE = new Map();
 export function toCanonicalPhone(raw) {
+  const key = typeof raw === 'string' ? raw : null;
+  if (key !== null) {
+    const hit = PHONE_CACHE.get(key);
+    if (hit !== undefined) return hit;
+    const val = computeCanonicalPhone(key);
+    if (PHONE_CACHE.size > 50000) PHONE_CACHE.clear();
+    PHONE_CACHE.set(key, val);
+    return val;
+  }
+  return computeCanonicalPhone(raw);
+}
+
+function computeCanonicalPhone(raw) {
   let d = toLatinDigits(String(raw || '')).replace(/\D/g, '');
   if (!d) return '';
   if (d.startsWith('0098')) d = d.slice(2);
@@ -468,6 +482,7 @@ function createSeedCrmData() {
 class CrmRepository {
   #data;
   #listeners = new Set();
+  version = 0;
 
   constructor() {
     this.#data = this.#load();
@@ -516,6 +531,7 @@ class CrmRepository {
 
   mutate(fn) {
     fn(this.#data);
+    this.version += 1;
     this.#persistAll(this.#data);
     this.#emit();
   }
@@ -610,7 +626,10 @@ class CrmRepository {
         changed = true;
       }
     }
-    if (changed) writeLs(CRM_KEYS.codes, this.#data.codes);
+    if (changed) {
+      this.version += 1;
+      writeLs(CRM_KEYS.codes, this.#data.codes);
+    }
   }
 
   getDetailsOpenState() {
@@ -644,7 +663,42 @@ export function splitTasteValues(raw, isExcludes = false) {
 
 /* ---------- ساخت پروفایل یکپارچه برای کل مشتریان و مخاطبان ---------- */
 
+let PROFILES_MEMO = { key: '', value: null };
+
+function profilesKey(appState) {
+  return [
+    appState.rev,
+    appState.updatedAt,
+    (appState.orders || []).length,
+    (appState.customers || []).length,
+    (appState.calls || []).length,
+    appState?.settings?.lapsedBuyerDays,
+    crmRepo.version,
+    toJalaliISO(),
+  ].join('|');
+}
+
 export function buildAllCustomerProfiles(appState) {
+  if (PROFILES_MEMO.value && PROFILES_MEMO.key === profilesKey(appState)) return PROFILES_MEMO.value;
+  const value = buildAllCustomerProfilesUncached(appState);
+  // ensureOrderCodes داخل ساخت ممکن است نسخه را عوض کند، پس کلید بعد از ساخت محاسبه می‌شود
+  PROFILES_MEMO = { key: profilesKey(appState), value };
+  return value;
+}
+
+function groupByPhone(list) {
+  const m = new Map();
+  for (const x of list) {
+    const p = toCanonicalPhone(x.phone);
+    if (!p) continue;
+    const a = m.get(p);
+    if (a) a.push(x);
+    else m.set(p, [x]);
+  }
+  return m;
+}
+
+function buildAllCustomerProfilesUncached(appState) {
   const data = crmRepo.getData();
   const orders = (appState.orders || []).filter((o) => !o.archived);
   const baseDir = (appState.customers || []).filter((c) => !c.archived);
@@ -690,27 +744,34 @@ export function buildAllCustomerProfiles(appState) {
   const curJalaliYear = Number(today.slice(0, 4)) || 1405;
   const lapsedDays = Math.max(1, Number(appState?.settings?.lapsedBuyerDays) || 60);
   const profiles = [];
+  const dirByPhone = new Map();
+  for (const c of baseDir) {
+    const p = toCanonicalPhone(c.phone);
+    if (p && !dirByPhone.has(p)) dirByPhone.set(p, c);
+  }
+  const ordersByPhone = groupByPhone(orders);
+  const callsByPhone = groupByPhone(appCalls);
+  const pbxByPhone = groupByPhone(data.pbxCalls || []);
+  const remByPhone = groupByPhone(data.rem || []);
 
   for (const phone of phoneSet) {
     const cx = data.cx[phone] || {};
     const cr = data.crm[phone] || {};
     const cd = data.cd[phone] || {};
-    const dirRec = baseDir.find((c) => toCanonicalPhone(c.phone) === phone) || null;
+    const dirRec = dirByPhone.get(phone) || null;
 
     // سفارش‌های این شماره (مرتب جدیدترین اول)
-    const myOrders = orders
-      .filter((o) => toCanonicalPhone(o.phone) === phone)
+    const myOrders = [...(ordersByPhone.get(phone) || [])]
       .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
     // حذف نرم مشتری فقط اگر سفارش نداشته باشد
     if (cx.del && myOrders.length === 0) continue;
 
-    const myCalls = appCalls
-      .filter((c) => toCanonicalPhone(c.phone) === phone)
+    const myCalls = [...(callsByPhone.get(phone) || [])]
       .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`));
 
     const myPbx = [
-      ...(data.pbxCalls || []).filter((c) => toCanonicalPhone(c.phone) === phone),
+      ...(pbxByPhone.get(phone) || []),
       ...myCalls
         .filter((c) => c.topic === 'تماس خط تلفن (PBX)' || c.direction === 'inbound')
         .map((c) => ({
@@ -728,8 +789,7 @@ export function buildAllCustomerProfiles(appState) {
       .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`))
       .slice(0, 25);
 
-    const myReminders = (data.rem || [])
-      .filter((r) => toCanonicalPhone(r.phone) === phone)
+    const myReminders = [...(remByPhone.get(phone) || [])]
       .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
 
     // اولویت نام: دستی CX > دفترچه پایه > آخرین سفارش

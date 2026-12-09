@@ -597,7 +597,7 @@ async function handleApi(req, res, pathname) {
     if (!checkLinkRateLimit(req)) {
       return sendJson(req, res, 429, { error: 'تعداد درخواست‌های ثبت سفارش بیش از حد مجاز است. کمی بعد تلاش کنید.' });
     }
-    const body = await readJsonBody(req, 8 * 1024 * 1024);
+    const body = await readJsonBody(req, MAX_BODY_BYTES);
     const name = cleanStr(body.name, 80);
     const phone = cleanStr(body.phone, 24);
     const product = cleanStr(body.product, 160);
