@@ -29,12 +29,63 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
+import android.content.ContextWrapper
+import androidx.fragment.app.FragmentActivity
 import com.example.R
+import com.example.data.BiometricVault
+import org.json.JSONObject
 import java.io.File
 
 private class EmperorJsBridge(
     private val context: Context,
 ) {
+    var webView: WebView? = null
+    private val activity: FragmentActivity? = run {
+        var c: Context? = context
+        while (c is ContextWrapper) {
+            if (c is FragmentActivity) break
+            c = c.baseContext
+        }
+        c as? FragmentActivity
+    }
+    private val vault: BiometricVault? = activity?.let { BiometricVault(it) }
+
+    private fun sendToJs(obj: JSONObject) {
+        val wv = webView ?: return
+        wv.post { wv.evaluateJavascript("window.__onBio&&window.__onBio($obj)", null) }
+    }
+
+    @JavascriptInterface
+    fun biometricAvailable(): Boolean = vault?.isAvailable() == true
+
+    @JavascriptInterface
+    fun biometricEnabled(): Boolean = vault?.isEnabled() == true
+
+    @JavascriptInterface
+    fun biometricDisable() { vault?.disable() }
+
+    @JavascriptInterface
+    fun biometricEnroll(email: String, password: String) {
+        val v = vault ?: return
+        activity?.runOnUiThread {
+            v.enroll(email, password) { ok ->
+                sendToJs(JSONObject().put("type", "enroll").put("ok", ok))
+            }
+        }
+    }
+
+    @JavascriptInterface
+    fun biometricLogin() {
+        val v = vault ?: return
+        activity?.runOnUiThread {
+            v.unlock { email, pass ->
+                val o = JSONObject().put("type", "login").put("ok", email != null)
+                if (email != null) o.put("email", email).put("password", pass)
+                sendToJs(o)
+            }
+        }
+    }
+
     @JavascriptInterface
     fun saveTextFile(filename: String, content: String, mimeType: String) {
         try {
@@ -139,7 +190,9 @@ fun EmperorWebView(
                     loadWithOverviewMode = true
                 }
 
-                addJavascriptInterface(EmperorJsBridge(ctx), "EmperorAndroid")
+                val bridge = EmperorJsBridge(ctx)
+                bridge.webView = this
+                addJavascriptInterface(bridge, "EmperorAndroid")
 
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(

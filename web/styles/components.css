@@ -4933,3 +4933,4 @@ button.kpi-card:hover {
 .login-gate-card p{margin:0;opacity:.8}
 .login-gate-err{color:#e5484d;opacity:1!important}
 body.gate-locked .main-content,body.gate-locked header,body.gate-locked nav{visibility:hidden}
+.login-gate [hidden]{display:none!important}
