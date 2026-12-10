@@ -12,12 +12,32 @@ import { safeJsonParse, uid, ROLE_PRESETS, sessionStore } from './security.js';
 import { toJalaliISO, normalizePhone } from './jalali.js';
 import { APP_CONFIG } from '../../config/app.config.js';
 
-const STORAGE_KEY = 'emperor_leather_state_v4';
+export const STORAGE_KEY = 'emperor_leather_state_v4';
 const STORAGE_OVERFLOW_KEY = 'emperor_leather_state_v4_idb';
 const BACKUP_DB_NAME = 'EmperorLeatherBackupsV4';
 const BACKUP_STORE_NAME = 'snapshots';
 const KV_STORE_NAME = 'kv';
-const LIVE_STATE_KV_KEY = 'app_state_v4';
+export const LIVE_STATE_KV_KEY = 'emperor_leather_big';
+const LEGACY_LIVE_STATE_KV_KEY = 'app_state_v4';
+export const PERSIST_DEBOUNCE_MS = 400;
+
+const TRACKED_SECTIONS = [
+  'orders',
+  'parcels',
+  'linkOrders',
+  'customers',
+  'calls',
+  'expenses',
+  'accountingSettings',
+  'teamChat',
+  'supportChat',
+  'lists',
+  'templates',
+  'legacyArchive',
+  'auditLog',
+  'users',
+  'settings',
+];
 
 export const ORDER_STATUSES = Object.freeze({
   pending: { label: 'در انتظار آماده‌سازی', tone: 'warn' },
@@ -702,64 +722,111 @@ export function migrateNumberingState(s) {
   return s;
 }
 
-class AppStore {
+function mergeHydratedState(parsed) {
+  const starter = createStarterState();
+  const mergedTemplates = Array.isArray(parsed.templates) ? [...parsed.templates] : [...starter.templates];
+  starter.templates.forEach((tpl) => {
+    if (!mergedTemplates.some((existing) => existing.id === tpl.id)) {
+      mergedTemplates.push(tpl);
+    }
+  });
+  return migrateStateToV5({
+    ...starter,
+    ...parsed,
+    templates: mergedTemplates,
+    lists: { ...starter.lists, ...(parsed.lists || {}) },
+    accountingSettings: { ...starter.accountingSettings, ...(parsed.accountingSettings || {}) },
+    settings: {
+      ...starter.settings,
+      ...(parsed.settings || {}),
+      backendMode: parsed.settings?.backendMode === 'rest' ? 'rest' : 'local',
+      domesticBaseUrl: parsed.settings?.domesticBaseUrl || starter.settings.domesticBaseUrl,
+      alerts: { ...starter.settings.alerts, ...(parsed.settings?.alerts || {}) },
+      dial: { ...starter.settings.dial, ...(parsed.settings?.dial || {}) },
+    },
+    teamChat: {
+      ...starter.teamChat,
+      ...(parsed.teamChat || {}),
+      dms: Array.isArray(parsed.teamChat?.dms) ? parsed.teamChat.dms : starter.teamChat.dms,
+      tasks: Array.isArray(parsed.teamChat?.tasks) ? parsed.teamChat.tasks : starter.teamChat.tasks,
+    },
+    supportChat: {
+      ...starter.supportChat,
+      ...(parsed.supportChat || {}),
+      threads: Array.isArray(parsed.supportChat?.threads)
+        ? parsed.supportChat.threads
+        : starter.supportChat.threads,
+    },
+    users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : starter.users,
+  });
+}
+
+function sectionFingerprint(val) {
+  if (Array.isArray(val)) {
+    const first = val[0];
+    const last = val[val.length - 1];
+    return `a:${val.length}:${first?.id || ''}:${first?.updatedAt || first?.at || ''}:${last?.id || ''}:${last?.updatedAt || last?.at || ''}`;
+  }
+  if (val && typeof val === 'object') {
+    const keys = Object.keys(val);
+    return `o:${keys.length}:${val.updatedAt || val.importedAt || ''}`;
+  }
+  return `v:${String(val ?? '')}`;
+}
+
+export class AppStore {
   #state;
   #listeners = new Set();
+  #persistErrorListeners = new Set();
   #memorySnapshots = new Map();
-  #pendingPersist = Promise.resolve();
+  #pendingPersist = Promise.resolve(true);
+  #persistTimer = null;
+  #hasPendingWrite = false;
+  #dirtySections = new Set();
   #hydrated = false;
+  #hadLegacyLocalStorage = false;
+  #legacyUpdatedAt = 0;
+  #lastSavedAt = 0;
+  #lastPersistError = '';
+  #storageBackend = 'memory';
+  #debounceMs = PERSIST_DEBOUNCE_MS;
 
-  constructor() {
+  constructor({ debounceMs = PERSIST_DEBOUNCE_MS, autoHydrate = true } = {}) {
+    this.#debounceMs = Math.max(0, Number(debounceMs) || 0);
     this.#state = this.#loadFromStorage();
-    if (globalThis.indexedDB) {
+    this.#bindUnloadFlush();
+    if (autoHydrate && globalThis.indexedDB) {
       this.hydrateFromIndexedDb().catch(() => {});
+    }
+  }
+
+  #bindUnloadFlush() {
+    if (typeof globalThis.addEventListener !== 'function') return;
+    const flushNow = () => {
+      if (this.#hasPendingWrite || this.#persistTimer) {
+        this.flushPersistence().catch(() => {});
+      }
+    };
+    globalThis.addEventListener('pagehide', flushNow);
+    if (typeof globalThis.document?.addEventListener === 'function') {
+      globalThis.document.addEventListener('visibilitychange', () => {
+        if (globalThis.document.visibilityState === 'hidden') flushNow();
+      });
     }
   }
 
   #loadFromStorage() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
       if (!raw) return createStarterState();
       const parsed = safeJsonParse(raw, null);
       if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.orders)) {
         return createStarterState();
       }
-      const starter = createStarterState();
-      const mergedTemplates = Array.isArray(parsed.templates) ? [...parsed.templates] : [...starter.templates];
-      starter.templates.forEach((tpl) => {
-        if (!mergedTemplates.some((existing) => existing.id === tpl.id)) {
-          mergedTemplates.push(tpl);
-        }
-      });
-      return migrateStateToV5({
-        ...starter,
-        ...parsed,
-        templates: mergedTemplates,
-        lists: { ...starter.lists, ...(parsed.lists || {}) },
-        accountingSettings: { ...starter.accountingSettings, ...(parsed.accountingSettings || {}) },
-        settings: {
-          ...starter.settings,
-          ...(parsed.settings || {}),
-          backendMode: parsed.settings?.backendMode === 'rest' ? 'rest' : 'local',
-          domesticBaseUrl: parsed.settings?.domesticBaseUrl || starter.settings.domesticBaseUrl,
-          alerts: { ...starter.settings.alerts, ...(parsed.settings?.alerts || {}) },
-          dial: { ...starter.settings.dial, ...(parsed.settings?.dial || {}) },
-        },
-        teamChat: {
-          ...starter.teamChat,
-          ...(parsed.teamChat || {}),
-          dms: Array.isArray(parsed.teamChat?.dms) ? parsed.teamChat.dms : starter.teamChat.dms,
-          tasks: Array.isArray(parsed.teamChat?.tasks) ? parsed.teamChat.tasks : starter.teamChat.tasks,
-        },
-        supportChat: {
-          ...starter.supportChat,
-          ...(parsed.supportChat || {}),
-          threads: Array.isArray(parsed.supportChat?.threads)
-            ? parsed.supportChat.threads
-            : starter.supportChat.threads,
-        },
-        users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : starter.users,
-      });
+      this.#hadLegacyLocalStorage = true;
+      this.#legacyUpdatedAt = Number(parsed.updatedAt) || 0;
+      this.#storageBackend = 'localStorage';
+      return mergeHydratedState(parsed);
     } catch {
       return migrateStateToV5(createStarterState());
     }
@@ -767,6 +834,35 @@ class AppStore {
 
   getState() {
     return this.#state;
+  }
+
+  getPersistenceInfo() {
+    return {
+      key: LIVE_STATE_KV_KEY,
+      backend: this.#storageBackend,
+      debounceMs: this.#debounceMs,
+      lastSavedAt: this.#lastSavedAt,
+      lastError: this.#lastPersistError,
+      pending: this.#hasPendingWrite || Boolean(this.#persistTimer),
+    };
+  }
+
+  getDirtySections() {
+    return Array.from(this.#dirtySections);
+  }
+
+  markDirtySections(sections = []) {
+    for (const s of sections) {
+      if (s && typeof s === 'string') this.#dirtySections.add(s);
+    }
+  }
+
+  clearDirtySections(sections = null) {
+    if (!sections) {
+      this.#dirtySections.clear();
+      return;
+    }
+    for (const s of sections) this.#dirtySections.delete(s);
   }
 
   getRoleState() {
@@ -814,49 +910,145 @@ class AppStore {
     return () => this.#listeners.delete(listener);
   }
 
-  #persist() {
-    let serialized = '';
-    try {
-      serialized = JSON.stringify(this.#state);
-    } catch {
-      return;
-    }
+  onPersistError(listener) {
+    this.#persistErrorListeners.add(listener);
+    return () => this.#persistErrorListeners.delete(listener);
+  }
 
-    let lsSaved = false;
-    try {
-      globalThis.localStorage?.setItem(STORAGE_KEY, serialized);
-      globalThis.localStorage?.removeItem(STORAGE_OVERFLOW_KEY);
-      lsSaved = true;
-    } catch {
-      lsSaved = false;
+  #emitPersistError(message, err = null) {
+    this.#lastPersistError = message;
+    for (const fn of this.#persistErrorListeners) {
+      try {
+        fn(message, err);
+      } catch {
+        // ignore listener errors
+      }
     }
-
-    // برای داده‌های حجیم (یا سرریز سهمیه localStorage) نسخه کامل در IndexedDB ذخیره می‌شود
-    if (globalThis.indexedDB && (!lsSaved || serialized.length > 1_000_000)) {
-      const stamp = this.#state.updatedAt || Date.now();
-      const rev = this.#state.rev || 1;
-      const overflowed = !lsSaved;
-      this.#pendingPersist = this.#pendingPersist
-        .catch(() => {})
-        .then(() => writeKvRecord(LIVE_STATE_KV_KEY, { updatedAt: stamp, rev, payload: serialized }))
-        .then((ok) => {
-          if (ok && overflowed) {
-            try {
-              globalThis.localStorage?.removeItem(STORAGE_KEY);
-              globalThis.localStorage?.setItem(STORAGE_OVERFLOW_KEY, String(stamp));
-            } catch {
-              // ignore marker write errors
-            }
-          }
-          return ok;
-        });
+    if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {
+      try {
+        globalThis.dispatchEvent(new CustomEvent('emperor:storage-error', { detail: { message, error: err?.message || '' } }));
+      } catch {
+        // ignore event dispatch errors
+      }
     }
   }
 
-  async flushPersistence() {
+  #persist() {
+    this.#hasPendingWrite = true;
+    if (this.#persistTimer) {
+      clearTimeout(this.#persistTimer);
+      this.#persistTimer = null;
+    }
+    const delay = this.#debounceMs;
+    if (delay <= 0) {
+      this.#enqueueWriteNow();
+      return;
+    }
+    this.#persistTimer = setTimeout(() => {
+      this.#persistTimer = null;
+      this.#enqueueWriteNow();
+    }, delay);
+  }
+
+  #enqueueWriteNow() {
+    this.#pendingPersist = this.#pendingPersist
+      .catch(() => false)
+      .then(() => this.#writeNow());
+    return this.#pendingPersist;
+  }
+
+  async #writeNow() {
+    this.#hasPendingWrite = false;
+    let serialized = '';
     try {
-      await this.#pendingPersist;
-      return true;
+      serialized = JSON.stringify(this.#state);
+    } catch (err) {
+      this.#emitPersistError('خطا در آماده‌سازی داده‌ها برای ذخیره روی دستگاه. لطفاً از بخش ابزارها نسخه پشتیبان بگیرید.', err);
+      return false;
+    }
+
+    const stamp = this.#state.updatedAt || Date.now();
+    const rev = this.#state.rev || 1;
+
+    // مسیر اصلی: ذخیره غیرمسدودکننده در IndexedDB با کلید emperor_leather_big (بدون محدودیت ۵ مگابایت localStorage)
+    if (globalThis.indexedDB) {
+      const idbResult = await writeKvRecord(LIVE_STATE_KV_KEY, { updatedAt: stamp, rev, payload: serialized });
+      if (idbResult.ok) {
+        this.#storageBackend = 'indexeddb';
+        this.#lastSavedAt = Date.now();
+        this.#lastPersistError = '';
+        try {
+          globalThis.localStorage?.removeItem(STORAGE_KEY);
+          globalThis.localStorage?.setItem(
+            STORAGE_OVERFLOW_KEY,
+            JSON.stringify({ updatedAt: stamp, rev, storage: 'indexeddb', key: LIVE_STATE_KV_KEY })
+          );
+        } catch {
+          // نشانگر کوچک اختیاری است؛ داده اصلی در IndexedDB ذخیره شده است
+        }
+        return true;
+      }
+
+      // در صورت خطای IndexedDB، تلاش برای ذخیره اضطراری در localStorage و در صورت شکست، نمایش خطای واضح
+      try {
+        if (globalThis.localStorage) {
+          globalThis.localStorage.setItem(STORAGE_KEY, serialized);
+          this.#storageBackend = 'localStorage';
+          this.#lastSavedAt = Date.now();
+          this.#emitPersistError(
+            'ذخیره در IndexedDB با خطا مواجه شد؛ داده‌ها موقتاً در localStorage ذخیره شدند. لطفاً نسخه پشتیبان تهیه کنید.',
+            idbResult.error
+          );
+          return true;
+        }
+      } catch (lsErr) {
+        this.#emitPersistError(
+          'خطا در ذخیره اطلاعات روی دستگاه! حافظه IndexedDB و localStorage قابل نوشتن نیست. لطفاً فوراً از بخش ابزارها نسخه پشتیبان بگیرید.',
+          lsErr || idbResult.error
+        );
+        return false;
+      }
+
+      this.#emitPersistError(
+        'خطا در ذخیره اطلاعات در IndexedDB! تغییرات شما ممکن است با بستن صفحه از بین برود. لطفاً نسخه پشتیبان بگیرید.',
+        idbResult.error
+      );
+      return false;
+    }
+
+    // محیط بدون IndexedDB (مانند تست‌های Node.js یا مرورگر محدود)
+    if (globalThis.localStorage) {
+      try {
+        globalThis.localStorage.setItem(STORAGE_KEY, serialized);
+        this.#storageBackend = 'localStorage';
+        this.#lastSavedAt = Date.now();
+        this.#lastPersistError = '';
+        return true;
+      } catch (err) {
+        this.#emitPersistError(
+          'خطا در ذخیره اطلاعات در حافظه مرورگر (احتمال پر شدن سهمیه localStorage). لطفاً نسخه پشتیبان بگیرید.',
+          err
+        );
+        return false;
+      }
+    }
+
+    this.#storageBackend = 'memory';
+    this.#lastSavedAt = Date.now();
+    return true;
+  }
+
+  async flushPersistence() {
+    if (this.#persistTimer) {
+      clearTimeout(this.#persistTimer);
+      this.#persistTimer = null;
+      return this.#enqueueWriteNow();
+    }
+    if (this.#hasPendingWrite) {
+      return this.#enqueueWriteNow();
+    }
+    try {
+      return await this.#pendingPersist;
     } catch {
       return false;
     }
@@ -866,32 +1058,56 @@ class AppStore {
     if (this.#hydrated || !globalThis.indexedDB) return false;
     this.#hydrated = true;
     try {
-      const rec = await readKvRecord(LIVE_STATE_KV_KEY);
-      if (!rec || !rec.payload) return false;
-      const hasOverflow = Boolean(globalThis.localStorage?.getItem(STORAGE_OVERFLOW_KEY));
-      const idbUpdatedAt = Number(rec.updatedAt) || 0;
-      const localUpdatedAt = Number(this.#state?.updatedAt) || 0;
-      if (!hasOverflow && idbUpdatedAt <= localUpdatedAt) return false;
-      const parsed = safeJsonParse(rec.payload, null);
-      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.orders)) return false;
-      const starter = createStarterState();
-      this.#state = migrateStateToV5({
-        ...starter,
-        ...parsed,
-        lists: { ...starter.lists, ...(parsed.lists || {}) },
-        accountingSettings: { ...starter.accountingSettings, ...(parsed.accountingSettings || {}) },
-        settings: {
-          ...starter.settings,
-          ...(parsed.settings || {}),
-          backendMode: parsed.settings?.backendMode === 'rest' ? 'rest' : 'local',
-          domesticBaseUrl: parsed.settings?.domesticBaseUrl || starter.settings.domesticBaseUrl,
-          alerts: { ...starter.settings.alerts, ...(parsed.settings?.alerts || {}) },
-          dial: { ...starter.settings.dial, ...(parsed.settings?.dial || {}) },
-        },
-      });
-      this.#notify();
-      return true;
-    } catch {
+      let rec = await readKvRecord(LIVE_STATE_KV_KEY);
+      let migratedLegacyKey = false;
+      if (!rec || !rec.payload) {
+        const oldRec = await readKvRecord(LEGACY_LIVE_STATE_KV_KEY);
+        if (oldRec && oldRec.payload) {
+          rec = oldRec;
+          migratedLegacyKey = true;
+        }
+      }
+
+      const idbUpdatedAt = Number(rec?.updatedAt) || 0;
+      const localUpdatedAt = this.#hadLegacyLocalStorage ? this.#legacyUpdatedAt : 0;
+      const inMemoryUpdatedAt = Number(this.#state?.updatedAt) || 0;
+
+      // اگر نسخه IndexedDB جدیدتر یا برابر بود و داده معتبر داشت، آن را بارگذاری کن
+      const shouldUseIdb =
+        Boolean(rec?.payload) &&
+        (idbUpdatedAt >= localUpdatedAt || !this.#hadLegacyLocalStorage) &&
+        (idbUpdatedAt >= inMemoryUpdatedAt || !this.#hadLegacyLocalStorage);
+
+      let loadedFromIdb = false;
+      if (shouldUseIdb) {
+        const parsed = safeJsonParse(rec.payload, null);
+        if (parsed && typeof parsed === 'object' && Array.isArray(parsed.orders)) {
+          this.#state = mergeHydratedState(parsed);
+          this.#storageBackend = 'indexeddb';
+          loadedFromIdb = true;
+        }
+      }
+
+      // مهاجرت یک‌باره از localStorage (یا کلید قدیمی app_state_v4) به emperor_leather_big در IndexedDB
+      if (this.#hadLegacyLocalStorage || migratedLegacyKey) {
+        const migratedOk = await this.#writeNow();
+        if (migratedOk) {
+          this.#hadLegacyLocalStorage = false;
+          try {
+            globalThis.localStorage?.removeItem(STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      if (loadedFromIdb) {
+        this.#notify();
+        return true;
+      }
+      return false;
+    } catch (err) {
+      this.#emitPersistError('خطا در خواندن اطلاعات از IndexedDB. در حال استفاده از حافظه موقت.', err);
       return false;
     }
   }
@@ -902,7 +1118,14 @@ class AppStore {
     }
   }
 
-  update(mutator, auditAction = '') {
+  update(mutator, auditAction = '', sectionHints = null) {
+    const beforeRefs = {};
+    const beforePrints = {};
+    for (const key of TRACKED_SECTIONS) {
+      beforeRefs[key] = this.#state[key];
+      beforePrints[key] = sectionFingerprint(this.#state[key]);
+    }
+
     mutator(this.#state);
     this.#state.updatedAt = Date.now();
     this.#state.rev = (this.#state.rev || 1) + 1;
@@ -917,6 +1140,25 @@ class AppStore {
       if (this.#state.auditLog.length > 300) {
         this.#state.auditLog.length = 300;
       }
+      this.#dirtySections.add('auditLog');
+    }
+
+    if (Array.isArray(sectionHints) && sectionHints.length) {
+      this.markDirtySections(sectionHints);
+    } else if (typeof sectionHints === 'string' && sectionHints) {
+      this.#dirtySections.add(sectionHints);
+    }
+
+    let detectedAny = false;
+    for (const key of TRACKED_SECTIONS) {
+      if (this.#state[key] !== beforeRefs[key] || sectionFingerprint(this.#state[key]) !== beforePrints[key]) {
+        this.#dirtySections.add(key);
+        detectedAny = true;
+      }
+    }
+    // اگر داخل یک آرایه یا شیء به‌صورت in-place تغییر رخ داد (بدون تغییر طول/اول/آخر)، همگام‌سازی کامل امن را نشانه‌گذاری کن
+    if (!detectedAny && !sectionHints) {
+      this.#dirtySections.add('*');
     }
 
     this.#persist();
@@ -938,6 +1180,7 @@ class AppStore {
         action: auditAction,
       });
     }
+    this.#dirtySections.add('*');
     this.#persist();
     this.#notify();
   }
@@ -1151,17 +1394,19 @@ function openBackupDb() {
 }
 
 async function writeKvRecord(key, value) {
-  if (!globalThis.indexedDB) return false;
+  if (!globalThis.indexedDB) return { ok: false, error: new Error('IndexedDB unavailable') };
   try {
     const db = await openBackupDb();
-    return await new Promise((resolve, reject) => {
+    await new Promise((resolve, reject) => {
       const tx = db.transaction(KV_STORE_NAME, 'readwrite');
       tx.objectStore(KV_STORE_NAME).put({ key, ...value });
       tx.oncomplete = () => resolve(true);
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
     });
-  } catch {
-    return false;
+    return { ok: true, error: null };
+  } catch (error) {
+    return { ok: false, error };
   }
 }
 

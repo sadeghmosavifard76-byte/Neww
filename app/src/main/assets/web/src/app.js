@@ -1,113 +1,181 @@
 /**
- * نقطه ورود اصلی سامانه «امپراطور چرم» (App Bootstrapper)
+ * نقطه ورود اصلی سامانه «امپراطور چرم» (App Bootstrapper — بارگذاری هوشمند و تنبل)
  *
  * مسئولیت‌ها:
- * - مسیریابی (Routing) تمیز بین ماژول‌ها با بررسی مجوزهای RBAC
+ * - مسیریابی (Routing) تمیز بین ماژول‌ها با بررسی مجوزهای RBAC و بارگذاری پویا (Dynamic import)
+ * - بارگذاری تنبل صفحات، پنجره‌های مودال و کتابخانه‌های سنگین فقط در زمان نیاز
+ * - همگام‌سازی هوشمند بخش‌به‌بخش با سرور هنگام ورود به هر صفحه
  * - همگام‌سازی نشانگرهای شمارنده (Badges)، نوار هشدار فوری و وضعیت اتصال سرور
- * - مدیریت تم روشن/تاریک، دکمه دسترسی سریع (Quick Dial)، پاک‌سازی خودکار عکس‌های بالای ۹۰ روز و پنجره مودال
+ * - مدیریت تم روشن/تاریک، دکمه دسترسی سریع (Quick Dial) و نمایش خطای صریح ذخیره‌سازی
  */
 
 import { store } from './core/store.js';
-import { crmRepo, buildAllCustomerProfiles, buildDailyCallQueue } from './core/crmEngine.js';
-import { accRepo } from './core/accountingEngine.js';
-import { ordersMetaRepo } from './core/ordersEngine.js';
 import { bindGlobalTierBadgeHandler } from './core/tiers.js';
 import { esc, hasPermission, can, sessionStore } from './core/security.js';
-import { faNumber, todayLongPersian } from './core/jalali.js';
+import { faNumber, todayLongPersian, daysUntilJalaliBirthday } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
-import { exportFullBackupJson } from './services/importExport.js';
 import { purgeExpiredOrderPhotos } from './services/photoStore.js';
 import { showToast, closeDialog, openDialog } from './ui/feedback.js';
 import { installMessageLinkLogger } from './services/messaging.js';
 import { serverIsReachable, requireLogin, logoutAndReload } from './ui/loginGate.js';
 
-import { renderTodayView } from './modules/today.js';
-import {
-  renderOrdersView,
-  applyOrdersFilterFromOverview,
-  openOrderFormModal,
-  openOrderDetailModal,
-  openMessageCenterModal,
-  openBarcodeQueueModal,
-  openLinkOrdersModal,
-  openExcelImportModal,
-} from './modules/orders.js';
-import { renderPackingView } from './modules/packing.js';
-import { renderParcelsView, openReceiptImportModal } from './modules/parcels.js';
-import { renderCustomersView, setCustomersSubTab } from './modules/customers.js';
-import { openCustomerProfileModal, refreshOpenCustomerProfile } from './modules/customerProfileModal.js';
-import { renderCrmView, openCallFormModal, setCrmInitialState } from './modules/crm.js';
-import { renderAnalyticsView } from './modules/analytics.js';
-import { renderAccountingView, openOrderFinancialModal } from './modules/accounting.js';
-import { renderToolsView, openToolsCard } from './modules/tools.js';
-import { openTeamChatModal } from './modules/teamChat.js';
-import { openBulkMessagingModal } from './modules/bulkMessaging.js';
-import { openSupportChatModal } from './modules/supportChat.js';
-import { openQuickPhoneLookupModal } from './modules/phoneLookup.js';
-import { openSupabaseCustomerSyncModal } from './modules/supabaseSyncModal.js';
-import {
-  initFloatingWidget,
-  openMyWidgetSettings,
-  syncFloatingWidgetBadge,
-} from './modules/floatingWidget.js';
+const moduleCache = new Map();
+const pendingLoads = new Map();
+const subscribedRepos = new Set();
+
+async function loadModule(key, loader) {
+  if (moduleCache.has(key)) return moduleCache.get(key);
+  if (pendingLoads.has(key)) return pendingLoads.get(key);
+  const promise = loader()
+    .then((mod) => {
+      moduleCache.set(key, mod);
+      pendingLoads.delete(key);
+      return mod;
+    })
+    .catch((err) => {
+      pendingLoads.delete(key);
+      throw err;
+    });
+  pendingLoads.set(key, promise);
+  return promise;
+}
 
 const ROUTES = Object.freeze({
-  today: { permission: 'today.view', render: renderTodayView, title: 'امروز' },
-  orders: { permission: 'orders.view', render: renderOrdersView, title: 'سفارش‌ها' },
-  packing: { permission: 'packing.view', render: renderPackingView, title: 'بسته‌بندی و ارسال' },
-  parcels: { permission: 'parcels.view', render: renderParcelsView, title: 'کد رهگیری' },
-  customers: { permission: 'customers.view', render: renderCustomersView, title: 'مشتریان و باشگاه' },
-  crm: { permission: 'crm.view', render: renderCrmView, title: 'CRM و تماس‌ها' },
-  analytics: { permission: 'analytics.view', render: renderAnalyticsView, title: 'نمای کلی و تحلیل' },
-  accounting: { permission: 'accounting.view', render: renderAccountingView, title: 'حسابداری' },
-  tools: { permission: 'today.view', render: renderToolsView, title: 'ابزارها و امنیت' },
+  today: { permission: 'today.view', title: 'امروز', exportName: 'renderTodayView', repos: ['crm'], load: () => loadModule('mod:today', () => import('./modules/today.js')) },
+  orders: { permission: 'orders.view', title: 'سفارش‌ها', exportName: 'renderOrdersView', repos: ['orders', 'crm', 'acc'], load: () => loadModule('mod:orders', () => import('./modules/orders.js')) },
+  packing: { permission: 'packing.view', title: 'بسته‌بندی و ارسال', exportName: 'renderPackingView', repos: ['orders'], load: () => loadModule('mod:packing', () => import('./modules/packing.js')) },
+  parcels: { permission: 'parcels.view', title: 'کد رهگیری', exportName: 'renderParcelsView', repos: ['orders'], load: () => loadModule('mod:parcels', () => import('./modules/parcels.js')) },
+  customers: { permission: 'customers.view', title: 'مشتریان و باشگاه', exportName: 'renderCustomersView', repos: ['crm'], load: () => loadModule('mod:customers', () => import('./modules/customers.js')) },
+  crm: { permission: 'crm.view', title: 'CRM و تماس‌ها', exportName: 'renderCrmView', repos: ['crm'], load: () => loadModule('mod:crm', () => import('./modules/crm.js')) },
+  analytics: { permission: 'analytics.view', title: 'نمای کلی و تحلیل', exportName: 'renderAnalyticsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:analytics', () => import('./modules/analytics.js')) },
+  accounting: { permission: 'accounting.view', title: 'حسابداری', exportName: 'renderAccountingView', repos: ['acc'], load: () => loadModule('mod:accounting', () => import('./modules/accounting.js')) },
+  tools: { permission: 'today.view', title: 'ابزارها و امنیت', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
 });
+
+const loadOrdersMod = () => ROUTES.orders.load();
+const loadParcelsMod = () => ROUTES.parcels.load();
+const loadCustomersMod = () => ROUTES.customers.load();
+const loadCrmMod = () => ROUTES.crm.load();
+const loadAccountingMod = () => ROUTES.accounting.load();
+const loadToolsMod = () => ROUTES.tools.load();
+const loadCustomerProfileMod = () => loadModule('mod:customerProfile', () => import('./modules/customerProfileModal.js'));
+const loadTeamChatMod = () => loadModule('mod:teamChat', () => import('./modules/teamChat.js'));
+const loadBulkMessagingMod = () => loadModule('mod:bulkMessaging', () => import('./modules/bulkMessaging.js'));
+const loadSupportChatMod = () => loadModule('mod:supportChat', () => import('./modules/supportChat.js'));
+const loadPhoneLookupMod = () => loadModule('mod:phoneLookup', () => import('./modules/phoneLookup.js'));
+const loadSupabaseSyncMod = () => loadModule('mod:supabaseSync', () => import('./modules/supabaseSyncModal.js'));
+const loadFloatingWidgetMod = () => loadModule('mod:floatingWidget', () => import('./modules/floatingWidget.js'));
+const loadImportExportMod = () => loadModule('svc:importExport', () => import('./services/importExport.js'));
+const loadCrmEngineMod = () => loadModule('core:crmEngine', () => import('./core/crmEngine.js'));
+const loadAccEngineMod = () => loadModule('core:accountingEngine', () => import('./core/accountingEngine.js'));
+const loadOrdersEngineMod = () => loadModule('core:ordersEngine', () => import('./core/ordersEngine.js'));
 
 let currentRoute = 'today';
 let urgentBannerDismissed = true;
+let renderSeq = 0;
+
+function handleStateChange() {
+  renderCurrentView();
+  const profileMod = moduleCache.get('mod:customerProfile');
+  if (profileMod?.refreshOpenCustomerProfile) {
+    profileMod.refreshOpenCustomerProfile(ctx);
+  }
+}
+
+async function ensureRepoSubscriptions(repoKeys = []) {
+  for (const key of repoKeys) {
+    if (subscribedRepos.has(key)) continue;
+    subscribedRepos.add(key);
+    try {
+      if (key === 'crm') {
+        const mod = await loadCrmEngineMod();
+        mod.crmRepo.subscribe(handleStateChange);
+      } else if (key === 'acc') {
+        const mod = await loadAccEngineMod();
+        mod.accRepo.subscribe(handleStateChange);
+      } else if (key === 'orders') {
+        const mod = await loadOrdersEngineMod();
+        mod.ordersMetaRepo.subscribe(handleStateChange);
+      }
+    } catch {
+      subscribedRepos.delete(key);
+    }
+  }
+}
+
+function runLazyAction(loader, fn) {
+  return Promise.resolve()
+    .then(loader)
+    .then(fn)
+    .catch((err) => {
+      showToast(`خطا در بارگذاری ماژول: ${err?.message || 'اتصال را بررسی کنید'}`, 'bad');
+    });
+}
 
 const ctx = {
   store,
   toast: showToast,
   navigate,
   actions: {
-    openOrderForm: (id, opts) => openOrderFormModal(ctx, id, opts),
-    openOrderDetail: (id) => openOrderDetailModal(ctx, id),
-    openOrdersFiltered: (preset) => {
-      applyOrdersFilterFromOverview(preset || {});
-      navigate('orders');
-    },
-    openOrderFinancial: (id) => openOrderFinancialModal(ctx, id),
-    openMessageCenter: (opts) => openMessageCenterModal(ctx, opts),
-    openBarcodeQueue: () => openBarcodeQueueModal(ctx),
-    openLinkOrdersModal: () => openLinkOrdersModal(ctx),
-    openExcelImport: () => openExcelImportModal(ctx),
-    openCallForm: (preset) => openCallFormModal(ctx, preset),
-    openCustomerProfile: (phone) => openCustomerProfileModal(ctx, phone),
-    openCrmQueueBucket: (bucket) => {
-      setCrmInitialState('calls', bucket || 'all');
-      navigate('crm');
-    },
-    openCrmImportTab: () => {
-      setCrmInitialState('import', 'all');
-      navigate('crm');
-    },
-    openPhoneLookup: (q) => openQuickPhoneLookupModal(ctx, q),
-    openReceiptImport: () => openReceiptImportModal(ctx),
-    openTeamChat: () => openTeamChatModal(ctx, 'channels'),
-    openTeamTasks: () => openTeamChatModal(ctx, 'tasks'),
-    openBulkMessaging: (seg) => openBulkMessagingModal(seg),
-    openSupportChat: () => openSupportChatModal(ctx),
-    openCustomerNotes: () => {
-      setCustomersSubTab('notes');
-      navigate('customers');
-    },
-    openToolsSection: (cardKey) => {
-      openToolsCard(cardKey);
-      navigate('tools');
-    },
-    openWidgetSettings: (tab) => openMyWidgetSettings(tab || 'icons'),
-    openSupabaseSync: () => openSupabaseCustomerSyncModal(ctx),
+    openOrderForm: (id, opts) =>
+      runLazyAction(loadOrdersMod, (m) => m.openOrderFormModal(ctx, id, opts)),
+    openOrderDetail: (id) =>
+      runLazyAction(loadOrdersMod, (m) => m.openOrderDetailModal(ctx, id)),
+    openOrdersFiltered: (preset) =>
+      runLazyAction(loadOrdersMod, (m) => {
+        m.applyOrdersFilterFromOverview(preset || {});
+        navigate('orders');
+      }),
+    openOrderFinancial: (id) =>
+      runLazyAction(loadAccountingMod, (m) => m.openOrderFinancialModal(ctx, id)),
+    openMessageCenter: (opts) =>
+      runLazyAction(loadOrdersMod, (m) => m.openMessageCenterModal(ctx, opts)),
+    openBarcodeQueue: () =>
+      runLazyAction(loadOrdersMod, (m) => m.openBarcodeQueueModal(ctx)),
+    openLinkOrdersModal: () =>
+      runLazyAction(loadOrdersMod, (m) => m.openLinkOrdersModal(ctx)),
+    openExcelImport: () =>
+      runLazyAction(loadOrdersMod, (m) => m.openExcelImportModal(ctx)),
+    openCallForm: (preset) =>
+      runLazyAction(loadCrmMod, (m) => m.openCallFormModal(ctx, preset)),
+    openCustomerProfile: (phone) =>
+      runLazyAction(loadCustomerProfileMod, (m) => m.openCustomerProfileModal(ctx, phone)),
+    openCrmQueueBucket: (bucket) =>
+      runLazyAction(loadCrmMod, (m) => {
+        m.setCrmInitialState('calls', bucket || 'all');
+        navigate('crm');
+      }),
+    openCrmImportTab: () =>
+      runLazyAction(loadCrmMod, (m) => {
+        m.setCrmInitialState('import', 'all');
+        navigate('crm');
+      }),
+    openPhoneLookup: (q) =>
+      runLazyAction(loadPhoneLookupMod, (m) => m.openQuickPhoneLookupModal(ctx, q)),
+    openReceiptImport: () =>
+      runLazyAction(loadParcelsMod, (m) => m.openReceiptImportModal(ctx)),
+    openTeamChat: () =>
+      runLazyAction(loadTeamChatMod, (m) => m.openTeamChatModal(ctx, 'channels')),
+    openTeamTasks: () =>
+      runLazyAction(loadTeamChatMod, (m) => m.openTeamChatModal(ctx, 'tasks')),
+    openBulkMessaging: (seg) =>
+      runLazyAction(loadBulkMessagingMod, (m) => m.openBulkMessagingModal(seg)),
+    openSupportChat: () =>
+      runLazyAction(loadSupportChatMod, (m) => m.openSupportChatModal(ctx)),
+    openCustomerNotes: () =>
+      runLazyAction(loadCustomersMod, (m) => {
+        m.setCustomersSubTab('notes');
+        navigate('customers');
+      }),
+    openToolsSection: (cardKey) =>
+      runLazyAction(loadToolsMod, (m) => {
+        m.openToolsCard(cardKey);
+        navigate('tools');
+      }),
+    openWidgetSettings: (tab) =>
+      runLazyAction(loadFloatingWidgetMod, (m) => m.openMyWidgetSettings(tab || 'icons')),
+    openSupabaseSync: () =>
+      runLazyAction(loadSupabaseSyncMod, (m) => m.openSupabaseCustomerSyncModal(ctx)),
     rerenderCurrentView: () => renderCurrentView(),
     refreshConnectionBadge,
     applyShellPreferences,
@@ -134,6 +202,36 @@ function applyShellPreferences() {
   renderUrgentBanner();
 }
 
+function computeUrgentCountsFast(state) {
+  const activeOrders = state.orders.filter((o) => !o.archived);
+  const unshipped = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
+  const crmMod = moduleCache.get('core:crmEngine');
+  if (crmMod?.buildAllCustomerProfiles && crmMod?.buildDailyCallQueue) {
+    const profiles = crmMod.buildAllCustomerProfiles(state);
+    const queueBuckets = crmMod.buildDailyCallQueue(profiles);
+    const queueCount = Object.values(queueBuckets).reduce((acc, list) => acc + list.length, 0);
+    const missed = state.calls.filter((c) => c.missed && !c.followUpDone).length + queueBuckets.pbx_missed.length;
+    const bdays = profiles.filter((p) => p.daysToBirthday !== null && p.daysToBirthday <= 3).length;
+    return { activeCount: activeOrders.length, unshipped, queueCount, missed, bdays };
+  }
+  // محاسبه سبک بدون ساخت پروفایل کامل هزاران مشتری در لحظه شروع
+  const missed = state.calls.filter((c) => c.missed && !c.followUpDone).length;
+  const openFollowUps = state.calls.filter((c) => !c.followUpDone && (c.followUpDate || c.missed)).length;
+  let bdays = 0;
+  for (const c of state.customers || []) {
+    if (!c || c.archived || !c.birthday) continue;
+    const d = daysUntilJalaliBirthday(c.birthday);
+    if (d !== null && d <= 3) bdays += 1;
+  }
+  return {
+    activeCount: activeOrders.length,
+    unshipped,
+    queueCount: openFollowUps + bdays,
+    missed,
+    bdays,
+  };
+}
+
 function renderUrgentBanner() {
   const el = document.getElementById('urgent-banner');
   if (!el) return;
@@ -144,12 +242,7 @@ function renderUrgentBanner() {
     return;
   }
 
-  const activeOrders = state.orders.filter((o) => !o.archived);
-  const unshipped = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
-  const profiles = buildAllCustomerProfiles(state);
-  const queueBuckets = buildDailyCallQueue(profiles);
-  const missed = state.calls.filter((c) => c.missed && !c.followUpDone).length + queueBuckets.pbx_missed.length;
-  const bdays = profiles.filter((p) => p.daysToBirthday !== null && p.daysToBirthday <= 3).length;
+  const { unshipped, missed, bdays } = computeUrgentCountsFast(state);
 
   const chips = [];
   if (cfg.showUnshipped && unshipped > 0) {
@@ -204,17 +297,14 @@ function updateHeaderAndBadges() {
   const nameEl = document.getElementById('user-menu-name');
   if (nameEl) nameEl.textContent = opName.split(/\s+/)[0] || opName;
 
-  const activeOrders = state.orders.filter((o) => !o.archived);
-  const unshippedCount = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
-  const profiles = buildAllCustomerProfiles(state);
-  const queueBuckets = buildDailyCallQueue(profiles);
-  const queueCount = Object.values(queueBuckets).reduce((acc, list) => acc + list.length, 0);
+  const { activeCount, unshipped: unshippedCount, queueCount, missed: missedCount, bdays: bdaysCount } =
+    computeUrgentCountsFast(state);
   const newLinks = state.linkOrders.filter((l) => l.status === 'new').length;
   const openTasks = (state.teamChat?.tasks || []).filter((t) => !t.done).length;
   const openSupport = (state.supportChat?.threads || []).filter((t) => !t.resolved).length;
 
   const ordCountEl = document.getElementById('nav-count-orders');
-  if (ordCountEl) ordCountEl.textContent = faNumber(activeOrders.length);
+  if (ordCountEl) ordCountEl.textContent = faNumber(activeCount);
 
   const packCountEl = document.getElementById('nav-count-packing');
   if (packCountEl) packCountEl.textContent = faNumber(unshippedCount);
@@ -243,9 +333,6 @@ function updateHeaderAndBadges() {
     supBadge.hidden = openSupport === 0;
   }
 
-  const missedCount =
-    state.calls.filter((c) => c.missed && !c.followUpDone).length + queueBuckets.pbx_missed.length;
-  const bdaysCount = profiles.filter((p) => p.daysToBirthday !== null && p.daysToBirthday <= 3).length;
   const urgentTotal = unshippedCount + missedCount + bdaysCount;
   const bellBadge = document.getElementById('alerts-bell-badge');
   if (bellBadge) {
@@ -263,7 +350,10 @@ function updateHeaderAndBadges() {
     btn.classList.toggle('active', routeKey === currentRoute);
   });
 
-  syncFloatingWidgetBadge();
+  const widgetMod = moduleCache.get('mod:floatingWidget');
+  if (widgetMod?.syncFloatingWidgetBadge) {
+    widgetMod.syncFloatingWidgetBadge();
+  }
 }
 
 async function refreshConnectionBadge() {
@@ -353,23 +443,22 @@ function renderUserMenuPopover() {
 
   pop.querySelector('#um-members')?.addEventListener('click', () => {
     closeUserMenu();
-    openToolsCard('perms');
-    navigate('tools');
+    ctx.actions.openToolsSection('perms');
   });
   pop.querySelector('#um-audit')?.addEventListener('click', () => {
     closeUserMenu();
-    openToolsCard('audit');
-    navigate('tools');
+    ctx.actions.openToolsSection('audit');
   });
   pop.querySelector('#um-daily-backups')?.addEventListener('click', () => {
     closeUserMenu();
-    openToolsCard('backup');
-    navigate('tools');
+    ctx.actions.openToolsSection('backup');
   });
   pop.querySelector('#um-download-backup')?.addEventListener('click', () => {
     closeUserMenu();
-    exportFullBackupJson(store.getState());
-    showToast('فایل پشتیبان دانلود شد.', 'ok');
+    runLazyAction(loadImportExportMod, (m) => {
+      m.exportFullBackupJson(store.getState());
+      showToast('فایل پشتیبان دانلود شد.', 'ok');
+    });
   });
   pop.querySelector('#um-sync-now')?.addEventListener('click', async () => {
     closeUserMenu();
@@ -378,8 +467,7 @@ function renderUserMenuPopover() {
       if (store.getState().settings.backendMode === 'rest') {
         if (!sessionStore.isAuthenticated()) {
           showToast('ابتدا وارد حساب سرور شوید.', 'warn');
-          openToolsCard('sync');
-          navigate('tools');
+          ctx.actions.openToolsSection('sync');
           return;
         }
         await adapter.pull();
@@ -398,14 +486,30 @@ function renderUserMenuPopover() {
     closeUserMenu();
     if (sessionStore.isAuthenticated() || store.getState().settings.backendMode === 'rest') {
       logoutAndReload();
-    } else if (store.getState().settings.backendMode === 'rest') {
-      openToolsCard('sync');
-      navigate('tools');
     } else {
-      openToolsCard('role');
-      navigate('tools');
+      ctx.actions.openToolsSection('role');
       showToast('برای تغییر کاربر یا خروج، نام و نقش را از بخش «نام و نقش شما» تغییر دهید.', 'ok');
     }
+  });
+}
+
+function renderLoadingPlaceholder(root, title, subtitle = 'لطفاً چند لحظه صبر کنید...') {
+  root.innerHTML = `
+    <section class="panel empty-state" aria-busy="true" aria-live="polite">
+      <div class="brand-splash-spinner" aria-hidden="true"></div>
+      <strong>در حال بارگذاری ${esc(title)}...</strong>
+      <p class="small muted">${esc(subtitle)}</p>
+    </section>
+  `;
+}
+
+function syncRouteSectionInBackground(routeKey) {
+  const state = store.getState();
+  if (state.settings.backendMode !== 'rest' || !sessionStore.isAuthenticated()) return;
+  const adapter = getActiveAdapter();
+  if (typeof adapter.pullSection !== 'function') return;
+  adapter.pullSection(routeKey).catch(() => {
+    // خطای شبکه در همگام‌سازی پس‌زمینه مانع نمایش داده محلی نمی‌شود
   });
 }
 
@@ -418,6 +522,7 @@ function navigate(routeKey) {
   }
   currentRoute = routeKey;
   renderCurrentView();
+  syncRouteSectionInBackground(routeKey);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -427,8 +532,38 @@ function renderCurrentView() {
   updateHeaderAndBadges();
   const root = document.getElementById('view-root');
   if (!root) return;
-  const def = ROUTES[currentRoute] || ROUTES.today;
-  def.render(root, ctx);
+  const routeKey = currentRoute;
+  const def = ROUTES[routeKey] || ROUTES.today;
+  const cacheKey = `mod:${routeKey}`;
+  const cached = moduleCache.get(cacheKey);
+
+  if (cached && typeof cached[def.exportName] === 'function') {
+    cached[def.exportName](root, ctx);
+    return;
+  }
+
+  const seq = ++renderSeq;
+  renderLoadingPlaceholder(root, def.title);
+
+  Promise.all([def.load(), ensureRepoSubscriptions(def.repos)])
+    .then(([mod]) => {
+      if (seq !== renderSeq || currentRoute !== routeKey) return;
+      if (typeof mod?.[def.exportName] === 'function') {
+        mod[def.exportName](root, ctx);
+        updateHeaderAndBadges();
+      }
+    })
+    .catch((err) => {
+      if (seq !== renderSeq || currentRoute !== routeKey) return;
+      root.innerHTML = `
+        <section class="panel empty-state">
+          <strong>⚠️ خطا در بارگذاری صفحه ${esc(def.title)}</strong>
+          <p class="small muted">${esc(err?.message || 'اتصال اینترنت یا سرور را بررسی کنید.')}</p>
+          <button type="button" class="btn btn-primary btn-sm" id="retry-route-load">تلاش مجدد</button>
+        </section>
+      `;
+      root.querySelector('#retry-route-load')?.addEventListener('click', () => renderCurrentView());
+    });
 }
 
 function openMobileMoreSheet() {
@@ -555,8 +690,7 @@ function bindGlobalEvents() {
   document.getElementById('btn-support-chat')?.addEventListener('click', () => ctx.actions.openSupportChat());
   document.getElementById('btn-link-orders')?.addEventListener('click', () => ctx.actions.openLinkOrdersModal());
   document.getElementById('conn-status-btn')?.addEventListener('click', () => {
-    openToolsCard('sync');
-    navigate('tools');
+    ctx.actions.openToolsSection('sync');
   });
 
   // ناحیه کاربری (User Account Menu)
@@ -679,7 +813,10 @@ function dismissBrandSplash() {
 }
 
 async function bootstrap() {
-  // بازیابی ایمن وضعیت حجیم (مانند پشتیبان ۶ مگابایتی) از IndexedDB در صورت سرریز localStorage
+  // نمایش فوری و صریح هرگونه خطا در ذخیره‌سازی IndexedDB / مرورگر (هرگز بی‌صدا رد نشود)
+  store.onPersistError?.((msg) => showToast(msg, 'bad'));
+
+  // بازیابی ایمن وضعیت از IndexedDB (کلید emperor_leather_big) + مهاجرت یک‌باره از localStorage
   await store.hydrateFromIndexedDb?.();
   if (await serverIsReachable()) {
     dismissBrandSplash();
@@ -688,22 +825,26 @@ async function bootstrap() {
   bindGlobalEvents();
   installMessageLinkLogger();
   bindGlobalTierBadgeHandler();
-  const handleStateChange = () => {
-    renderCurrentView();
-    refreshOpenCustomerProfile(ctx);
-  };
   store.subscribe(handleStateChange);
-  crmRepo.subscribe(handleStateChange);
-  accRepo.subscribe(handleStateChange);
-  ordersMetaRepo.subscribe(handleStateChange);
-  initFloatingWidget(ctx);
+
   renderCurrentView();
+  syncRouteSectionInBackground(currentRoute);
   refreshConnectionBadge();
   autoDetectDockerServer();
   dismissBrandSplash();
+
+  // بارگذاری تنبل ویجت شناور پس از رندر صفحه اول تا زمان شروع برنامه کند نشود
+  window.setTimeout(() => {
+    loadFloatingWidgetMod()
+      .then((m) => m.initFloatingWidget(ctx))
+      .catch(() => {});
+  }, 150);
+
   // ذخیره خودکار اسنپ‌شات روزانه و پاک‌سازی عکس‌های بالای ۹۰ روز در پس‌زمینه
-  store.saveSnapshot().catch(() => {});
-  purgeExpiredOrderPhotos().catch(() => {});
+  window.setTimeout(() => {
+    store.saveSnapshot().catch(() => {});
+    purgeExpiredOrderPhotos().catch(() => {});
+  }, 1500);
 }
 
 bootstrap();

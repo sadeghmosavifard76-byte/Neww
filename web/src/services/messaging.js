@@ -6,7 +6,11 @@ import { safeUrl } from '../core/security.js';
 import { toIntlPhone, formatToman, faNumber, toJalaliISO } from '../core/jalali.js';
 import { store } from '../core/store.js';
 import { uid } from '../core/security.js';
-import { toCanonicalPhone } from '../core/crmEngine.js';
+
+function toCanonicalPhone(raw) {
+  const intl = toIntlPhone(raw);
+  return intl && /^989\d{9}$/.test(intl) ? intl : '';
+}
 
 export const MESSENGERS = Object.freeze([
   { id: 'sms', label: 'پیامک', icon: '💬' },

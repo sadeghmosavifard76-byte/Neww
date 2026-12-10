@@ -49,7 +49,6 @@ import {
   bindViewToggleEvents,
   renderEntityCard,
 } from '../ui/listCards.js';
-import { openSupabaseCustomerSyncModal } from './supabaseSyncModal.js';
 
 const ui = {
   subTab: 'list', // 'list' | 'birthdays' | 'club' | 'sales' | 'report' | 'notes' | 'calls'
@@ -192,19 +191,23 @@ export function renderCustomersView(root, ctx) {
     </div>
   `;
 
-  const crmData = crmRepo.getData();
-  const unifiedCalls = collectUnifiedCalls(state, crmData);
-  const filteredCalls = filterCallsByRange(unifiedCalls, ui.callRange);
-  const analyticsBundle = {
-    rangeState: ui.callRange,
-    hourly: buildHourlyDistribution(filteredCalls),
-    weekday: buildWeekdayDistribution(filteredCalls),
-    missedReport: buildMissedCallsReport(filteredCalls, unifiedCalls),
-    operatorStats: buildOperatorStats(filteredCalls),
-    impact: buildCallToOrderImpact(filteredCalls, state.orders, crmData.om || {}, 30),
-    totalFiltered: filteredCalls.length,
-    idPrefix: 'cusca',
-  };
+  let filteredCalls = null;
+  let analyticsBundle = null;
+  if (ui.subTab === 'calls') {
+    const crmData = crmRepo.getData();
+    const unifiedCalls = collectUnifiedCalls(state, crmData);
+    filteredCalls = filterCallsByRange(unifiedCalls, ui.callRange);
+    analyticsBundle = {
+      rangeState: ui.callRange,
+      hourly: buildHourlyDistribution(filteredCalls),
+      weekday: buildWeekdayDistribution(filteredCalls),
+      missedReport: buildMissedCallsReport(filteredCalls, unifiedCalls),
+      operatorStats: buildOperatorStats(filteredCalls),
+      impact: buildCallToOrderImpact(filteredCalls, state.orders, crmData.om || {}, 30),
+      totalFiltered: filteredCalls.length,
+      idPrefix: 'cusca',
+    };
+  }
 
   let bodyHtml = '';
   if (ui.subTab === 'list') bodyHtml = renderListTab(allProfiles, canEdit, canExportCsv);
@@ -213,7 +216,7 @@ export function renderCustomersView(root, ctx) {
   else if (ui.subTab === 'sales') bodyHtml = renderSalesTab(allProfiles);
   else if (ui.subTab === 'report') bodyHtml = renderReportTab(allProfiles);
   else if (ui.subTab === 'notes') bodyHtml = renderNotesTab(allProfiles);
-  else bodyHtml = renderCallStatsTab(filteredCalls, analyticsBundle);
+  else bodyHtml = renderCallStatsTab(filteredCalls || [], analyticsBundle);
 
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="فضای کاری مشتریان و CRM">
@@ -673,7 +676,7 @@ function renderCallStatsTab(filteredCalls, analyticsBundle) {
 function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
   attachJalaliPickers(root);
   bindViewToggleEvents(root, 'customers', () => renderCustomersView(root, ctx));
-  if (ui.subTab === 'calls') {
+  if (ui.subTab === 'calls' && analyticsBundle) {
     bindCallAnalyticsDashboardEvents(root, {
       ...analyticsBundle,
       onRerender: () => renderCustomersView(root, ctx),
@@ -758,7 +761,7 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
   });
 
   root.querySelector('#cus-supabase-sync')?.addEventListener('click', () => {
-    openSupabaseCustomerSyncModal(ctx);
+    ctx.actions.openSupabaseSync?.();
   });
 
   root.querySelector('#cus-go-import')?.addEventListener('click', () => {

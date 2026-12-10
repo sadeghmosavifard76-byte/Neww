@@ -72,6 +72,7 @@ import {
 const BC_QUEUE_STORAGE_KEY = 'emperor_bc_queue_v1';
 
 const PAGE_SIZE = 40;
+let ordersSearchTimer = null;
 
 const filters = {
   wf: '', // '' | 'review' | 'transit' | 'sent' | 'cancelled'
@@ -563,14 +564,19 @@ export function renderOrdersView(root, ctx) {
 
   const qInput = root.querySelector('#q');
   qInput?.addEventListener('input', (e) => {
-    filters.query = e.target.value;
-    filters.limit = PAGE_SIZE;
-    renderOrdersView(root, ctx);
-    const next = root.querySelector('#q');
-    if (next) {
-      next.focus();
-      next.setSelectionRange(next.value.length, next.value.length);
-    }
+    const val = e.target.value;
+    const pos = e.target.selectionStart ?? val.length;
+    clearTimeout(ordersSearchTimer);
+    ordersSearchTimer = setTimeout(() => {
+      filters.query = val;
+      filters.limit = PAGE_SIZE;
+      renderOrdersView(root, ctx);
+      const next = root.querySelector('#q');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(pos, pos);
+      }
+    }, 220);
   });
 
   root.querySelectorAll('[data-date-preset]').forEach((btn) => {

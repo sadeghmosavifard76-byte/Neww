@@ -225,7 +225,63 @@ function keepMissingRows(prevList, nextList) {
   return [...nextList, ...prevList.filter((r) => !seen.has(keyOf(r)))];
 }
 
-function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}) {
+const PUBLIC_SYNC_SECTIONS = new Set([
+  'schemaVersion',
+  'orders',
+  'parcels',
+  'linkOrders',
+  'lists',
+  'templates',
+  'ordersMeta',
+]);
+
+const PRIVATE_SYNC_SECTIONS = new Set([
+  'customers',
+  'calls',
+  'expenses',
+  'accountingSettings',
+  'teamChat',
+  'supportChat',
+  'auditLog',
+  'legacyArchive',
+  'crmData',
+  'accData',
+]);
+
+const DELTA_ARRAY_SECTIONS = new Set(['orders', 'parcels', 'linkOrders', 'customers', 'calls', 'expenses']);
+
+function mergeRowsByIdDelta(prevList, nextList) {
+  if (!Array.isArray(prevList)) return Array.isArray(nextList) ? nextList : [];
+  if (!Array.isArray(nextList)) return prevList;
+  const byId = new Map();
+  const extras = [];
+  for (const row of prevList) {
+    if (row && typeof row === 'object' && row.id) byId.set(row.id, { ...row });
+    else extras.push(row);
+  }
+  for (const row of nextList) {
+    if (!row || typeof row !== 'object') continue;
+    if (!row.id) {
+      extras.push(row);
+      continue;
+    }
+    const prev = byId.get(row.id);
+    if (!prev) {
+      byId.set(row.id, { ...row });
+      continue;
+    }
+    const mergedRow = { ...prev, ...row };
+    if (prev.archived && !row.archived) {
+      const restored = Number(row.restoredAt || 0) > Number(prev.updatedAt || 0);
+      if (!restored) mergedRow.archived = true;
+    }
+    if (prev.deletedAt && !row.deletedAt) mergedRow.deletedAt = prev.deletedAt;
+    byId.set(row.id, mergedRow);
+  }
+  return [...byId.values(), ...extras];
+}
+
+function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, { delta = false } = {}) {
   const incomingPublic = keepShape(prevPublic, rawIncoming);
   const merged = { ...prevPublic, ...incomingPublic };
 
@@ -236,8 +292,13 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}) {
     for (const [id, prevOrd] of prevById.entries()) {
       const nextOrd = nextById.get(id);
       if (!nextOrd) {
-        // هیچ سفارشی دائماً پاک نمی‌شود؛ در صورت نبودن در payload، بایگانی حفظ می‌شود
-        nextById.set(id, { ...prevOrd, archived: true });
+        if (delta) {
+          // در ارسال دلتا، رکوردهای نیامده بدون تغییر باقی می‌مانند (بایگانی نمی‌شوند)
+          nextById.set(id, { ...prevOrd });
+        } else {
+          // در ارسال کامل، هیچ سفارشی دائماً پاک نمی‌شود؛ در صورت نبودن در payload، بایگانی حفظ می‌شود
+          nextById.set(id, { ...prevOrd, archived: true });
+        }
       } else if (prevOrd.archived && !nextOrd.archived) {
         const explicitlyRestored = Number(nextOrd.restoredAt || 0) > Number(prevOrd.updatedAt || 0);
         if (!explicitlyRestored) {
@@ -252,18 +313,22 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}) {
   const prevOm = prevPublic?.ordersMeta?.om;
   const nextOm = incomingPublic?.ordersMeta?.om;
   if (prevOm && typeof prevOm === 'object' && nextOm && typeof nextOm === 'object') {
-    const safeOm = { ...nextOm };
+    const safeOm = delta ? { ...prevOm, ...nextOm } : { ...nextOm };
     for (const [id, meta] of Object.entries(prevOm)) {
       if (meta && meta.del && !safeOm[id]?.del && !safeOm[id]?.restoredAt) {
         safeOm[id] = { ...(safeOm[id] || {}), del: true, dby: meta.dby || '' };
       }
     }
-    merged.ordersMeta = { ...incomingPublic.ordersMeta, om: safeOm };
+    merged.ordersMeta = { ...(delta ? prevPublic.ordersMeta : {}), ...incomingPublic.ordersMeta, om: safeOm };
   }
 
   // سفارش‌های لینکی و مرسوله‌ها فقط حذف نرم دارند
   for (const key of ['linkOrders', 'parcels']) {
-    if (prevPublic[key]) merged[key] = keepMissingRows(prevPublic[key], incomingPublic[key]);
+    if (prevPublic[key]) {
+      merged[key] = delta
+        ? mergeRowsByIdDelta(prevPublic[key], incomingPublic[key])
+        : keepMissingRows(prevPublic[key], incomingPublic[key]);
+    }
   }
   if (user.role !== 'admin') {
     for (const restricted of ['users', 'roles', 'settings']) {
@@ -281,9 +346,15 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}) {
   return merged;
 }
 
-function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user) {
+function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { delta = false } = {}) {
   const incomingPrivate = keepShape(prevPrivate, rawIncoming);
-  if (user.role !== 'admin') {
+  if (delta) {
+    for (const key of ['customers', 'calls', 'expenses']) {
+      if (Array.isArray(prevPrivate[key]) && Array.isArray(incomingPrivate[key])) {
+        incomingPrivate[key] = mergeRowsByIdDelta(prevPrivate[key], incomingPrivate[key]);
+      }
+    }
+  } else if (user.role !== 'admin') {
     for (const key of ['customers', 'calls', 'expenses']) {
       if (prevPrivate[key]) incomingPrivate[key] = keepMissingRows(prevPrivate[key], incomingPrivate[key]);
     }
@@ -746,10 +817,81 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه دریافت اطلاعات سرور را ندارد.' });
     }
     const db = readDb();
+    const currentRev = db.rev || 1;
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const sinceRevParam = reqUrl.searchParams.get('sinceRev');
+    if (sinceRevParam !== null && sinceRevParam !== '') {
+      const sinceRev = Number(sinceRevParam);
+      if (Number.isInteger(sinceRev) && sinceRev > 0 && sinceRev === currentRev) {
+        return sendJson(req, res, 200, {
+          unchanged: true,
+          rev: currentRev,
+          updatedAt: db.updatedAt || Date.now(),
+        });
+      }
+    }
+
+    const sinceUpdatedAtRaw = Number(reqUrl.searchParams.get('sinceUpdatedAt') || 0);
+    const sinceUpdatedAt = Number.isFinite(sinceUpdatedAtRaw) && sinceUpdatedAtRaw > 0 ? sinceUpdatedAtRaw : 0;
+    const sectionsParam = String(reqUrl.searchParams.get('sections') || '').trim();
+    const requestedSections = sectionsParam
+      ? sectionsParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 20)
+      : null;
+
+    const filterSectionValue = (key, val) => {
+      if (!sinceUpdatedAt || !DELTA_ARRAY_SECTIONS.has(key) || !Array.isArray(val)) return val;
+      return val.filter((item) => {
+        if (!item || typeof item !== 'object') return false;
+        const ts = Number(item.updatedAt || item.createdAt || item.at || 0);
+        return ts === 0 || ts >= sinceUpdatedAt;
+      });
+    };
+
+    const fullPub = db.publicPart || {};
+    const fullPriv = canAccessPrivate(user) ? db.privatePart || {} : {};
+
+    if (!requestedSections || !requestedSections.length) {
+      let publicPart = fullPub;
+      let privatePart = fullPriv;
+      if (sinceUpdatedAt) {
+        publicPart = {};
+        for (const [k, v] of Object.entries(fullPub)) publicPart[k] = filterSectionValue(k, v);
+        privatePart = {};
+        for (const [k, v] of Object.entries(fullPriv)) privatePart[k] = filterSectionValue(k, v);
+      }
+      return sendJson(req, res, 200, {
+        publicPart,
+        privatePart,
+        rev: currentRev,
+        updatedAt: db.updatedAt || Date.now(),
+        ...(sinceUpdatedAt ? { delta: true } : {}),
+      });
+    }
+
+    const publicPart = {};
+    const privatePart = {};
+    const servedSections = [];
+    for (const sec of requestedSections) {
+      if (PUBLIC_SYNC_SECTIONS.has(sec) && sec in fullPub) {
+        publicPart[sec] = filterSectionValue(sec, fullPub[sec]);
+        servedSections.push(sec);
+      } else if (PRIVATE_SYNC_SECTIONS.has(sec) && canAccessPrivate(user) && sec in fullPriv) {
+        privatePart[sec] = filterSectionValue(sec, fullPriv[sec]);
+        servedSections.push(sec);
+      }
+    }
+
     return sendJson(req, res, 200, {
-      publicPart: db.publicPart || {},
-      privatePart: canAccessPrivate(user) ? db.privatePart || {} : {},
-      rev: db.rev || 1,
+      publicPart,
+      privatePart,
+      sections: servedSections,
+      partial: true,
+      ...(sinceUpdatedAt ? { delta: true } : {}),
+      rev: currentRev,
       updatedAt: db.updatedAt || Date.now(),
     });
   }
@@ -765,6 +907,7 @@ async function handleApi(req, res, pathname) {
     const body = await readJsonBody(req);
     const prev = readDb();
     const currentRev = prev.rev || 1;
+    const isDelta = body?.delta === true;
 
     // Optimistic concurrency check: reject stale client writes with 409 Conflict
     if (currentRev > 1 || (body.expectedRev !== undefined && body.expectedRev !== null)) {
@@ -780,12 +923,12 @@ async function handleApi(req, res, pathname) {
 
     const nextPublic =
       body.publicPart && typeof body.publicPart === 'object'
-        ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart, user)
+        ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart, user, { delta: isDelta })
         : prev.publicPart || {};
 
     const nextPrivate =
       canAccessPrivate(user) && body.privatePart && typeof body.privatePart === 'object'
-        ? mergePrivatePartSecurely(prev.privatePart || {}, body.privatePart, user)
+        ? mergePrivatePartSecurely(prev.privatePart || {}, body.privatePart, user, { delta: isDelta })
         : prev.privatePart || {};
 
     const next = {
@@ -796,7 +939,7 @@ async function handleApi(req, res, pathname) {
       updatedBy: user.email,
     };
     writeDbAtomic(next);
-    return sendJson(req, res, 200, { ok: true, rev: next.rev, updatedAt: next.updatedAt });
+    return sendJson(req, res, 200, { ok: true, rev: next.rev, updatedAt: next.updatedAt, delta: isDelta });
   }
 
   // وضعیت اتصال Supabase (فقط مدیر و حسابدار — بدون افشای کلیدها)

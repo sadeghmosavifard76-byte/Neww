@@ -59,9 +59,16 @@ import {
   bindCallerPreviewEvents,
 } from './phoneLookup.js';
 
+const CRM_PAGE_SIZE = 40;
+let crmCardsSearchTimer = null;
+
 const crmUi = {
   subTab: 'calls', // 'calls' | 'tastes' | 'cards' | 'stats' | 'sales_impact' | 'import'
   queueBucket: 'all',
+  queueLimit: CRM_PAGE_SIZE,
+  callsLimit: CRM_PAGE_SIZE,
+  tastesLimit: CRM_PAGE_SIZE,
+  cardsLimit: CRM_PAGE_SIZE,
   tasteField: 'favProduct',
   tasteSelectedVal: '',
   tasteOnlyWithout: false,
@@ -107,31 +114,43 @@ export function renderCrmView(root, ctx) {
 
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
-  const profiles = buildAllCustomerProfiles(state);
-  const queue = buildDailyCallQueue(profiles);
-  const tasteStats = collectTasteAnalytics(profiles);
+  const needsProfiles = crmUi.subTab !== 'import';
+  const profiles = needsProfiles ? buildAllCustomerProfiles(state) : [];
 
-  const crmData = crmRepo.getData();
-  const unifiedCalls = collectUnifiedCalls(state, crmData);
-  const filteredCalls = filterCallsByRange(unifiedCalls, crmUi.callRange);
-  const analyticsBundle = {
-    rangeState: crmUi.callRange,
-    hourly: buildHourlyDistribution(filteredCalls),
-    weekday: buildWeekdayDistribution(filteredCalls),
-    missedReport: buildMissedCallsReport(filteredCalls, unifiedCalls),
-    operatorStats: buildOperatorStats(filteredCalls),
-    impact: buildCallToOrderImpact(filteredCalls, state.orders, crmData.om || {}, 30),
-    totalFiltered: filteredCalls.length,
-    idPrefix: 'crmca',
-  };
+  let filteredCalls = null;
+  let analyticsBundle = null;
+  if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact') {
+    const crmData = crmRepo.getData();
+    const unifiedCalls = collectUnifiedCalls(state, crmData);
+    filteredCalls = filterCallsByRange(unifiedCalls, crmUi.callRange);
+    analyticsBundle = {
+      rangeState: crmUi.callRange,
+      hourly: buildHourlyDistribution(filteredCalls),
+      weekday: buildWeekdayDistribution(filteredCalls),
+      missedReport: buildMissedCallsReport(filteredCalls, unifiedCalls),
+      operatorStats: buildOperatorStats(filteredCalls),
+      impact: buildCallToOrderImpact(filteredCalls, state.orders, crmData.om || {}, 30),
+      totalFiltered: filteredCalls.length,
+      idPrefix: 'crmca',
+    };
+  }
 
   let tabBody = '';
-  if (crmUi.subTab === 'calls') tabBody = renderCallsDeskTab(state, queue);
-  else if (crmUi.subTab === 'tastes') tabBody = renderTastesTab(profiles, tasteStats);
-  else if (crmUi.subTab === 'cards') tabBody = renderCrmCardsTab(profiles, role);
-  else if (crmUi.subTab === 'stats') tabBody = renderBirthdayAndCallStatsTab(profiles, filteredCalls, analyticsBundle);
-  else if (crmUi.subTab === 'sales_impact') tabBody = renderSalesImpactTab(profiles, analyticsBundle);
-  else tabBody = renderImportTab();
+  if (crmUi.subTab === 'calls') {
+    const queue = buildDailyCallQueue(profiles);
+    tabBody = renderCallsDeskTab(state, queue);
+  } else if (crmUi.subTab === 'tastes') {
+    const tasteStats = collectTasteAnalytics(profiles);
+    tabBody = renderTastesTab(profiles, tasteStats);
+  } else if (crmUi.subTab === 'cards') {
+    tabBody = renderCrmCardsTab(profiles, role);
+  } else if (crmUi.subTab === 'stats') {
+    tabBody = renderBirthdayAndCallStatsTab(profiles, filteredCalls || [], analyticsBundle);
+  } else if (crmUi.subTab === 'sales_impact') {
+    tabBody = renderSalesImpactTab(profiles, analyticsBundle);
+  } else {
+    tabBody = renderImportTab();
+  }
 
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط با مشتریان و CRM">
@@ -185,6 +204,10 @@ function renderCallsDeskTab(state, queue) {
     crmUi.queueBucket === 'all'
       ? allRows
       : allRows.filter((r) => r.type === crmUi.queueBucket);
+  const pagedQueue = visibleRows.slice(0, crmUi.queueLimit);
+  const queueRemaining = Math.max(0, visibleRows.length - pagedQueue.length);
+  const pagedCalls = state.calls.slice(0, crmUi.callsLimit);
+  const callsRemaining = Math.max(0, state.calls.length - pagedCalls.length);
   const viewMode = getSavedViewMode('crm', 'c');
 
   return `
@@ -206,10 +229,10 @@ function renderCallsDeskTab(state, queue) {
       </div>
 
       ${
-        visibleRows.length
+        pagedQueue.length
           ? viewMode === 'c'
             ? `<div class="u-card-grid">
-                ${visibleRows
+                ${pagedQueue
                   .map((row) =>
                     renderEntityCard({
                       tone: row.meta.tone === 'bad' ? 'bad' : row.meta.tone === 'warn' ? 'warn' : row.meta.tone === 'gold' ? 'gold' : row.meta.tone === 'ok' ? 'ok' : 'info',
@@ -243,7 +266,7 @@ function renderCallsDeskTab(state, queue) {
                     </tr>
                   </thead>
                   <tbody>
-                    ${visibleRows
+                    ${pagedQueue
                       .map(
                         (row) => `<tr>
                           <td>
@@ -270,15 +293,21 @@ function renderCallsDeskTab(state, queue) {
               </div>`
           : '<div class="empty-state"><strong>عالی! 🎉</strong><span>صف تماس این دسته خالی است.</span></div>'
       }
+      ${
+        queueRemaining > 0
+          ? `<div class="toolbar justify-center mt-2">
+              <button type="button" class="btn btn-sm" id="crm-queue-more">نمایش بیشتر صف تماس (${faNumber(queueRemaining)} مورد دیگر)</button>
+            </div>`
+          : ''
+      }
     </section>
 
     <section class="panel">
       <h3>📞 آخرین تماس‌های ثبت‌شده (${faNumber(state.calls.length)})</h3>
       ${
-        state.calls.length
+        pagedCalls.length
           ? `<div class="stack">
-              ${state.calls
-                .slice(0, 25)
+              ${pagedCalls
                 .map(
                   (c) => `
                 <article class="order-card">
@@ -296,7 +325,14 @@ function renderCallsDeskTab(state, queue) {
                 </article>`
                 )
                 .join('')}
-            </div>`
+            </div>
+            ${
+              callsRemaining > 0
+                ? `<div class="toolbar justify-center mt-2">
+                    <button type="button" class="btn btn-sm" id="crm-calls-more">نمایش تماس‌های بیشتر (${faNumber(callsRemaining)} تماس دیگر)</button>
+                  </div>`
+                : ''
+            }`
           : '<p class="muted small">هنوز تماسی ثبت نشده است.</p>'
       }
     </section>
@@ -355,7 +391,7 @@ function renderTastesTab(profiles, tasteStats) {
         ${
           matching.length
             ? matching
-                .slice(0, 40)
+                .slice(0, crmUi.tastesLimit)
                 .map(
                   (p) => `
               <article class="order-card clickable-card" data-open-profile="${esc(p.phone)}">
@@ -375,6 +411,13 @@ function renderTastesTab(profiles, tasteStats) {
             : '<div class="empty-state"><strong>موردی یافت نشد.</strong></div>'
         }
       </div>
+      ${
+        matching.length > crmUi.tastesLimit
+          ? `<div class="toolbar justify-center mt-2">
+              <button type="button" class="btn btn-sm" id="crm-tastes-more">نمایش بیشتر (${faNumber(matching.length - crmUi.tastesLimit)} نفر دیگر)</button>
+            </div>`
+          : ''
+      }
     </section>
   `;
 }
@@ -447,7 +490,7 @@ function renderCrmCardsTab(profiles, role) {
           ? viewMode === 'c'
             ? `<div class="u-card-grid">
                 ${visible
-                  .slice(0, 60)
+                  .slice(0, crmUi.cardsLimit)
                   .map((p) =>
                     renderEntityCard({
                       tone: p.hasNoAnswerNote ? 'bad' : p.totalRemaining > 0 ? 'warn' : p.isBuyer ? 'ok' : 'info',
@@ -489,7 +532,7 @@ function renderCrmCardsTab(profiles, role) {
                   </thead>
                   <tbody>
                     ${visible
-                      .slice(0, 60)
+                      .slice(0, crmUi.cardsLimit)
                       .map(
                         (p) => `<tr class="clickable-row" data-open-profile="${esc(p.phone)}">
                           <td>
@@ -513,6 +556,13 @@ function renderCrmCardsTab(profiles, role) {
                 </table>
               </div>`
           : '<div class="empty-state"><strong>کارتی در این فیلتر یافت نشد.</strong></div>'
+      }
+      ${
+        visible.length > crmUi.cardsLimit
+          ? `<div class="toolbar justify-center mt-2">
+              <button type="button" class="btn btn-sm" id="crm-cards-more">نمایش کارت‌های بیشتر (${faNumber(visible.length - crmUi.cardsLimit)} مورد دیگر)</button>
+            </div>`
+          : ''
       }
     </section>
   `;
@@ -637,8 +687,19 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
   root.querySelectorAll('[data-qbuck]').forEach((btn) => {
     btn.addEventListener('click', () => {
       crmUi.queueBucket = btn.dataset.qbuck;
+      crmUi.queueLimit = CRM_PAGE_SIZE;
       renderCrmView(root, ctx);
     });
+  });
+
+  root.querySelector('#crm-queue-more')?.addEventListener('click', () => {
+    crmUi.queueLimit += CRM_PAGE_SIZE;
+    renderCrmView(root, ctx);
+  });
+
+  root.querySelector('#crm-calls-more')?.addEventListener('click', () => {
+    crmUi.callsLimit += CRM_PAGE_SIZE;
+    renderCrmView(root, ctx);
   });
 
   root.querySelectorAll('[data-q-log]').forEach((btn) => {
@@ -655,43 +716,61 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
   root.querySelector('#tst-with-btn')?.addEventListener('click', () => {
     crmUi.tasteOnlyWithout = false;
     crmUi.tasteSelectedVal = '';
+    crmUi.tastesLimit = CRM_PAGE_SIZE;
     renderCrmView(root, ctx);
   });
   root.querySelector('#tst-without-btn')?.addEventListener('click', () => {
     crmUi.tasteOnlyWithout = true;
     crmUi.tasteSelectedVal = '';
+    crmUi.tastesLimit = CRM_PAGE_SIZE;
     renderCrmView(root, ctx);
   });
   root.querySelector('#tst-field-sel')?.addEventListener('change', (e) => {
     crmUi.tasteField = e.target.value;
     crmUi.tasteSelectedVal = '';
     crmUi.tasteOnlyWithout = false;
+    crmUi.tastesLimit = CRM_PAGE_SIZE;
     renderCrmView(root, ctx);
   });
   root.querySelectorAll('[data-tval]').forEach((btn) => {
     btn.addEventListener('click', () => {
       crmUi.tasteOnlyWithout = false;
       crmUi.tasteSelectedVal = btn.dataset.tval;
+      crmUi.tastesLimit = CRM_PAGE_SIZE;
       renderCrmView(root, ctx);
     });
+  });
+  root.querySelector('#crm-tastes-more')?.addEventListener('click', () => {
+    crmUi.tastesLimit += CRM_PAGE_SIZE;
+    renderCrmView(root, ctx);
   });
 
   // زیرتب مشتریان CRM
   root.querySelectorAll('[data-cflt]').forEach((btn) => {
     btn.addEventListener('click', () => {
       crmUi.cardFilter = btn.dataset.cflt;
+      crmUi.cardsLimit = CRM_PAGE_SIZE;
       renderCrmView(root, ctx);
     });
   });
-  root.querySelector('#crm-cards-search')?.addEventListener('input', (e) => {
-    crmUi.cardQuery = e.target.value;
-    const pos = e.target.selectionStart ?? e.target.value.length;
+  root.querySelector('#crm-cards-more')?.addEventListener('click', () => {
+    crmUi.cardsLimit += CRM_PAGE_SIZE;
     renderCrmView(root, ctx);
-    const next = root.querySelector('#crm-cards-search');
-    if (next) {
-      next.focus();
-      next.setSelectionRange(pos, pos);
-    }
+  });
+  root.querySelector('#crm-cards-search')?.addEventListener('input', (e) => {
+    const val = e.target.value;
+    const pos = e.target.selectionStart ?? val.length;
+    clearTimeout(crmCardsSearchTimer);
+    crmCardsSearchTimer = setTimeout(() => {
+      crmUi.cardQuery = val;
+      crmUi.cardsLimit = CRM_PAGE_SIZE;
+      renderCrmView(root, ctx);
+      const next = root.querySelector('#crm-cards-search');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(pos, pos);
+      }
+    }, 220);
   });
   root.querySelector('#crm-exp-18')?.addEventListener('click', () => {
     exportCrm18Csv(profiles);

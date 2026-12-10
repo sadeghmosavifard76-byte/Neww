@@ -1,23 +1,82 @@
 /**
- * لایه اتصال به سرور یکپارچه «امپراطور چرم» (Backend Adapter — مرحله ۸)
+ * لایه اتصال به سرور یکپارچه «امپراطور چرم» (Backend Adapter — مرحله ۸ + همگام‌سازی دلتا و بخش‌به‌بخش)
  *
  * دو حالت استاندارد:
  * 1. LocalAdapter      : اجرای مستقل و آفلاین روی مرورگر یا اپلیکیشن اندروید (+ بکاپ IndexedDB)
  * 2. DockerRestAdapter : همگام‌سازی مشترک وب و اپلیکیشن اندروید با سرور داکر اختصاصی (/api/v1)
- *    - قفل نسخه خوش‌بینانه (rev / expectedRev)
- *    - حل خودکار تداخل 409 Conflict با دریافت، ادغام ایمن و ارسال مجدد (Exponential Backoff)
+ *    - همگام‌سازی تنبل بخش‌به‌بخش (pullSection) هنگام ورود به هر صفحه + بررسی sinceRev
+ *    - ارسال دلتا (فقط بخش‌ها و رکوردهای تغییریافته) با حفظ فشرده‌سازی gzip برای بدنه‌های بزرگ
+ *    - قفل نسخه خوش‌بینانه (rev / expectedRev) و حل خودکار تداخل 409 Conflict
  *    - عدم بازگردانی سفارش‌های بایگانی/حذف‌شده هنگام ادغام چنددستگاهی
  */
 
 import { sessionStore, safeJsonParse } from '../core/security.js';
 import { store } from '../core/store.js';
-import { crmRepo } from '../core/crmEngine.js';
-import { accRepo } from '../core/accountingEngine.js';
-import { ordersMetaRepo } from '../core/ordersEngine.js';
+
+// بارگذاری تنبل موتورهای سنگین (تا در شروع برنامه ۲۷۰ کیلوبایت جاوااسکریپت اضافه لود نشود)
+let cachedCrmMod = null;
+let cachedAccMod = null;
+let cachedOrdersMod = null;
+
+async function getCrmRepo() {
+  if (!cachedCrmMod) cachedCrmMod = await import('../core/crmEngine.js');
+  return cachedCrmMod.crmRepo;
+}
+
+async function getAccRepo() {
+  if (!cachedAccMod) cachedAccMod = await import('../core/accountingEngine.js');
+  return cachedAccMod.accRepo;
+}
+
+async function getOrdersMetaRepo() {
+  if (!cachedOrdersMod) cachedOrdersMod = await import('../core/ordersEngine.js');
+  return cachedOrdersMod.ordersMetaRepo;
+}
 
 // آخرین نسخه‌ای که این دستگاه با هر سرور همگام کرده؛ بعد از بستن برنامه هم می‌ماند
 const REV_KEY = 'emperor_sync_rev:';
+const SYNC_TS_KEY = 'emperor_sync_ts:';
 const revMemory = new Map();
+const syncTsMemory = new Map();
+const sectionRevMemory = new Map();
+const repoVersionWatermarks = new Map();
+
+export const ROUTE_SYNC_SECTIONS = Object.freeze({
+  today: ['orders', 'parcels', 'linkOrders', 'calls', 'customers'],
+  orders: ['orders', 'parcels', 'linkOrders', 'lists', 'templates', 'ordersMeta'],
+  packing: ['orders', 'parcels', 'ordersMeta'],
+  parcels: ['orders', 'parcels', 'ordersMeta'],
+  customers: ['customers', 'orders', 'crmData'],
+  crm: ['calls', 'customers', 'crmData'],
+  analytics: ['orders', 'customers', 'calls', 'expenses', 'crmData', 'accData'],
+  accounting: ['orders', 'expenses', 'accountingSettings', 'accData'],
+  tools: ['lists', 'templates', 'auditLog', 'legacyArchive'],
+});
+
+const PUBLIC_SECTION_KEYS = new Set([
+  'schemaVersion',
+  'orders',
+  'parcels',
+  'linkOrders',
+  'lists',
+  'templates',
+  'ordersMeta',
+]);
+
+const PRIVATE_SECTION_KEYS = new Set([
+  'customers',
+  'calls',
+  'expenses',
+  'accountingSettings',
+  'teamChat',
+  'supportChat',
+  'auditLog',
+  'legacyArchive',
+  'crmData',
+  'accData',
+]);
+
+const DELTA_ARRAY_KEYS = new Set(['orders', 'parcels', 'linkOrders', 'customers', 'calls', 'expenses']);
 
 function readRev(base) {
   if (revMemory.has(base)) return revMemory.get(base);
@@ -37,6 +96,33 @@ function writeRev(base, rev) {
   } catch {
     // ignore storage quota errors
   }
+}
+
+function readSyncTs(base) {
+  if (syncTsMemory.has(base)) return syncTsMemory.get(base);
+  try {
+    const n = Number(globalThis.localStorage?.getItem(SYNC_TS_KEY + base));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeSyncTs(base, ts) {
+  if (!Number.isFinite(ts) || ts <= 0) return;
+  syncTsMemory.set(base, ts);
+  try {
+    globalThis.localStorage?.setItem(SYNC_TS_KEY + base, String(ts));
+  } catch {
+    // ignore
+  }
+}
+
+function getRepoWatermarks(base) {
+  if (!repoVersionWatermarks.has(base)) {
+    repoVersionWatermarks.set(base, { crm: -1, acc: -1, ordersMeta: -1 });
+  }
+  return repoVersionWatermarks.get(base);
 }
 
 /**
@@ -76,7 +162,12 @@ export function mergeById(localArr = [], remoteArr = []) {
   return Array.from(map.values());
 }
 
-function splitPayload(state) {
+async function splitPayload(state) {
+  const [crmRepo, accRepo, ordersMetaRepo] = await Promise.all([
+    getCrmRepo(),
+    getAccRepo(),
+    getOrdersMetaRepo(),
+  ]);
   return {
     publicPart: {
       schemaVersion: state.schemaVersion,
@@ -102,6 +193,114 @@ function splitPayload(state) {
   };
 }
 
+async function buildDeltaPayload(state, baseUrl, dirtySections) {
+  const sinceTs = Math.max(0, readSyncTs(baseUrl) - 2000);
+  const wm = getRepoWatermarks(baseUrl);
+  const publicPart = {};
+  const privatePart = {};
+  const dirtySet = new Set(dirtySections || []);
+
+  const pickArrayDelta = (arr) => {
+    if (!Array.isArray(arr) || !sinceTs) return arr;
+    const changed = arr.filter((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const ts = Number(item.updatedAt || item.createdAt || item.at || 0);
+      return ts === 0 || ts >= sinceTs;
+    });
+    // اگر هیچ آیتمی timestamp جدیدتر نداشت ولی خود بخش dirty شده، تمام بخش را ایمن بفرست
+    return changed.length > 0 ? changed : arr;
+  };
+
+  for (const key of dirtySet) {
+    if (PUBLIC_SECTION_KEYS.has(key) && key !== 'ordersMeta' && key in state) {
+      publicPart[key] = DELTA_ARRAY_KEYS.has(key) ? pickArrayDelta(state[key]) : state[key];
+    } else if (PRIVATE_SECTION_KEYS.has(key) && key !== 'crmData' && key !== 'accData' && key in state) {
+      privatePart[key] = DELTA_ARRAY_KEYS.has(key) ? pickArrayDelta(state[key]) : state[key];
+    }
+  }
+
+  if (cachedOrdersMod?.ordersMetaRepo) {
+    const v = Number(cachedOrdersMod.ordersMetaRepo.version || 0);
+    if (v !== wm.ordersMeta || dirtySet.has('ordersMeta')) {
+      publicPart.ordersMeta = cachedOrdersMod.ordersMetaRepo.exportSnapshot();
+    }
+  }
+  if (cachedCrmMod?.crmRepo) {
+    const v = Number(cachedCrmMod.crmRepo.version || 0);
+    if (v !== wm.crm || dirtySet.has('crmData')) {
+      privatePart.crmData = cachedCrmMod.crmRepo.exportSnapshot();
+    }
+  }
+  if (cachedAccMod?.accRepo) {
+    const v = Number(cachedAccMod.accRepo.version || 0);
+    if (v !== wm.acc || dirtySet.has('accData')) {
+      privatePart.accData = cachedAccMod.accRepo.exportSnapshot();
+    }
+  }
+
+  const hasChanges = Object.keys(publicPart).length > 0 || Object.keys(privatePart).length > 0;
+  return { hasChanges, publicPart, privatePart };
+}
+
+async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 'همگام‌سازی دریافت از سرور داکر' } = {}) {
+  const pub = data?.publicPart || {};
+  const priv = data?.privatePart || {};
+
+  if (pub.ordersMeta) {
+    const ordersMetaRepo = await getOrdersMetaRepo();
+    ordersMetaRepo.importSnapshot(pub.ordersMeta, { merge: true });
+  }
+
+  const hasStoreUpdates =
+    Array.isArray(pub.orders) ||
+    Array.isArray(pub.parcels) ||
+    Array.isArray(pub.linkOrders) ||
+    Array.isArray(priv.customers) ||
+    Array.isArray(priv.calls) ||
+    Array.isArray(priv.expenses) ||
+    Boolean(pub.lists) ||
+    Array.isArray(pub.templates) ||
+    Boolean(priv.accountingSettings) ||
+    Boolean(priv.legacyArchive);
+
+  if (hasStoreUpdates) {
+    store.update((s) => {
+      if (Array.isArray(pub.orders)) s.orders = mergeById(s.orders, pub.orders);
+      if (Array.isArray(pub.parcels)) s.parcels = mergeById(s.parcels, pub.parcels);
+      if (Array.isArray(pub.linkOrders)) s.linkOrders = mergeById(s.linkOrders, pub.linkOrders);
+      if (pub.lists && typeof pub.lists === 'object') s.lists = { ...s.lists, ...pub.lists };
+      if (Array.isArray(pub.templates) && pub.templates.length) s.templates = mergeById(s.templates, pub.templates);
+      if (Array.isArray(priv.customers)) s.customers = mergeById(s.customers, priv.customers);
+      if (Array.isArray(priv.calls)) s.calls = mergeById(s.calls, priv.calls);
+      if (Array.isArray(priv.expenses)) s.expenses = mergeById(s.expenses, priv.expenses);
+      if (priv.accountingSettings && typeof priv.accountingSettings === 'object') {
+        s.accountingSettings = { ...s.accountingSettings, ...priv.accountingSettings };
+      }
+      if (priv.legacyArchive && typeof priv.legacyArchive === 'object') {
+        const prevArch =
+          s.legacyArchive && typeof s.legacyArchive === 'object'
+            ? s.legacyArchive
+            : { importedAt: 0, sources: [], buckets: {} };
+        const incArch = priv.legacyArchive;
+        s.legacyArchive = {
+          importedAt: Math.max(Number(prevArch.importedAt) || 0, Number(incArch.importedAt) || 0),
+          sources: Array.from(new Set([...(prevArch.sources || []), ...(incArch.sources || [])])),
+          buckets: { ...(prevArch.buckets || {}), ...(incArch.buckets || {}) },
+        };
+      }
+    }, auditLabel);
+  }
+
+  if (priv.crmData) {
+    const crmRepo = await getCrmRepo();
+    crmRepo.importSnapshot(priv.crmData);
+  }
+  if (priv.accData) {
+    const accRepo = await getAccRepo();
+    accRepo.importSnapshot(priv.accData, { keepLocal: syncedBefore });
+  }
+}
+
 function normalizeApiBase(rawUrl) {
   const clean = String(rawUrl || '/api/v1').trim().replace(/\/+$/, '');
   if (!clean || clean === '/') return '/api/v1';
@@ -125,14 +324,18 @@ class LocalAdapter {
   async pull() {
     return { ok: true, merged: false, message: 'اطلاعات روی همین دستگاه ذخیره می‌شود.' };
   }
+  async pullSection() {
+    return { ok: true, unchanged: true, localOnly: true };
+  }
   async push() {
+    await store.flushPersistence();
     await store.saveSnapshot();
     return { ok: true, message: 'نسخه پشتیبان روی دستگاه ذخیره شد.' };
   }
   async saveTeamUsers(nextUsers, auditMessage = 'به‌روزرسانی فهرست اعضای تیم') {
     store.update((s) => {
       s.users = nextUsers;
-    }, auditMessage);
+    }, auditMessage, ['users']);
     return { ok: true, localOnly: true };
   }
 }
@@ -141,12 +344,12 @@ class LocalAdapter {
  * آداپتور سرور داکر اختصاصی امپراطور چرم (REST API v1)
  * - GET  /api/v1/health
  * - POST /api/v1/auth/login       -> { accessToken, expiresIn, user }
- * - GET  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev }
- * - PUT  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev } (409 on rev conflict)
+ * - GET  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev } (پشتیبانی از ?sections=...&sinceRev=...&sinceUpdatedAt=...)
+ * - PUT  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev } (پشتیبانی از delta: true + 409 on rev conflict + gzip)
  * - GET  /api/v1/link-orders      -> { linkOrders }
  * - POST /api/v1/backups          -> { ok, file } (Admin only)
  */
-class DockerRestAdapter {
+export class DockerRestAdapter {
   name = 'متصل به سرور';
   constructor(baseUrl) {
     this.baseUrl = normalizeApiBase(baseUrl);
@@ -176,7 +379,7 @@ class DockerRestAdapter {
       ...(options.headers || {}),
     };
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), String(path).startsWith("/sync") ? 300000 : 12000);
+    const timer = setTimeout(() => controller.abort(), String(path).startsWith('/sync') ? 300000 : 12000);
     try {
       let body = options.body;
       // بدنه‌های بزرگ همگام‌سازی فشرده می‌شوند تا روی اینترنت موبایل قطع نشوند
@@ -238,52 +441,112 @@ class DockerRestAdapter {
     return { ok: true, user: data.user };
   }
 
-  async pull() {
-    const data = await this.#request('/sync/snapshot');
+  /**
+   * همگام‌سازی تنبل بخش‌به‌بخش (فقط داده‌های همان صفحه را در صورت تغییر نسخه rev دریافت می‌کند)
+   */
+  async pullSection(routeOrSections, { force = false } = {}) {
+    const sections = Array.isArray(routeOrSections)
+      ? routeOrSections.filter(Boolean)
+      : ROUTE_SYNC_SECTIONS[routeOrSections] || ROUTE_SYNC_SECTIONS.today;
+    const uniqueSections = Array.from(new Set(sections));
+    if (!uniqueSections.length) return { ok: true, unchanged: true };
+
+    const secKey = `${this.baseUrl}:${uniqueSections.join(',')}`;
+    const lastSecRev = force ? null : sectionRevMemory.get(secKey) || null;
+    const params = new URLSearchParams();
+    params.set('sections', uniqueSections.join(','));
+    if (lastSecRev) params.set('sinceRev', String(lastSecRev));
+
+    const data = await this.#request(`/sync/snapshot?${params.toString()}`);
+    if (data?.unchanged) {
+      return { ok: true, unchanged: true, rev: data.rev || lastSecRev };
+    }
+
     const syncedBefore = readRev(this.baseUrl) !== null;
-    if (data?.publicPart?.ordersMeta) {
-      ordersMetaRepo.importSnapshot(data.publicPart.ordersMeta, { merge: true });
-    }
-    store.update((s) => {
-      if (Array.isArray(data?.publicPart?.orders)) s.orders = mergeById(s.orders, data.publicPart.orders);
-      if (Array.isArray(data?.publicPart?.parcels)) s.parcels = mergeById(s.parcels, data.publicPart.parcels);
-      if (Array.isArray(data?.publicPart?.linkOrders)) s.linkOrders = mergeById(s.linkOrders, data.publicPart.linkOrders);
-      if (Array.isArray(data?.privatePart?.customers)) s.customers = mergeById(s.customers, data.privatePart.customers);
-      if (Array.isArray(data?.privatePart?.calls)) s.calls = mergeById(s.calls, data.privatePart.calls);
-      if (Array.isArray(data?.privatePart?.expenses)) s.expenses = mergeById(s.expenses, data.privatePart.expenses);
-      if (data?.privatePart?.legacyArchive && typeof data.privatePart.legacyArchive === 'object') {
-        const prevArch = s.legacyArchive && typeof s.legacyArchive === 'object' ? s.legacyArchive : { importedAt: 0, sources: [], buckets: {} };
-        const incArch = data.privatePart.legacyArchive;
-        s.legacyArchive = {
-          importedAt: Math.max(Number(prevArch.importedAt) || 0, Number(incArch.importedAt) || 0),
-          sources: Array.from(new Set([...(prevArch.sources || []), ...(incArch.sources || [])])),
-          buckets: { ...(prevArch.buckets || {}), ...(incArch.buckets || {}) },
-        };
-      }
-    }, 'همگام‌سازی دریافت از سرور داکر');
-    if (data?.privatePart?.crmData) {
-      crmRepo.importSnapshot(data.privatePart.crmData);
-    }
-    if (data?.privatePart?.accData) {
-      accRepo.importSnapshot(data.privatePart.accData, { keepLocal: syncedBefore });
-    }
+    await applyIncomingSyncData(data, {
+      syncedBefore,
+      auditLabel: '',
+    });
+
     if (Number.isInteger(data?.rev)) {
+      sectionRevMemory.set(secKey, data.rev);
       writeRev(this.baseUrl, data.rev);
+      writeSyncTs(this.baseUrl, Number(data.updatedAt) || Date.now());
     }
-    return { ok: true, merged: true, rev: readRev(this.baseUrl), message: 'اطلاعات از سرور دریافت و با این دستگاه ادغام شد.' };
+    return {
+      ok: true,
+      unchanged: false,
+      partial: Boolean(data?.partial),
+      rev: data?.rev || readRev(this.baseUrl),
+      sections: data?.sections || uniqueSections,
+    };
   }
 
-  async push(maxRetries = 3) {
+  async pull({ forceFull = false } = {}) {
+    const knownRev = forceFull ? null : readRev(this.baseUrl);
+    const query = knownRev ? `?sinceRev=${encodeURIComponent(knownRev)}` : '';
+    const data = await this.#request(`/sync/snapshot${query}`);
+    if (data?.unchanged) {
+      return {
+        ok: true,
+        merged: false,
+        unchanged: true,
+        rev: data.rev || knownRev,
+        message: 'داده‌های این دستگاه با آخرین نسخه سرور هماهنگ است.',
+      };
+    }
+
+    const syncedBefore = readRev(this.baseUrl) !== null;
+    await applyIncomingSyncData(data, {
+      syncedBefore,
+      auditLabel: 'همگام‌سازی دریافت از سرور داکر',
+    });
+
+    if (Number.isInteger(data?.rev)) {
+      writeRev(this.baseUrl, data.rev);
+      writeSyncTs(this.baseUrl, Number(data.updatedAt) || Date.now());
+    }
+    return {
+      ok: true,
+      merged: true,
+      rev: readRev(this.baseUrl),
+      message: 'اطلاعات از سرور دریافت و با این دستگاه ادغام شد.',
+    };
+  }
+
+  async push(maxRetries = 3, { forceFull = false } = {}) {
     let attempt = 0;
     while (attempt < maxRetries) {
       attempt += 1;
       const state = store.getState();
       const knownRev = readRev(this.baseUrl);
-      const payload = {
-        ...splitPayload(state),
-        rev: state.rev,
-        ...(knownRev !== null ? { expectedRev: knownRev } : {}),
-      };
+      const dirty = store.getDirtySections ? store.getDirtySections() : ['*'];
+      const canUseDelta = !forceFull && knownRev !== null && attempt === 1 && !dirty.includes('*');
+
+      let payload;
+      let sentDelta = false;
+      if (canUseDelta) {
+        const deltaBuilt = await buildDeltaPayload(state, this.baseUrl, dirty);
+        if (deltaBuilt.hasChanges) {
+          sentDelta = true;
+          payload = {
+            delta: true,
+            publicPart: deltaBuilt.publicPart,
+            privatePart: deltaBuilt.privatePart,
+            rev: state.rev,
+            expectedRev: knownRev,
+          };
+        }
+      }
+
+      if (!payload) {
+        payload = {
+          ...(await splitPayload(state)),
+          rev: state.rev,
+          ...(knownRev !== null ? { expectedRev: knownRev } : {}),
+        };
+      }
+
       try {
         const res = await this.#request('/sync/snapshot', {
           method: 'PUT',
@@ -291,19 +554,29 @@ class DockerRestAdapter {
         });
         if (Number.isInteger(res?.rev)) {
           writeRev(this.baseUrl, res.rev);
+          writeSyncTs(this.baseUrl, Number(res.updatedAt) || Date.now());
         }
+        store.clearDirtySections?.();
+        const wm = getRepoWatermarks(this.baseUrl);
+        if (cachedCrmMod?.crmRepo) wm.crm = Number(cachedCrmMod.crmRepo.version || 0);
+        if (cachedAccMod?.accRepo) wm.acc = Number(cachedAccMod.accRepo.version || 0);
+        if (cachedOrdersMod?.ordersMetaRepo) wm.ordersMeta = Number(cachedOrdersMod.ordersMetaRepo.version || 0);
+
         return {
           ok: true,
           rev: res?.rev,
+          delta: sentDelta,
           resolvedConflict: attempt > 1,
           message:
             attempt > 1
               ? 'تغییرات دو دستگاه با هم ادغام و روی سرور ذخیره شد.'
-              : 'تغییرات با موفقیت روی سرور ذخیره شد.',
+              : sentDelta
+                ? 'تغییرات جدید (همگام‌سازی سریع دلتا) روی سرور ذخیره شد.'
+                : 'تغییرات با موفقیت روی سرور ذخیره شد.',
         };
       } catch (err) {
         if (err.status === 409 && attempt < maxRetries) {
-          await this.pull();
+          await this.pull({ forceFull: true });
           await sleep(250 * Math.pow(2, attempt - 1));
           continue;
         }
@@ -316,7 +589,7 @@ class DockerRestAdapter {
   async saveTeamUsers(nextUsers, auditMessage = 'به‌روزرسانی فهرست اعضای تیم') {
     store.update((s) => {
       s.users = nextUsers;
-    }, auditMessage);
+    }, auditMessage, ['users']);
     return { ok: true, localOnly: true };
   }
 
@@ -355,117 +628,123 @@ export function applyExtractedSupabaseCustomers(res) {
   let updated = 0;
   let ordersAdded = 0;
 
-  store.update((s) => {
-    // ۱) ادغام سفارش‌ها و خریدهای استخراج‌شده بدون بازگردانی بایگانی‌ها
-    const incomingOrders = Array.isArray(res.backupPayload?.orders)
-      ? res.backupPayload.orders
-      : Array.isArray(res.orders)
-        ? res.orders
-        : [];
-    if (incomingOrders.length) {
-      const curOrders = Array.isArray(s.orders) ? [...s.orders] : [];
-      const byOrdId = new Map();
-      const byOrdCode = new Map();
-      for (const o of curOrders) {
-        if (!o) continue;
-        if (o.id) byOrdId.set(o.id, o);
-        if (Number(o.code) >= 1001) byOrdCode.set(Number(o.code), o);
+  store.update(
+    (s) => {
+      // ۱) ادغام سفارش‌ها و خریدهای استخراج‌شده بدون بازگردانی بایگانی‌ها
+      const incomingOrders = Array.isArray(res.backupPayload?.orders)
+        ? res.backupPayload.orders
+        : Array.isArray(res.orders)
+          ? res.orders
+          : [];
+      if (incomingOrders.length) {
+        const curOrders = Array.isArray(s.orders) ? [...s.orders] : [];
+        const byOrdId = new Map();
+        const byOrdCode = new Map();
+        for (const o of curOrders) {
+          if (!o) continue;
+          if (o.id) byOrdId.set(o.id, o);
+          if (Number(o.code) >= 1001) byOrdCode.set(Number(o.code), o);
+        }
+        for (const incOrd of incomingOrders) {
+          if (!incOrd) continue;
+          const hit =
+            (incOrd.id && byOrdId.get(incOrd.id)) ||
+            (Number(incOrd.code) >= 1001 && byOrdCode.get(Number(incOrd.code))) ||
+            null;
+          if (!hit) {
+            const cleanOrd = { ...incOrd, updatedAt: Date.now() };
+            curOrders.push(cleanOrd);
+            if (cleanOrd.id) byOrdId.set(cleanOrd.id, cleanOrd);
+            if (Number(cleanOrd.code) >= 1001) byOrdCode.set(Number(cleanOrd.code), cleanOrd);
+            ordersAdded += 1;
+          } else {
+            if (!hit.barcode && incOrd.barcode) hit.barcode = incOrd.barcode;
+            if (!hit.city && incOrd.city) hit.city = incOrd.city;
+            if (!hit.address && incOrd.address) hit.address = incOrd.address;
+            if (!hit.postalCode && incOrd.postalCode) hit.postalCode = incOrd.postalCode;
+            if (!hit.notes && incOrd.notes) hit.notes = incOrd.notes;
+            hit.updatedAt = Date.now();
+          }
+        }
+        s.orders = curOrders;
       }
-      for (const incOrd of incomingOrders) {
-        if (!incOrd) continue;
-        const hit =
-          (incOrd.id && byOrdId.get(incOrd.id)) ||
-          (Number(incOrd.code) >= 1001 && byOrdCode.get(Number(incOrd.code))) ||
-          null;
-        if (!hit) {
-          const cleanOrd = { ...incOrd, updatedAt: Date.now() };
-          curOrders.push(cleanOrd);
-          if (cleanOrd.id) byOrdId.set(cleanOrd.id, cleanOrd);
-          if (Number(cleanOrd.code) >= 1001) byOrdCode.set(Number(cleanOrd.code), cleanOrd);
-          ordersAdded += 1;
+
+      // ۲) ادغام سفارش‌های لینکی
+      if (Array.isArray(res.linkOrders) && res.linkOrders.length) {
+        s.linkOrders = mergeById(s.linkOrders, res.linkOrders);
+      }
+
+      // ۳) ادغام مشتریان یکتا
+      const current = Array.isArray(s.customers) ? [...s.customers] : [];
+      const byPhone = new Map();
+      const byId = new Map();
+
+      for (const c of current) {
+        if (!c) continue;
+        const digits = String(c.phone || '').replace(/\D/g, '');
+        const key = digits.length >= 10 ? digits.slice(-10) : '';
+        if (key) byPhone.set(key, c);
+        if (c.id) byId.set(c.id, c);
+      }
+
+      for (const inc of res.customers || []) {
+        if (!inc) continue;
+        const digits = String(inc.canonicalPhone || inc.phone || '').replace(/\D/g, '');
+        const key = digits.length >= 10 ? digits.slice(-10) : '';
+        const existing = (key && byPhone.get(key)) || (inc.id && byId.get(inc.id)) || null;
+        if (!existing) {
+          const created = {
+            id: inc.id,
+            code: inc.code,
+            name: inc.name || 'مشتری',
+            phone: inc.phone || '',
+            city: inc.city || '',
+            address: inc.address || '',
+            postalCode: inc.postalCode || '',
+            birthday: inc.birthday || '',
+            instagram: inc.instagram || '',
+            email: inc.email || '',
+            favoriteColor: inc.favoriteColor || '',
+            favoriteStyle: inc.favoriteStyle || '',
+            shoeSize: inc.shoeSize || '',
+            bonusPoints: Number(inc.bonusPoints) || 0,
+            archived: Boolean(inc.archived),
+            notes: inc.notes || '',
+            updatedAt: Date.now(),
+          };
+          current.push(created);
+          if (key) byPhone.set(key, created);
+          if (created.id) byId.set(created.id, created);
+          added += 1;
         } else {
-          if (!hit.barcode && incOrd.barcode) hit.barcode = incOrd.barcode;
-          if (!hit.city && incOrd.city) hit.city = incOrd.city;
-          if (!hit.address && incOrd.address) hit.address = incOrd.address;
-          if (!hit.postalCode && incOrd.postalCode) hit.postalCode = incOrd.postalCode;
-          if (!hit.notes && incOrd.notes) hit.notes = incOrd.notes;
-          hit.updatedAt = Date.now();
+          if ((!existing.code || existing.code < 1001) && inc.code >= 1001) existing.code = inc.code;
+          if ((!existing.name || existing.name === 'مشتری') && inc.name) existing.name = inc.name;
+          if (!existing.phone && inc.phone) existing.phone = inc.phone;
+          if (!existing.city && inc.city) existing.city = inc.city;
+          if (!existing.address && inc.address) existing.address = inc.address;
+          if (!existing.postalCode && inc.postalCode) existing.postalCode = inc.postalCode;
+          if (!existing.birthday && inc.birthday) existing.birthday = inc.birthday;
+          if (!existing.instagram && inc.instagram) existing.instagram = inc.instagram;
+          if (!existing.email && inc.email) existing.email = inc.email;
+          if (!existing.favoriteColor && inc.favoriteColor) existing.favoriteColor = inc.favoriteColor;
+          if (!existing.favoriteStyle && inc.favoriteStyle) existing.favoriteStyle = inc.favoriteStyle;
+          if (!existing.shoeSize && inc.shoeSize) existing.shoeSize = inc.shoeSize;
+          if (!existing.notes && inc.notes) existing.notes = inc.notes;
+          existing.updatedAt = Date.now();
+          updated += 1;
         }
       }
-      s.orders = curOrders;
-    }
 
-    // ۲) ادغام سفارش‌های لینکی
-    if (Array.isArray(res.linkOrders) && res.linkOrders.length) {
-      s.linkOrders = mergeById(s.linkOrders, res.linkOrders);
-    }
-
-    // ۳) ادغام مشتریان یکتا
-    const current = Array.isArray(s.customers) ? [...s.customers] : [];
-    const byPhone = new Map();
-    const byId = new Map();
-
-    for (const c of current) {
-      if (!c) continue;
-      const digits = String(c.phone || '').replace(/\D/g, '');
-      const key = digits.length >= 10 ? digits.slice(-10) : '';
-      if (key) byPhone.set(key, c);
-      if (c.id) byId.set(c.id, c);
-    }
-
-    for (const inc of res.customers || []) {
-      if (!inc) continue;
-      const digits = String(inc.canonicalPhone || inc.phone || '').replace(/\D/g, '');
-      const key = digits.length >= 10 ? digits.slice(-10) : '';
-      const existing = (key && byPhone.get(key)) || (inc.id && byId.get(inc.id)) || null;
-      if (!existing) {
-        const created = {
-          id: inc.id,
-          code: inc.code,
-          name: inc.name || 'مشتری',
-          phone: inc.phone || '',
-          city: inc.city || '',
-          address: inc.address || '',
-          postalCode: inc.postalCode || '',
-          birthday: inc.birthday || '',
-          instagram: inc.instagram || '',
-          email: inc.email || '',
-          favoriteColor: inc.favoriteColor || '',
-          favoriteStyle: inc.favoriteStyle || '',
-          shoeSize: inc.shoeSize || '',
-          bonusPoints: Number(inc.bonusPoints) || 0,
-          archived: Boolean(inc.archived),
-          notes: inc.notes || '',
-          updatedAt: Date.now(),
-        };
-        current.push(created);
-        if (key) byPhone.set(key, created);
-        if (created.id) byId.set(created.id, created);
-        added += 1;
-      } else {
-        if ((!existing.code || existing.code < 1001) && inc.code >= 1001) existing.code = inc.code;
-        if ((!existing.name || existing.name === 'مشتری') && inc.name) existing.name = inc.name;
-        if (!existing.phone && inc.phone) existing.phone = inc.phone;
-        if (!existing.city && inc.city) existing.city = inc.city;
-        if (!existing.address && inc.address) existing.address = inc.address;
-        if (!existing.postalCode && inc.postalCode) existing.postalCode = inc.postalCode;
-        if (!existing.birthday && inc.birthday) existing.birthday = inc.birthday;
-        if (!existing.instagram && inc.instagram) existing.instagram = inc.instagram;
-        if (!existing.email && inc.email) existing.email = inc.email;
-        if (!existing.favoriteColor && inc.favoriteColor) existing.favoriteColor = inc.favoriteColor;
-        if (!existing.favoriteStyle && inc.favoriteStyle) existing.favoriteStyle = inc.favoriteStyle;
-        if (!existing.shoeSize && inc.shoeSize) existing.shoeSize = inc.shoeSize;
-        if (!existing.notes && inc.notes) existing.notes = inc.notes;
-        existing.updatedAt = Date.now();
-        updated += 1;
-      }
-    }
-
-    s.customers = current;
-  }, `استخراج و ادغام ${(res.customers || []).length} مشتری و ${(res.orders || []).length} سفارش از Supabase`);
+      s.customers = current;
+    },
+    `استخراج و ادغام ${(res.customers || []).length} مشتری و ${(res.orders || []).length} سفارش از Supabase`,
+    ['orders', 'customers', 'linkOrders']
+  );
 
   if (res.crmData && typeof res.crmData === 'object') {
-    crmRepo.importSnapshot(res.crmData);
+    getCrmRepo()
+      .then((repo) => repo.importSnapshot(res.crmData))
+      .catch(() => {});
   }
 
   return { added, updated, ordersAdded };
