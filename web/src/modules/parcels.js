@@ -486,14 +486,16 @@ export function openReceiptImportModal(ctx) {
         const file = e.target.files?.[0];
         if (!file) return;
         try {
-          const { rawText } = await extractReceiptFromFile(file);
+          const { rawText, unknown = 0, lost = 0 } = await extractReceiptFromFile(file);
           const inputEl = body.querySelector('#rcp-input');
           if (inputEl) inputEl.value = rawText.slice(0, 8000);
           stagedRows = enrichStagedWithSmartMatch(parsePostalReceiptText(rawText, orders));
           oneIdx = 0;
           showToast(
-            stagedRows.length ? `${faNumber(stagedRows.length)} کد رهگیری ۲۴ رقمی استخراج و تطبیق شد.` : 'کد رهگیری ۲۴ رقمی یافت نشد.',
-            stagedRows.length ? 'ok' : 'warn'
+            stagedRows.length
+              ? `${faNumber(stagedRows.length)} کد رهگیری ۲۴ رقمی استخراج و تطبیق شد.${unknown ? ` ⚠️ ${faNumber(unknown)} حرف ناشناخته در نام‌ها (با علامت � دیده می‌شود)، آن‌ها را اصلاح کنید.` : ''}${lost ? ` ⚠️ ${faNumber(lost)} بارکد چاپ‌شده ردیف نگرفت.` : ''}`
+              : 'کد رهگیری ۲۴ رقمی یافت نشد.',
+            stagedRows.length && !unknown && !lost ? 'ok' : 'warn'
           );
           renderPreview();
         } catch (err) {

@@ -8,6 +8,7 @@
 import { esc, cleanText } from '../core/security.js';
 import { toLatinDigits, faNumber, toJalaliISO } from '../core/jalali.js';
 import { parsePostalReceiptText } from './importExport.js';
+import { PDFX } from './pdfxReceiptReader.js';
 import { openDialog } from '../ui/feedback.js';
 
 function decodePdfLiteralString(str) {
@@ -160,6 +161,59 @@ export async function extractTextWithPdfJs(buffer) {
   return toLatinDigits(lines.join('\n'));
 }
 
+async function loadPdfjs() {
+  const pdfjs = await import('../../vendor/pdfjs/pdf.min.js');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('../../vendor/pdfjs/pdf.worker.min.js', import.meta.url).href;
+  return pdfjs;
+}
+
+/** رسید تکی پست (چاپ‌شده از سایت post.ir): نام، شهر و بارکد را از متن خطی درمی‌آورد */
+export function parseSingleReceiptText(text) {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const bi = lines.findIndex((l) => /(^|\D)\d{24}(\D|$)/.test(toLatinDigits(l)));
+  if (bi < 0) return null;
+  const barcode = toLatinDigits(lines[bi]).match(/\d{24}/)[0];
+  const gi = lines.findIndex((l, i) => i > bi && /گرم/.test(l));
+  if (gi < 1) return { barcode, name: '', city: '' };
+  const name = lines[gi - 1].replace(/\s*(پیشتاز|سفارشی|ویژه).*$/, '').trim();
+  let city = '';
+  for (let i = gi + 1; i < Math.min(gi + 4, lines.length); i += 1) {
+    const m = lines[i].match(/^(.+?)\s*مشتری/);
+    if (m) {
+      city = m[1].trim();
+      break;
+    }
+  }
+  return { barcode, name, city };
+}
+
+/** خواندن رسید پستی با روش اپ قدیمی (رسید انبوه) و رسید تکی؛ خروجی: خط‌های «نام | شهر | بارکد» */
+async function readPostReceiptPdf(buffer) {
+  const lines = [];
+  let unknown = 0;
+  let lost = 0;
+  try {
+    const pdfjs = await loadPdfjs();
+    const r = await PDFX.read(pdfjs, new Uint8Array(buffer.slice(0)));
+    unknown = r.unk.length;
+    lost = r.lost.length;
+    if (r.rows.some((x) => x.barcode && x.name)) {
+      for (const x of r.rows) if (x.barcode) lines.push(`${x.name} | ${x.city} | ${x.barcode}`);
+      return { rawText: lines.join('\n'), unknown, lost };
+    }
+  } catch {
+    // اگر خواندن با روش قدیمی نشد، روش بعدی امتحان می‌شود
+  }
+  try {
+    const text = await extractTextWithPdfJs(buffer);
+    const one = parseSingleReceiptText(text);
+    if (one && one.name) return { rawText: `${one.name} | ${one.city} | ${one.barcode}`, unknown: 0, lost: 0 };
+  } catch {
+    // ادامه با روش ساده
+  }
+  return null;
+}
+
 export async function extractReceiptFromFile(file) {
   if (!file) throw new Error('فایلی انتخاب نشده است.');
   if (Number(file.size) > MAX_RECEIPT_FILE_BYTES) {
@@ -172,6 +226,10 @@ export async function extractReceiptFromFile(file) {
   }
 
   const buffer = await file.arrayBuffer();
+  const post = await readPostReceiptPdf(buffer);
+  if (post) {
+    return { entries: parsePostalReceiptText(post.rawText), rawText: post.rawText, unknown: post.unknown, lost: post.lost };
+  }
   try {
     const text = await extractTextWithPdfJs(buffer);
     const entries = parsePostalReceiptText(text);

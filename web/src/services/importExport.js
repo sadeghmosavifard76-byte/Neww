@@ -171,10 +171,12 @@ export function parsePostalReceiptText(rawText, orders = []) {
     if (seenBarcodes.has(barcode)) continue;
     seenBarcodes.add(barcode);
 
+    const cols = line.split('|').map((x) => x.trim());
+    const structured = cols.length === 3 && toLatinDigits(cols[2]) === barcode;
     const rest = cleanText(line.replace(barcodeMatch[0], '').replace(/[|,;\t]+/g, ' ').replace(/^\s*\d{1,4}[.)\-]?\s+/, ''), 120);
     const tokens = rest.split(' ').filter(Boolean);
-    const guessCity = tokens.length > 1 ? tokens[tokens.length - 1] : '';
-    const guessName = tokens.length > 1 ? tokens.slice(0, -1).join(' ') : rest;
+    const guessCity = structured ? cols[1] : tokens.length > 1 ? tokens[tokens.length - 1] : '';
+    const guessName = structured ? cols[0] : tokens.length > 1 ? tokens.slice(0, -1).join(' ') : rest;
 
     // جستجوی هوشمند بهترین سفارش کاندیدا بر اساس نام و شهر
     const normLine = normalizePersian(rest);
