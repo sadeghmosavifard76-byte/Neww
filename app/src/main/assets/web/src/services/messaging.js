@@ -3,7 +3,10 @@
  */
 
 import { safeUrl } from '../core/security.js';
-import { toIntlPhone, formatToman, faNumber } from '../core/jalali.js';
+import { toIntlPhone, formatToman, faNumber, toJalaliISO } from '../core/jalali.js';
+import { store } from '../core/store.js';
+import { uid } from '../core/security.js';
+import { toCanonicalPhone } from '../core/crmEngine.js';
 
 export const MESSENGERS = Object.freeze([
   { id: 'sms', label: 'پیامک', icon: '💬' },
@@ -92,4 +95,53 @@ export async function copyToClipboard(text) {
   } catch {
     return false;
   }
+}
+
+
+/**
+ * ثبت پیام ارسال‌شده در سابقه‌ی همان مشتری (با جلوگیری از ثبت تکراری)
+ */
+export function logOutgoingMessage({ phone, name = '', channel = 'sms', body = '', orderId = '', extra = {} }) {
+  const canon = toCanonicalPhone(phone) || String(phone || '');
+  if (!canon) return false;
+  const now = Date.now();
+  const recent = (store.getState().messages || []).slice(0, 30);
+  if (recent.some((m) => toCanonicalPhone(m.phone) === canon && String(m.body || '') === String(body) && now - (m.at || 0) < 20 * 60 * 1000)) {
+    return false;
+  }
+  const actor = store.getState().settings.operatorName || 'کاربر';
+  store.update((s) => {
+    if (!Array.isArray(s.messages)) s.messages = [];
+    s.messages.unshift({
+      id: uid('msg'),
+      phone: canon,
+      customerName: name,
+      orderId,
+      channel,
+      body,
+      date: toJalaliISO(),
+      at: now,
+      by: actor,
+      ...extra,
+    });
+  }, `ارسال پیام (${channel}) به ${name || canon}`);
+  return true;
+}
+
+/** هر لینک پیام با data-log-phone هنگام کلیک در سابقه مشتری ثبت می‌شود */
+export function installMessageLinkLogger() {
+  document.addEventListener(
+    'click',
+    (e) => {
+      const a = e.target instanceof Element ? e.target.closest('a[data-log-phone]') : null;
+      if (!a) return;
+      logOutgoingMessage({
+        phone: a.dataset.logPhone,
+        name: a.dataset.logName || '',
+        channel: a.dataset.logChannel || 'sms',
+        body: a.dataset.logBody || '',
+      });
+    },
+    true
+  );
 }

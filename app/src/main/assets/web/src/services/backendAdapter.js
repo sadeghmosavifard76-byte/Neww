@@ -95,6 +95,7 @@ function splitPayload(state) {
       teamChat: state.teamChat,
       supportChat: state.supportChat,
       auditLog: state.auditLog,
+      legacyArchive: state.legacyArchive,
       crmData: crmRepo.exportSnapshot(),
       accData: accRepo.exportSnapshot(),
     },
@@ -250,6 +251,15 @@ class DockerRestAdapter {
       if (Array.isArray(data?.privatePart?.customers)) s.customers = mergeById(s.customers, data.privatePart.customers);
       if (Array.isArray(data?.privatePart?.calls)) s.calls = mergeById(s.calls, data.privatePart.calls);
       if (Array.isArray(data?.privatePart?.expenses)) s.expenses = mergeById(s.expenses, data.privatePart.expenses);
+      if (data?.privatePart?.legacyArchive && typeof data.privatePart.legacyArchive === 'object') {
+        const prevArch = s.legacyArchive && typeof s.legacyArchive === 'object' ? s.legacyArchive : { importedAt: 0, sources: [], buckets: {} };
+        const incArch = data.privatePart.legacyArchive;
+        s.legacyArchive = {
+          importedAt: Math.max(Number(prevArch.importedAt) || 0, Number(incArch.importedAt) || 0),
+          sources: Array.from(new Set([...(prevArch.sources || []), ...(incArch.sources || [])])),
+          buckets: { ...(prevArch.buckets || {}), ...(incArch.buckets || {}) },
+        };
+      }
     }, 'همگام‌سازی دریافت از سرور داکر');
     if (data?.privatePart?.crmData) {
       crmRepo.importSnapshot(data.privatePart.crmData);

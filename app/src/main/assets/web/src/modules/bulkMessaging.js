@@ -14,7 +14,7 @@ import { esc, safeUrl, safeImageDataUrl, uid, safeJsonParse } from '../core/secu
 import { faNumber, daysUntilJalaliBirthday, toJalaliISO } from '../core/jalali.js';
 import { buildAllCustomerProfiles, toCanonicalPhone, formatDisplayPhone } from '../core/crmEngine.js';
 import { calculateCustomerTier } from '../core/tiers.js';
-import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
+import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard, logOutgoingMessage } from '../services/messaging.js';
 import {
   listPromoPhotos,
   savePromoPhoto,
@@ -171,21 +171,13 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
   };
 
   const recordBulkSent = (recipient, msgText) => {
-    const actor = store.getState().settings.operatorName || 'کاربر';
-    store.update((s) => {
-      if (!Array.isArray(s.messages)) s.messages = [];
-      s.messages.unshift({
-        id: uid('msg'),
-        phone: recipient.canonPhone || toCanonicalPhone(recipient.phone) || recipient.phone,
-        customerName: recipient.name,
-        channel,
-        body: msgText,
-        date: toJalaliISO(),
-        at: Date.now(),
-        by: actor,
-        bulk: true,
-      });
-    }, `ارسال پیام انبوه (${channel}) به ${recipient.name}`);
+    logOutgoingMessage({
+      phone: recipient.canonPhone || toCanonicalPhone(recipient.phone) || recipient.phone,
+      name: recipient.name,
+      channel,
+      body: msgText,
+      extra: { bulk: true },
+    });
   };
 
   const renderModal = (bodyEl, closeDialog) => {
@@ -288,6 +280,7 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
       bodyEl.querySelector('#bulk-open-link')?.addEventListener('click', () => {
         const txt = bodyEl.querySelector('#bulk-step-text')?.value || msgText;
         copyToClipboard(txt);
+        recordBulkSent(current, txt);
       });
 
       bodyEl.querySelector('#bulk-prev')?.addEventListener('click', () => {

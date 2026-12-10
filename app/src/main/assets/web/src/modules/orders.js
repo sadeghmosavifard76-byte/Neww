@@ -49,7 +49,7 @@ import {
   downloadSampleOrdersTemplate,
 } from '../services/xlsxService.js';
 import { listPromoPhotos, copyDataUrlImageToClipboard } from '../services/photoStore.js';
-import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
+import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard, logOutgoingMessage } from '../services/messaging.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
 import { crmRepo, toCanonicalPhone, buildAllCustomerProfiles } from '../core/crmEngine.js';
 import { calculateCustomerTier, getTierRank, renderTierBadgeButton } from '../core/tiers.js';
@@ -1910,7 +1910,10 @@ export function openBarcodeQueueModal(ctx) {
         target.updatedAt = Date.now();
       }
       if (!Array.isArray(s.messages)) s.messages = [];
-      s.messages.unshift({
+      const dupMsg = s.messages.slice(0, 30).some(
+        (m) => m.orderId === order.id && String(m.body || '') === String(msgText) && Date.now() - (m.at || 0) < 20 * 60 * 1000
+      );
+      if (!dupMsg) s.messages.unshift({
         id: uid('msg'),
         phone: toCanonicalPhone(order.phone) || order.phone,
         customerName: order.customerName,
@@ -1994,6 +1997,7 @@ export function openBarcodeQueueModal(ctx) {
       body.querySelector('#bq-open-app')?.addEventListener('click', () => {
         const txt = body.querySelector('#bq-step-text')?.value || msgText;
         copyToClipboard(txt);
+        logOutgoingMessage({ phone: current.phone, name: current.customerName, channel, body: txt, orderId: current.id, extra: { barcodeQueue: true } });
       });
 
       body.querySelector('#bq-prev')?.addEventListener('click', () => {

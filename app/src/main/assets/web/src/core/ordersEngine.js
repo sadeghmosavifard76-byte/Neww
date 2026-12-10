@@ -22,6 +22,10 @@ import {
   formatDisplayPhone,
   daysBetweenJalali,
   orderAmountToman,
+  parseBirthdayInput,
+  normalizePbxCallRecord,
+  pbxCallCompositeKey,
+  reminderCompositeKey,
 } from './crmEngine.js';
 
 const LEGACY_ORDER_KEYS = Object.freeze({
@@ -103,7 +107,7 @@ function writeLs(key, val) {
 export function normalizeSellerCode(raw) {
   const s = cleanText(raw, 60);
   if (!s) return 'نامشخص';
-  const map = { F: 'فرشته', B: 'بنفشه', K: 'کیمیا', FB: 'فرشته + بنفشه' };
+  const map = { F: 'فرشته', B: 'بهار', K: 'بنفشه', FB: 'فرشته + بهار' };
   return map[s.toUpperCase()] || s;
 }
 
@@ -439,21 +443,24 @@ class OrdersMetaRepository {
   ensureOrderCodes(orders = []) {
     let changed = false;
     let maxAssigned = Math.max(1000, Number(this.#codes.nextOc || 1001) - 1);
+    const usedCodes = new Set();
 
     for (const val of Object.values(this.#codes.orderCodes)) {
       const n = Number(val);
-      if (Number.isInteger(n) && n > maxAssigned) maxAssigned = n;
+      if (Number.isInteger(n) && n >= 1001) {
+        usedCodes.add(n);
+        if (n > maxAssigned) maxAssigned = n;
+      }
     }
     for (const o of orders) {
+      if (!o || !o.id) continue;
       const existingCode = Number(o.oc || o.code);
       if (Number.isInteger(existingCode) && existingCode >= 1001) {
-        if (!this.#codes.orderCodes[o.id]) {
-          const alreadyUsed = Object.values(this.#codes.orderCodes).includes(existingCode);
-          if (!alreadyUsed) {
-            this.#codes.orderCodes[o.id] = existingCode;
-            if (existingCode > maxAssigned) maxAssigned = existingCode;
-            changed = true;
-          }
+        if (!this.#codes.orderCodes[o.id] && !usedCodes.has(existingCode)) {
+          this.#codes.orderCodes[o.id] = existingCode;
+          usedCodes.add(existingCode);
+          if (existingCode > maxAssigned) maxAssigned = existingCode;
+          changed = true;
         }
       }
     }
@@ -464,8 +471,11 @@ class OrdersMetaRepository {
       .sort((a, b) => String(a.date || '9999/99/99').localeCompare(String(b.date || '9999/99/99')));
 
     for (const o of unassigned) {
-      maxAssigned += 1;
+      do {
+        maxAssigned += 1;
+      } while (usedCodes.has(maxAssigned));
       this.#codes.orderCodes[o.id] = maxAssigned;
+      usedCodes.add(maxAssigned);
       changed = true;
     }
 
@@ -491,6 +501,37 @@ class OrdersMetaRepository {
     if (code >= this.#codes.nextOc) this.#codes.nextOc = code + 1;
     writeLs(LEGACY_ORDER_KEYS.codes, this.#codes);
     return code;
+  }
+
+  reserveOrderCodesBatch(pairs = []) {
+    if (!Array.isArray(pairs) || !pairs.length) return 0;
+    if (!this.#codes || typeof this.#codes !== 'object') {
+      this.#codes = { orderCodes: {}, nextOc: 1001 };
+    }
+    if (!this.#codes.orderCodes || typeof this.#codes.orderCodes !== 'object') {
+      this.#codes.orderCodes = {};
+    }
+    const usedCodes = new Set(
+      Object.values(this.#codes.orderCodes)
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n >= 1001)
+    );
+    let maxNext = Math.max(1001, Number(this.#codes.nextOc) || 1001);
+    let reserved = 0;
+    for (const [orderId, desiredCode] of pairs) {
+      const code = Number(desiredCode);
+      if (!orderId || !Number.isInteger(code) || code < 1001) continue;
+      if (this.#codes.orderCodes[orderId] || usedCodes.has(code)) continue;
+      this.#codes.orderCodes[orderId] = code;
+      usedCodes.add(code);
+      if (code >= maxNext) maxNext = code + 1;
+      reserved += 1;
+    }
+    if (reserved > 0) {
+      this.#codes.nextOc = maxNext;
+      writeLs(LEGACY_ORDER_KEYS.codes, this.#codes);
+    }
+    return reserved;
   }
 
   getCustomerCode(phone, fallbackCode = 0) {
@@ -584,6 +625,7 @@ class OrdersMetaRepository {
       this.#edits = { ...this.#edits, ...(snap.edits || {}) };
       // در ادغام om، اگر سفارشی بایگانی (del:true) شده، حذف/بایگانی برنگردد
       for (const [id, remoteOm] of Object.entries(snap.om || {})) {
+        if (!remoteOm || typeof remoteOm !== 'object') continue;
         const localOm = this.#om[id] || {};
         const keepDel = Boolean(localOm.del || remoteOm.del);
         this.#om[id] = {
@@ -593,20 +635,34 @@ class OrdersMetaRepository {
         };
       }
       this.#pk = { ...this.#pk, ...(snap.pk || {}) };
-      if (snap.codes?.orderCodes) {
-        this.#codes.orderCodes = { ...snap.codes.orderCodes, ...this.#codes.orderCodes };
-        this.#codes.nextOc = Math.max(this.#codes.nextOc, Number(snap.codes.nextOc || 1001));
+      const incOrderCodes = snap.codes?.orderCodes || snap.codes?.o;
+      if (incOrderCodes && typeof incOrderCodes === 'object') {
+        this.#codes.orderCodes = { ...incOrderCodes, ...this.#codes.orderCodes };
+        this.#codes.nextOc = Math.max(this.#codes.nextOc, Number(snap.codes.nextOc || snap.codes.no || 1001));
       }
     } else {
-      this.#notes = snap.notes || {};
-      this.#flags = snap.flags || {};
-      this.#edits = snap.edits || {};
-      this.#om = snap.om || {};
-      this.#pk = snap.pk || {};
-      if (snap.codes) this.#codes = snap.codes;
+      const clone = (v, fb) => (v !== undefined ? JSON.parse(JSON.stringify(v)) : fb);
+      this.#notes = clone(snap.notes, {});
+      this.#flags = clone(snap.flags, {});
+      this.#edits = clone(snap.edits, {});
+      this.#om = clone(snap.om, {});
+      this.#pk = clone(snap.pk, {});
+      const rawCodes = snap.codes && typeof snap.codes === 'object' ? clone(snap.codes, {}) : {};
+      const orderCodesMap =
+        rawCodes.orderCodes && typeof rawCodes.orderCodes === 'object'
+          ? rawCodes.orderCodes
+          : rawCodes.o && typeof rawCodes.o === 'object'
+            ? rawCodes.o
+            : rawCodes.orders && typeof rawCodes.orders === 'object'
+              ? rawCodes.orders
+              : {};
+      this.#codes = {
+        orderCodes: { ...orderCodesMap },
+        nextOc: Math.max(1001, Number(rawCodes.nextOc || rawCodes.no || rawCodes.nextOrder || 1001) || 1001),
+      };
     }
     if (Array.isArray(snap.matchEligibleSuppliers) && snap.matchEligibleSuppliers.length) {
-      this.#matchEligibleSuppliers = snap.matchEligibleSuppliers;
+      this.#matchEligibleSuppliers = [...snap.matchEligibleSuppliers];
     }
     if (typeof snap.linkFormUrl === 'string') {
       this.#linkConfig.formUrl = snap.linkFormUrl;
@@ -831,80 +887,388 @@ export function applyMatch(orders = [], matches = [], { updateMeta = true } = {}
 }
 
 /* ============================================================================
- * ۴. ابزار انتقال داده از فایل پشتیبان اپ مرجع (مرحله ۱۰)
+ * ۴. ابزار انتقال کامل داده از فایل پشتیبان اپ مرجع (مرحله ۱۰ — نسخه کامل)
  * ============================================================================ */
 
-export function previewLegacyBackupMigration(rawJsonText, currentState) {
-  const parsed = safeJsonParse(rawJsonText, null);
-  if (!parsed || typeof parsed !== 'object') {
+const KNOWN_TRANSFER_TOP_KEYS = new Set([
+  'amountsInRial',
+  'orders',
+  'hc_extra',
+  'extra',
+  'ships',
+  'hc_ships',
+  'parcels',
+  'om',
+  'hc_om',
+  'notes',
+  'hc_notes',
+  'flags',
+  'hc_flags',
+  'pk',
+  'hc_pk',
+  'codes',
+  'hc_codes',
+  'calls',
+  'crmData',
+  'unmapped',
+  'main',
+  'publicPart',
+  'privatePart',
+  'meta',
+  'version',
+  'schemaVersion',
+  'exportedAt',
+  'generatedAt',
+  'createdAt',
+  'source',
+  'stats',
+  'summary',
+]);
+
+const OM_RIAL_MONEY_FIELDS = Object.freeze(['dep', 'returnAmount', 'newPrice', 'orderCost']);
+
+function yieldToMain() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function stableHash(input) {
+  const s = String(input || '');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function stableFingerprint(value) {
+  if (value === null || value === undefined) return String(value);
+  if (typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableFingerprint).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableFingerprint(value[k])}`).join(',')}}`;
+}
+
+function parseNumericField(raw) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: 0, provided: false };
+  }
+  const cleaned = toLatinDigits(String(raw)).replace(/[,٬\s]/g, '');
+  if (!cleaned) return { ok: true, value: 0, provided: false };
+  const n = Number(cleaned);
+  if (!Number.isFinite(n)) return { ok: false, value: 0, provided: true };
+  return { ok: true, value: n, provided: true };
+}
+
+function convertOmEntryIfRial(entry, isRial) {
+  if (!entry || typeof entry !== 'object') return {};
+  const copy = { ...entry };
+  if (isRial) {
+    for (const field of OM_RIAL_MONEY_FIELDS) {
+      if (copy[field] !== undefined && copy[field] !== '' && copy[field] !== null) {
+        const parsed = parseNumericField(copy[field]);
+        if (parsed.ok && parsed.provided) {
+          copy[field] = Math.round(parsed.value / 10);
+        }
+      }
+    }
+  }
+  return copy;
+}
+
+function normalizeJalaliDateLoose(raw, fallback = '') {
+  const s = toLatinDigits(String(raw || '')).trim().replace(/-/g, '/');
+  if (!s) return fallback;
+  const m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+  if (!m) return s;
+  return `${m[1]}/${m[2].padStart(2, '0')}/${m[3].padStart(2, '0')}`;
+}
+
+function buildOrderDedupeKey(date, phoneRaw, customerName, product, amountToman) {
+  const canon = toCanonicalPhone(phoneRaw);
+  const normProd = normalizePersian(product || '');
+  if (canon) {
+    return `${date}|${canon}|${normProd}|${amountToman}`;
+  }
+  const rawDigits = toLatinDigits(String(phoneRaw || '')).replace(/\D/g, '');
+  return `${date}|${rawDigits}|${normalizePersian(customerName || '')}|${normProd}|${amountToman}`;
+}
+
+function buildCallDedupeKey(call) {
+  if (!call || typeof call !== 'object') return '';
+  const canon = toCanonicalPhone(call.phone);
+  const rawDigits = toLatinDigits(String(call.phone || '')).replace(/\D/g, '');
+  const phoneKey = canon || rawDigits;
+  const date = normalizeJalaliDateLoose(call.date, '');
+  const time = toLatinDigits(String(call.time || '')).trim();
+  const dir = call.direction === 'inbound' ? 'inbound' : 'outbound';
+  const topic = normalizePersian(call.topic || '');
+  const summary = normalizePersian(call.summary || '').slice(0, 48);
+  return `${date}|${time}|${phoneKey}|${dir}|${topic}|${summary}`;
+}
+
+export function countLegacyArchiveItems(archive) {
+  const buckets = archive?.buckets;
+  if (!buckets || typeof buckets !== 'object') return 0;
+  let total = 0;
+  for (const val of Object.values(buckets)) {
+    if (Array.isArray(val)) total += val.length;
+    else if (val && typeof val === 'object') total += Object.keys(val).length;
+    else if (val !== undefined && val !== null) total += 1;
+  }
+  return total;
+}
+
+function extractTemplatesFromUnmapped(rawTpl) {
+  const out = [];
+  if (Array.isArray(rawTpl)) {
+    for (const item of rawTpl) {
+      if (!item || typeof item !== 'object') continue;
+      const title = cleanText(item.title || item.name || item.label || '', 120);
+      const body = cleanText(item.body || item.text || item.content || item.msg || '', 1200);
+      if (!title || !body) continue;
+      out.push({
+        id: cleanText(item.id || '', 80) || `tpl_mig_${stableHash(`${normalizePersian(title)}|${normalizePersian(body)}`)}`,
+        title,
+        body,
+      });
+    }
+  } else if (rawTpl && typeof rawTpl === 'object') {
+    for (const [k, v] of Object.entries(rawTpl)) {
+      if (typeof v === 'string' && v.trim()) {
+        const title = cleanText(k, 120);
+        const body = cleanText(v, 1200);
+        out.push({
+          id: `tpl_mig_${stableHash(`${normalizePersian(title)}|${normalizePersian(body)}`)}`,
+          title,
+          body,
+        });
+      } else if (v && typeof v === 'object') {
+        const title = cleanText(v.title || v.name || k, 120);
+        const body = cleanText(v.body || v.text || v.content || v.msg || '', 1200);
+        if (!title || !body) continue;
+        out.push({
+          id: cleanText(v.id || '', 80) || `tpl_mig_${stableHash(`${normalizePersian(title)}|${normalizePersian(body)}`)}`,
+          title,
+          body,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function captureCategoryCounts(appState, crmDataSnap) {
+  const s = appState || {};
+  const c = crmDataSnap || {};
+  return {
+    orders: Array.isArray(s.orders) ? s.orders.length : 0,
+    customers: Array.isArray(s.customers) ? s.customers.length : 0,
+    ships: Array.isArray(s.parcels) ? s.parcels.length : 0,
+    calls: Array.isArray(s.calls) ? s.calls.length : 0,
+    crm: c.crm && typeof c.crm === 'object' ? Object.keys(c.crm).length : 0,
+    cx: c.cx && typeof c.cx === 'object' ? Object.keys(c.cx).length : 0,
+    cd: c.cd && typeof c.cd === 'object' ? Object.keys(c.cd).length : 0,
+    rem: Array.isArray(c.rem) ? c.rem.length : 0,
+    om: c.om && typeof c.om === 'object' ? Object.keys(c.om).length : 0,
+    codes: c.codes?.customers && typeof c.codes.customers === 'object' ? Object.keys(c.codes.customers).length : 0,
+    pbxCalls: Array.isArray(c.pbxCalls) ? c.pbxCalls.length : 0,
+    templates: Array.isArray(s.templates) ? s.templates.length : 0,
+    legacyArchive: countLegacyArchiveItems(s.legacyArchive),
+  };
+}
+
+function parseLegacyBackupRoot(rawJsonOrObj) {
+  const parsed =
+    typeof rawJsonOrObj === 'string'
+      ? safeJsonParse(rawJsonOrObj, null)
+      : rawJsonOrObj && typeof rawJsonOrObj === 'object'
+        ? rawJsonOrObj
+        : null;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('فایل JSON پشتیبان مرجع معتبر نیست.');
   }
 
-  // پشتیبانی از ساختارهای متنوع بکاپ مرجع (main/priv یا کلیدهای hc_* مستقیم یا آرایه orders)
-  const rawOrders =
-    parsed.orders ||
-    parsed.hc_extra ||
-    parsed.extra ||
-    parsed.main?.orders ||
-    parsed.publicPart?.orders ||
-    [];
-  const rawShips = parsed.ships || parsed.hc_ships || parsed.main?.ships || parsed.parcels || [];
+  const rawOrdersCandidate =
+    parsed.orders ??
+    parsed.hc_extra ??
+    parsed.extra ??
+    parsed.main?.orders ??
+    parsed.publicPart?.orders;
+  if (rawOrdersCandidate !== undefined && !Array.isArray(rawOrdersCandidate)) {
+    throw new Error('آرایه سفارش‌ها در فایل پشتیبان مرجع معتبر نیست.');
+  }
+  const hasAnyKnownSection =
+    Array.isArray(rawOrdersCandidate) ||
+    Array.isArray(parsed.ships || parsed.hc_ships || parsed.main?.ships || parsed.parcels) ||
+    Array.isArray(parsed.calls || parsed.privatePart?.calls) ||
+    (parsed.crmData && typeof parsed.crmData === 'object') ||
+    (parsed.unmapped && typeof parsed.unmapped === 'object');
+
+  if (!hasAnyKnownSection) {
+    throw new Error('آرایه سفارش‌ها یا بخش‌های قابل‌انتقال در فایل پشتیبان مرجع یافت نشد.');
+  }
+
+  const rawOrders = Array.isArray(rawOrdersCandidate) ? rawOrdersCandidate : [];
+  const rawShipsCandidate = parsed.ships ?? parsed.hc_ships ?? parsed.main?.ships ?? parsed.parcels ?? [];
+  const rawShips = Array.isArray(rawShipsCandidate) ? rawShipsCandidate : [];
+  const rawCallsCandidate = parsed.calls ?? parsed.privatePart?.calls ?? [];
+  const rawCalls = Array.isArray(rawCallsCandidate) ? rawCallsCandidate : [];
   const rawOm = parsed.om || parsed.hc_om || parsed.main?.om || {};
   const rawNotes = parsed.notes || parsed.hc_notes || parsed.main?.notes || {};
   const rawFlags = parsed.flags || parsed.hc_flags || parsed.main?.flags || {};
   const rawPk = parsed.pk || parsed.hc_pk || parsed.main?.pk || {};
   const rawCodes = parsed.codes || parsed.hc_codes || parsed.main?.codes || {};
+  const rawCrmData = parsed.crmData && typeof parsed.crmData === 'object' ? parsed.crmData : null;
 
-  if (!Array.isArray(rawOrders)) {
-    throw new Error('آرایه سفارش‌ها در فایل پشتیبان مرجع یافت نشد.');
+  // جمع‌آوری unmapped به‌علاوه هر کلید ناشناخته سطح اول تا هیچ داده‌ای دور ریخته نشود
+  const rawUnmapped = {};
+  if (parsed.unmapped && typeof parsed.unmapped === 'object' && !Array.isArray(parsed.unmapped)) {
+    Object.assign(rawUnmapped, parsed.unmapped);
+  } else if (Array.isArray(parsed.unmapped)) {
+    rawUnmapped.items = parsed.unmapped;
+  }
+  for (const [k, v] of Object.entries(parsed)) {
+    if (KNOWN_TRANSFER_TOP_KEYS.has(k) || v === undefined || v === null) continue;
+    if (!(k in rawUnmapped)) rawUnmapped[k] = v;
   }
 
-  const existingIds = new Set((currentState?.orders || []).map((o) => o.id));
-  const existingKeys = new Set(
-    (currentState?.orders || []).map(
-      (o) => `${o.date}|${toCanonicalPhone(o.phone)}|${normalizePersian(o.product)}|${orderAmountToman(o)}`
-    )
-  );
+  return {
+    parsed,
+    fileIsRial: parsed.amountsInRial === true,
+    fileIsExplicitToman: parsed.amountsInRial === false,
+    rawOrders,
+    rawShips,
+    rawCalls,
+    rawOm: rawOm && typeof rawOm === 'object' ? rawOm : {},
+    rawNotes: rawNotes && typeof rawNotes === 'object' ? rawNotes : {},
+    rawFlags: rawFlags && typeof rawFlags === 'object' ? rawFlags : {},
+    rawPk: rawPk && typeof rawPk === 'object' ? rawPk : {},
+    rawCodes: rawCodes && typeof rawCodes === 'object' ? rawCodes : {},
+    rawCrmData,
+    rawUnmapped,
+  };
+}
 
-  let newCount = 0;
-  let duplicateCount = 0;
+function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
+  const root = parseLegacyBackupRoot(rawJsonOrObj);
+  const existingState = currentState || {};
+  const existingCrm = options.crmData || crmRepo.getData() || {};
+  const rejected = [];
+
+  const pushRejected = (category, categoryLabel, index, id, reason) => {
+    rejected.push({
+      category,
+      categoryLabel,
+      index,
+      id: id ? String(id) : '',
+      reason,
+    });
+  };
+
+  // ۱) آماده‌سازی مجموعه‌های تکراری‌یاب سفارش‌ها
+  const existingOrderIds = new Set((existingState.orders || []).map((o) => o?.id).filter(Boolean));
+  const existingOrderKeys = new Set();
+  for (const o of existingState.orders || []) {
+    if (!o || typeof o !== 'object') continue;
+    const d = normalizeJalaliDateLoose(o.date, '');
+    existingOrderKeys.add(buildOrderDedupeKey(d, o.phone, o.customerName || o.name, o.product, orderAmountToman(o)));
+  }
+
+  const normalizedTopOm = {};
+  for (const [oid, entry] of Object.entries(root.rawOm)) {
+    if (!oid || !entry || typeof entry !== 'object') continue;
+    normalizedTopOm[oid] = convertOmEntryIfRial(entry, root.fileIsRial);
+  }
+
+  const ordersStats = { inFile: root.rawOrders.length, newCount: 0, duplicateCount: 0, rejectedCount: 0 };
   const normalizedOrders = [];
+  const statusMap = {
+    shipped: 'shipped',
+    suspicious: 'pending',
+    unshipped: 'pending',
+    hist: 'delivered',
+  };
 
-  for (const item of rawOrders) {
-    if (!item || typeof item !== 'object') continue;
-    const id = item.id || uid('ord_mig');
-    const date = toLatinDigits(item.date || toJalaliISO()).replace(/-/g, '/');
-    const phone = formatDisplayPhone(toCanonicalPhone(item.phone || ''));
-    const product = cleanText(item.product || 'محصول چرمی', 140);
-    // اگر در مرجع به ریال ذخیره شده (> 50 میلیون یا فیلد amountRial یا علامت rial) تبدیل به تومان
-    const rawAmt = Number(item.amount) || 0;
-    const isRial = Boolean(parsed.amountsInRial || item.unit === 'rial' || item.oc !== undefined);
-    const amountToman = isRial ? Math.round(rawAmt / 10) : Math.round(rawAmt);
-    const dedupeKey = `${date}|${toCanonicalPhone(phone)}|${normalizePersian(product)}|${amountToman}`;
-
-    if (existingIds.has(id) || existingKeys.has(dedupeKey)) {
-      duplicateCount += 1;
-      continue;
+  const processOrderItem = (item, idx) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      ordersStats.rejectedCount += 1;
+      pushRejected('orders', 'سفارش‌ها', idx, '', 'ساختار رکورد سفارش نامعتبر است.');
+      return;
     }
 
-    newCount += 1;
+    const rawName = cleanText(item.name || item.customerName || '', 80);
+    const rawPhoneStr = cleanText(item.phone || '', 30);
+    const rawProd = cleanText(item.product || '', 140);
+    const rawId = cleanText(item.id || '', 120);
+
+    const amtCheck = parseNumericField(item.amount);
+    if (!rawName && !rawPhoneStr && !rawProd && !amtCheck.provided) {
+      ordersStats.rejectedCount += 1;
+      pushRejected('orders', 'سفارش‌ها', idx, rawId, 'اطلاعات اصلی سفارش (نام مشتری، تلفن، محصول و مبلغ) خالی است.');
+      return;
+    }
+
+    if (!amtCheck.ok || amtCheck.value < 0) {
+      ordersStats.rejectedCount += 1;
+      pushRejected('orders', 'سفارش‌ها', idx, rawId || rawName, 'مبلغ سفارش نامعتبر یا منفی است.');
+      return;
+    }
+
+    const omRaw = (rawId && root.rawOm[rawId]) || {};
+    const depRaw =
+      item.dep !== undefined && item.dep !== null && item.dep !== ''
+        ? item.dep
+        : item.deposit !== undefined && item.deposit !== null && item.deposit !== ''
+          ? item.deposit
+          : omRaw.dep;
+    const depCheck = parseNumericField(depRaw);
+    if (!depCheck.ok || depCheck.value < 0) {
+      ordersStats.rejectedCount += 1;
+      pushRejected('orders', 'سفارش‌ها', idx, rawId || rawName, 'مبلغ بیعانه (dep) نامعتبر یا منفی است.');
+      return;
+    }
+
+    const isRial =
+      root.fileIsRial ||
+      item.unit === 'rial' ||
+      (!root.fileIsExplicitToman && item.oc !== undefined && item.amountRial === undefined);
+
+    const amountToman = isRial ? Math.round(amtCheck.value / 10) : Math.round(amtCheck.value);
+    const amountRial = isRial ? Math.round(amtCheck.value) : amountToman * 10;
+    const depositToman = isRial ? Math.round(depCheck.value / 10) : Math.round(depCheck.value);
+
+    const date = normalizeJalaliDateLoose(item.date, toJalaliISO());
+    const canonPhone = toCanonicalPhone(rawPhoneStr);
+    const displayPhone = canonPhone ? formatDisplayPhone(canonPhone) : rawPhoneStr;
+    const product = rawProd || 'محصول چرمی';
+    const customerName = rawName || 'مشتری';
+    const dedupeKey = buildOrderDedupeKey(date, rawPhoneStr, customerName, product, amountToman);
+    const id = rawId || `ord_mig_${stableHash(`${item.oc || ''}|${dedupeKey}`)}`;
+
+    if (existingOrderIds.has(id) || existingOrderKeys.has(dedupeKey)) {
+      ordersStats.duplicateCount += 1;
+      return;
+    }
+
+    existingOrderIds.add(id);
+    existingOrderKeys.add(dedupeKey);
+    ordersStats.newCount += 1;
+
     const sups = parseSuppliersList(item.sups, item.supplier);
-    const omItem = rawOm[id] || {};
-    const statusMap = {
-      shipped: 'shipped',
-      suspicious: 'pending',
-      unshipped: 'pending',
-      hist: 'delivered',
-    };
+    const omItem = normalizedTopOm[id] || {};
+    const preservedOc = Number(item.oc || root.rawCodes?.orderCodes?.[id] || root.rawCodes?.o?.[id] || item.code) || 0;
+    const preservedCc = Number(item.cc || item.customerCode || 0) || 0;
 
     normalizedOrders.push({
       id,
-      code: Number(item.oc || rawCodes?.orderCodes?.[id] || rawCodes?.o?.[id] || item.code) || 0,
-      oc: Number(item.oc || rawCodes?.orderCodes?.[id] || rawCodes?.o?.[id] || item.code) || 0,
-      cc: Number(item.cc || 0),
+      code: preservedOc,
+      oc: preservedOc,
+      cc: preservedCc,
+      customerCode: preservedCc,
       date,
-      customerName: cleanText(item.name || item.customerName || 'مشتری', 80),
-      phone: phone || cleanText(item.phone || '', 24),
+      customerName,
+      phone: displayPhone,
       city: detectCityFromAddress(item.address, item.city),
       address: cleanText(item.address || '', 240),
       postal_code: toLatinDigits(item.postal_code || item.postalCode || '').replace(/\D/g, ''),
@@ -912,8 +1276,8 @@ export function previewLegacyBackupMigration(rawJsonText, currentState) {
       color: cleanText(item.color || '', 40),
       size: cleanText(item.size || '', 24),
       amount: amountToman,
-      amountRial: isRial ? rawAmt : amountToman * 10,
-      deposit: isRial ? Math.round((Number(omItem.dep || item.deposit) || 0) / 10) : Number(item.deposit) || 0,
+      amountRial,
+      deposit: depositToman,
       paymentMethod: item.pay || item.paymentMethod || 'card',
       seller: normalizeSellerCode(item.seller),
       supplier: sups[0] || 'نامشخص',
@@ -928,70 +1292,861 @@ export function previewLegacyBackupMigration(rawJsonText, currentState) {
       src: item.src || 'legacy-migration',
       link_id: item.link_id || '',
       barcodeNotified: Boolean(item.barcodeNotified),
-      flagged: Boolean(rawFlags[id] || item.flagged),
+      flagged: Boolean(root.rawFlags[id] || item.flagged),
       archived: Boolean(omItem.del || item.archived),
-      notes: cleanText(item.notes || rawNotes[id]?.t || '', 400),
+      notes: cleanText(item.notes || root.rawNotes[id]?.t || '', 400),
       createdAt: item.createdAt || Date.now(),
       updatedAt: Date.now(),
     });
+  };
+
+  // ۲) مرسوله‌ها (ships)
+  const existingBarcodes = new Set(
+    (existingState.parcels || [])
+      .map((p) => toLatinDigits(p?.barcode || '').replace(/\D/g, ''))
+      .filter(Boolean)
+  );
+  const shipsStats = { inFile: root.rawShips.length, newCount: 0, duplicateCount: 0, rejectedCount: 0 };
+  const normalizedShips = [];
+
+  const processShipItem = (sh, idx) => {
+    if (!sh || typeof sh !== 'object' || Array.isArray(sh)) {
+      shipsStats.rejectedCount += 1;
+      pushRejected('ships', 'مرسوله‌ها', idx, '', 'ساختار رکورد مرسوله نامعتبر است.');
+      return;
+    }
+    const bc = toLatinDigits(sh.barcode || '').replace(/\D/g, '');
+    if (!bc) {
+      shipsStats.rejectedCount += 1;
+      pushRejected('ships', 'مرسوله‌ها', idx, sh.id || sh.receiver || sh.name || '', 'کد رهگیری (بارکد) مرسوله خالی یا فاقد رقم است.');
+      return;
+    }
+    if (existingBarcodes.has(bc)) {
+      shipsStats.duplicateCount += 1;
+      return;
+    }
+    existingBarcodes.add(bc);
+    shipsStats.newCount += 1;
+    normalizedShips.push({
+      id: cleanText(sh.id || '', 100) || `prc_mig_${stableHash(bc)}`,
+      date: normalizeJalaliDateLoose(sh.date, toJalaliISO()),
+      name: cleanText(sh.receiver || sh.name || 'نامشخص', 80),
+      city: cleanText(sh.city || '', 40),
+      barcode: bc,
+      orderId: cleanText(sh.orderId || '', 100),
+      source: 'legacy-migration',
+    });
+  };
+
+  // ۳) تماس‌های پیگیری (calls)
+  const existingCallIds = new Set((existingState.calls || []).map((c) => c?.id).filter(Boolean));
+  const existingCallKeys = new Set(
+    (existingState.calls || []).map((c) => buildCallDedupeKey(c)).filter(Boolean)
+  );
+  const callsStats = { inFile: root.rawCalls.length, newCount: 0, duplicateCount: 0, rejectedCount: 0 };
+  const normalizedCalls = [];
+
+  const processCallItem = (cl, idx) => {
+    if (!cl || typeof cl !== 'object' || Array.isArray(cl)) {
+      callsStats.rejectedCount += 1;
+      pushRejected('calls', 'تماس‌ها', idx, '', 'ساختار رکورد تماس نامعتبر است.');
+      return;
+    }
+    const rawId = cleanText(cl.id || '', 120);
+    const rawPhoneStr = cleanText(cl.phone || '', 30);
+    const customerName = cleanText(cl.customerName || cl.name || '', 80);
+    const summary = cleanText(cl.summary || '', 1000);
+    if (!rawId && !rawPhoneStr && !customerName && !summary) {
+      callsStats.rejectedCount += 1;
+      pushRejected('calls', 'تماس‌ها', idx, '', 'اطلاعات تماس (شناسه، تلفن، نام مشتری و خلاصه) خالی است.');
+      return;
+    }
+
+    const canonPhone = toCanonicalPhone(rawPhoneStr);
+    const displayPhone = canonPhone ? formatDisplayPhone(canonPhone) : rawPhoneStr;
+    const date = normalizeJalaliDateLoose(cl.date, toJalaliISO());
+    const time = cleanText(toLatinDigits(cl.time || '').trim(), 16);
+    const direction = cl.direction === 'inbound' ? 'inbound' : 'outbound';
+    const result = cleanText(cl.result || '', 80);
+    const topic = cleanText(cl.topic || 'سایر', 100);
+    const missed =
+      typeof cl.missed === 'boolean'
+        ? cl.missed
+        : result === 'بی‌پاسخ' || result === 'عدم پاسخ';
+
+    const candidate = {
+      id: rawId,
+      date,
+      time,
+      ts: Number.isFinite(Number(cl.ts)) ? Number(cl.ts) : 0,
+      operator: cleanText(cl.operator || 'نامشخص', 60),
+      customerName,
+      phone: displayPhone,
+      topic,
+      result,
+      direction,
+      missed,
+      durationSec: Number.isFinite(Number(cl.durationSec)) ? Math.max(0, Math.round(Number(cl.durationSec))) : 0,
+      summary,
+      product: cleanText(cl.product || '', 160),
+      followUpDate: normalizeJalaliDateLoose(cl.followUpDate, ''),
+      followUpDone: Boolean(cl.followUpDone),
+      ...(cl.legacy !== undefined ? { legacy: cl.legacy } : {}),
+      src: cl.src || 'legacy-migration',
+    };
+
+    const ck = buildCallDedupeKey(candidate);
+    if (!candidate.id) {
+      candidate.id = `call_mig_${stableHash(ck)}`;
+    }
+    if (existingCallIds.has(candidate.id) || (ck && existingCallKeys.has(ck))) {
+      callsStats.duplicateCount += 1;
+      return;
+    }
+
+    existingCallIds.add(candidate.id);
+    if (ck) existingCallKeys.add(ck);
+    callsStats.newCount += 1;
+    normalizedCalls.push(candidate);
+  };
+
+  // ۴) داده‌های CRM (crm, rem, cx, om, cd, codes, pbxCalls)
+  const crmParts = {
+    crm: { inFile: 0, newCount: 0, duplicateCount: 0, rejectedCount: 0 },
+    rem: { inFile: 0, newCount: 0, duplicateCount: 0, rejectedCount: 0 },
+    cx: { inFile: 0, newCount: 0, duplicateCount: 0, rejectedCount: 0 },
+    om: { inFile: 0, newCount: 0, duplicateCount: 0, rejectedCount: 0 },
+    cd: { inFile: 0, newCount: 0, duplicateCount: 0, rejectedCount: 0 },
+    codes: { inFile: 0, newCount: 0, duplicateCount: 0, rejectedCount: 0 },
+    pbxCalls: { inFile: 0, newCount: 0, duplicateCount: 0, rejectedCount: 0 },
+  };
+  const normalizedCrmData = {
+    crm: {},
+    rem: [],
+    cx: {},
+    om: {},
+    cd: {},
+    codes: { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 },
+    pbxCalls: [],
+  };
+
+  const existingCrmMap = (bucket) => {
+    const map = new Map();
+    for (const [k, v] of Object.entries(bucket || {})) {
+      const ck = toCanonicalPhone(k) || k;
+      if (ck) map.set(ck, v);
+    }
+    return map;
+  };
+  const curCrmBirthdays = existingCrmMap(existingCrm.crm);
+  const curCrmCx = existingCrmMap(existingCrm.cx);
+  const curCrmCd = existingCrmMap(existingCrm.cd);
+  const curCrmOm = existingCrm.om && typeof existingCrm.om === 'object' ? existingCrm.om : {};
+  const curCrmCustCodes = existingCrmMap(existingCrm.codes?.customers);
+  const curCrmOrdCodes = existingCrm.codes?.orders && typeof existingCrm.codes.orders === 'object' ? existingCrm.codes.orders : {};
+  const usedCrmCustCodes = new Set(Object.values(existingCrm.codes?.customers || {}).map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1001));
+  const curRemIds = new Set((existingCrm.rem || []).map((r) => r?.id).filter(Boolean));
+  const curRemKeys = new Set((existingCrm.rem || []).map((r) => reminderCompositeKey(r)).filter(Boolean));
+  const curPbxIds = new Set((existingCrm.pbxCalls || []).map((c) => c?.id).filter(Boolean));
+  const curPbxKeys = new Set((existingCrm.pbxCalls || []).map((c) => pbxCallCompositeKey(c)).filter(Boolean));
+
+  const seenCrmBirthdays = new Set();
+  const seenCrmCx = new Set();
+  const seenCrmCd = new Set();
+  const seenCrmOm = new Set();
+  const seenCrmCustCodes = new Set();
+  const seenCrmOrdCodes = new Set();
+
+  const crmEntries = {
+    crm: root.rawCrmData?.crm && typeof root.rawCrmData.crm === 'object' ? Object.entries(root.rawCrmData.crm) : [],
+    rem: Array.isArray(root.rawCrmData?.rem) ? root.rawCrmData.rem : [],
+    cx: root.rawCrmData?.cx && typeof root.rawCrmData.cx === 'object' ? Object.entries(root.rawCrmData.cx) : [],
+    om: root.rawCrmData?.om && typeof root.rawCrmData.om === 'object' ? Object.entries(root.rawCrmData.om) : [],
+    cd: root.rawCrmData?.cd && typeof root.rawCrmData.cd === 'object' ? Object.entries(root.rawCrmData.cd) : [],
+    codesCust:
+      root.rawCrmData?.codes && typeof root.rawCrmData.codes === 'object'
+        ? Object.entries(root.rawCrmData.codes.customers || root.rawCrmData.codes.c || {})
+        : [],
+    codesOrd:
+      root.rawCrmData?.codes && typeof root.rawCrmData.codes === 'object'
+        ? Object.entries(root.rawCrmData.codes.orders || root.rawCrmData.codes.o || {})
+        : [],
+    pbxCalls: Array.isArray(root.rawCrmData?.pbxCalls) ? root.rawCrmData.pbxCalls : [],
+  };
+
+  crmParts.crm.inFile = crmEntries.crm.length;
+  crmParts.rem.inFile = crmEntries.rem.length;
+  crmParts.cx.inFile = crmEntries.cx.length;
+  crmParts.om.inFile = crmEntries.om.length;
+  crmParts.cd.inFile = crmEntries.cd.length;
+  crmParts.codes.inFile = crmEntries.codesCust.length + crmEntries.codesOrd.length;
+  crmParts.pbxCalls.inFile = crmEntries.pbxCalls.length;
+
+  if (root.rawCrmData?.codes) {
+    normalizedCrmData.codes.nextCustomerCode = Math.max(
+      1001,
+      Number(root.rawCrmData.codes.nextCustomerCode || root.rawCrmData.codes.nc) || 1001
+    );
+    normalizedCrmData.codes.nextOrderCode = Math.max(
+      1001,
+      Number(root.rawCrmData.codes.nextOrderCode || root.rawCrmData.codes.no) || 1001
+    );
   }
 
+  const processCrmBirthday = ([rawKey, val], idx) => {
+    const canon = toCanonicalPhone(rawKey);
+    if (!canon) {
+      crmParts.crm.rejectedCount += 1;
+      pushRejected('crmData.crm', 'CRM (تولدها)', idx, rawKey, 'شماره موبایل در دفترچه تولد CRM معتبر نیست.');
+      return;
+    }
+    let normalizedVal = null;
+    if (typeof val === 'string') {
+      const bp = parseBirthdayInput(val);
+      if (bp.mmdd) normalizedVal = { mmdd: bp.mmdd, full: bp.full };
+    } else if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const rawBday = val.full || val.mmdd || val.bday || val.birthday || val.bd || '';
+      const bp = parseBirthdayInput(
+        val.birthYear && rawBday && !String(rawBday).match(/^\d{4}/) ? `${val.birthYear}/${rawBday}` : rawBday
+      );
+      normalizedVal = {
+        ...val,
+        mmdd: val.mmdd || bp.mmdd || '',
+        full: val.full || bp.full || '',
+      };
+    }
+    if (!normalizedVal || (!normalizedVal.mmdd && !normalizedVal.full && !normalizedVal.bday)) {
+      crmParts.crm.rejectedCount += 1;
+      pushRejected('crmData.crm', 'CRM (تولدها)', idx, rawKey, 'تاریخ تولد در رکورد CRM معتبر نیست.');
+      return;
+    }
+    if (seenCrmBirthdays.has(canon) || curCrmBirthdays.has(canon)) {
+      crmParts.crm.duplicateCount += 1;
+      return;
+    }
+    seenCrmBirthdays.add(canon);
+    crmParts.crm.newCount += 1;
+    normalizedCrmData.crm[canon] = normalizedVal;
+  };
+
+  const processCrmRem = (r, idx) => {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) {
+      crmParts.rem.rejectedCount += 1;
+      pushRejected('crmData.rem', 'CRM (یادآوری‌ها)', idx, '', 'ساختار رکورد یادآوری نامعتبر است.');
+      return;
+    }
+    const text = cleanText(r.text || r.tp || r.note || r.msg || '', 400);
+    const date = normalizeJalaliDateLoose(r.date || r.dt, '');
+    const rawPhone = r.phone || r.ph || '';
+    const canonPhone = toCanonicalPhone(rawPhone);
+    const rawDigits = toLatinDigits(String(rawPhone)).replace(/\D/g, '');
+    const phone = canonPhone || rawDigits;
+    if (!text && !phone && !date) {
+      crmParts.rem.rejectedCount += 1;
+      pushRejected('crmData.rem', 'CRM (یادآوری‌ها)', idx, r.id || '', 'رکورد یادآوری خالی است.');
+      return;
+    }
+    const norm = {
+      ...r,
+      phone,
+      date: date || toJalaliISO(),
+      text,
+      name: cleanText(r.name || r.nm || '', 80),
+      done: Boolean(r.done),
+    };
+    const ck = reminderCompositeKey(norm);
+    if (!norm.id) norm.id = `rem_mig_${stableHash(ck)}`;
+    if (curRemIds.has(norm.id) || (ck && curRemKeys.has(ck))) {
+      crmParts.rem.duplicateCount += 1;
+      return;
+    }
+    curRemIds.add(norm.id);
+    if (ck) curRemKeys.add(ck);
+    crmParts.rem.newCount += 1;
+    normalizedCrmData.rem.push(norm);
+  };
+
+  const processCrmCx = ([rawKey, val], idx) => {
+    const canon = toCanonicalPhone(rawKey);
+    if (!canon) {
+      crmParts.cx.rejectedCount += 1;
+      pushRejected('crmData.cx', 'CRM (پروفایل مشتریان)', idx, rawKey, 'شماره موبایل در پروفایل CX معتبر نیست.');
+      return;
+    }
+    if (!val || typeof val !== 'object' || Array.isArray(val)) {
+      crmParts.cx.rejectedCount += 1;
+      pushRejected('crmData.cx', 'CRM (پروفایل مشتریان)', idx, rawKey, 'مقدار پروفایل CX باید آبجکت معتبر باشد.');
+      return;
+    }
+    if (seenCrmCx.has(canon) || curCrmCx.has(canon)) {
+      crmParts.cx.duplicateCount += 1;
+      return;
+    }
+    seenCrmCx.add(canon);
+    crmParts.cx.newCount += 1;
+    normalizedCrmData.cx[canon] = {
+      ...val,
+      expenses: Array.isArray(val.expenses) ? [...val.expenses] : [],
+      del: Boolean(val.del),
+    };
+  };
+
+  const processCrmOm = ([oid, val], idx) => {
+    if (!oid || !val || typeof val !== 'object' || Array.isArray(val)) {
+      crmParts.om.rejectedCount += 1;
+      pushRejected('crmData.om', 'CRM (متای سفارش)', idx, oid, 'رکورد متادیتای سفارش (om) نامعتبر است.');
+      return;
+    }
+    if (seenCrmOm.has(oid) || Object.prototype.hasOwnProperty.call(curCrmOm, oid)) {
+      crmParts.om.duplicateCount += 1;
+      return;
+    }
+    seenCrmOm.add(oid);
+    crmParts.om.newCount += 1;
+    normalizedCrmData.om[oid] = convertOmEntryIfRial(val, root.fileIsRial);
+  };
+
+  const processCrmCd = ([rawKey, val], idx) => {
+    const canon = toCanonicalPhone(rawKey);
+    if (!canon) {
+      crmParts.cd.rejectedCount += 1;
+      pushRejected('crmData.cd', 'CRM (سلیقه و پرسشنامه)', idx, rawKey, 'شماره موبایل در اطلاعات سلیقه CD معتبر نیست.');
+      return;
+    }
+    if (!val || typeof val !== 'object' || Array.isArray(val)) {
+      crmParts.cd.rejectedCount += 1;
+      pushRejected('crmData.cd', 'CRM (سلیقه و پرسشنامه)', idx, rawKey, 'مقدار رکورد CD باید آبجکت معتبر باشد.');
+      return;
+    }
+    if (seenCrmCd.has(canon) || curCrmCd.has(canon)) {
+      crmParts.cd.duplicateCount += 1;
+      return;
+    }
+    seenCrmCd.add(canon);
+    crmParts.cd.newCount += 1;
+    normalizedCrmData.cd[canon] = { ...val };
+  };
+
+  const processCrmCustCode = ([rawKey, rawCode], idx) => {
+    const canon = toCanonicalPhone(rawKey);
+    if (!canon) {
+      crmParts.codes.rejectedCount += 1;
+      pushRejected('crmData.codes', 'CRM (کدهای ثابت)', idx, rawKey, 'شماره موبایل در جدول کدهای مشتری معتبر نیست.');
+      return;
+    }
+    const code = Number(rawCode);
+    if (!Number.isInteger(code) || code < 1001) {
+      crmParts.codes.rejectedCount += 1;
+      pushRejected('crmData.codes', 'CRM (کدهای ثابت)', idx, rawKey, 'کد مشتری نامعتبر است (باید عدد صحیح ≥ ۱۰۰۱ باشد).');
+      return;
+    }
+    if (seenCrmCustCodes.has(canon) || curCrmCustCodes.has(canon)) {
+      crmParts.codes.duplicateCount += 1;
+      return;
+    }
+    if (usedCrmCustCodes.has(code)) {
+      crmParts.codes.rejectedCount += 1;
+      pushRejected('crmData.codes', 'CRM (کدهای ثابت)', idx, rawKey, `کد مشتری ${code} قبلاً به شماره دیگری اختصاص یافته است.`);
+      return;
+    }
+    seenCrmCustCodes.add(canon);
+    usedCrmCustCodes.add(code);
+    crmParts.codes.newCount += 1;
+    normalizedCrmData.codes.customers[canon] = code;
+    if (code >= normalizedCrmData.codes.nextCustomerCode) {
+      normalizedCrmData.codes.nextCustomerCode = code + 1;
+    }
+  };
+
+  const processCrmOrdCode = ([oid, rawCode], idx) => {
+    const code = Number(rawCode);
+    if (!oid || !Number.isInteger(code) || code < 1001) {
+      crmParts.codes.rejectedCount += 1;
+      pushRejected('crmData.codes', 'CRM (کدهای ثابت)', idx, oid, 'کد سفارش در بخش CRM نامعتبر است.');
+      return;
+    }
+    if (seenCrmOrdCodes.has(oid) || Object.prototype.hasOwnProperty.call(curCrmOrdCodes, oid)) {
+      crmParts.codes.duplicateCount += 1;
+      return;
+    }
+    seenCrmOrdCodes.add(oid);
+    crmParts.codes.newCount += 1;
+    normalizedCrmData.codes.orders[oid] = code;
+    if (code >= normalizedCrmData.codes.nextOrderCode) {
+      normalizedCrmData.codes.nextOrderCode = code + 1;
+    }
+  };
+
+  const processPbxCall = (raw, idx) => {
+    const norm = normalizePbxCallRecord(raw);
+    if (!norm) {
+      crmParts.pbxCalls.rejectedCount += 1;
+      pushRejected('crmData.pbxCalls', 'CRM (تماس‌های خط PBX)', idx, '', 'ساختار رکورد تماس خط (PBX) نامعتبر است.');
+      return;
+    }
+    if (!norm.id && !norm.phone && !norm.date) {
+      crmParts.pbxCalls.rejectedCount += 1;
+      pushRejected('crmData.pbxCalls', 'CRM (تماس‌های خط PBX)', idx, '', 'شماره تماس و تاریخ رکورد مرکز تلفن (PBX) خالی است.');
+      return;
+    }
+    const ck = pbxCallCompositeKey(norm);
+    if (!norm.id) norm.id = `pbx_mig_${stableHash(ck)}`;
+    if (curPbxIds.has(norm.id) || (ck && curPbxKeys.has(ck))) {
+      crmParts.pbxCalls.duplicateCount += 1;
+      return;
+    }
+    curPbxIds.add(norm.id);
+    if (ck) curPbxKeys.add(ck);
+    crmParts.pbxCalls.newCount += 1;
+    normalizedCrmData.pbxCalls.push(norm);
+  };
+
+  // ۵) داده‌های نگاشت‌نشده (unmapped -> state.legacyArchive) + استخراج ایمن قالب‌های پیام (tpl)
+  const unmappedEntries = Object.entries(root.rawUnmapped);
+  const existingBuckets = existingState.legacyArchive?.buckets || {};
+  const unmappedStats = { inFile: 0, newCount: 0, duplicateCount: 0, rejectedCount: 0, buckets: [] };
+  const normalizedUnmapped = {};
+
+  const processUnmappedBucket = ([bucketKey, val]) => {
+    if (val === undefined || val === null) return;
+    const prevVal = existingBuckets[bucketKey];
+    let inFile = 0;
+    let newCount = 0;
+    let duplicateCount = 0;
+
+    if (Array.isArray(val)) {
+      inFile = val.length;
+      const seenIds = new Set();
+      const seenFp = new Set();
+      if (Array.isArray(prevVal)) {
+        for (const ex of prevVal) {
+          if (ex && typeof ex === 'object' && ex.id) seenIds.add(String(ex.id));
+          seenFp.add(stableFingerprint(ex));
+        }
+      }
+      const newItems = [];
+      for (const item of val) {
+        const hasId = item && typeof item === 'object' && item.id ? String(item.id) : '';
+        const fp = stableFingerprint(item);
+        if ((hasId && seenIds.has(hasId)) || seenFp.has(fp)) {
+          duplicateCount += 1;
+        } else {
+          if (hasId) seenIds.add(hasId);
+          seenFp.add(fp);
+          newItems.push(item);
+          newCount += 1;
+        }
+      }
+      normalizedUnmapped[bucketKey] = { type: 'array', items: newItems };
+    } else if (typeof val === 'object') {
+      const entries = Object.entries(val);
+      inFile = entries.length;
+      const prevObj = prevVal && typeof prevVal === 'object' && !Array.isArray(prevVal) ? prevVal : {};
+      const newObj = {};
+      for (const [k, v] of entries) {
+        if (Object.prototype.hasOwnProperty.call(prevObj, k) && stableFingerprint(prevObj[k]) === stableFingerprint(v)) {
+          duplicateCount += 1;
+        } else {
+          newObj[k] = v;
+          newCount += 1;
+        }
+      }
+      normalizedUnmapped[bucketKey] = { type: 'object', entries: newObj };
+    } else {
+      inFile = 1;
+      if (prevVal !== undefined && stableFingerprint(prevVal) === stableFingerprint(val)) {
+        duplicateCount = 1;
+      } else {
+        newCount = 1;
+        normalizedUnmapped[bucketKey] = { type: 'primitive', value: val };
+      }
+    }
+
+    unmappedStats.inFile += inFile;
+    unmappedStats.newCount += newCount;
+    unmappedStats.duplicateCount += duplicateCount;
+    unmappedStats.buckets.push({ key: bucketKey, inFile, newCount, duplicateCount });
+  };
+
+  // قالب‌های پیام موجود در unmapped.tpl (در صورت وجود، علاوه بر legacyArchive به state.templates هم اضافه می‌شوند)
+  const templatesStats = { inFile: 0, newCount: 0, duplicateCount: 0, rejectedCount: 0 };
+  const normalizedTemplates = [];
+  const processTemplatesFromUnmapped = () => {
+    if (!root.rawUnmapped.tpl) return;
+    const candidates = extractTemplatesFromUnmapped(root.rawUnmapped.tpl);
+    templatesStats.inFile = candidates.length;
+    const existingTplIds = new Set((existingState.templates || []).map((t) => t?.id).filter(Boolean));
+    const existingTplKeys = new Set(
+      (existingState.templates || []).map((t) => `${normalizePersian(t?.title || '')}|${normalizePersian(t?.body || '')}`)
+    );
+    for (const tpl of candidates) {
+      const tk = `${normalizePersian(tpl.title)}|${normalizePersian(tpl.body)}`;
+      if (existingTplIds.has(tpl.id) || existingTplKeys.has(tk)) {
+        templatesStats.duplicateCount += 1;
+      } else {
+        existingTplIds.add(tpl.id);
+        existingTplKeys.add(tk);
+        templatesStats.newCount += 1;
+        normalizedTemplates.push(tpl);
+      }
+    }
+  };
+
+  const finalize = () => {
+    const crmSummary = {
+      inFile: Object.values(crmParts).reduce((s, p) => s + p.inFile, 0),
+      newCount: Object.values(crmParts).reduce((s, p) => s + p.newCount, 0),
+      duplicateCount: Object.values(crmParts).reduce((s, p) => s + p.duplicateCount, 0),
+      rejectedCount: Object.values(crmParts).reduce((s, p) => s + p.rejectedCount, 0),
+      parts: crmParts,
+    };
+
+    const totalInFileAll =
+      ordersStats.inFile +
+      shipsStats.inFile +
+      callsStats.inFile +
+      crmSummary.inFile +
+      unmappedStats.inFile;
+    const totalNewAll =
+      ordersStats.newCount +
+      shipsStats.newCount +
+      callsStats.newCount +
+      crmSummary.newCount +
+      unmappedStats.newCount;
+    const totalDuplicateAll =
+      ordersStats.duplicateCount +
+      shipsStats.duplicateCount +
+      callsStats.duplicateCount +
+      crmSummary.duplicateCount +
+      unmappedStats.duplicateCount;
+
+    return {
+      // فیلدهای سازگار با نسخه قبلی
+      totalInFile: ordersStats.inFile,
+      newCount: ordersStats.newCount,
+      duplicateCount: ordersStats.duplicateCount,
+      shipsCount: shipsStats.inFile,
+      preservedCodesCount: normalizedOrders.filter((o) => o.oc >= 1001).length,
+      normalizedOrders,
+      rawShips: normalizedShips,
+      rawOm: normalizedTopOm,
+      rawNotes: root.rawNotes,
+      rawFlags: root.rawFlags,
+      rawPk: root.rawPk,
+      rawCodes: root.rawCodes,
+      // فیلدهای کامل نسخه جدید
+      amountsInRial: root.fileIsRial,
+      normalizedShips,
+      normalizedCalls,
+      normalizedCrmData,
+      normalizedUnmapped,
+      normalizedTemplates,
+      categories: {
+        orders: ordersStats,
+        ships: shipsStats,
+        calls: callsStats,
+        crmData: crmSummary,
+        unmapped: unmappedStats,
+        templates: templatesStats,
+      },
+      totals: {
+        inFile: totalInFileAll,
+        newCount: totalNewAll,
+        duplicateCount: totalDuplicateAll,
+        rejectedCount: rejected.length,
+      },
+      hasAnyImportable: totalNewAll > 0 || templatesStats.newCount > 0,
+      rejected,
+      beforeCounts: captureCategoryCounts(existingState, existingCrm),
+    };
+  };
+
   return {
-    totalInFile: rawOrders.length,
-    newCount,
-    duplicateCount,
-    shipsCount: Array.isArray(rawShips) ? rawShips.length : 0,
-    preservedCodesCount: normalizedOrders.filter((o) => o.oc >= 1001).length,
-    normalizedOrders,
-    rawShips: Array.isArray(rawShips) ? rawShips : [],
-    rawOm,
-    rawNotes,
-    rawFlags,
-    rawPk,
-    rawCodes,
+    root,
+    crmEntries,
+    unmappedEntries,
+    processOrderItem,
+    processShipItem,
+    processCallItem,
+    processCrmBirthday,
+    processCrmRem,
+    processCrmCx,
+    processCrmOm,
+    processCrmCd,
+    processCrmCustCode,
+    processCrmOrdCode,
+    processPbxCall,
+    processUnmappedBucket,
+    processTemplatesFromUnmapped,
+    finalize,
   };
 }
 
-export async function commitLegacyBackupMigration(preview, ctx) {
+/**
+ * پیش‌نمایش همزمان (فقط شمارش و اعتبارسنجی، بدون هیچ تغییری در state)
+ * سازگار با تست‌ها و فراخوانی‌های مستقیم
+ */
+export function previewLegacyBackupMigration(rawJsonOrObj, currentState, options = {}) {
+  const a = createMigrationAnalyzer(rawJsonOrObj, currentState, options);
+  a.root.rawOrders.forEach(a.processOrderItem);
+  a.root.rawShips.forEach(a.processShipItem);
+  a.root.rawCalls.forEach(a.processCallItem);
+  a.crmEntries.crm.forEach(a.processCrmBirthday);
+  a.crmEntries.rem.forEach(a.processCrmRem);
+  a.crmEntries.cx.forEach(a.processCrmCx);
+  a.crmEntries.om.forEach(a.processCrmOm);
+  a.crmEntries.cd.forEach(a.processCrmCd);
+  a.crmEntries.codesCust.forEach(a.processCrmCustCode);
+  a.crmEntries.codesOrd.forEach(a.processCrmOrdCode);
+  a.crmEntries.pbxCalls.forEach(a.processPbxCall);
+  a.unmappedEntries.forEach(a.processUnmappedBucket);
+  a.processTemplatesFromUnmapped();
+  return a.finalize();
+}
+
+/**
+ * پیش‌نمایش تکه‌تکه و غیرمسدودکننده برای فایل‌های حجیم (~۶ مگابایت) بدون قفل شدن رابط کاربری
+ */
+export async function previewLegacyBackupMigrationAsync(
+  rawJsonOrObj,
+  currentState,
+  { onProgress = null, chunkSize = 350, crmData = null } = {}
+) {
+  onProgress?.({ stage: 'parse', label: 'در حال خواندن و بررسی ساختار فایل...', done: 0, total: 1, pct: 5 });
+  await yieldToMain();
+
+  const a = createMigrationAnalyzer(rawJsonOrObj, currentState, { crmData });
+  const totalSteps = Math.max(
+    1,
+    a.root.rawOrders.length +
+      a.root.rawShips.length +
+      a.root.rawCalls.length +
+      a.crmEntries.crm.length +
+      a.crmEntries.rem.length +
+      a.crmEntries.cx.length +
+      a.crmEntries.om.length +
+      a.crmEntries.cd.length +
+      a.crmEntries.codesCust.length +
+      a.crmEntries.codesOrd.length +
+      a.crmEntries.pbxCalls.length +
+      a.unmappedEntries.length
+  );
+  let processed = 0;
+
+  const runChunked = async (items, fn, stage, label) => {
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const end = Math.min(i + chunkSize, items.length);
+      for (let j = i; j < end; j += 1) {
+        fn(items[j], j);
+      }
+      processed += end - i;
+      const pct = Math.min(98, Math.max(8, Math.round((processed / totalSteps) * 90) + 8));
+      onProgress?.({ stage, label, done: processed, total: totalSteps, pct });
+      await yieldToMain();
+    }
+  };
+
+  await runChunked(a.root.rawOrders, a.processOrderItem, 'orders', 'در حال بررسی سفارش‌ها...');
+  await runChunked(a.root.rawShips, a.processShipItem, 'ships', 'در حال بررسی مرسوله‌ها...');
+  await runChunked(a.root.rawCalls, a.processCallItem, 'calls', 'در حال بررسی تماس‌ها...');
+  await runChunked(a.crmEntries.crm, a.processCrmBirthday, 'crm', 'در حال بررسی داده‌های CRM (تولدها)...');
+  await runChunked(a.crmEntries.cx, a.processCrmCx, 'crm', 'در حال بررسی پروفایل مشتریان CRM...');
+  await runChunked(a.crmEntries.cd, a.processCrmCd, 'crm', 'در حال بررسی سلیقه‌ها و پرسشنامه‌ها...');
+  await runChunked(a.crmEntries.rem, a.processCrmRem, 'crm', 'در حال بررسی یادآوری‌های CRM...');
+  await runChunked(a.crmEntries.om, a.processCrmOm, 'crm', 'در حال بررسی متادیتای سفارش‌های CRM...');
+  await runChunked(a.crmEntries.codesCust, a.processCrmCustCode, 'crm', 'در حال بررسی کدهای مشتری CRM...');
+  await runChunked(a.crmEntries.codesOrd, a.processCrmOrdCode, 'crm', 'در حال بررسی کدهای سفارش CRM...');
+  await runChunked(a.crmEntries.pbxCalls, a.processPbxCall, 'pbx', 'در حال بررسی تماس‌های مرکز تلفن (PBX)...');
+  await runChunked(a.unmappedEntries, a.processUnmappedBucket, 'unmapped', 'در حال بررسی بخش‌های آرشیو نگاشت‌نشده...');
+  a.processTemplatesFromUnmapped();
+
+  const result = a.finalize();
+  onProgress?.({ stage: 'done', label: 'پیش‌نمایش آماده شد.', done: totalSteps, total: totalSteps, pct: 100 });
+  return result;
+}
+
+/**
+ * بازگردانی کامل وضعیت پیش از انتقال (شامل store، crmRepo و ordersMetaRepo)
+ */
+export async function rollbackLegacyBackupMigration(ctx) {
+  if (!ctx?.store?.restoreSnapshot) return false;
+  return ctx.store.restoreSnapshot('snap_pre-legacy-migration', {
+    onExtra(extra) {
+      if (extra?.crmData) {
+        crmRepo.importSnapshot(extra.crmData, { merge: false });
+      }
+      if (extra?.ordersMeta) {
+        ordersMetaRepo.importSnapshot(extra.ordersMeta, { merge: false });
+      }
+    },
+  });
+}
+
+/**
+ * اجرای نهایی انتقال داده با اسنپ‌شات برگشت، پردازش تکه‌تکه بدون قفل شدن UI، و گزارش دقیق قبل و بعد
+ */
+export async function commitLegacyBackupMigration(
+  preview,
+  ctx,
+  { onProgress = null, chunkSize = 350, fileName = '', autoPush = false, pushFn = null } = {}
+) {
   if (!preview || !Array.isArray(preview.normalizedOrders)) {
     throw new Error('داده‌ای برای انتقال آماده نیست.');
   }
-  // اسنپ‌شات پیش از انتقال برای قابلیت برگشت کامل (Rollback)
-  await ctx.store.saveSnapshot('pre-legacy-migration');
 
-  // حفظ کدهای oc و cc پیش از ادغام
+  const before = captureCategoryCounts(ctx.store.getState(), crmRepo.getData());
+
+  onProgress?.({ stage: 'snapshot', label: 'در حال ذخیره نسخه پشتیبان برگشت...', pct: 5 });
+  await yieldToMain();
+
+  // ۱) اسنپ‌شات کامل پیش از انتقال (store + crmRepo + ordersMetaRepo) برای قابلیت برگشت ۱۰۰٪
+  await ctx.store.saveSnapshot('pre-legacy-migration', {
+    crmData: crmRepo.exportSnapshot(),
+    ordersMeta: ordersMetaRepo.exportSnapshot(),
+  });
+
+  // ۲) رزرو دسته‌ای و سریع کدهای oc و cc پیش از ادغام (O(N))
+  onProgress?.({ stage: 'codes', label: 'در حال رزرو کدهای سفارش و مشتری...', pct: 15 });
+  await yieldToMain();
+
+  const orderCodePairs = [];
+  const custCodePairs = [];
   for (const o of preview.normalizedOrders) {
-    if (o.oc >= 1001) {
-      ordersMetaRepo.reserveSpecificOrderCode(o.id, o.oc);
-    }
-    if (o.cc >= 1001 && toCanonicalPhone(o.phone) && crmRepo.setCustomerCode) {
-      crmRepo.setCustomerCode(toCanonicalPhone(o.phone), o.cc);
-    }
+    if (o.oc >= 1001) orderCodePairs.push([o.id, o.oc]);
+    if (o.cc >= 1001 && toCanonicalPhone(o.phone)) custCodePairs.push([toCanonicalPhone(o.phone), o.cc]);
   }
+  ordersMetaRepo.reserveOrderCodesBatch(orderCodePairs);
+  if (crmRepo.setCustomerCodesBatch) {
+    crmRepo.setCustomerCodesBatch(custCodePairs);
+  }
+
+  // ۳) ادغام متادیتای سفارش‌ها (om, notes, flags, pk, codes)
+  onProgress?.({ stage: 'meta', label: 'در حال انتقال یادداشت‌ها، نشانه‌ها و متادیتا...', pct: 25 });
+  await yieldToMain();
 
   ordersMetaRepo.importSnapshot(
     {
-      om: preview.rawOm,
-      notes: preview.rawNotes,
-      flags: preview.rawFlags,
-      pk: preview.rawPk,
+      om: preview.rawOm || {},
+      notes: preview.rawNotes || {},
+      flags: preview.rawFlags || {},
+      pk: preview.rawPk || {},
+      codes: preview.rawCodes || {},
     },
     { merge: true }
   );
 
-  ctx.store.update((s) => {
-    for (const o of preview.normalizedOrders) {
-      s.orders.push(o);
-      ctx.store.ensureCustomerForOrder(o);
+  // ۴) آماده‌سازی تکه‌تکه سفارش‌ها، مشتریان (O(1) با Map)، مرسوله‌ها، تماس‌ها و آرشیو
+  const curState = ctx.store.getState();
+  const existingOrderIds = new Set((curState.orders || []).map((o) => o?.id).filter(Boolean));
+  const existingOrderKeys = new Set(
+    (curState.orders || []).map((o) =>
+      buildOrderDedupeKey(normalizeJalaliDateLoose(o.date, ''), o.phone, o.customerName || o.name, o.product, orderAmountToman(o))
+    )
+  );
+  const ordersToAdd = [];
+  for (let i = 0; i < preview.normalizedOrders.length; i += chunkSize) {
+    const end = Math.min(i + chunkSize, preview.normalizedOrders.length);
+    for (let j = i; j < end; j += 1) {
+      const o = preview.normalizedOrders[j];
+      const dk = buildOrderDedupeKey(o.date, o.phone, o.customerName, o.product, o.amount);
+      if (existingOrderIds.has(o.id) || existingOrderKeys.has(dk)) continue;
+      existingOrderIds.add(o.id);
+      existingOrderKeys.add(dk);
+      ordersToAdd.push({ ...o });
     }
-    const existingBarcodes = new Set(s.parcels.map((p) => p.barcode));
-    for (const sh of preview.rawShips) {
+    const pct = 28 + Math.round((end / Math.max(1, preview.normalizedOrders.length)) * 27);
+    onProgress?.({ stage: 'orders', label: `در حال آماده‌سازی سفارش‌ها (${end} از ${preview.normalizedOrders.length})...`, pct });
+    await yieldToMain();
+  }
+
+  // ساخت ایندکس O(1) مشتریان برای اتصال سریع بدون O(N^2)
+  const nextCustomers = (curState.customers || []).map((c) => ({ ...c }));
+  const custByPhone = new Map();
+  const custByCode = new Map();
+  const usedCustCodes = new Set();
+  let nextCustCode = Math.max(1001, Number(curState.counters?.nextCustomerCode) || 1001);
+
+  for (const c of nextCustomers) {
+    const cp = toCanonicalPhone(c.phone);
+    if (cp && !custByPhone.has(cp)) custByPhone.set(cp, c);
+    const code = Number(c.code);
+    if (Number.isInteger(code) && code >= 1001) {
+      custByCode.set(code, c);
+      usedCustCodes.add(code);
+      if (code >= nextCustCode) nextCustCode = code + 1;
+    }
+  }
+
+  let addedCustomersCount = 0;
+  for (let i = 0; i < ordersToAdd.length; i += chunkSize) {
+    const end = Math.min(i + chunkSize, ordersToAdd.length);
+    for (let j = i; j < end; j += 1) {
+      const o = ordersToAdd[j];
+      const cp = toCanonicalPhone(o.phone);
+      const desiredCode = Number(o.customerCode || o.cc);
+      let cust = null;
+      if (Number.isInteger(desiredCode) && desiredCode >= 1001 && custByCode.has(desiredCode)) {
+        cust = custByCode.get(desiredCode);
+      } else if (cp && custByPhone.has(cp)) {
+        cust = custByPhone.get(cp);
+      }
+      if (!cust && (cp || o.customerName)) {
+        let assignedCode;
+        if (Number.isInteger(desiredCode) && desiredCode >= 1001 && !usedCustCodes.has(desiredCode)) {
+          assignedCode = desiredCode;
+          if (assignedCode >= nextCustCode) nextCustCode = assignedCode + 1;
+        } else {
+          while (usedCustCodes.has(nextCustCode)) nextCustCode += 1;
+          assignedCode = nextCustCode;
+          nextCustCode += 1;
+        }
+        usedCustCodes.add(assignedCode);
+        cust = {
+          id: uid('cus'),
+          code: assignedCode,
+          name: o.customerName || 'مشتری',
+          phone: cp ? formatDisplayPhone(cp) : o.phone || '',
+          city: o.city || '',
+          birthday: '',
+          favoriteColor: o.color || '',
+          favoriteStyle: '',
+          shoeSize: o.size || '',
+          bonusPoints: 0,
+          archived: false,
+          notes: '',
+        };
+        nextCustomers.push(cust);
+        custByCode.set(assignedCode, cust);
+        if (cp) custByPhone.set(cp, cust);
+        addedCustomersCount += 1;
+      } else if (cust) {
+        if (!cust.city && o.city) cust.city = o.city;
+        if (!cust.phone && cp) cust.phone = formatDisplayPhone(cp);
+        if ((!cust.name || cust.name === 'مشتری') && o.customerName) cust.name = o.customerName;
+      }
+      if (cust) o.customerCode = cust.code;
+    }
+    const pct = 55 + Math.round((end / Math.max(1, ordersToAdd.length)) * 12);
+    onProgress?.({ stage: 'customers', label: 'در حال تطبیق و به‌روزرسانی مشتریان...', pct });
+    await yieldToMain();
+  }
+
+  // مرسوله‌های جدید (ships)
+  const existingBarcodes = new Set(
+    (curState.parcels || []).map((p) => toLatinDigits(p?.barcode || '').replace(/\D/g, '')).filter(Boolean)
+  );
+  const incomingShips = Array.isArray(preview.normalizedShips) ? preview.normalizedShips : preview.rawShips || [];
+  const shipsToAdd = [];
+  for (let i = 0; i < incomingShips.length; i += chunkSize) {
+    const end = Math.min(i + chunkSize, incomingShips.length);
+    for (let j = i; j < end; j += 1) {
+      const sh = incomingShips[j];
       const bc = toLatinDigits(sh?.barcode || '').replace(/\D/g, '');
       if (!bc || existingBarcodes.has(bc)) continue;
       existingBarcodes.add(bc);
-      s.parcels.push({
-        id: sh.id || uid('prc'),
-        date: sh.date || toJalaliISO(),
+      shipsToAdd.push({
+        id: sh.id || `prc_mig_${stableHash(bc)}`,
+        date: normalizeJalaliDateLoose(sh.date, toJalaliISO()),
         name: cleanText(sh.receiver || sh.name || 'نامشخص', 80),
         city: cleanText(sh.city || '', 40),
         barcode: bc,
@@ -999,10 +2154,314 @@ export async function commitLegacyBackupMigration(preview, ctx) {
         source: 'legacy-migration',
       });
     }
-  }, `انتقال ${preview.newCount} سفارش از فایل پشتیبان مرجع (با حفظ کدها)`);
+    onProgress?.({ stage: 'ships', label: 'در حال انتقال مرسوله‌های پستی...', pct: 70 });
+    await yieldToMain();
+  }
+
+  // تماس‌های جدید (calls)
+  const existingCallIds = new Set((curState.calls || []).map((c) => c?.id).filter(Boolean));
+  const existingCallKeys = new Set((curState.calls || []).map((c) => buildCallDedupeKey(c)).filter(Boolean));
+  const incomingCalls = Array.isArray(preview.normalizedCalls) ? preview.normalizedCalls : [];
+  const callsToAdd = [];
+  for (let i = 0; i < incomingCalls.length; i += chunkSize) {
+    const end = Math.min(i + chunkSize, incomingCalls.length);
+    for (let j = i; j < end; j += 1) {
+      const cl = incomingCalls[j];
+      const ck = buildCallDedupeKey(cl);
+      if (existingCallIds.has(cl.id) || (ck && existingCallKeys.has(ck))) continue;
+      existingCallIds.add(cl.id);
+      if (ck) existingCallKeys.add(ck);
+      callsToAdd.push({ ...cl });
+    }
+    onProgress?.({ stage: 'calls', label: 'در حال انتقال تاریخچه تماس‌ها...', pct: 78 });
+    await yieldToMain();
+  }
+
+  // ۵) ورود داده‌های CRM از طریق crmRepo.importSnapshot
+  onProgress?.({ stage: 'crm', label: 'در حال ادغام داده‌های CRM و مرکز تلفن...', pct: 84 });
+  await yieldToMain();
+
+  if (preview.normalizedCrmData && typeof preview.normalizedCrmData === 'object') {
+    crmRepo.importSnapshot(preview.normalizedCrmData, { merge: true });
+  }
+
+  // ۶) ذخیره یکپارچه در store (orders, customers, parcels, calls, templates, legacyArchive)
+  onProgress?.({ stage: 'commit', label: 'در حال ذخیره نهایی اطلاعات در برنامه...', pct: 90 });
+  await yieldToMain();
+
+  let addedTemplatesCount = 0;
+  let addedArchiveCount = 0;
+
+  ctx.store.update((s) => {
+    for (const o of ordersToAdd) s.orders.push(o);
+    s.customers = nextCustomers;
+    if (!s.counters) s.counters = { nextCustomerCode: 1001, nextOrderCode: 1001 };
+    s.counters.nextCustomerCode = Math.max(Number(s.counters.nextCustomerCode) || 1001, nextCustCode);
+
+    for (const p of shipsToAdd) s.parcels.push(p);
+    for (const c of callsToAdd) s.calls.push(c);
+
+    // قالب‌های پیام استخراج‌شده از unmapped.tpl
+    if (Array.isArray(preview.normalizedTemplates) && preview.normalizedTemplates.length) {
+      const seenTplIds = new Set((s.templates || []).map((t) => t?.id).filter(Boolean));
+      const seenTplKeys = new Set(
+        (s.templates || []).map((t) => `${normalizePersian(t?.title || '')}|${normalizePersian(t?.body || '')}`)
+      );
+      for (const tpl of preview.normalizedTemplates) {
+        const tk = `${normalizePersian(tpl.title)}|${normalizePersian(tpl.body)}`;
+        if (seenTplIds.has(tpl.id) || seenTplKeys.has(tk)) continue;
+        seenTplIds.add(tpl.id);
+        seenTplKeys.add(tk);
+        s.templates.push({ ...tpl });
+        addedTemplatesCount += 1;
+      }
+    }
+
+    // آرشیو غیرمخرب داده‌های نگاشت‌نشده (unmapped -> state.legacyArchive)
+    const unmappedMap = preview.normalizedUnmapped || {};
+    if (Object.keys(unmappedMap).length > 0) {
+      if (!s.legacyArchive || typeof s.legacyArchive !== 'object') {
+        s.legacyArchive = { importedAt: 0, sources: [], buckets: {} };
+      }
+      if (!s.legacyArchive.buckets || typeof s.legacyArchive.buckets !== 'object') {
+        s.legacyArchive.buckets = {};
+      }
+      if (!Array.isArray(s.legacyArchive.sources)) {
+        s.legacyArchive.sources = [];
+      }
+
+      for (const [bucketKey, spec] of Object.entries(unmappedMap)) {
+        if (!spec) continue;
+        if (spec.type === 'array' && Array.isArray(spec.items)) {
+          const prevArr = Array.isArray(s.legacyArchive.buckets[bucketKey]) ? [...s.legacyArchive.buckets[bucketKey]] : [];
+          const seenIds = new Set(prevArr.map((x) => (x && typeof x === 'object' && x.id ? String(x.id) : '')).filter(Boolean));
+          const seenFp = new Set(prevArr.map((x) => stableFingerprint(x)));
+          for (const item of spec.items) {
+            const hasId = item && typeof item === 'object' && item.id ? String(item.id) : '';
+            const fp = stableFingerprint(item);
+            if ((hasId && seenIds.has(hasId)) || seenFp.has(fp)) continue;
+            if (hasId) seenIds.add(hasId);
+            seenFp.add(fp);
+            prevArr.push(item);
+            addedArchiveCount += 1;
+          }
+          s.legacyArchive.buckets[bucketKey] = prevArr;
+        } else if (spec.type === 'object' && spec.entries && typeof spec.entries === 'object') {
+          const prevObj =
+            s.legacyArchive.buckets[bucketKey] &&
+            typeof s.legacyArchive.buckets[bucketKey] === 'object' &&
+            !Array.isArray(s.legacyArchive.buckets[bucketKey])
+              ? { ...s.legacyArchive.buckets[bucketKey] }
+              : {};
+          for (const [k, v] of Object.entries(spec.entries)) {
+            if (Object.prototype.hasOwnProperty.call(prevObj, k) && stableFingerprint(prevObj[k]) === stableFingerprint(v)) {
+              continue;
+            }
+            prevObj[k] = v;
+            addedArchiveCount += 1;
+          }
+          s.legacyArchive.buckets[bucketKey] = prevObj;
+        } else if (spec.type === 'primitive') {
+          if (stableFingerprint(s.legacyArchive.buckets[bucketKey]) !== stableFingerprint(spec.value)) {
+            s.legacyArchive.buckets[bucketKey] = spec.value;
+            addedArchiveCount += 1;
+          }
+        }
+      }
+
+      s.legacyArchive.importedAt = Date.now();
+      const srcLabel = cleanText(fileName || 'full-transfer.json', 120);
+      if (srcLabel && !s.legacyArchive.sources.includes(srcLabel)) {
+        s.legacyArchive.sources.push(srcLabel);
+      }
+    }
+  }, `انتقال کامل از نسخه قدیمی: ${ordersToAdd.length} سفارش، ${shipsToAdd.length} مرسوله، ${callsToAdd.length} تماس و داده‌های CRM`);
 
   ordersMetaRepo.ensureOrderCodes(ctx.store.getState().orders);
-  return { importedOrders: preview.newCount, skippedDuplicates: preview.duplicateCount };
+  await ctx.store.flushPersistence?.();
+
+  const after = captureCategoryCounts(ctx.store.getState(), crmRepo.getData());
+
+  // ۷) همگام‌سازی اختیاری با سرور پس از انتقال موفق
+  let pushStatus = { attempted: false, ok: false, skipped: true, message: 'ذخیره محلی انجام شد.' };
+  if (autoPush && typeof pushFn === 'function') {
+    onProgress?.({ stage: 'push', label: 'در حال ارسال فشرده (gzip) به سرور...', pct: 96 });
+    await yieldToMain();
+    try {
+      const pRes = await pushFn();
+      pushStatus = {
+        attempted: true,
+        ok: Boolean(pRes?.ok !== false),
+        skipped: false,
+        message: pRes?.message || 'داده‌ها با موفقیت به سرور ارسال شد.',
+      };
+    } catch (err) {
+      pushStatus = {
+        attempted: true,
+        ok: false,
+        skipped: false,
+        message: `اطلاعات روی این دستگاه ذخیره شد، اما ارسال به سرور ناموفق بود: ${err?.message || 'خطای شبکه'}`,
+      };
+    }
+  }
+
+  onProgress?.({ stage: 'done', label: 'انتقال با موفقیت تکمیل شد.', pct: 100 });
+
+  const cats = preview.categories || {};
+  const crmParts = cats.crmData?.parts || {};
+
+  const rows = [
+    {
+      key: 'orders',
+      label: 'سفارش‌ها',
+      inFile: cats.orders?.inFile ?? preview.totalInFile,
+      added: ordersToAdd.length,
+      duplicates: cats.orders?.duplicateCount ?? preview.duplicateCount,
+      rejected: cats.orders?.rejectedCount ?? 0,
+      before: before.orders,
+      after: after.orders,
+    },
+    {
+      key: 'customers',
+      label: 'مشتریان (خودکار از سفارش‌ها)',
+      inFile: null,
+      added: addedCustomersCount,
+      duplicates: 0,
+      rejected: 0,
+      before: before.customers,
+      after: after.customers,
+    },
+    {
+      key: 'ships',
+      label: 'مرسوله‌های پستی',
+      inFile: cats.ships?.inFile ?? preview.shipsCount ?? 0,
+      added: shipsToAdd.length,
+      duplicates: cats.ships?.duplicateCount ?? 0,
+      rejected: cats.ships?.rejectedCount ?? 0,
+      before: before.ships,
+      after: after.ships,
+    },
+    {
+      key: 'calls',
+      label: 'تماس‌های پیگیری',
+      inFile: cats.calls?.inFile ?? 0,
+      added: callsToAdd.length,
+      duplicates: cats.calls?.duplicateCount ?? 0,
+      rejected: cats.calls?.rejectedCount ?? 0,
+      before: before.calls,
+      after: after.calls,
+    },
+    {
+      key: 'crm.crm',
+      label: 'CRM · تولد مشتریان (crm)',
+      inFile: crmParts.crm?.inFile ?? 0,
+      added: Math.max(0, after.crm - before.crm),
+      duplicates: crmParts.crm?.duplicateCount ?? 0,
+      rejected: crmParts.crm?.rejectedCount ?? 0,
+      before: before.crm,
+      after: after.crm,
+    },
+    {
+      key: 'crm.cx',
+      label: 'CRM · پروفایل دستی (cx)',
+      inFile: crmParts.cx?.inFile ?? 0,
+      added: Math.max(0, after.cx - before.cx),
+      duplicates: crmParts.cx?.duplicateCount ?? 0,
+      rejected: crmParts.cx?.rejectedCount ?? 0,
+      before: before.cx,
+      after: after.cx,
+    },
+    {
+      key: 'crm.cd',
+      label: 'CRM · سلیقه و پرسشنامه (cd)',
+      inFile: crmParts.cd?.inFile ?? 0,
+      added: Math.max(0, after.cd - before.cd),
+      duplicates: crmParts.cd?.duplicateCount ?? 0,
+      rejected: crmParts.cd?.rejectedCount ?? 0,
+      before: before.cd,
+      after: after.cd,
+    },
+    {
+      key: 'crm.rem',
+      label: 'CRM · یادآوری‌ها (rem)',
+      inFile: crmParts.rem?.inFile ?? 0,
+      added: Math.max(0, after.rem - before.rem),
+      duplicates: crmParts.rem?.duplicateCount ?? 0,
+      rejected: crmParts.rem?.rejectedCount ?? 0,
+      before: before.rem,
+      after: after.rem,
+    },
+    {
+      key: 'crm.om',
+      label: 'CRM · متای سفارش (om)',
+      inFile: crmParts.om?.inFile ?? 0,
+      added: Math.max(0, after.om - before.om),
+      duplicates: crmParts.om?.duplicateCount ?? 0,
+      rejected: crmParts.om?.rejectedCount ?? 0,
+      before: before.om,
+      after: after.om,
+    },
+    {
+      key: 'crm.codes',
+      label: 'CRM · کدهای ثابت (codes)',
+      inFile: crmParts.codes?.inFile ?? 0,
+      added: Math.max(0, after.codes - before.codes),
+      duplicates: crmParts.codes?.duplicateCount ?? 0,
+      rejected: crmParts.codes?.rejectedCount ?? 0,
+      before: before.codes,
+      after: after.codes,
+    },
+    {
+      key: 'crm.pbxCalls',
+      label: 'CRM · تماس‌های خط (pbxCalls)',
+      inFile: crmParts.pbxCalls?.inFile ?? 0,
+      added: Math.max(0, after.pbxCalls - before.pbxCalls),
+      duplicates: crmParts.pbxCalls?.duplicateCount ?? 0,
+      rejected: crmParts.pbxCalls?.rejectedCount ?? 0,
+      before: before.pbxCalls,
+      after: after.pbxCalls,
+    },
+    {
+      key: 'templates',
+      label: 'قالب‌های پیام (از tpl)',
+      inFile: cats.templates?.inFile ?? 0,
+      added: addedTemplatesCount,
+      duplicates: cats.templates?.duplicateCount ?? 0,
+      rejected: 0,
+      before: before.templates,
+      after: after.templates,
+    },
+    {
+      key: 'legacyArchive',
+      label: 'آرشیو موارد نگاشت‌نشده (legacyArchive)',
+      inFile: cats.unmapped?.inFile ?? 0,
+      added: addedArchiveCount,
+      duplicates: cats.unmapped?.duplicateCount ?? 0,
+      rejected: cats.unmapped?.rejectedCount ?? 0,
+      before: before.legacyArchive,
+      after: after.legacyArchive,
+    },
+  ];
+
+  return {
+    importedOrders: ordersToAdd.length,
+    importedShips: shipsToAdd.length,
+    importedCalls: callsToAdd.length,
+    importedCustomers: addedCustomersCount,
+    importedTemplates: addedTemplatesCount,
+    importedArchive: addedArchiveCount,
+    skippedDuplicates: preview.totals?.duplicateCount ?? preview.duplicateCount,
+    rejectedCount: (preview.rejected || []).length,
+    rejected: preview.rejected || [],
+    amountsInRial: Boolean(preview.amountsInRial),
+    fileName: fileName || '',
+    completedAt: Date.now(),
+    before,
+    after,
+    rows,
+    unmappedBuckets: cats.unmapped?.buckets || [],
+    pushStatus,
+  };
 }
 
 /**

@@ -18,6 +18,7 @@ import { getActiveAdapter } from './services/backendAdapter.js';
 import { exportFullBackupJson } from './services/importExport.js';
 import { purgeExpiredOrderPhotos } from './services/photoStore.js';
 import { showToast, closeDialog, openDialog } from './ui/feedback.js';
+import { installMessageLinkLogger } from './services/messaging.js';
 import { serverIsReachable, requireLogin, logoutAndReload } from './ui/loginGate.js';
 
 import { renderTodayView } from './modules/today.js';
@@ -678,11 +679,14 @@ function dismissBrandSplash() {
 }
 
 async function bootstrap() {
+  // بازیابی ایمن وضعیت حجیم (مانند پشتیبان ۶ مگابایتی) از IndexedDB در صورت سرریز localStorage
+  await store.hydrateFromIndexedDb?.();
   if (await serverIsReachable()) {
     dismissBrandSplash();
     await requireLogin();
   }
   bindGlobalEvents();
+  installMessageLinkLogger();
   bindGlobalTierBadgeHandler();
   const handleStateChange = () => {
     renderCurrentView();

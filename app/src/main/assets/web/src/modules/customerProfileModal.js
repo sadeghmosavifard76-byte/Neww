@@ -118,7 +118,7 @@ function buildCustomerTimeline(p, state) {
       time: m.time || '',
       actor: m.by || 'سیستم پیام',
       title: `ارسال پیام (${m.channel || 'پیامک / واتساپ'})`,
-      detail: String(m.text || m.preview || '').slice(0, 140),
+      detail: String(m.body || m.text || m.preview || '').slice(0, 140),
     });
   }
 
@@ -312,8 +312,8 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           <div class="prof-more-popover">
             <button type="button" class="btn btn-sm btn-gold" id="prof-new-order">＋ سفارش جدید</button>
             <button type="button" class="btn btn-sm" id="prof-copy-phone">📋 کپی شماره</button>
-            <a class="btn btn-sm" href="${safeUrl(buildMessengerUrl('sms', p.displayPhone, ''))}">📩 پیامک مستقیم</a>
-            <a class="btn btn-sm" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>
+            <a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="sms" href="${safeUrl(buildMessengerUrl('sms', p.displayPhone, ''))}">📩 پیامک مستقیم</a>
+            <a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="whatsapp" data-log-body="${esc(`سلام ${p.name} عزیز 🌹`)}" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>
           </div>
         </details>
       </div>

@@ -115,9 +115,60 @@ function computeCanonicalPhone(raw) {
   let d = toLatinDigits(String(raw || '')).replace(/\D/g, '');
   if (!d) return '';
   if (d.startsWith('0098')) d = d.slice(2);
+  if (d.startsWith('9809') && d.length === 13) d = `98${d.slice(3)}`;
   else if (d.startsWith('09') && d.length === 11) d = `98${d.slice(1)}`;
   else if (d.startsWith('9') && d.length === 10) d = `98${d}`;
   return /^989\d{9}$/.test(d) ? d : '';
+}
+
+/**
+ * نرمال‌سازی یک رکورد تماس مرکز تلفن (PBX) مطابق اسکیمای createSeedCrmData
+ * ورودی‌های قدیمی ممکن است extPhone و legacy داشته باشند که حفظ می‌شوند.
+ */
+export function normalizePbxCallRecord(c) {
+  if (!c || typeof c !== 'object') return null;
+  const canonPhone = toCanonicalPhone(c.phone);
+  const rawDigits = toLatinDigits(String(c.phone || '')).replace(/\D/g, '');
+  const phone = canonPhone || rawDigits;
+  const date = toLatinDigits(String(c.date || '')).trim().replace(/-/g, '/');
+  const time = cleanText(toLatinDigits(String(c.time || '')).trim(), 16);
+  const direction = c.direction === 'outbound' ? 'outbound' : 'inbound';
+  const durationSec = Number.isFinite(Number(c.durationSec)) ? Math.max(0, Math.round(Number(c.durationSec))) : 0;
+  const missed = typeof c.missed === 'boolean' ? c.missed : direction === 'inbound' && durationSec === 0;
+  const extPhone = cleanText(c.extPhone || '', 60);
+  const extName = cleanText(c.extName || extPhone || '', 60);
+  const out = {
+    id: cleanText(c.id || '', 120),
+    phone,
+    date,
+    time,
+    direction,
+    durationSec,
+    missed,
+    extName,
+  };
+  if (extPhone) out.extPhone = extPhone;
+  if (c.legacy !== undefined) out.legacy = c.legacy;
+  return out;
+}
+
+export function pbxCallCompositeKey(c) {
+  if (!c || typeof c !== 'object') return '';
+  const canon = toCanonicalPhone(c.phone) || toLatinDigits(String(c.phone || '')).replace(/\D/g, '');
+  const date = toLatinDigits(String(c.date || '')).trim().replace(/-/g, '/');
+  const time = toLatinDigits(String(c.time || '')).trim();
+  const dir = c.direction === 'outbound' ? 'outbound' : 'inbound';
+  const dur = Math.max(0, Math.round(Number(c.durationSec) || 0));
+  const ext = normalizePersian(c.extName || c.extPhone || '');
+  return `${canon}|${date}|${time}|${dir}|${dur}|${ext}`;
+}
+
+export function reminderCompositeKey(r) {
+  if (!r || typeof r !== 'object') return '';
+  const canon = toCanonicalPhone(r.phone) || toLatinDigits(String(r.phone || '')).replace(/\D/g, '');
+  const date = toLatinDigits(String(r.date || '')).trim().replace(/-/g, '/');
+  const text = normalizePersian(r.text || '').slice(0, 80);
+  return `${canon}|${date}|${text}`;
 }
 
 /**
@@ -540,32 +591,262 @@ class CrmRepository {
     return JSON.parse(JSON.stringify(this.#data));
   }
 
-  importSnapshot(snap) {
+  importSnapshot(snap, { merge = true } = {}) {
     if (!snap || typeof snap !== 'object') return;
     this.mutate((d) => {
-      if (snap.crm && typeof snap.crm === 'object') d.crm = { ...d.crm, ...snap.crm };
-      if (Array.isArray(snap.rem)) {
-        const map = new Map(d.rem.map((r) => [r.id, r]));
-        snap.rem.forEach((r) => r?.id && map.set(r.id, r));
-        d.rem = Array.from(map.values());
+      if (!merge) {
+        const clone = (v, fb) => (v !== undefined ? JSON.parse(JSON.stringify(v)) : fb);
+        d.crm = clone(snap.crm, {});
+        d.rem = Array.isArray(snap.rem) ? clone(snap.rem, []) : [];
+        d.cx = clone(snap.cx, {});
+        d.om = clone(snap.om, {});
+        d.cd = clone(snap.cd, {});
+        d.codes = snap.codes && typeof snap.codes === 'object'
+          ? clone(snap.codes, { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 })
+          : { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 };
+        d.pbxCalls = Array.isArray(snap.pbxCalls) ? clone(snap.pbxCalls, []) : [];
+        return;
       }
-      if (snap.cx && typeof snap.cx === 'object') d.cx = { ...d.cx, ...snap.cx };
-      if (snap.om && typeof snap.om === 'object') d.om = { ...d.om, ...snap.om };
-      if (snap.cd && typeof snap.cd === 'object') d.cd = { ...d.cd, ...snap.cd };
+
+      // 1) crm (تولدها با کلید شماره نرمال‌شده)
+      if (snap.crm && typeof snap.crm === 'object') {
+        for (const [rawKey, val] of Object.entries(snap.crm)) {
+          if (!val || typeof val !== 'object') continue;
+          const phone = toCanonicalPhone(rawKey) || rawKey;
+          if (!phone) continue;
+          const cur = d.crm[phone] || {};
+          d.crm[phone] = {
+            ...val,
+            ...cur,
+            mmdd: cur.mmdd || val.mmdd || '',
+            full: cur.full || val.full || '',
+          };
+        }
+      }
+
+      // 2) rem (یادآوری‌ها با حذف تکراری پایدار)
+      if (Array.isArray(snap.rem)) {
+        const byId = new Map();
+        const byComp = new Set();
+        for (const r of d.rem || []) {
+          if (!r || typeof r !== 'object') continue;
+          if (r.id) byId.set(r.id, r);
+          const ck = reminderCompositeKey(r);
+          if (ck) byComp.add(ck);
+        }
+        const nextRem = Array.isArray(d.rem) ? [...d.rem] : [];
+        for (const raw of snap.rem) {
+          if (!raw || typeof raw !== 'object') continue;
+          const normPhone = toCanonicalPhone(raw.phone) || toLatinDigits(String(raw.phone || '')).replace(/\D/g, '');
+          const normRec = {
+            ...raw,
+            phone: normPhone || raw.phone || '',
+            date: toLatinDigits(String(raw.date || '')).trim().replace(/-/g, '/'),
+            text: cleanText(raw.text || '', 400),
+            done: Boolean(raw.done),
+          };
+          const ck = reminderCompositeKey(normRec);
+          if (normRec.id && byId.has(normRec.id)) {
+            const idx = nextRem.findIndex((x) => x.id === normRec.id);
+            if (idx >= 0) nextRem[idx] = { ...normRec, ...nextRem[idx] };
+            continue;
+          }
+          if (ck && byComp.has(ck)) continue;
+          if (normRec.id) byId.set(normRec.id, normRec);
+          if (ck) byComp.add(ck);
+          nextRem.push(normRec);
+        }
+        d.rem = nextRem;
+      }
+
+      // 3) cx (اطلاعات دستی پروفایل مشتری با ادغام غیرمخرب)
+      if (snap.cx && typeof snap.cx === 'object') {
+        for (const [rawKey, val] of Object.entries(snap.cx)) {
+          if (!val || typeof val !== 'object') continue;
+          const phone = toCanonicalPhone(rawKey) || rawKey;
+          if (!phone) continue;
+          const cur = d.cx[phone];
+          if (!cur || typeof cur !== 'object') {
+            d.cx[phone] = {
+              ...val,
+              expenses: Array.isArray(val.expenses) ? [...val.expenses] : [],
+              del: Boolean(val.del),
+            };
+          } else {
+            const curExp = Array.isArray(cur.expenses) ? cur.expenses : [];
+            const incExp = Array.isArray(val.expenses) ? val.expenses : [];
+            const seenExp = new Set(
+              curExp.map((e) => e?.id || `${e?.date || ''}|${normalizePersian(e?.title || '')}|${Number(e?.amount) || 0}`)
+            );
+            const mergedExp = [...curExp];
+            for (const e of incExp) {
+              if (!e || typeof e !== 'object') continue;
+              const ek = e.id || `${e.date || ''}|${normalizePersian(e.title || '')}|${Number(e.amount) || 0}`;
+              if (!seenExp.has(ek)) {
+                seenExp.add(ek);
+                mergedExp.push(e);
+              }
+            }
+            d.cx[phone] = {
+              ...val,
+              ...cur,
+              name: cur.name || val.name || '',
+              city: cur.city || val.city || '',
+              instagram: cur.instagram || val.instagram || '',
+              note: cur.note || val.note || '',
+              expenses: mergedExp,
+              del: Boolean(cur.del),
+            };
+          }
+        }
+      }
+
+      // 4) om (متادیتای سفارش‌ها)
+      if (snap.om && typeof snap.om === 'object') {
+        for (const [oid, val] of Object.entries(snap.om)) {
+          if (!oid || !val || typeof val !== 'object') continue;
+          d.om[oid] = { ...val, ...(d.om[oid] || {}) };
+        }
+      }
+
+      // 5) cd (سلیقه، یادداشت کارشناس و پرسشنامه با ادغام غیرمخرب)
+      if (snap.cd && typeof snap.cd === 'object') {
+        for (const [rawKey, val] of Object.entries(snap.cd)) {
+          if (!val || typeof val !== 'object') continue;
+          const phone = toCanonicalPhone(rawKey) || rawKey;
+          if (!phone) continue;
+          const cur = d.cd[phone];
+          if (!cur || typeof cur !== 'object') {
+            d.cd[phone] = { ...val };
+          } else {
+            const curTaste = cur.taste && typeof cur.taste === 'object' ? cur.taste : {};
+            const incTaste = val.taste && typeof val.taste === 'object' ? val.taste : {};
+            const mergedTaste = { ...incTaste, ...curTaste };
+            for (const f of TASTE_FIELDS) {
+              if (curTaste[f.key] && incTaste[f.key] && curTaste[f.key] !== incTaste[f.key]) {
+                const a = splitTasteValues(curTaste[f.key], f.key === 'excludes');
+                const b = splitTasteValues(incTaste[f.key], f.key === 'excludes');
+                mergedTaste[f.key] = Array.from(new Set([...a, ...b])).join('، ');
+              } else {
+                mergedTaste[f.key] = curTaste[f.key] || incTaste[f.key] || '';
+              }
+            }
+            const curNotes = Array.isArray(cur.notes) ? cur.notes : [];
+            const incNotes = Array.isArray(val.notes) ? val.notes : [];
+            const seenNotes = new Set(
+              curNotes.map((n) => `${n?.date || ''}|${normalizePersian(n?.text || '').slice(0, 40)}`)
+            );
+            const mergedNotes = [...curNotes];
+            for (const n of incNotes) {
+              if (!n || typeof n !== 'object') continue;
+              const nk = `${n.date || ''}|${normalizePersian(n.text || '').slice(0, 40)}`;
+              if (!seenNotes.has(nk)) {
+                seenNotes.add(nk);
+                mergedNotes.push(n);
+              }
+            }
+            const curAlt = Array.isArray(cur.altPhones) ? cur.altPhones : [];
+            const incAlt = Array.isArray(val.altPhones) ? val.altPhones : [];
+            d.cd[phone] = {
+              ...val,
+              ...cur,
+              sourceMask: (Number(cur.sourceMask) || 0) | (Number(val.sourceMask) || 0),
+              taste: mergedTaste,
+              notes: mergedNotes,
+              feedback: cur.feedback || val.feedback || '',
+              nextCall: cur.nextCall || val.nextCall || '',
+              questionnaire: cur.questionnaire || val.questionnaire || null,
+              referredBy: cur.referredBy || val.referredBy || '',
+              referralsCount: Math.max(Number(cur.referralsCount) || 0, Number(val.referralsCount) || 0),
+              altPhones: Array.from(new Set([...curAlt, ...incAlt].filter(Boolean))),
+            };
+          }
+        }
+      }
+
+      // 6) codes (کد مشتریان و سفارش‌ها با یکسان‌سازی شماره و بدون برخورد کد)
       if (snap.codes && typeof snap.codes === 'object') {
+        const curCust = { ...(d.codes?.customers || {}) };
+        const usedCustCodes = new Set(Object.values(curCust).map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1001));
+        const incCust = snap.codes.customers || snap.codes.c || {};
+        let maxCust = Math.max(1000, (Number(d.codes?.nextCustomerCode) || 1001) - 1, (Number(snap.codes.nextCustomerCode || snap.codes.nc) || 1001) - 1);
+        for (const [rawKey, rawCode] of Object.entries(incCust)) {
+          const phone = toCanonicalPhone(rawKey) || rawKey;
+          const code = Number(rawCode);
+          if (!phone || !Number.isInteger(code) || code < 1001) continue;
+          if (!curCust[phone] && !usedCustCodes.has(code)) {
+            curCust[phone] = code;
+            usedCustCodes.add(code);
+          }
+          if (code > maxCust) maxCust = code;
+        }
+        const curOrd = { ...(d.codes?.orders || {}) };
+        const incOrd = snap.codes.orders || snap.codes.o || {};
+        let maxOrd = Math.max(1000, (Number(d.codes?.nextOrderCode) || 1001) - 1, (Number(snap.codes.nextOrderCode || snap.codes.no) || 1001) - 1);
+        for (const [oid, rawCode] of Object.entries(incOrd)) {
+          const code = Number(rawCode);
+          if (!oid || !Number.isInteger(code) || code < 1001) continue;
+          if (!curOrd[oid]) curOrd[oid] = code;
+          if (code > maxOrd) maxOrd = code;
+        }
         d.codes = {
-          customers: { ...(d.codes?.customers || {}), ...(snap.codes.customers || {}) },
-          orders: { ...(d.codes?.orders || {}), ...(snap.codes.orders || {}) },
-          nextCustomerCode: Math.max(d.codes?.nextCustomerCode || 1001, snap.codes.nextCustomerCode || 1001),
-          nextOrderCode: Math.max(d.codes?.nextOrderCode || 1001, snap.codes.nextOrderCode || 1001),
+          customers: curCust,
+          orders: curOrd,
+          nextCustomerCode: maxCust + 1,
+          nextOrderCode: maxOrd + 1,
         };
       }
+
+      // 7) pbxCalls (نرمال‌سازی extPhone -> extName و حفظ legacy بدون تکرار)
       if (Array.isArray(snap.pbxCalls)) {
-        const map = new Map(d.pbxCalls.map((c) => [c.id, c]));
-        snap.pbxCalls.forEach((c) => c?.id && map.set(c.id, c));
-        d.pbxCalls = Array.from(map.values());
+        const byId = new Set();
+        const byComp = new Set();
+        const nextPbx = [];
+        for (const existing of d.pbxCalls || []) {
+          if (!existing || typeof existing !== 'object') continue;
+          nextPbx.push(existing);
+          if (existing.id) byId.add(existing.id);
+          const ck = pbxCallCompositeKey(existing);
+          if (ck) byComp.add(ck);
+        }
+        for (const raw of snap.pbxCalls) {
+          const norm = normalizePbxCallRecord(raw);
+          if (!norm) continue;
+          if (!norm.id && !norm.phone && !norm.date) continue;
+          const ck = pbxCallCompositeKey(norm);
+          if ((norm.id && byId.has(norm.id)) || (ck && byComp.has(ck))) continue;
+          if (norm.id) byId.add(norm.id);
+          if (ck) byComp.add(ck);
+          nextPbx.push(norm);
+        }
+        d.pbxCalls = nextPbx;
       }
     });
+  }
+
+  setCustomerCodesBatch(pairs = []) {
+    if (!Array.isArray(pairs) || !pairs.length) return 0;
+    const customers = this.#data.codes.customers || {};
+    const used = new Set(Object.values(customers).map((n) => Number(n)));
+    let maxNext = Math.max(1001, Number(this.#data.codes.nextCustomerCode) || 1001);
+    let added = 0;
+    for (const [rawPhone, desiredCode] of pairs) {
+      const canonPhone = toCanonicalPhone(rawPhone);
+      const code = Number(desiredCode);
+      if (!canonPhone || !Number.isInteger(code) || code < 1001) continue;
+      if (customers[canonPhone] || used.has(code)) continue;
+      customers[canonPhone] = code;
+      used.add(code);
+      if (code >= maxNext) maxNext = code + 1;
+      added += 1;
+    }
+    if (added > 0) {
+      this.#data.codes.customers = customers;
+      this.#data.codes.nextCustomerCode = maxNext;
+      this.version += 1;
+      writeLs(CRM_KEYS.codes, this.#data.codes);
+    }
+    return added;
   }
 
   ensureCustomerCode(canonPhone, preferredCode = null) {

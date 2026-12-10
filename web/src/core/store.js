@@ -13,8 +13,11 @@ import { toJalaliISO, normalizePhone } from './jalali.js';
 import { APP_CONFIG } from '../../config/app.config.js';
 
 const STORAGE_KEY = 'emperor_leather_state_v4';
+const STORAGE_OVERFLOW_KEY = 'emperor_leather_state_v4_idb';
 const BACKUP_DB_NAME = 'EmperorLeatherBackupsV4';
 const BACKUP_STORE_NAME = 'snapshots';
+const KV_STORE_NAME = 'kv';
+const LIVE_STATE_KV_KEY = 'app_state_v4';
 
 export const ORDER_STATUSES = Object.freeze({
   pending: { label: 'در انتظار آماده‌سازی', tone: 'warn' },
@@ -414,6 +417,11 @@ function createStarterState() {
     ],
     lists: createInitialLists(),
     templates: createDefaultTemplates(),
+    legacyArchive: {
+      importedAt: 0,
+      sources: [],
+      buckets: {},
+    },
     auditLog: [
       {
         id: 'log_init',
@@ -545,6 +553,20 @@ export function migrateStateToV5(rawState) {
         reminderTime: typeof t?.reminderTime === 'string' ? t.reminderTime : '',
       }))
     : [];
+
+  // حفظ غیرمخرب آرشیو داده‌های نگاشت‌نشده نسخه قدیمی
+  if (!s.legacyArchive || typeof s.legacyArchive !== 'object' || Array.isArray(s.legacyArchive)) {
+    s.legacyArchive = { importedAt: 0, sources: [], buckets: {} };
+  } else {
+    s.legacyArchive = {
+      importedAt: Number(s.legacyArchive.importedAt) || 0,
+      sources: Array.isArray(s.legacyArchive.sources) ? s.legacyArchive.sources : [],
+      buckets:
+        s.legacyArchive.buckets && typeof s.legacyArchive.buckets === 'object' && !Array.isArray(s.legacyArchive.buckets)
+          ? s.legacyArchive.buckets
+          : {},
+    };
+  }
 
   // مهاجرت امن شماره‌گذاری مشتری و سفارش (شروع از ۱۰۰۱، یکتا و غیرتکراری بدون از دست رفتن هیچ داده‌ای)
   migrateNumberingState(s);
@@ -683,9 +705,15 @@ export function migrateNumberingState(s) {
 class AppStore {
   #state;
   #listeners = new Set();
+  #memorySnapshots = new Map();
+  #pendingPersist = Promise.resolve();
+  #hydrated = false;
 
   constructor() {
     this.#state = this.#loadFromStorage();
+    if (globalThis.indexedDB) {
+      this.hydrateFromIndexedDb().catch(() => {});
+    }
   }
 
   #loadFromStorage() {
@@ -787,10 +815,84 @@ class AppStore {
   }
 
   #persist() {
+    let serialized = '';
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.#state));
+      serialized = JSON.stringify(this.#state);
     } catch {
-      // Storage quota fallback: state stays live in memory
+      return;
+    }
+
+    let lsSaved = false;
+    try {
+      globalThis.localStorage?.setItem(STORAGE_KEY, serialized);
+      globalThis.localStorage?.removeItem(STORAGE_OVERFLOW_KEY);
+      lsSaved = true;
+    } catch {
+      lsSaved = false;
+    }
+
+    // برای داده‌های حجیم (یا سرریز سهمیه localStorage) نسخه کامل در IndexedDB ذخیره می‌شود
+    if (globalThis.indexedDB && (!lsSaved || serialized.length > 1_000_000)) {
+      const stamp = this.#state.updatedAt || Date.now();
+      const rev = this.#state.rev || 1;
+      const overflowed = !lsSaved;
+      this.#pendingPersist = this.#pendingPersist
+        .catch(() => {})
+        .then(() => writeKvRecord(LIVE_STATE_KV_KEY, { updatedAt: stamp, rev, payload: serialized }))
+        .then((ok) => {
+          if (ok && overflowed) {
+            try {
+              globalThis.localStorage?.removeItem(STORAGE_KEY);
+              globalThis.localStorage?.setItem(STORAGE_OVERFLOW_KEY, String(stamp));
+            } catch {
+              // ignore marker write errors
+            }
+          }
+          return ok;
+        });
+    }
+  }
+
+  async flushPersistence() {
+    try {
+      await this.#pendingPersist;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async hydrateFromIndexedDb() {
+    if (this.#hydrated || !globalThis.indexedDB) return false;
+    this.#hydrated = true;
+    try {
+      const rec = await readKvRecord(LIVE_STATE_KV_KEY);
+      if (!rec || !rec.payload) return false;
+      const hasOverflow = Boolean(globalThis.localStorage?.getItem(STORAGE_OVERFLOW_KEY));
+      const idbUpdatedAt = Number(rec.updatedAt) || 0;
+      const localUpdatedAt = Number(this.#state?.updatedAt) || 0;
+      if (!hasOverflow && idbUpdatedAt <= localUpdatedAt) return false;
+      const parsed = safeJsonParse(rec.payload, null);
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.orders)) return false;
+      const starter = createStarterState();
+      this.#state = migrateStateToV5({
+        ...starter,
+        ...parsed,
+        lists: { ...starter.lists, ...(parsed.lists || {}) },
+        accountingSettings: { ...starter.accountingSettings, ...(parsed.accountingSettings || {}) },
+        settings: {
+          ...starter.settings,
+          ...(parsed.settings || {}),
+          backendMode: parsed.settings?.backendMode === 'rest' ? 'rest' : 'local',
+          domesticBaseUrl: parsed.settings?.domesticBaseUrl || starter.settings.domesticBaseUrl,
+          alerts: { ...starter.settings.alerts, ...(parsed.settings?.alerts || {}) },
+          dial: { ...starter.settings.dial, ...(parsed.settings?.dial || {}) },
+        },
+      });
+      this.#notify();
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -944,79 +1046,138 @@ class AppStore {
   }
 
   /**
-   * ذخیره اسنپ‌شات خودکار در IndexedDB (بکاپ روزانه بدون اشغال localStorage)
+   * ذخیره اسنپ‌شات خودکار در IndexedDB (بکاپ روزانه و اسنپ‌شات برگشت بدون اشغال localStorage)
    */
-  async saveSnapshot(label = toJalaliISO()) {
-    if (!globalThis.indexedDB) return false;
+  async saveSnapshot(label = toJalaliISO(), extra = null) {
+    const key = `snap_${label}`;
+    const record = {
+      key,
+      label,
+      createdAt: Date.now(),
+      payload: JSON.stringify(this.#state),
+      extra: extra ? JSON.stringify(extra) : '',
+    };
+    this.#memorySnapshots.set(key, record);
+    if (!globalThis.indexedDB) return true;
     try {
       const db = await openBackupDb();
       return await new Promise((resolve, reject) => {
         const tx = db.transaction(BACKUP_STORE_NAME, 'readwrite');
-        tx.objectStore(BACKUP_STORE_NAME).put({
-          key: `snap_${label}`,
-          label,
-          createdAt: Date.now(),
-          payload: JSON.stringify(this.#state),
-        });
+        tx.objectStore(BACKUP_STORE_NAME).put(record);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error);
       });
     } catch {
-      return false;
+      return true;
     }
   }
 
   async listSnapshots() {
-    if (!globalThis.indexedDB) return [];
-    try {
-      const db = await openBackupDb();
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
-        const req = tx.objectStore(BACKUP_STORE_NAME).getAll();
-        req.onsuccess = () => {
-          const items = (req.result || []).sort((a, b) => b.createdAt - a.createdAt);
-          resolve(items);
-        };
-        req.onerror = () => reject(req.error);
-      });
-    } catch {
-      return [];
+    const byKey = new Map();
+    for (const [k, v] of this.#memorySnapshots.entries()) {
+      byKey.set(k, v);
     }
+    if (globalThis.indexedDB) {
+      try {
+        const db = await openBackupDb();
+        const dbItems = await new Promise((resolve, reject) => {
+          const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
+          const req = tx.objectStore(BACKUP_STORE_NAME).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+        for (const item of dbItems) {
+          if (item?.key) byKey.set(item.key, item);
+        }
+      } catch {
+        // fallback to memory snapshots
+      }
+    }
+    return Array.from(byKey.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   }
 
-  async restoreSnapshot(key) {
-    if (!globalThis.indexedDB || !key) return false;
-    try {
-      const db = await openBackupDb();
-      const record = await new Promise((resolve, reject) => {
-        const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
-        const req = tx.objectStore(BACKUP_STORE_NAME).get(key);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-      if (!record || !record.payload) return false;
-      const parsed = safeJsonParse(record.payload, null);
-      if (!parsed || typeof parsed !== 'object') return false;
-      this.replaceAll(parsed, `بازگردانی اسنپ‌شات محلی (${record.label || key})`);
-      return true;
-    } catch {
-      return false;
+  async restoreSnapshot(key, { onExtra } = {}) {
+    if (!key) return false;
+    let record = null;
+    if (globalThis.indexedDB) {
+      try {
+        const db = await openBackupDb();
+        record = await new Promise((resolve, reject) => {
+          const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
+          const req = tx.objectStore(BACKUP_STORE_NAME).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        });
+      } catch {
+        record = null;
+      }
     }
+    if (!record) {
+      record = this.#memorySnapshots.get(key) || null;
+    }
+    if (!record || !record.payload) return false;
+    const parsed = safeJsonParse(record.payload, null);
+    if (!parsed || typeof parsed !== 'object') return false;
+    this.replaceAll(parsed, `بازگردانی اسنپ‌شات محلی (${record.label || key})`);
+    if (record.extra && typeof onExtra === 'function') {
+      const parsedExtra = safeJsonParse(record.extra, null);
+      if (parsedExtra && typeof parsedExtra === 'object') {
+        try {
+          onExtra(parsedExtra);
+        } catch {
+          // ignore extra restore errors
+        }
+      }
+    }
+    return true;
   }
 }
 
 function openBackupDb() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(BACKUP_DB_NAME, 1);
+    const req = indexedDB.open(BACKUP_DB_NAME, 2);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(BACKUP_STORE_NAME)) {
         db.createObjectStore(BACKUP_STORE_NAME, { keyPath: 'key' });
       }
+      if (!db.objectStoreNames.contains(KV_STORE_NAME)) {
+        db.createObjectStore(KV_STORE_NAME, { keyPath: 'key' });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+async function writeKvRecord(key, value) {
+  if (!globalThis.indexedDB) return false;
+  try {
+    const db = await openBackupDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(KV_STORE_NAME, 'readwrite');
+      tx.objectStore(KV_STORE_NAME).put({ key, ...value });
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    return false;
+  }
+}
+
+async function readKvRecord(key) {
+  if (!globalThis.indexedDB) return null;
+  try {
+    const db = await openBackupDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(KV_STORE_NAME, 'readonly');
+      const req = tx.objectStore(KV_STORE_NAME).get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
 }
 
 export const store = new AppStore();

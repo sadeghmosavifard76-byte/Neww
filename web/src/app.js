@@ -679,6 +679,8 @@ function dismissBrandSplash() {
 }
 
 async function bootstrap() {
+  // بازیابی ایمن وضعیت حجیم (مانند پشتیبان ۶ مگابایتی) از IndexedDB در صورت سرریز localStorage
+  await store.hydrateFromIndexedDb?.();
   if (await serverIsReachable()) {
     dismissBrandSplash();
     await requireLogin();
