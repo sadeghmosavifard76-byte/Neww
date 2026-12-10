@@ -136,9 +136,20 @@ export function toJalaliISO(date = new Date()) {
  * @param {string} jalaliIso
  * @returns {string}
  */
+const JALALI_HTML_ESCAPE = Object.freeze({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+  '`': '&#96;',
+});
+
 export function displayJalali(jalaliIso) {
   if (!jalaliIso) return '—';
-  return String(jalaliIso).replace(/\d/g, (d) => FA_DIGITS[Number(d)]);
+  return String(jalaliIso)
+    .replace(/\d/g, (d) => FA_DIGITS[Number(d)])
+    .replace(/[&<>"'`]/g, (ch) => JALALI_HTML_ESCAPE[ch]);
 }
 
 /**

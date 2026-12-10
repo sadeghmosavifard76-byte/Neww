@@ -40,6 +40,7 @@ let lastMigrationReport = null;
 let hygienePreview = null;
 let lastHygieneReport = null;
 let hygieneBusy = false;
+let serverBackupsMeta = null;
 
 const openDataCards = new Set(['sync']);
 let pendingScrollCard = '';
@@ -129,7 +130,7 @@ function buildNotImportedListHtml(notImported, downloadBtnId = '', openByDefault
   }
   return `
     <details class="mt-2" ${openByDefault ? 'open' : ''}>
-      <summary class="small fw-bold" style="cursor:pointer;">
+      <summary class="small fw-bold db-summary-link">
         ⚠️ فهرست موارد واردنشده (${faNumber(items.length)} مورد — هیچ داده‌ای بی‌صدا حذف نشده است)
       </summary>
       <div class="table-wrap scroll-y-md mt-2">
@@ -491,7 +492,7 @@ export async function renderDataBackupView(root, ctx) {
                     </table>
                   </div>
 
-                  <label class="small mt-2" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                  <label class="small mt-2 db-check-row">
                     <input type="checkbox" id="hygiene-dl-backup" checked />
                     <span>همزمان یک فایل JSON پشتیبان کامل هم روی دستگاه دانلود شود</span>
                   </label>
@@ -569,9 +570,7 @@ export async function renderDataBackupView(root, ctx) {
               <strong id="legacy-mig-progress-label" class="small">${esc(migrationProgress?.label || 'در حال خواندن فایل...')}</strong>
               <span id="legacy-mig-progress-pct" class="pill pill-info">${faNumber(migrationProgress?.pct ?? 0)}٪</span>
             </div>
-            <div class="db-progress-track">
-              <div id="legacy-mig-progress-bar" class="db-progress-bar" style="width:${Math.max(0, Math.min(100, Number(migrationProgress?.pct) || 0))}%;"></div>
-            </div>
+            <progress id="legacy-mig-progress-bar" class="db-progress-native" max="100" value="${Math.max(0, Math.min(100, Number(migrationProgress?.pct) || 0))}"></progress>
           </div>
 
           ${
@@ -740,13 +739,47 @@ export async function renderDataBackupView(root, ctx) {
 
             <div class="tool-btn-grid-2">
               <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره تنظیمات سرور</button>
-              ${
-                !isLocalMode && isAuthed && sessUser?.role === 'admin'
-                  ? '<button type="button" class="btn btn-lg-eq" id="bk-server-backup">ذخیره پشتیبان روی سرور</button>'
-                  : '<button type="button" class="btn btn-lg-eq" id="db-go-account-footer">ورود و مدیریت حساب ←</button>'
-              }
+              <button type="button" class="btn btn-lg-eq" id="db-go-account-footer">ورود و مدیریت حساب ←</button>
             </div>
           </form>
+
+          ${
+            !isLocalMode && isAuthed && sessUser?.role === 'admin'
+              ? `<hr class="divider" />
+                 <div class="small fw-bold">🔒 مدیریت پشتیبان‌های سرور (فقط مدیر)</div>
+                 <p class="small muted">در صورت وارد کردن گذرواژه، فایل پشتیبان سرور با رمزنگاری AES-256-GCM ذخیره می‌شود. پشتیبان‌های قدیمی‌تر از ۳۰ روز نیز به‌صورت ایمن پاک‌سازی می‌شوند.</p>
+                 <div class="field">
+                   <label for="bk-srv-pass">گذرواژه رمزنگاری پشتیبان سرور (اختیاری — حداقل ۸ کاراکتر)</label>
+                   <input class="input ltr" id="bk-srv-pass" type="password" autocomplete="new-password" placeholder="خالی = تنظیم پیش‌فرض سرور" />
+                 </div>
+                 <div class="tool-btn-grid-2">
+                   <button type="button" class="btn btn-primary btn-lg-eq" id="bk-server-backup">💾 ذخیره پشتیبان روی سرور</button>
+                   <button type="button" class="btn btn-lg-eq" id="bk-srv-list-btn">📂 مشاهده پشتیبان‌های سرور</button>
+                   <button type="button" class="btn btn-lg-eq" id="bk-srv-cleanup-btn">🧹 پاک‌سازی پشتیبان‌های قدیمی</button>
+                 </div>
+                 ${
+                   serverBackupsMeta
+                     ? `<div class="stack mt-2">
+                          <div class="small muted">نگهداری: ${faNumber(serverBackupsMeta.retentionDays || 30)} روز · رمزنگاری خودکار سرور: ${serverBackupsMeta.encryptionEnabled ? 'فعال 🔒' : 'اختیاری'}</div>
+                          ${
+                            (serverBackupsMeta.backups || []).length
+                              ? serverBackupsMeta.backups
+                                  .slice(0, 15)
+                                  .map(
+                                    (f) => `
+                                  <div class="tool-member-row">
+                                    <span class="small mono ltr">${f.endsWith('.enc') ? '🔒 ' : ''}${esc(f)}</span>
+                                    <button type="button" class="btn btn-sm" data-srv-bk-dl="${esc(f)}">⬇️ دانلود</button>
+                                  </div>`
+                                  )
+                                  .join('')
+                              : '<p class="small muted">پشتیبان ذخیره‌شده‌ای روی سرور یافت نشد.</p>'
+                          }
+                        </div>`
+                     : ''
+                 }`
+              : ''
+          }
         </div>
       </details>
     </div>
@@ -1028,7 +1061,7 @@ export async function renderDataBackupView(root, ctx) {
     const pct = Math.max(0, Math.min(100, Number(info?.pct) || 0));
     if (pctEl) pctEl.textContent = `${faNumber(pct)}٪`;
     const bar = root.querySelector('#legacy-mig-progress-bar');
-    if (bar) bar.style.width = `${pct}%`;
+    if (bar) bar.value = pct;
   };
 
   const migInput = root.querySelector('#legacy-mig-file');
@@ -1192,10 +1225,64 @@ export async function renderDataBackupView(root, ctx) {
         showToast('پشتیبان سرور فقط در حالت متصل به سرور در دسترس است.', 'warn');
         return;
       }
-      const res = await adapter.createServerBackup();
+      const pass = (root.querySelector('#bk-srv-pass')?.value || '').trim();
+      const res = await adapter.createServerBackup({ encrypt: Boolean(pass), passphrase: pass });
+      const passInput = root.querySelector('#bk-srv-pass');
+      if (passInput) passInput.value = '';
       showToast(res.message || 'پشتیبان روی سرور ذخیره شد.', 'ok');
+      if (adapter.listServerBackups) {
+        serverBackupsMeta = await adapter.listServerBackups();
+        renderDataBackupView(root, ctx);
+      }
     } catch (err) {
       showToast(`خطا در پشتیبان سرور: ${err.message}`, 'bad');
     }
+  });
+
+  root.querySelector('#bk-srv-list-btn')?.addEventListener('click', async () => {
+    try {
+      const adapter = getActiveAdapter();
+      if (!adapter.listServerBackups) return;
+      serverBackupsMeta = await adapter.listServerBackups();
+      showToast(`${faNumber((serverBackupsMeta.backups || []).length)} فایل پشتیبان روی سرور یافت شد.`, 'ok');
+      renderDataBackupView(root, ctx);
+    } catch (err) {
+      showToast(`خطا در دریافت فهرست پشتیبان‌های سرور: ${err.message}`, 'bad');
+    }
+  });
+
+  root.querySelector('#bk-srv-cleanup-btn')?.addEventListener('click', async () => {
+    try {
+      const adapter = getActiveAdapter();
+      if (!adapter.cleanupServerBackups) return;
+      const res = await adapter.cleanupServerBackups();
+      showToast(
+        res.removedCount > 0
+          ? `${faNumber(res.removedCount)} پشتیبان قدیمی سرور پاک‌سازی شد (${formatFileSizeFa(res.freedBytes)} آزاد شد).`
+          : 'پشتیبان قدیمی بیش از سقف ۳۰ روز روی سرور یافت نشد.',
+        'ok'
+      );
+      if (adapter.listServerBackups) {
+        serverBackupsMeta = await adapter.listServerBackups();
+        renderDataBackupView(root, ctx);
+      }
+    } catch (err) {
+      showToast(`خطا در پاک‌سازی سرور: ${err.message}`, 'bad');
+    }
+  });
+
+  root.querySelectorAll('[data-srv-bk-dl]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const fileName = btn.dataset.srvBkDl;
+      if (!fileName) return;
+      try {
+        const adapter = getActiveAdapter();
+        const content = await adapter.downloadServerBackup(fileName);
+        downloadBlob(fileName, content, 'application/json;charset=utf-8');
+        showToast(`فایل ${fileName} دانلود شد.`, 'ok');
+      } catch (err) {
+        showToast(`خطا در دانلود پشتیبان سرور: ${err.message}`, 'bad');
+      }
+    });
   });
 }

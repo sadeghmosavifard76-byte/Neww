@@ -97,7 +97,10 @@ export function requireLogin() {
         }
         finish();
       } catch (ex) {
-        err.textContent = 'ایمیل یا رمز درست نیست.';
+        err.textContent =
+          (ex?.status === 429 || ex?.status === 503) && ex?.message
+            ? ex.message
+            : 'ایمیل یا رمز درست نیست.';
         err.hidden = false;
         btn.disabled = false;
         btn.textContent = 'ورود';

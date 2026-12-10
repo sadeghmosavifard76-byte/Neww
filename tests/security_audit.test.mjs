@@ -538,6 +538,30 @@ test('server.mjs scrypt pre-hash auth, encrypted backups, admin-only download, p
     assert.equal(encBody.includes('زهرا محمدی'), false);
     assert.equal(encBody.includes('09123456789'), false);
 
+    // 3b. Admin can decrypt encrypted backup with the right passphrase; wrong passphrase returns 400; non-admin returns 403
+    const decOk = await fetch(`${srv.baseUrl}/api/v1/backups/decrypt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ file: backupJson.file, passphrase: 'BackupSecretKey!2026' }),
+    });
+    assert.equal(decOk.status, 200);
+    const decJson = await decOk.json();
+    assert.equal(decJson.data.db.publicPart.orders[0].customerName, 'زهرا محمدی محرمانه');
+
+    const decWrong = await fetch(`${srv.baseUrl}/api/v1/backups/decrypt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ file: backupJson.file, passphrase: 'WrongPassphrase!999' }),
+    });
+    assert.equal(decWrong.status, 400);
+
+    const decStaff = await fetch(`${srv.baseUrl}/api/v1/backups/decrypt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffToken}` },
+      body: JSON.stringify({ file: backupJson.file, passphrase: 'BackupSecretKey!2026' }),
+    });
+    assert.equal(decStaff.status, 403);
+
     // 4. Non-admin download rejected with 403
     const dlStaff = await fetch(`${srv.baseUrl}/api/v1/backups/${encodeURIComponent(backupJson.file)}`, {
       headers: { Authorization: `Bearer ${staffToken}` },

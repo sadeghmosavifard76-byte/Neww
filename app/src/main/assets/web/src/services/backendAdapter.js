@@ -1,14 +1,4 @@
-/**
- * لایه اتصال به سرور یکپارچه «امپراطور چرم» (Backend Adapter — مرحله ۸ + همگام‌سازی دلتا و بخش‌به‌بخش)
- *
- * دو حالت استاندارد:
- * 1. LocalAdapter      : اجرای مستقل و آفلاین روی مرورگر یا اپلیکیشن اندروید (+ بکاپ IndexedDB)
- * 2. DockerRestAdapter : همگام‌سازی مشترک وب و اپلیکیشن اندروید با سرور داکر اختصاصی (/api/v1)
- *    - همگام‌سازی تنبل بخش‌به‌بخش (pullSection) هنگام ورود به هر صفحه + بررسی sinceRev
- *    - ارسال دلتا (فقط بخش‌ها و رکوردهای تغییریافته) با حفظ فشرده‌سازی gzip برای بدنه‌های بزرگ
- *    - قفل نسخه خوش‌بینانه (rev / expectedRev) و حل خودکار تداخل 409 Conflict
- *    - عدم بازگردانی سفارش‌های بایگانی/حذف‌شده هنگام ادغام چنددستگاهی
- */
+// Backend Adapter: LocalAdapter (offline IndexedDB) & DockerRestAdapter (/api/v1 delta/section sync + gzip + 409 merge).
 
 import { sessionStore, safeJsonParse } from '../core/security.js';
 import { store } from '../core/store.js';
@@ -125,11 +115,7 @@ function getRepoWatermarks(base) {
   return repoVersionWatermarks.get(base);
 }
 
-/**
- * ادغام ایمن رکوردها بر اساس شناسه و updatedAt
- * قاعده ضد بازگشت حذف/بایگانی: اگر رکوردی در هر سمت بایگانی یا soft-delete شده باشد،
- * در ادغام زنده نمی‌شود مگر آنکه یک عمل بازگردانی صریح با timestamp جدیدتر ثبت شده باشد.
- */
+// Merge records by id & updatedAt without resurrecting archived/soft-deleted items.
 export function mergeById(localArr = [], remoteArr = []) {
   const map = new Map();
   for (const item of remoteArr) {
@@ -340,15 +326,7 @@ class LocalAdapter {
   }
 }
 
-/**
- * آداپتور سرور داکر اختصاصی امپراطور چرم (REST API v1)
- * - GET  /api/v1/health
- * - POST /api/v1/auth/login       -> { accessToken, expiresIn, user }
- * - GET  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev } (پشتیبانی از ?sections=...&sinceRev=...&sinceUpdatedAt=...)
- * - PUT  /api/v1/sync/snapshot    -> { publicPart, privatePart, rev } (پشتیبانی از delta: true + 409 on rev conflict + gzip)
- * - GET  /api/v1/link-orders      -> { linkOrders }
- * - POST /api/v1/backups          -> { ok, file } (Admin only)
- */
+// Docker REST API v1 adapter (/health, /auth/login, /sync/snapshot, /link-orders, /backups)
 export class DockerRestAdapter {
   name = 'متصل به سرور';
   constructor(baseUrl) {
@@ -406,6 +384,9 @@ export class DockerRestAdapter {
       const text = await res.text();
       const json = text ? safeJsonParse(text, null) : null;
       if (!res.ok) {
+        if (res.status === 401 && path !== '/auth/login') {
+          sessionStore.clear('unauthorized');
+        }
         const err = new Error(json?.error || json?.message || `HTTP ${res.status}`);
         err.status = res.status;
         err.code = json?.code || '';
@@ -593,9 +574,33 @@ export class DockerRestAdapter {
     return { ok: true, localOnly: true };
   }
 
-  async createServerBackup() {
-    const res = await this.#request('/backups', { method: 'POST', body: '{}' });
-    return { ok: true, file: res?.file, message: `نسخه پشتیبان روی سرور ذخیره شد (${res?.file || 'ok'}).` };
+  async createServerBackup({ encrypt = false, passphrase = '' } = {}) {
+    const body = encrypt || passphrase
+      ? JSON.stringify({ encrypt: true, ...(passphrase ? { passphrase } : {}) })
+      : '{}';
+    const res = await this.#request('/backups', { method: 'POST', body });
+    return {
+      ok: true,
+      file: res?.file,
+      encrypted: Boolean(res?.encrypted),
+      message: res?.encrypted
+        ? `پشتیبان رمزنگاری‌شده روی سرور ذخیره شد (${res?.file || 'ok'}).`
+        : `نسخه پشتیبان روی سرور ذخیره شد (${res?.file || 'ok'}).`,
+    };
+  }
+
+  async listServerBackups() { return this.#request('/backups'); }
+  async cleanupServerBackups() { return this.#request('/backups/cleanup', { method: 'POST', body: '{}' }); }
+
+  async downloadServerBackup(fileName) {
+    this.#assertConfig();
+    const token = sessionStore.getToken();
+    const res = await fetch(`${this.baseUrl}/backups/${encodeURIComponent(fileName)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (res.status === 401) sessionStore.clear('unauthorized');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
   }
 
   async getSupabaseStatus() {

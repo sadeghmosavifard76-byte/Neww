@@ -5523,6 +5523,29 @@ button.kpi-card:hover {
   transition: width 0.18s ease;
 }
 
+.db-progress-native {
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  display: block;
+  margin-top: 8px;
+  accent-color: var(--burgundy);
+  background: var(--surface-tint);
+}
+
+.db-summary-link {
+  cursor: pointer;
+}
+
+.db-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
 /* صفحه ورود اجباری */
 .login-gate{position:fixed;inset:0;z-index:99999;background:var(--bg,#14110f);display:flex;align-items:center;justify-content:center;padding:16px}
 .login-gate-card{width:100%;max-width:340px;display:flex;flex-direction:column;gap:12px;text-align:center}

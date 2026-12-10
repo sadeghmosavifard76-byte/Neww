@@ -575,7 +575,7 @@ export class DockerRestAdapter {
   }
 
   async createServerBackup({ encrypt = false, passphrase = '' } = {}) {
-    const body = encrypt
+    const body = encrypt || passphrase
       ? JSON.stringify({ encrypt: true, ...(passphrase ? { passphrase } : {}) })
       : '{}';
     const res = await this.#request('/backups', { method: 'POST', body });
@@ -584,9 +584,23 @@ export class DockerRestAdapter {
       file: res?.file,
       encrypted: Boolean(res?.encrypted),
       message: res?.encrypted
-        ? `نسخه پشتیبان رمزنگاری‌شده روی سرور ذخیره شد (${res?.file || 'ok'}).`
+        ? `پشتیبان رمزنگاری‌شده روی سرور ذخیره شد (${res?.file || 'ok'}).`
         : `نسخه پشتیبان روی سرور ذخیره شد (${res?.file || 'ok'}).`,
     };
+  }
+
+  async listServerBackups() { return this.#request('/backups'); }
+  async cleanupServerBackups() { return this.#request('/backups/cleanup', { method: 'POST', body: '{}' }); }
+
+  async downloadServerBackup(fileName) {
+    this.#assertConfig();
+    const token = sessionStore.getToken();
+    const res = await fetch(`${this.baseUrl}/backups/${encodeURIComponent(fileName)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (res.status === 401) sessionStore.clear('unauthorized');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
   }
 
   async getSupabaseStatus() {

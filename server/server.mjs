@@ -229,6 +229,7 @@ const ROUTE_ROLES = Object.freeze({
   'GET:/api/v1/backups/download': ['admin'],
   'POST:/api/v1/backups': ['admin'],
   'POST:/api/v1/backups/cleanup': ['admin'],
+  'POST:/api/v1/backups/decrypt': ['admin'],
   'GET:/api/v1/supabase/status': ['admin', 'accountant'],
   'POST:/api/v1/supabase/customers/extract': ['admin', 'accountant'],
 });
@@ -683,6 +684,41 @@ function encryptBackupPayload(plainJsonString, secret, contentHash) {
     tag: tag.toString('hex'),
     ciphertext: encrypted.toString('base64'),
   });
+}
+
+function decryptBackupPayload(rawEncJson, secret) {
+  const pkg = typeof rawEncJson === 'string' ? safeJsonParse(rawEncJson) : rawEncJson;
+  if (
+    !isPlainObject(pkg) ||
+    pkg.format !== 'emperor-enc-backup-v1' ||
+    pkg.alg !== 'aes-256-gcm' ||
+    typeof pkg.salt !== 'string' ||
+    typeof pkg.iv !== 'string' ||
+    typeof pkg.tag !== 'string' ||
+    typeof pkg.ciphertext !== 'string'
+  ) {
+    throw Object.assign(new Error('فرمت فایل پشتیبان رمزنگاری‌شده نامعتبر است.'), { status: 400, expose: true });
+  }
+  const pass = String(secret || '').trim();
+  if (!pass) {
+    throw Object.assign(new Error('گذرواژه رمزگشایی وارد نشده است.'), { status: 400, expose: true });
+  }
+  try {
+    const key = crypto.scryptSync(pass, Buffer.from(pkg.salt, 'hex'), 32, SCRYPT_PARAMS);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(pkg.iv, 'hex'));
+    decipher.setAuthTag(Buffer.from(pkg.tag, 'hex'));
+    const plain = Buffer.concat([
+      decipher.update(Buffer.from(pkg.ciphertext, 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+    const parsed = safeJsonParse(plain);
+    if (!isPlainObject(parsed)) {
+      throw new Error('invalid json');
+    }
+    return parsed;
+  } catch {
+    throw Object.assign(new Error('گذرواژه نادرست است یا فایل پشتیبان دستکاری شده است.'), { status: 400, expose: true });
+  }
 }
 
 function listBackupFilesMeta(prefix = '') {
@@ -1195,6 +1231,30 @@ async function handleApi(req, res, pathname) {
     }
     const result = cleanupServerBackups();
     return sendJson(req, res, 200, { ok: true, ...result });
+  }
+
+  if (pathname === '/api/v1/backups/decrypt' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
+    }
+    if (!hasRouteRole(user, 'POST:/api/v1/backups/decrypt')) {
+      return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به رمزگشایی پشتیبان سرور است.' });
+    }
+    const body = await readJsonBody(req, 4096);
+    const fileName = typeof body?.file === 'string' ? body.file.trim() : '';
+    const targetPath = resolveSafeBackupPath(fileName);
+    if (!targetPath || !fileName.endsWith('.enc')) {
+      return sendJson(req, res, 400, { error: 'نام فایل پشتیبان رمزنگاری‌شده نامعتبر است.' });
+    }
+    if (!fs.existsSync(targetPath)) {
+      return sendJson(req, res, 404, { error: 'فایل پشتیبان یافت نشد.' });
+    }
+    const secret = typeof body?.passphrase === 'string' && body.passphrase.trim()
+      ? body.passphrase.trim()
+      : BACKUP_ENCRYPTION_KEY;
+    const decrypted = decryptBackupPayload(fs.readFileSync(targetPath, 'utf8'), secret);
+    return sendJson(req, res, 200, { ok: true, file: fileName, data: decrypted });
   }
 
   if (pathname === '/api/v1/sync/snapshot' && req.method === 'GET') {

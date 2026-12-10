@@ -143,6 +143,9 @@ export function exportFullBackupJson(state) {
  */
 export function parseBackupJson(rawText) {
   const parsed = safeJsonParse(rawText, null);
+  if (parsed && typeof parsed === 'object' && parsed.format === 'emperor-enc-backup-v1') {
+    throw new Error('این فایل پشتیبان رمزنگاری‌شده سرور (AES-256-GCM) است و پیش از بازیابی باید با گذرواژه خود رمزگشایی شود.');
+  }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.orders)) {
     throw new Error('ساختار فایل پشتیبان نامعتبر است (آرایه orders یافت نشد).');
   }

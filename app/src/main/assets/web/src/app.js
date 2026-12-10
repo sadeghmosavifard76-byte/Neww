@@ -801,6 +801,33 @@ async function bootstrap() {
     dismissBrandSplash();
     await requireLogin();
   }
+
+  let reloginInProgress = false;
+  sessionStore.onExpired((reason) => {
+    refreshConnectionBadge();
+    showToast(
+      reason === 'unauthorized'
+        ? 'دسترسی نشست شما منقضی یا لغو شد؛ لطفاً دوباره وارد شوید.'
+        : 'مدت اعتبار نشست به پایان رسید؛ لطفاً دوباره وارد شوید.',
+      'warn'
+    );
+    if (
+      !reloginInProgress &&
+      store.getState().settings.backendMode === 'rest' &&
+      !document.getElementById('login-gate')
+    ) {
+      reloginInProgress = true;
+      serverIsReachable()
+        .then((reachable) => (reachable ? requireLogin() : null))
+        .catch(() => {})
+        .finally(() => {
+          reloginInProgress = false;
+          refreshConnectionBadge();
+          renderCurrentView();
+        });
+    }
+  });
+
   bindGlobalEvents();
   installMessageLinkLogger();
   bindGlobalTierBadgeHandler();
