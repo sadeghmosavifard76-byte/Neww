@@ -38,20 +38,32 @@ import java.io.File
 
 private class EmperorJsBridge(
     private val context: Context,
-    private val trustedHost: String,
+    initialTrustedHost: String,
 ) {
     var webView: WebView? = null
 
+    @Volatile
+    var trustedHost: String = initialTrustedHost
+
+    @Volatile
+    var currentPageUrl: String = ""
+
     /** فقط صفحه‌ی خود برنامه اجازه‌ی استفاده از اثر انگشت و رمز ذخیره‌شده را دارد */
     private fun isTrusted(): Boolean {
+        val rawUrl = currentPageUrl
+        if (rawUrl.isBlank()) return false
         val u = try {
-            webView?.url?.let { android.net.Uri.parse(it) }
+            Uri.parse(rawUrl)
         } catch (_: Exception) {
             null
         } ?: return false
         val host = u.host?.lowercase().orEmpty()
         val scheme = u.scheme?.lowercase().orEmpty()
-        return scheme == "https" && (host == trustedHost || host == "appassets.androidplatform.net")
+        val allowedHost = trustedHost
+        return scheme == "https" && (
+            (allowedHost.isNotBlank() && host == allowedHost) ||
+                host == "appassets.androidplatform.net"
+            )
     }
     private val activity: FragmentActivity? = run {
         var c: Context? = context
@@ -147,6 +159,7 @@ fun EmperorWebView(
     val context = LocalContext.current
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var bridgeRef by remember { mutableStateOf<EmperorJsBridge?>(null) }
     var lastLoadedUrl by remember { mutableStateOf("") }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -164,8 +177,10 @@ fun EmperorWebView(
 
     LaunchedEffect(targetUrl, homeSignal) {
         val wv = webViewRef ?: return@LaunchedEffect
+        bridgeRef?.trustedHost = Uri.parse(targetUrl).host?.lowercase().orEmpty()
         if (targetUrl != lastLoadedUrl || homeSignal > 0) {
             lastLoadedUrl = targetUrl
+            bridgeRef?.currentPageUrl = targetUrl
             wv.loadUrl(targetUrl)
         }
     }
@@ -180,6 +195,8 @@ fun EmperorWebView(
         onDispose {
             pendingFileCallback?.onReceiveValue(null)
             pendingFileCallback = null
+            bridgeRef?.webView = null
+            bridgeRef = null
         }
     }
 
@@ -205,9 +222,13 @@ fun EmperorWebView(
                     loadWithOverviewMode = true
                 }
 
-                val trustedHost = android.net.Uri.parse(targetUrl).host?.lowercase().orEmpty()
-                val bridge = EmperorJsBridge(ctx, trustedHost)
-                bridge.webView = this
+                val webViewInstance = this
+                val initialTrustedHost = Uri.parse(targetUrl).host?.lowercase().orEmpty()
+                val bridge = EmperorJsBridge(ctx, initialTrustedHost).apply {
+                    webView = webViewInstance
+                    currentPageUrl = targetUrl
+                }
+                bridgeRef = bridge
                 addJavascriptInterface(bridge, "EmperorAndroid")
 
                 webViewClient = object : WebViewClient() {
@@ -248,7 +269,8 @@ fun EmperorWebView(
                             return true
                         }
                         // سایت‌های بیرونی داخل برنامه باز نمی‌شوند تا به اثر انگشت و رمز دسترسی نداشته باشند
-                        if (host != trustedHost && host != "appassets.androidplatform.net") {
+                        val activeTrustedHost = bridge.trustedHost
+                        if ((activeTrustedHost.isBlank() || host != activeTrustedHost) && host != "appassets.androidplatform.net") {
                             safeStartIntent(ctx, Intent(Intent.ACTION_VIEW, uri))
                             return true
                         }
@@ -256,10 +278,16 @@ fun EmperorWebView(
                     }
 
                     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        if (!url.isNullOrBlank()) {
+                            bridge.currentPageUrl = url
+                        }
                         onPageStarted()
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        if (!url.isNullOrBlank()) {
+                            bridge.currentPageUrl = url
+                        }
                         onPageFinished(view?.canGoBack() == true)
                     }
 
