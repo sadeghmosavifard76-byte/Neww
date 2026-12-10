@@ -25,7 +25,6 @@ import {
   Validator,
   Calc,
   Reports,
-  BackupCrypto,
   buildSafeCsv,
   PAYMENT_METHOD_KEYS,
   EXPENSE_CATEGORIES,
@@ -1515,24 +1514,17 @@ function renderSettingsTab(container, { accData, summary, role, actor }) {
       </div>
 
       <div class="panel">
-        <div class="panel-header"><h3>🔐 پشتیبان‌گیری امضادار (SHA-256) و رمزنگاری AES-GCM</h3></div>
-        ${
-          canBackup
-            ? `<div class="view-container gap-sm">
-                 <p class="small muted">فایل پشتیبان با امضای SHA-256 تولید می‌شود؛ در صورت دستکاری یا خرابی فایل، هنگام بازیابی خودکار رد می‌شود. اگر گذرواژه وارد کنید، فایل با رمزنگاری استاندارد AES-256-GCM قفل می‌شود.</p>
-                 <div class="field">
-                   <label for="bk-pass">گذرواژه رمزنگاری (اختیاری)</label>
-                   <input class="input ltr" id="bk-pass" type="password" placeholder="خالی = بدون رمز (فقط امضای SHA-256)" />
-                 </div>
-                 <button type="button" class="btn btn-primary" id="acc-export-bk">⬇️ دانلود پشتیبان امضادار JSON</button>
-                 <hr class="divider" />
-                 <div class="field">
-                   <label for="acc-import-file">بازیابی فایل پشتیبان (با بررسی امضا و پیش‌نمایش)</label>
-                   <input type="file" id="acc-import-file" accept=".json,application/json" />
-                 </div>
-               </div>`
-            : '<div class="empty-state">مجوز پشتیبان‌گیری مالی (acc.backup) فعال نیست.</div>'
-        }
+        <div class="panel-header"><h3>💾 پشتیبان‌گیری و بازیابی حسابداری</h3></div>
+        <div class="view-container gap-sm">
+          <p class="small muted">
+            پشتیبان‌گیری امضادار و رمزگذاری‌شده حسابداری همراه با سایر پشتیبان‌ها در صفحه یکپارچه <strong>«داده و پشتیبان»</strong> قرار دارد.
+          </p>
+          ${
+            canBackup
+              ? '<div class="toolbar"><button type="button" class="btn btn-primary btn-sm" id="acc-go-data-backup">رفتن به داده و پشتیبان ←</button></div>'
+              : '<div class="small muted">دسترسی پشتیبان‌گیری مالی برای نقش فعلی شما فعال نیست.</div>'
+          }
+        </div>
       </div>
     </div>
   `;
@@ -1589,42 +1581,7 @@ function renderSettingsTab(container, { accData, summary, role, actor }) {
     });
   }
 
-  container.querySelector('#acc-export-bk')?.addEventListener('click', async () => {
-    try {
-      const pass = container.querySelector('#bk-pass')?.value || '';
-      const json = await BackupCrypto.createSignedBackup(accRepo.exportSnapshot(), pass);
-      downloadBlob(`emperor-accounting-backup-${toJalaliISO().replace(/\//g, '-')}.json`, json, 'application/json;charset=utf-8');
-      showToast(pass ? 'پشتیبان رمزنگاری‌شده AES-GCM + SHA-256 آماده شد.' : 'پشتیبان امضادار SHA-256 آماده شد.', 'ok');
-    } catch (err) {
-      showToast(err.message, 'bad');
-    }
-  });
-
-  container.querySelector('#acc-import-file')?.addEventListener('change', async (ev) => {
-    const file = ev.target.files?.[0];
-    if (!file) return;
-    if (file.size > 20 * 1024 * 1024) {
-      showToast('حجم فایل پشتیبان حسابداری نباید بیش از ۲۰ مگابایت باشد.', 'bad');
-      ev.target.value = '';
-      return;
-    }
-    try {
-      const raw = await file.text();
-      const pass = container.querySelector('#bk-pass')?.value || '';
-      const verified = await BackupCrypto.verifyAndParseBackup(raw, pass);
-      const p = verified.preview;
-      openInAppConfirm({
-        title: 'پیش‌نمایش و تأیید بازیابی پشتیبان امضادار',
-        message: `امضای SHA-256 تأیید شد! محتوای فایل: ${faNumber(p.orderFinCount)} عدد سفارش، ${faNumber(p.expensesCount)} هزینه، ${faNumber(p.suppliersCount)} تأمین‌کننده، ${faNumber(p.chequesCount)} چک، ${faNumber(p.journalCount)} سند دستی، ${faNumber(p.periodsCount)} دوره مالی. بازیابی انجام شود؟`,
-        confirmLabel: '♻️ بازیابی قطعی',
-        onConfirm() {
-          accRepo.replaceFromVerifiedBackup(verified.data, actor);
-          showToast('پشتیبان حسابداری با موفقیت بازیابی شد.', 'ok');
-        },
-      });
-    } catch (err) {
-      showToast(err.message, 'bad');
-    }
-    ev.target.value = '';
+  container.querySelector('#acc-go-data-backup')?.addEventListener('click', () => {
+    ctx.actions.openDataBackupSection?.('backup');
   });
 }

@@ -29,18 +29,22 @@ import {
 } from './crmEngine.js';
 
 const LEGACY_ORDER_KEYS = Object.freeze({
-  extra: 'hc_extra',
-  ships: 'hc_ships',
   notes: 'hc_notes',
   flags: 'hc_flags',
-  log: 'hc_log',
   om: 'hc_om',
   lists: 'hc_lists',
   edits: 'hc_oedits',
-  tpl: 'hc_tpl',
   pk: 'hc_pk',
   codes: 'hc_codes',
 });
+
+/** کلیدهای منسوخ نسخه قدیمی که دیگر هیچ بخشی از برنامه آن‌ها را نمی‌خواند یا نمی‌نویسد */
+export const DEAD_LEGACY_ORDER_LS_KEYS = Object.freeze([
+  'hc_extra',
+  'hc_ships',
+  'hc_log',
+  'hc_tpl',
+]);
 
 export const SHIP_STATUSES = Object.freeze({
   shipped: { key: 'shipped', label: 'ارسال‌شده', tone: 'ok' },
@@ -674,6 +678,83 @@ class OrdersMetaRepository {
     writeLs(LEGACY_ORDER_KEYS.pk, this.#pk);
     writeLs(LEGACY_ORDER_KEYS.codes, this.#codes);
     this.#emit();
+  }
+
+  /**
+   * بررسی ورودی‌های کاملاً خالی یا بی‌اثر در متادیتای سفارش‌ها (فقط ریسک کم — بدون حذف هیچ یادداشت یا کد واقعی)
+   */
+  inspectLowRiskBloat(orders = []) {
+    const flaggedOnOrder = new Set(
+      (Array.isArray(orders) ? orders : []).filter((o) => o?.id && o.flagged === true).map((o) => o.id)
+    );
+    const falseFlagKeys = Object.entries(this.#flags)
+      .filter(([id, val]) => val === false && !flaggedOnOrder.has(id))
+      .map(([id]) => id);
+    const emptyNoteKeys = Object.entries(this.#notes)
+      .filter(([, val]) => !val || (!cleanText(val.s || '', 24) && !cleanText(val.t || '', 600)))
+      .map(([id]) => id);
+    const emptyOmKeys = Object.entries(this.#om)
+      .filter(([, val]) => {
+        if (!val || typeof val !== 'object') return true;
+        const meaningful = Object.entries(val).filter(
+          ([k, v]) => k !== 'u' && v !== '' && v !== null && v !== undefined
+        );
+        return meaningful.length === 0;
+      })
+      .map(([id]) => id);
+    const emptyEditKeys = Object.entries(this.#edits)
+      .filter(([, val]) => !Array.isArray(val) || val.length === 0)
+      .map(([id]) => id);
+
+    const estBytes =
+      falseFlagKeys.reduce((s, k) => s + k.length + 10, 0) +
+      emptyNoteKeys.reduce((s, k) => s + k.length + JSON.stringify(this.#notes[k] ?? null).length + 4, 0) +
+      emptyOmKeys.reduce((s, k) => s + k.length + JSON.stringify(this.#om[k] ?? null).length + 4, 0) +
+      emptyEditKeys.reduce((s, k) => s + k.length + 6, 0);
+
+    return {
+      falseFlagCount: falseFlagKeys.length,
+      emptyNoteCount: emptyNoteKeys.length,
+      emptyOmCount: emptyOmKeys.length,
+      emptyEditCount: emptyEditKeys.length,
+      totalCount: falseFlagKeys.length + emptyNoteKeys.length + emptyOmKeys.length + emptyEditKeys.length,
+      estimatedBytes: estBytes,
+      keys: { falseFlagKeys, emptyNoteKeys, emptyOmKeys, emptyEditKeys },
+    };
+  }
+
+  /**
+   * پاک‌سازی ایمن ورودی‌های کاملاً خالی در متادیتای سفارش‌ها (هرگز یادداشت، پرچم فعال، بایگانی یا کد را پاک نمی‌کند)
+   */
+  pruneLowRiskBloat(orders = []) {
+    const info = this.inspectLowRiskBloat(orders);
+    if (info.totalCount === 0) return { removedCount: 0, freedBytes: 0 };
+    const beforeBytes =
+      JSON.stringify(this.#flags).length +
+      JSON.stringify(this.#notes).length +
+      JSON.stringify(this.#om).length +
+      JSON.stringify(this.#edits).length;
+
+    for (const k of info.keys.falseFlagKeys) delete this.#flags[k];
+    for (const k of info.keys.emptyNoteKeys) delete this.#notes[k];
+    for (const k of info.keys.emptyOmKeys) delete this.#om[k];
+    for (const k of info.keys.emptyEditKeys) delete this.#edits[k];
+
+    if (info.keys.falseFlagKeys.length) writeLs(LEGACY_ORDER_KEYS.flags, this.#flags);
+    if (info.keys.emptyNoteKeys.length) writeLs(LEGACY_ORDER_KEYS.notes, this.#notes);
+    if (info.keys.emptyOmKeys.length) writeLs(LEGACY_ORDER_KEYS.om, this.#om);
+    if (info.keys.emptyEditKeys.length) writeLs(LEGACY_ORDER_KEYS.edits, this.#edits);
+
+    const afterBytes =
+      JSON.stringify(this.#flags).length +
+      JSON.stringify(this.#notes).length +
+      JSON.stringify(this.#om).length +
+      JSON.stringify(this.#edits).length;
+    this.#emit();
+    return {
+      removedCount: info.totalCount,
+      freedBytes: Math.max(0, beforeBytes - afterBytes),
+    };
   }
 }
 

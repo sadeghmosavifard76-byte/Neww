@@ -80,6 +80,20 @@ secrets {
   ignoreList.add("SUPABASE_SERVICE_ROLE_KEY")
   ignoreList.add("SUPABASE_ANON_KEY")
   ignoreList.add("SUPABASE_CUSTOMERS_TABLE")
+  ignoreList.add("ADMIN_EMAIL")
+  ignoreList.add("ADMIN_PASSWORD")
+  ignoreList.add("ACCOUNTANT_EMAIL")
+  ignoreList.add("ACCOUNTANT_PASSWORD")
+  ignoreList.add("STAFF_EMAIL")
+  ignoreList.add("STAFF_PASSWORD")
+  ignoreList.add("VIEWER_EMAIL")
+  ignoreList.add("VIEWER_PASSWORD")
+  ignoreList.add("JWT_SECRET")
+  ignoreList.add("TOKEN_TTL_SECONDS")
+  ignoreList.add("ALLOWED_ORIGINS")
+  ignoreList.add("BACKUP_ENCRYPTION_KEY")
+  ignoreList.add("BACKUP_RETENTION_DAYS")
+  ignoreList.add("STRICT_PASSWORD_EXIT")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

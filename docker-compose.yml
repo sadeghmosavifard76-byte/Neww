@@ -5,6 +5,14 @@ services:
       dockerfile: Dockerfile
     container_name: emperor-leather
     restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
       - "${APP_PORT:-3000}:3000"
     environment:
@@ -16,8 +24,14 @@ services:
       ACCOUNTANT_PASSWORD: "${ACCOUNTANT_PASSWORD:-}"
       STAFF_EMAIL: "${STAFF_EMAIL:-staff@emperor.local}"
       STAFF_PASSWORD: "${STAFF_PASSWORD:-}"
+      VIEWER_EMAIL: "${VIEWER_EMAIL:-viewer@emperor.local}"
+      VIEWER_PASSWORD: "${VIEWER_PASSWORD:-}"
       JWT_SECRET: "${JWT_SECRET:-}"
+      TOKEN_TTL_SECONDS: "${TOKEN_TTL_SECONDS:-43200}"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-https://appassets.androidplatform.net}"
+      BACKUP_ENCRYPTION_KEY: "${BACKUP_ENCRYPTION_KEY:-}"
+      BACKUP_RETENTION_DAYS: "${BACKUP_RETENTION_DAYS:-30}"
+      STRICT_PASSWORD_EXIT: "${STRICT_PASSWORD_EXIT:-0}"
       SUPABASE_URL: "${SUPABASE_URL:-}"
       SUPABASE_SERVICE_ROLE_KEY: "${SUPABASE_SERVICE_ROLE_KEY:-}"
       SUPABASE_ANON_KEY: "${SUPABASE_ANON_KEY:-}"

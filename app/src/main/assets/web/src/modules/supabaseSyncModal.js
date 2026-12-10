@@ -125,7 +125,7 @@ export function openSupabaseCustomerSyncModal(ctx) {
               برای حفظ امنیت کلیدهای Supabase، اتصال و استخراج داده مشتریان و خریدها فقط از سمت سرور و پس از ورود با حساب مدیر یا حسابدار انجام می‌شود.
             </p>
             <div class="toolbar mt-3">
-              <button type="button" class="btn btn-primary btn-sm" id="sb-go-server-login">رفتن به ورود سرور</button>
+              <button type="button" class="btn btn-primary btn-sm" id="sb-go-server-login">رفتن به ورود حساب ←</button>
             </div>
           </div>
         </div>
@@ -383,7 +383,7 @@ export function openSupabaseCustomerSyncModal(ctx) {
 
     el.querySelector('#sb-go-server-login')?.addEventListener('click', () => {
       closeFn?.();
-      ctx.actions.openToolsSection?.('sync');
+      ctx.actions.openToolsSection?.('auth');
     });
 
     el.querySelector('#sb-recheck-btn')?.addEventListener('click', () => {

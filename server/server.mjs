@@ -34,18 +34,121 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const WEB_ROOT = path.resolve(process.env.WEB_ROOT || path.join(__dirname, '..', 'web'));
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
-const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
-const SECRET_FILE = path.join(DATA_DIR, '.jwt_secret');
-const MAX_BODY_BYTES = 15 * 1024 * 1024; // 15MB
+const RAW_DATA_DIR = String(process.env.DATA_DIR || path.join(__dirname, 'data'));
+if (RAW_DATA_DIR.includes('\0')) {
+  throw new Error('Invalid DATA_DIR path: null byte is not allowed.');
+}
+const DATA_DIR = path.resolve(RAW_DATA_DIR);
+const BACKUPS_DIR = path.resolve(DATA_DIR, 'backups');
+if (!BACKUPS_DIR.startsWith(DATA_DIR + path.sep)) {
+  throw new Error('Invalid BACKUPS_DIR confinement.');
+}
+const DB_FILE = path.resolve(DATA_DIR, 'db.json');
+const SECRET_FILE = path.resolve(DATA_DIR, '.jwt_secret');
+const MAX_BODY_BYTES = 15 * 1024 * 1024; // 15MB for authenticated sync snapshots
+const MAX_LINK_BODY_BYTES = 4 * 1024 * 1024; // 4MB for public link-orders
 const MAX_LINK_IMAGE_BYTES = 1.5 * 1024 * 1024; // 1.5MB per data:image
-const TOKEN_TTL_SECONDS = Number(process.env.TOKEN_TTL_SECONDS || 86400 * 7); // 7 روز
+const TOKEN_TTL_SECONDS = Math.max(300, Math.min(86400 * 30, Number(process.env.TOKEN_TTL_SECONDS || 86400 * 7))); // 7 روز پیش‌فرض
 const LINK_RATE_WINDOW_MS = Number(process.env.LINK_RATE_WINDOW_MS || 60_000);
 const LINK_RATE_MAX = Number(process.env.LINK_RATE_MAX || 10);
 const API_RATE_WINDOW_MS = Number(process.env.API_RATE_WINDOW_MS || 60_000);
 const API_RATE_MAX = Number(process.env.API_RATE_MAX || 240);
+const BACKUP_RETENTION_DAYS = Math.max(1, Number(process.env.BACKUP_RETENTION_DAYS || 30));
+const BACKUP_MAX_FILES = Math.max(2, Number(process.env.BACKUP_MAX_FILES || 60));
+const BACKUP_CLEANUP_INTERVAL_MS = Math.max(60_000, Number(process.env.BACKUP_CLEANUP_INTERVAL_MS || 6 * 3600_000));
+const STALE_TMP_MAX_AGE_MS = Math.max(60_000, Number(process.env.STALE_TMP_MAX_AGE_MS || 3600_000));
+const BACKUP_ENCRYPTION_KEY = (process.env.BACKUP_ENCRYPTION_KEY || '').trim();
+const STRICT_PASSWORD_EXIT = process.env.STRICT_PASSWORD_EXIT === '1';
+const SAFE_BACKUP_FILENAME_RE = /^(backup|auto)_[A-Za-z0-9_-]{4,80}\.json(?:\.enc)?$/;
+const SCRYPT_PARAMS = Object.freeze({ N: 16384, r: 8, p: 1 });
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const WEAK_PASSWORDS = new Set([
+  '123456',
+  '12345678',
+  '123456789',
+  '1234567890',
+  'password',
+  'password123',
+  'admin',
+  'admin123',
+  'admin1234',
+  'root',
+  'qwerty',
+  'qwerty123',
+  '11111111',
+  '00000000',
+  'changeme',
+  'secret',
+  'default',
+  'emperor',
+  'emperor123',
+  'test1234',
+]);
+
+function isPrehashedScrypt(val) {
+  return /^scrypt\$[0-9a-f]{32,64}\$[0-9a-f]{128}$/i.test(String(val || '').trim());
+}
+
+function isPasswordStrong(pw) {
+  const s = String(pw || '').trim();
+  if (!s) return false;
+  if (isPrehashedScrypt(s)) return true;
+  if (s.length < 8) return false;
+  if (WEAK_PASSWORDS.has(s.toLowerCase())) return false;
+  if (/^(.)\1+$/.test(s)) return false;
+  const classes = [/[a-z]/.test(s), /[A-Z]/.test(s), /\d/.test(s), /[^A-Za-z0-9]/.test(s)].filter(Boolean).length;
+  return classes >= 2;
+}
+
+function buildRoleCredential(rawSecret) {
+  const s = String(rawSecret || '').trim();
+  if (!s || !isPasswordStrong(s)) return null;
+  if (isPrehashedScrypt(s)) {
+    const [, saltHex, hashHex] = s.split('$');
+    return {
+      salt: Buffer.from(saltHex, 'hex'),
+      hash: Buffer.from(hashHex, 'hex'),
+      fingerprintSource: `${saltHex}:${hashHex}`,
+    };
+  }
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(s, salt, 64, SCRYPT_PARAMS);
+  // پایدارسازی نسخه رمز بدون وابستگی به نمک تصادفی هر بار راه‌اندازی
+  const deterministicDigest = crypto.createHash('sha256').update(s).digest('hex');
+  return {
+    salt,
+    hash,
+    fingerprintSource: deterministicDigest,
+  };
+}
+
+function verifyScryptCredential(inputPassword, cred) {
+  if (!cred || typeof inputPassword !== 'string' || !inputPassword) return false;
+  try {
+    const derived = crypto.scryptSync(inputPassword, cred.salt, cred.hash.length, SCRYPT_PARAMS);
+    return derived.length === cred.hash.length && crypto.timingSafeEqual(derived, cred.hash);
+  } catch {
+    return false;
+  }
+}
+
+function resolveSafePath(baseDir, fileName) {
+  const cleanName = String(fileName || '');
+  if (!cleanName || cleanName.includes('\0') || cleanName.includes('/') || cleanName.includes('\\') || cleanName.includes('..')) {
+    return null;
+  }
+  const baseResolved = path.resolve(baseDir);
+  const resolved = path.resolve(baseResolved, cleanName);
+  if (!resolved.startsWith(baseResolved + path.sep)) return null;
+  return resolved;
+}
+
+function resolveSafeBackupPath(fileName) {
+  const cleanName = String(fileName || '');
+  if (!SAFE_BACKUP_FILENAME_RE.test(cleanName)) return null;
+  return resolveSafePath(BACKUPS_DIR, cleanName);
+}
 
 function safeJsonParse(raw) {
   return JSON.parse(raw, (key, val) => (DANGEROUS_KEYS.has(key) ? undefined : val));
@@ -66,8 +169,8 @@ function stripDangerousKeys(value) {
   return value;
 }
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
-fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+fs.mkdirSync(BACKUPS_DIR, { recursive: true, mode: 0o700 });
 
 function loadOrCreateJwtSecret() {
   if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 16) {
@@ -93,20 +196,39 @@ function loadOrCreateJwtSecret() {
 const JWT_SECRET = loadOrCreateJwtSecret();
 
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'admin@emperor.local').trim().toLowerCase();
-const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
+const ADMIN_PASSWORD_RAW = (process.env.ADMIN_PASSWORD || '').trim();
 const ACCOUNTANT_EMAIL = (process.env.ACCOUNTANT_EMAIL || 'accountant@emperor.local').trim().toLowerCase();
-const ACCOUNTANT_PASSWORD = (process.env.ACCOUNTANT_PASSWORD || '').trim();
+const ACCOUNTANT_PASSWORD_RAW = (process.env.ACCOUNTANT_PASSWORD || '').trim();
 const STAFF_EMAIL = (process.env.STAFF_EMAIL || 'staff@emperor.local').trim().toLowerCase();
-const STAFF_PASSWORD = (process.env.STAFF_PASSWORD || '').trim();
+const STAFF_PASSWORD_RAW = (process.env.STAFF_PASSWORD || '').trim();
 const VIEWER_EMAIL = (process.env.VIEWER_EMAIL || 'viewer@emperor.local').trim().toLowerCase();
-const VIEWER_PASSWORD = (process.env.VIEWER_PASSWORD || '').trim();
+const VIEWER_PASSWORD_RAW = (process.env.VIEWER_PASSWORD || '').trim();
+
+const ROLE_CREDENTIALS = Object.freeze({
+  admin: buildRoleCredential(ADMIN_PASSWORD_RAW),
+  accountant: buildRoleCredential(ACCOUNTANT_PASSWORD_RAW),
+  staff: buildRoleCredential(STAFF_PASSWORD_RAW),
+  viewer: buildRoleCredential(VIEWER_PASSWORD_RAW),
+});
+
+const ADMIN_AUTH_READY = Boolean(ROLE_CREDENTIALS.admin);
+const ADMIN_PASSWORD_WEAK = Boolean(ADMIN_PASSWORD_RAW) && !ADMIN_AUTH_READY;
+
+if (STRICT_PASSWORD_EXIT && !ADMIN_AUTH_READY) {
+  console.error(
+    'FATAL SECURITY ERROR: ADMIN_PASSWORD is missing or weak (min 8 chars, mixed character classes, no defaults). Refusing to start.'
+  );
+  process.exit(1);
+}
 
 const ROUTE_ROLES = Object.freeze({
   'GET:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff', 'viewer'],
   'PUT:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff'],
   'GET:/api/v1/link-orders': ['admin', 'accountant', 'staff', 'viewer'],
   'GET:/api/v1/backups': ['admin'],
+  'GET:/api/v1/backups/download': ['admin'],
   'POST:/api/v1/backups': ['admin'],
+  'POST:/api/v1/backups/cleanup': ['admin'],
   'GET:/api/v1/supabase/status': ['admin', 'accountant'],
   'POST:/api/v1/supabase/customers/extract': ['admin', 'accountant'],
 });
@@ -135,10 +257,11 @@ function clientIp(req) {
   return fromProxy && last ? last : peer;
 }
 
-// محدودیت تلاش ناموفق ورود
-const LOGIN_WINDOW_MS = 15 * 60_000;
-const LOGIN_MAX_PER_IP = 8;
-const LOGIN_MAX_TOTAL = 200;
+// محدودیت تلاش ناموفق ورود (بر اساس IP + ایمیل + سقف کلی با قفل موقت ۱۵ دقیقه‌ای)
+const LOGIN_WINDOW_MS = Number(process.env.LOGIN_WINDOW_MS || 15 * 60_000);
+const LOGIN_MAX_PER_IP = Math.max(3, Number(process.env.LOGIN_MAX_PER_IP || 8));
+const LOGIN_MAX_PER_EMAIL = Math.max(3, Number(process.env.LOGIN_MAX_PER_EMAIL || 8));
+const LOGIN_MAX_TOTAL = Math.max(20, Number(process.env.LOGIN_MAX_TOTAL || 200));
 const loginFails = new Map();
 function recentFails(key) {
   const list = (loginFails.get(key) || []).filter((ts) => Date.now() - ts < LOGIN_WINDOW_MS);
@@ -146,11 +269,28 @@ function recentFails(key) {
   else loginFails.delete(key);
   return list;
 }
-function loginBlocked(ip) {
-  return recentFails(`ip:${ip}`).length >= LOGIN_MAX_PER_IP || recentFails('all').length >= LOGIN_MAX_TOTAL;
+function loginBlocked(ip, email = '') {
+  if (recentFails(`ip:${ip}`).length >= LOGIN_MAX_PER_IP) return true;
+  if (email && recentFails(`email:${email}`).length >= LOGIN_MAX_PER_EMAIL) return true;
+  return recentFails('all').length >= LOGIN_MAX_TOTAL;
 }
-function recordLoginFail(ip) {
-  for (const key of [`ip:${ip}`, 'all']) loginFails.set(key, [...recentFails(key), Date.now()]);
+function loginRetryAfterSeconds(ip, email = '') {
+  const lists = [recentFails(`ip:${ip}`), recentFails('all')];
+  if (email) lists.push(recentFails(`email:${email}`));
+  let oldest = Date.now();
+  for (const list of lists) {
+    if (list.length && list[0] < oldest) oldest = list[0];
+  }
+  return Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (Date.now() - oldest)) / 1000));
+}
+function recordLoginFail(ip, email = '') {
+  const keys = [`ip:${ip}`, 'all'];
+  if (email) keys.push(`email:${email}`);
+  for (const key of keys) loginFails.set(key, [...recentFails(key), Date.now()]);
+}
+function clearLoginFails(ip, email = '') {
+  loginFails.delete(`ip:${ip}`);
+  if (email) loginFails.delete(`email:${email}`);
 }
 
 // سقف کلی فرم عمومی سفارش (حتی اگر آدرس‌ها عوض شوند)
@@ -483,13 +623,6 @@ function verifyToken(token) {
   }
 }
 
-function safeCompare(a, b) {
-  if (!a || !b) return false;
-  const h1 = crypto.createHash('sha256').update(String(a)).digest();
-  const h2 = crypto.createHash('sha256').update(String(b)).digest();
-  return crypto.timingSafeEqual(h1, h2);
-}
-
 function readDb() {
   if (!fs.existsSync(DB_FILE)) {
     return { publicPart: {}, privatePart: {}, rev: 1, updatedAt: Date.now() };
@@ -504,20 +637,185 @@ function readDb() {
   throw Object.assign(new Error('فایل اطلاعات سرور خوانده نشد. از پشتیبان بازیابی کنید.'), { status: 503, expose: true });
 }
 
-/** پیش از اولین تغییر هر روز یک نسخه خودکار نگه می‌دارد (۱۴ روز آخر) */
+function computeDbContentHash(db) {
+  const canonical = {
+    rev: Number(db?.rev) || 1,
+    publicPart: db?.publicPart || {},
+    privatePart: db?.privatePart || {},
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+
+function readBackupContentHash(filePath) {
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = safeJsonParse(raw);
+    if (parsed && typeof parsed === 'object') {
+      if (typeof parsed.contentHash === 'string' && parsed.contentHash.length === 64) {
+        return parsed.contentHash;
+      }
+      if (parsed.db && typeof parsed.db === 'object') {
+        return computeDbContentHash(parsed.db);
+      }
+      return computeDbContentHash(parsed);
+    }
+  } catch {
+    // ignore corrupt or unreadable backup
+  }
+  return '';
+}
+
+function encryptBackupPayload(plainJsonString, secret, contentHash) {
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(String(secret), salt, 32, SCRYPT_PARAMS);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plainJsonString, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return JSON.stringify({
+    format: 'emperor-enc-backup-v1',
+    alg: 'aes-256-gcm',
+    kdf: 'scrypt',
+    createdAt: Date.now(),
+    contentHash,
+    salt: salt.toString('hex'),
+    iv: iv.toString('hex'),
+    tag: tag.toString('hex'),
+    ciphertext: encrypted.toString('base64'),
+  });
+}
+
+function listBackupFilesMeta(prefix = '') {
+  try {
+    return fs
+      .readdirSync(BACKUPS_DIR)
+      .filter((f) => SAFE_BACKUP_FILENAME_RE.test(f) && (!prefix || f.startsWith(prefix)))
+      .map((name) => {
+        const full = resolveSafeBackupPath(name);
+        if (!full) return null;
+        try {
+          const st = fs.statSync(full);
+          if (!st.isFile()) return null;
+          return { name, full, mtimeMs: st.mtimeMs, size: st.size };
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * پاک‌سازی دوره‌ای و ایمن پشتیبان‌های قدیمی سرور (سقف ۳۰ روز و حداکثر فایل مجاز + فایل‌های موقت سرگردان)
+ * همواره دست‌کم ۱ نسخه پشتیبان اخیر را حفظ می‌کند تا سرور هیچ‌گاه بدون پشتیبان نماند.
+ */
+function cleanupServerBackups({
+  retentionDays = BACKUP_RETENTION_DAYS,
+  maxFiles = BACKUP_MAX_FILES,
+  now = Date.now(),
+} = {}) {
+  const safeDays = Math.max(1, Number(retentionDays) || BACKUP_RETENTION_DAYS);
+  const safeMax = Math.max(1, Number(maxFiles) || BACKUP_MAX_FILES);
+  const cutoff = now - safeDays * 86_400_000;
+  const all = listBackupFilesMeta();
+
+  const removedFiles = [];
+  let freedBytes = 0;
+
+  for (let i = 0; i < all.length; i += 1) {
+    // همیشه جدیدترین پشتیبان را حفظ کن
+    if (i === 0) continue;
+    const item = all[i];
+    const expired = item.mtimeMs < cutoff;
+    const overCap = i >= safeMax;
+    if (expired || overCap) {
+      try {
+        fs.unlinkSync(item.full);
+        removedFiles.push(item.name);
+        freedBytes += item.size;
+      } catch {
+        // ignore race conditions
+      }
+    }
+  }
+
+  // حذف ایمن فایل‌های موقت نیمه‌کاره (*.tmp.*) قدیمی‌تر از ۱ ساعت
+  let staleTmpRemoved = 0;
+  for (const dir of [DATA_DIR, BACKUPS_DIR]) {
+    try {
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.includes('.tmp.')) continue;
+        const full = resolveSafePath(dir, name);
+        if (!full) continue;
+        try {
+          const st = fs.statSync(full);
+          if (st.isFile() && now - st.mtimeMs >= STALE_TMP_MAX_AGE_MS) {
+            fs.unlinkSync(full);
+            staleTmpRemoved += 1;
+            freedBytes += st.size;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    retentionDays: safeDays,
+    maxFiles: safeMax,
+    removedCount: removedFiles.length,
+    removedFiles,
+    keptCount: Math.max(0, all.length - removedFiles.length),
+    staleTmpRemoved,
+    freedBytes,
+  };
+}
+
+/** پیش از اولین تغییر هر روز یک نسخه خودکار نگه می‌دارد (با حذف تکراری، رمزنگاری اختیاری و سقف ۳۰ روز) */
 function dailyAutoBackup() {
   if (!fs.existsSync(DB_FILE)) return;
-  const target = path.join(BACKUPS_DIR, `auto_${new Date().toISOString().slice(0, 10)}.json`);
-  if (fs.existsSync(target)) return;
-  fs.copyFileSync(DB_FILE, target);
-  const old = fs.readdirSync(BACKUPS_DIR).filter((f) => f.startsWith('auto_')).sort().slice(0, -14);
-  for (const f of old) fs.unlinkSync(path.join(BACKUPS_DIR, f));
+  const ext = BACKUP_ENCRYPTION_KEY ? '.json.enc' : '.json';
+  const fileName = `auto_${new Date().toISOString().slice(0, 10)}${ext}`;
+  const target = resolveSafeBackupPath(fileName);
+  if (!target || fs.existsSync(target)) return;
+
+  try {
+    const currentHash = readBackupContentHash(DB_FILE);
+    const latestAuto = listBackupFilesMeta('auto_')[0];
+    if (currentHash && latestAuto && readBackupContentHash(latestAuto.full) === currentHash) {
+      cleanupServerBackups();
+      return;
+    }
+    const tmp = `${target}.tmp.${process.pid}.${Date.now()}`;
+    if (BACKUP_ENCRYPTION_KEY) {
+      const rawDb = fs.readFileSync(DB_FILE, 'utf8');
+      const enc = encryptBackupPayload(rawDb, BACKUP_ENCRYPTION_KEY, currentHash);
+      fs.writeFileSync(tmp, enc, { encoding: 'utf8', mode: 0o600 });
+    } else {
+      fs.copyFileSync(DB_FILE, tmp);
+      try {
+        fs.chmodSync(tmp, 0o600);
+      } catch {
+        // ignore chmod on unsupported fs
+      }
+    }
+    fs.renameSync(tmp, target);
+    cleanupServerBackups();
+  } catch {
+    // never block writeDbAtomic on auto backup failure
+  }
 }
 
 function writeDbAtomic(nextData) {
   dailyAutoBackup();
   const tmpFile = `${DB_FILE}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmpFile, JSON.stringify(nextData, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(tmpFile, JSON.stringify(nextData), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmpFile, DB_FILE);
 }
 
@@ -601,13 +899,10 @@ function sendJson(req, res, status, payload) {
 
 // اثر انگشت رمز: با تغییر رمز، ورودهای قبلی همان نقش باطل می‌شوند
 function passwordVersion(role) {
-  const pw = {
-    admin: ADMIN_PASSWORD,
-    accountant: ACCOUNTANT_PASSWORD,
-    staff: STAFF_PASSWORD,
-    viewer: VIEWER_PASSWORD,
-  }[role];
-  return pw ? crypto.createHmac('sha256', JWT_SECRET).update(`pv:${role}:${pw}`).digest('hex').slice(0, 16) : '';
+  const cred = ROLE_CREDENTIALS[role];
+  return cred
+    ? crypto.createHmac('sha256', JWT_SECRET).update(`pv:${role}:${cred.fingerprintSource}`).digest('hex').slice(0, 16)
+    : '';
 }
 
 function authenticate(req) {
@@ -631,6 +926,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (pathname !== '/api/v1/health' && !checkApiRateLimit(req)) {
+    res.setHeader('Retry-After', String(Math.ceil(API_RATE_WINDOW_MS / 1000)));
     return sendJson(req, res, 429, { error: 'تعداد درخواست‌ها بیش از حد مجاز است. کمی صبر کنید.' });
   }
 
@@ -640,46 +936,52 @@ async function handleApi(req, res, pathname) {
       ok: true,
       service: 'امپراطور چرم',
       version: '5.1',
-      authConfigured: Boolean(ADMIN_PASSWORD),
+      authConfigured: ADMIN_AUTH_READY,
+      backupEncryptionEnabled: Boolean(BACKUP_ENCRYPTION_KEY),
       rev: db.rev || 1,
       updatedAt: db.updatedAt || Date.now(),
     });
   }
 
   if (pathname === '/api/v1/auth/login' && req.method === 'POST') {
-    if (!ADMIN_PASSWORD) {
+    if (!ADMIN_AUTH_READY) {
       return sendJson(req, res, 503, {
-        error: 'رمز ورود مدیر (ADMIN_PASSWORD) در فایل تنظیمات سرور (.env) تعیین نشده است.',
+        error: ADMIN_PASSWORD_WEAK
+          ? 'رمز ورود مدیر (ADMIN_PASSWORD) ضعیف یا پیش‌فرض است (حداقل ۸ کاراکتر ترکیبی نیاز است). ورود مسدود شد.'
+          : 'رمز ورود مدیر (ADMIN_PASSWORD) در فایل تنظیمات سرور (.env) تعیین نشده است.',
       });
     }
     const ip = clientIp(req);
     if (loginBlocked(ip)) {
+      res.setHeader('Retry-After', String(loginRetryAfterSeconds(ip)));
       return sendJson(req, res, 429, { error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.' });
     }
     const body = await readJsonBody(req, 4096);
-    // بررسی دوباره پس از دریافت بدنه تا درخواست‌های هم‌زمان از سقف رد نشوند
-    if (loginBlocked(ip)) {
+    const email = String(body.email || '').trim().toLowerCase().slice(0, 120);
+    const password = String(body.password || '');
+    // بررسی دوباره پس از دریافت بدنه (هم IP و هم ایمیل) تا درخواست‌های هم‌زمان از سقف رد نشوند
+    if (loginBlocked(ip, email)) {
+      res.setHeader('Retry-After', String(loginRetryAfterSeconds(ip, email)));
       return sendJson(req, res, 429, { error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.' });
     }
-    const email = String(body.email || '').trim().toLowerCase();
-    const password = String(body.password || '');
 
     let role = '';
-    if (email === ADMIN_EMAIL && safeCompare(password, ADMIN_PASSWORD)) {
+    if (email === ADMIN_EMAIL && verifyScryptCredential(password, ROLE_CREDENTIALS.admin)) {
       role = 'admin';
-    } else if (ACCOUNTANT_PASSWORD && email === ACCOUNTANT_EMAIL && safeCompare(password, ACCOUNTANT_PASSWORD)) {
+    } else if (ROLE_CREDENTIALS.accountant && email === ACCOUNTANT_EMAIL && verifyScryptCredential(password, ROLE_CREDENTIALS.accountant)) {
       role = 'accountant';
-    } else if (STAFF_PASSWORD && email === STAFF_EMAIL && safeCompare(password, STAFF_PASSWORD)) {
+    } else if (ROLE_CREDENTIALS.staff && email === STAFF_EMAIL && verifyScryptCredential(password, ROLE_CREDENTIALS.staff)) {
       role = 'staff';
-    } else if (VIEWER_PASSWORD && email === VIEWER_EMAIL && safeCompare(password, VIEWER_PASSWORD)) {
+    } else if (ROLE_CREDENTIALS.viewer && email === VIEWER_EMAIL && verifyScryptCredential(password, ROLE_CREDENTIALS.viewer)) {
       role = 'viewer';
     }
 
     if (!role) {
-      recordLoginFail(ip);
+      recordLoginFail(ip, email);
       return sendJson(req, res, 401, { error: 'ایمیل یا رمز عبور نادرست است.' });
     }
 
+    clearLoginFails(ip, email);
     const user = { email, role, hasPrivateAccess: role === 'admin' || role === 'accountant' };
     const accessToken = signToken({ ...user, pv: passwordVersion(role) });
     return sendJson(req, res, 200, {
@@ -692,9 +994,10 @@ async function handleApi(req, res, pathname) {
   // Stage 7: Public rate-limited customer link-order submission (INSERT ONLY, never returns other orders)
   if (pathname === '/api/v1/link-orders' && req.method === 'POST') {
     if (!checkLinkRateLimit(req)) {
+      res.setHeader('Retry-After', String(Math.ceil(LINK_RATE_WINDOW_MS / 1000)));
       return sendJson(req, res, 429, { error: 'تعداد درخواست‌های ثبت سفارش بیش از حد مجاز است. کمی بعد تلاش کنید.' });
     }
-    const body = await readJsonBody(req, MAX_BODY_BYTES);
+    const body = await readJsonBody(req, MAX_LINK_BODY_BYTES);
     const name = cleanStr(body.name, 80);
     const phone = cleanStr(body.phone, 24);
     const product = cleanStr(body.product, 160);
@@ -703,7 +1006,7 @@ async function handleApi(req, res, pathname) {
     if (!name || !phone || !product) {
       return sendJson(req, res, 400, { error: 'نام، شماره تماس و محصول الزامی است.' });
     }
-    if (!Number.isFinite(amount) || amount < 0) {
+    if (!Number.isFinite(amount) || amount < 0 || amount > 50_000_000_000) {
       return sendJson(req, res, 400, { error: 'مبلغ نامعتبر است.' });
     }
 
@@ -772,7 +1075,7 @@ async function handleApi(req, res, pathname) {
     });
   }
 
-  // Stage 8: Admin-only daily backups
+  // Stage 8: Admin-only daily backups (with SHA-256 deduplication, optional AES-256-GCM encryption & 30-day retention)
   if (pathname === '/api/v1/backups' && req.method === 'POST') {
     const user = authenticate(req);
     if (!user) {
@@ -781,14 +1084,55 @@ async function handleApi(req, res, pathname) {
     if (!hasRouteRole(user, 'POST:/api/v1/backups')) {
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به ایجاد پشتیبان سرور است.' });
     }
+    const body = await readJsonBody(req, 4096);
+    const reqPassphrase = typeof body?.passphrase === 'string' ? body.passphrase.trim() : '';
+    const wantEncrypt = body?.encrypt === true || Boolean(reqPassphrase) || Boolean(BACKUP_ENCRYPTION_KEY);
+    const encSecret = reqPassphrase || BACKUP_ENCRYPTION_KEY;
+    if (wantEncrypt && !isPasswordStrong(encSecret)) {
+      return sendJson(req, res, 400, {
+        error: 'کلید رمزنگاری پشتیبان باید حداقل ۸ کاراکتر ترکیبی و غیرپیش‌فرض باشد.',
+      });
+    }
+
     const db = readDb();
+    const contentHash = computeDbContentHash(db);
+    const latestManual = listBackupFilesMeta('backup_')[0];
+    if (
+      latestManual &&
+      Boolean(latestManual.name.endsWith('.enc')) === Boolean(wantEncrypt) &&
+      readBackupContentHash(latestManual.full) === contentHash
+    ) {
+      const cleanup = cleanupServerBackups();
+      return sendJson(req, res, 201, {
+        ok: true,
+        file: latestManual.name,
+        rev: db.rev || 1,
+        encrypted: wantEncrypt,
+        deduplicated: true,
+        cleanup,
+      });
+    }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const fileName = `backup_${stamp}_rev${db.rev || 1}.json`;
-    const filePath = path.join(BACKUPS_DIR, fileName);
-    const tmp = `${filePath}.tmp.${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify({ createdAt: Date.now(), createdBy: user.email, db }, null, 2), 'utf8');
+    const safeRev = Math.max(1, Math.floor(Number(db.rev) || 1));
+    const fileName = `backup_${stamp}_rev${safeRev}.json${wantEncrypt ? '.enc' : ''}`;
+    const filePath = resolveSafeBackupPath(fileName);
+    if (!filePath) {
+      return sendJson(req, res, 500, { error: 'نام فایل پشتیبان نامعتبر است.' });
+    }
+    const plainPayload = JSON.stringify({ createdAt: Date.now(), createdBy: user.email, contentHash, db });
+    const toWrite = wantEncrypt ? encryptBackupPayload(plainPayload, encSecret, contentHash) : plainPayload;
+    const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmp, toWrite, { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, filePath);
-    return sendJson(req, res, 201, { ok: true, file: fileName, rev: db.rev || 1 });
+    const cleanup = cleanupServerBackups();
+    return sendJson(req, res, 201, {
+      ok: true,
+      file: fileName,
+      rev: safeRev,
+      encrypted: wantEncrypt,
+      deduplicated: false,
+      cleanup,
+    });
   }
 
   if (pathname === '/api/v1/backups' && req.method === 'GET') {
@@ -799,13 +1143,58 @@ async function handleApi(req, res, pathname) {
     if (!hasRouteRole(user, 'GET:/api/v1/backups')) {
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به مشاهده فهرست پشتیبان‌های سرور است.' });
     }
-    const files = fs
-      .readdirSync(BACKUPS_DIR)
-      .filter((f) => f.endsWith('.json'))
-      .sort()
-      .reverse()
-      .slice(0, 30);
-    return sendJson(req, res, 200, { ok: true, backups: files });
+    const files = listBackupFilesMeta().slice(0, 30).map((f) => f.name);
+    return sendJson(req, res, 200, {
+      ok: true,
+      backups: files,
+      retentionDays: BACKUP_RETENTION_DAYS,
+      maxFiles: BACKUP_MAX_FILES,
+      encryptionEnabled: Boolean(BACKUP_ENCRYPTION_KEY),
+    });
+  }
+
+  if (pathname.startsWith('/api/v1/backups/') && pathname !== '/api/v1/backups/cleanup' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
+    }
+    if (!hasRouteRole(user, 'GET:/api/v1/backups/download')) {
+      return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به دریافت فایل پشتیبان سرور است.' });
+    }
+    let requestedName = '';
+    try {
+      requestedName = decodeURIComponent(pathname.slice('/api/v1/backups/'.length));
+    } catch {
+      return sendJson(req, res, 400, { error: 'نام فایل پشتیبان نامعتبر است.' });
+    }
+    const targetPath = resolveSafeBackupPath(requestedName);
+    if (!targetPath) {
+      return sendJson(req, res, 400, { error: 'نام فایل پشتیبان غیرمجاز است.' });
+    }
+    if (!fs.existsSync(targetPath)) {
+      return sendJson(req, res, 404, { error: 'فایل پشتیبان یافت نشد.' });
+    }
+    setCommonHeaders(req, res);
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Disposition': `attachment; filename="${requestedName}"`,
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    });
+    fs.createReadStream(targetPath).pipe(res);
+    return;
+  }
+
+  if (pathname === '/api/v1/backups/cleanup' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
+    }
+    if (!hasRouteRole(user, 'POST:/api/v1/backups/cleanup')) {
+      return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به پاک‌سازی پشتیبان‌های قدیمی سرور است.' });
+    }
+    const result = cleanupServerBackups();
+    return sendJson(req, res, 200, { ok: true, ...result });
   }
 
   if (pathname === '/api/v1/sync/snapshot' && req.method === 'GET') {
@@ -1153,6 +1542,13 @@ function serveStatic(req, res, pathname) {
     return;
   }
 
+  if (decoded.includes('\0') || /(^|\/)\.[^/]/.test(decoded)) {
+    setCommonHeaders(req, res);
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
   const relative = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
   const resolved = path.resolve(WEB_ROOT, relative);
 
@@ -1194,6 +1590,8 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (url.pathname.startsWith('/api/v1/')) {
       await handleApi(req, res, url.pathname);
+    } else if (url.pathname.startsWith('/api/')) {
+      sendJson(req, res, 404, { error: 'مسیر API یافت نشد.' });
     } else {
       serveStatic(req, res, url.pathname);
     }
@@ -1206,10 +1604,37 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
+  try {
+    const initCleanup = cleanupServerBackups();
+    if (initCleanup.removedCount > 0 || initCleanup.staleTmpRemoved > 0) {
+      console.log(
+        `Startup backup retention cleanup: removed ${initCleanup.removedCount} old backup(s) and ${initCleanup.staleTmpRemoved} stale temp file(s).`
+      );
+    }
+  } catch (err) {
+    console.warn('Startup backup cleanup warning:', err?.message || err);
+  }
+  const cleanupTimer = setInterval(() => {
+    try {
+      cleanupServerBackups();
+    } catch (err) {
+      console.warn('Periodic backup cleanup warning:', err?.message || err);
+    }
+  }, BACKUP_CLEANUP_INTERVAL_MS);
+  if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
+
   console.log(`Emperor Leather Server listening on http://${HOST}:${PORT}`);
   console.log(`Serving web from: ${WEB_ROOT}`);
   console.log(`Data volume path: ${DATA_DIR}`);
-  if (!ADMIN_PASSWORD) {
-    console.warn('WARNING: ADMIN_PASSWORD is not set. Website works locally, set ADMIN_PASSWORD in .env to enable multi-device sync login.');
+  console.log(`Backup retention policy: ${BACKUP_RETENTION_DAYS} days (max ${BACKUP_MAX_FILES} files)`);
+  if (BACKUP_ENCRYPTION_KEY) {
+    console.log('Server backup encryption: AES-256-GCM (scrypt) enabled.');
+  }
+  if (!ADMIN_AUTH_READY) {
+    console.warn(
+      ADMIN_PASSWORD_WEAK
+        ? 'SECURITY WARNING: ADMIN_PASSWORD is weak or default. Login endpoint is CLOSED until a strong password (min 8 mixed chars) is set in .env.'
+        : 'SECURITY WARNING: ADMIN_PASSWORD is not set. Login endpoint is CLOSED until ADMIN_PASSWORD is configured in .env.'
+    );
   }
 });

@@ -1,15 +1,4 @@
-/**
- * ماژول امنیت مرکزی (Security Core)
- *
- * شامل:
- * - خنثی‌سازی XSS (HTML Escaping)
- * - اعتبارسنجی پروتکل لینک‌ها (جلوگیری از javascript: و data: مخرب)
- * - محافظت در برابر CSV Formula Injection هنگام خروجی اکسل
- * - تجزیه امن JSON (جلوگیری از Prototype Pollution)
- * - هش استاندارد SHA-256 از طریق Web Crypto API
- * - کنترل دسترسی مبتنی بر نقش (RBAC)
- */
-
+// Security Core: XSS escaping, URL/image validation, CSV neutralization, safe JSON, SHA-256, RBAC, RAM session.
 const HTML_ESCAPE_MAP = Object.freeze({
   '&': '&amp;',
   '<': '&lt;',
@@ -366,38 +355,77 @@ export function hasPermission(roleState, permission) {
   return can(roleState, permission);
 }
 
-/**
- * نگهداری توکن احراز هویت صرفاً در حافظه RAM مرورگر (هرگز در localStorage ذخیره نمی‌شود)
- */
+const LEGACY_TOKEN_KEYS = ['emperor_token', 'emperor_access_token', 'accessToken', 'auth_token', 'jwt_token'];
+
+function scrubLegacyTokenStorage() {
+  for (const name of ['localStorage', 'sessionStorage']) {
+    try {
+      const st = globalThis[name];
+      if (!st) continue;
+      for (const k of LEGACY_TOKEN_KEYS) if (st.getItem(k) !== null) st.removeItem(k);
+    } catch { /* ignore */ }
+  }
+}
+
 class MemorySessionStore {
   #token = null;
   #user = null;
+  #issuedAt = 0;
   #expiresAt = 0;
+  #timer = null;
+  #listeners = new Set();
+
+  constructor() { scrubLegacyTokenStorage(); }
+
+  #stopTimer() {
+    if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; }
+  }
+
+  #marginMs() { return this.#expiresAt - this.#issuedAt > 30000 ? 15000 : 0; }
 
   set({ accessToken, user = null, expiresIn = 3600 }) {
-    this.#token = accessToken || null;
+    this.#stopTimer();
+    scrubLegacyTokenStorage();
+    const tok = typeof accessToken === 'string' && accessToken.trim() ? accessToken.trim() : null;
+    if (!tok) { this.clear(); return; }
+    const now = Date.now();
+    this.#token = tok;
     this.#user = user || null;
-    this.#expiresAt = Date.now() + expiresIn * 1000;
+    this.#issuedAt = now;
+    this.#expiresAt = now + Math.round(Math.max(0.05, Number(expiresIn) || 3600) * 1000);
+    const delay = Math.max(20, Math.min(this.#expiresAt - now - this.#marginMs(), 2147483647));
+    this.#timer = setTimeout(() => this.clear('expired'), delay);
+    this.#timer?.unref?.();
   }
 
   getToken() {
     if (!this.#token) return null;
-    if (Date.now() > this.#expiresAt - 15000) return null;
+    if (Date.now() >= this.#expiresAt - this.#marginMs()) { this.clear('expired'); return null; }
     return this.#token;
   }
 
-  getUser() {
-    return this.#user;
+  getUser() { return this.getToken() ? this.#user : null; }
+  getExpiresAt() { return this.getToken() ? this.#expiresAt : 0; }
+  getRemainingSeconds() { return this.getToken() ? Math.max(0, Math.floor((this.#expiresAt - Date.now()) / 1000)) : 0; }
+  isAuthenticated() { return Boolean(this.getToken()); }
+
+  onExpired(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this.#listeners.add(fn);
+    return () => this.#listeners.delete(fn);
   }
 
-  isAuthenticated() {
-    return Boolean(this.getToken());
-  }
-
-  clear() {
+  clear(reason = '') {
+    this.#stopTimer();
+    const had = Boolean(this.#token || this.#user);
     this.#token = null;
     this.#user = null;
+    this.#issuedAt = 0;
     this.#expiresAt = 0;
+    scrubLegacyTokenStorage();
+    if (had && reason) {
+      for (const fn of Array.from(this.#listeners)) { try { fn(reason); } catch { /* ignore */ } }
+    }
   }
 }
 

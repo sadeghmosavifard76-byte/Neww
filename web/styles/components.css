@@ -5395,6 +5395,7 @@ button.kpi-card:hover {
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-height: 76px;
   padding: 10px 8px;
   border-radius: 14px;
   border: 1px solid var(--border);
@@ -5474,13 +5475,15 @@ button.kpi-card:hover {
 .ws-link-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink-muted);
-  font-size: 0.76rem;
+  font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -5492,9 +5495,32 @@ button.kpi-card:hover {
 }
 
 .ws-link-pill.is-active {
-  background: var(--maroon);
-  border-color: var(--maroon);
-  color: #fff;
+  background: var(--burgundy);
+  border-color: var(--burgundy);
+  color: var(--warm-white);
+}
+
+.file-btn-label {
+  cursor: pointer;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.db-progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-tint);
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.db-progress-bar {
+  height: 100%;
+  background: var(--burgundy);
+  transition: width 0.18s ease;
 }
 
 /* صفحه ورود اجباری */

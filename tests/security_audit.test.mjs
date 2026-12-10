@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 import {
@@ -13,6 +14,7 @@ import {
   safeJsonParse,
   sessionStore,
 } from '../web/src/core/security.js';
+import { displayJalali } from '../web/src/core/jalali.js';
 import { store } from '../web/src/core/store.js';
 import { buildOrdersTsvString } from '../web/src/services/importExport.js';
 import { buildSellerLinkUrl } from '../web/src/modules/ordersLinkModal.js';
@@ -411,4 +413,153 @@ test('server.mjs Prompt 2 verification: viewer RBAC 403, missing expectedRev 409
     await srv.stop();
   }
 });
+
+test('displayJalali neutralizes HTML/XSS payloads while preserving Jalali dates', () => {
+  assert.equal(displayJalali('1405/09/20'), '۱۴۰۵/۰۹/۲۰');
+  assert.equal(displayJalali(''), '—');
+  const injected = displayJalali(`<img src=x onerror="alert(1)">'`);
+  assert.equal(injected.includes('<'), false);
+  assert.equal(injected.includes('>'), false);
+  assert.equal(injected.includes('"'), false);
+  assert.equal(injected.includes("'"), false);
+  assert.ok(injected.includes('&lt;img'));
+  assert.ok(injected.includes('&#39;'));
+});
+
+test('MemorySessionStore auto-expires token, clears user, notifies listeners, and scrubs legacy localStorage keys', async () => {
+  const prevStorage = globalThis.localStorage;
+  const map = new Map([['emperor_token', 'leaked_old_token'], ['accessToken', 'leaked_2']]);
+  globalThis.localStorage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+
+  const reasons = [];
+  const off = sessionStore.onExpired((r) => reasons.push(r));
+  try {
+    sessionStore.set({
+      accessToken: 'short_lived_tok',
+      user: { email: 'admin@test.local', role: 'admin' },
+      expiresIn: 0.08,
+    });
+    assert.equal(map.has('emperor_token'), false);
+    assert.equal(map.has('accessToken'), false);
+    assert.equal(sessionStore.isAuthenticated(), true);
+    assert.equal(sessionStore.getUser()?.role, 'admin');
+
+    await new Promise((r) => setTimeout(r, 140));
+
+    assert.equal(sessionStore.isAuthenticated(), false);
+    assert.equal(sessionStore.getToken(), null);
+    assert.equal(sessionStore.getUser(), null);
+    assert.deepEqual(reasons, ['expired']);
+  } finally {
+    off();
+    sessionStore.clear();
+    globalThis.localStorage = prevStorage;
+  }
+});
+
+test('server.mjs rejects weak/default ADMIN_PASSWORD and closes login with 503', async () => {
+  const srv = startTestServer({ ADMIN_PASSWORD: 'admin123', STAFF_PASSWORD: '', VIEWER_PASSWORD: '' });
+  await srv.ready;
+  try {
+    const health = await (await fetch(`${srv.baseUrl}/api/v1/health`)).json();
+    assert.equal(health.ok, true);
+    assert.equal(health.authConfigured, false);
+
+    const loginRes = await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@test.local', password: 'admin123' }),
+    });
+    assert.equal(loginRes.status, 503);
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('server.mjs scrypt pre-hash auth, encrypted backups, admin-only download, path traversal blocks, and /api/ai 404', async () => {
+  const rawAdminPass = 'EmperorStrong#2026';
+  const saltHex = crypto.randomBytes(16).toString('hex');
+  const hashHex = crypto.scryptSync(rawAdminPass, Buffer.from(saltHex, 'hex'), 64, { N: 16384, r: 8, p: 1 }).toString('hex');
+  const preHashed = `scrypt$${saltHex}$${hashHex}`;
+
+  const srv = startTestServer({ ADMIN_PASSWORD: preHashed });
+  await srv.ready;
+  try {
+    // 1. Pre-hashed scrypt password works for admin login
+    const adminLoginRes = await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@test.local', password: rawAdminPass }),
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const { accessToken: adminToken } = await adminLoginRes.json();
+
+    const staffLoginRes = await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'staff@test.local', password: 'StaffTestPassword!99' }),
+    });
+    const { accessToken: staffToken } = await staffLoginRes.json();
+
+    // Seed sensitive customer data
+    await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        expectedRev: 1,
+        publicPart: { orders: [{ id: 'ord_secret', customerName: 'زهرا محمدی محرمانه', phone: '09123456789' }] },
+        privatePart: {},
+      }),
+    });
+
+    // 2. Create AES-256-GCM encrypted backup on server
+    const backupRes = await fetch(`${srv.baseUrl}/api/v1/backups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ encrypt: true, passphrase: 'BackupSecretKey!2026' }),
+    });
+    assert.equal(backupRes.status, 201);
+    const backupJson = await backupRes.json();
+    assert.equal(backupJson.encrypted, true);
+    assert.match(backupJson.file, /^backup_[A-Za-z0-9_-]+\.json\.enc$/);
+
+    // 3. Admin can download backup and ciphertext does not expose customer PII in plaintext
+    const dlAdmin = await fetch(`${srv.baseUrl}/api/v1/backups/${encodeURIComponent(backupJson.file)}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(dlAdmin.status, 200);
+    const encBody = await dlAdmin.text();
+    const encParsed = JSON.parse(encBody);
+    assert.equal(encParsed.alg, 'aes-256-gcm');
+    assert.equal(encBody.includes('زهرا محمدی'), false);
+    assert.equal(encBody.includes('09123456789'), false);
+
+    // 4. Non-admin download rejected with 403
+    const dlStaff = await fetch(`${srv.baseUrl}/api/v1/backups/${encodeURIComponent(backupJson.file)}`, {
+      headers: { Authorization: `Bearer ${staffToken}` },
+    });
+    assert.equal(dlStaff.status, 403);
+
+    // 5. Path traversal on backups & static dotfiles blocked
+    const travRes = await fetch(`${srv.baseUrl}/api/v1/backups/..%2Fdb.json`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(travRes.status, 400);
+
+    const envRes = await fetch(`${srv.baseUrl}/.env`);
+    assert.equal(envRes.status, 403);
+
+    // 6. Unknown /api/ai/* route returns 404 JSON (never falls through to index.html)
+    const aiRes = await fetch(`${srv.baseUrl}/api/ai/chat`, { method: 'POST' });
+    assert.equal(aiRes.status, 404);
+    assert.ok(aiRes.headers.get('content-type')?.includes('application/json'));
+  } finally {
+    await srv.stop();
+  }
+});
+
 

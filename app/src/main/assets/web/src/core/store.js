@@ -18,8 +18,11 @@ const BACKUP_DB_NAME = 'EmperorLeatherBackupsV4';
 const BACKUP_STORE_NAME = 'snapshots';
 const KV_STORE_NAME = 'kv';
 export const LIVE_STATE_KV_KEY = 'emperor_leather_big';
-const LEGACY_LIVE_STATE_KV_KEY = 'app_state_v4';
+export const LEGACY_LIVE_STATE_KV_KEY = 'app_state_v4';
 export const PERSIST_DEBOUNCE_MS = 400;
+export const MAX_SNAPSHOTS = 10;
+export const AUDIT_LOG_MAX = 100;
+export const PROTECTED_SNAPSHOT_KEYS = Object.freeze(['snap_pre-legacy-migration', 'snap_pre-cleanup']);
 
 const TRACKED_SECTIONS = [
   'orders',
@@ -323,16 +326,18 @@ function createStarterState() {
       : [],
     customers: demoCustomers,
     calls: demoCalls,
-    expenses: [
-      {
-        id: 'exp_1',
-        date: today,
-        category: 'بسته‌بندی و کارتن',
-        title: 'خرید جعبه چرم و ساک دستی ماهانه',
-        amount: 1200000,
-        recurring: true,
-      },
-    ],
+    expenses: APP_CONFIG.features.enableSampleDataOnEmpty
+      ? [
+          {
+            id: 'exp_1',
+            date: today,
+            category: 'بسته‌بندی و کارتن',
+            title: 'خرید جعبه چرم و ساک دستی ماهانه',
+            amount: 1200000,
+            recurring: true,
+          },
+        ]
+      : [],
     accountingSettings: {
       commissionRate: 5,
       taxRate: 0,
@@ -1098,6 +1103,9 @@ export class AppStore {
           } catch {
             // ignore
           }
+          if (migratedLegacyKey) {
+            await deleteKvRecord(LEGACY_LIVE_STATE_KV_KEY);
+          }
         }
       }
 
@@ -1137,8 +1145,8 @@ export class AppStore {
         actor: this.#state.settings.operatorName || 'کاربر',
         action: auditAction,
       });
-      if (this.#state.auditLog.length > 300) {
-        this.#state.auditLog.length = 300;
+      if (this.#state.auditLog.length > AUDIT_LOG_MAX) {
+        this.#state.auditLog.length = AUDIT_LOG_MAX;
       }
       this.#dirtySections.add('auditLog');
     }
@@ -1179,6 +1187,9 @@ export class AppStore {
         actor: this.#state.settings.operatorName || 'کاربر',
         action: auditAction,
       });
+      if (this.#state.auditLog.length > AUDIT_LOG_MAX) {
+        this.#state.auditLog.length = AUDIT_LOG_MAX;
+      }
     }
     this.#dirtySections.add('*');
     this.#persist();
@@ -1289,7 +1300,7 @@ export class AppStore {
   }
 
   /**
-   * ذخیره اسنپ‌شات خودکار در IndexedDB (بکاپ روزانه و اسنپ‌شات برگشت بدون اشغال localStorage)
+   * ذخیره اسنپ‌شات خودکار در IndexedDB (بکاپ روزانه و اسنپ‌شات برگشت با سقف حداکثر MAX_SNAPSHOTS نسخه)
    */
   async saveSnapshot(label = toJalaliISO(), extra = null) {
     const key = `snap_${label}`;
@@ -1301,18 +1312,104 @@ export class AppStore {
       extra: extra ? JSON.stringify(extra) : '',
     };
     this.#memorySnapshots.set(key, record);
+    if (globalThis.indexedDB) {
+      try {
+        const db = await openBackupDb();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(BACKUP_STORE_NAME, 'readwrite');
+          tx.objectStore(BACKUP_STORE_NAME).put(record);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch {
+        // fallback kept in memorySnapshots
+      }
+    }
+    await this.pruneSnapshots(MAX_SNAPSHOTS);
+    return true;
+  }
+
+  async deleteSnapshot(key) {
+    if (!key) return false;
+    this.#memorySnapshots.delete(key);
     if (!globalThis.indexedDB) return true;
     try {
       const db = await openBackupDb();
       return await new Promise((resolve, reject) => {
         const tx = db.transaction(BACKUP_STORE_NAME, 'readwrite');
-        tx.objectStore(BACKUP_STORE_NAME).put(record);
+        tx.objectStore(BACKUP_STORE_NAME).delete(key);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => reject(tx.error);
       });
     } catch {
-      return true;
+      return false;
     }
+  }
+
+  /**
+   * حذف ایمن اسنپ‌شات‌های قدیمی‌تر از سقف مجاز (با اولویت حفظ نسخه‌های برگشت بحرانی)
+   */
+  async pruneSnapshots(maxKeep = MAX_SNAPSHOTS) {
+    const limit = Math.max(1, Number(maxKeep) || MAX_SNAPSHOTS);
+    const all = await this.listSnapshots();
+    if (all.length <= limit) {
+      return { removedCount: 0, removedKeys: [], freedBytes: 0, remaining: all.length };
+    }
+    const protectedSet = new Set(PROTECTED_SNAPSHOT_KEYS);
+    const protectedItems = all.filter((s) => protectedSet.has(s.key));
+    const regularItems = all.filter((s) => !protectedSet.has(s.key));
+    const keepRegularCount = Math.max(0, limit - protectedItems.length);
+    const toRemove = regularItems.slice(keepRegularCount);
+
+    let freedBytes = 0;
+    const removedKeys = [];
+    for (const item of toRemove) {
+      const bytes = (item.payload?.length || 0) + (item.extra?.length || 0);
+      await this.deleteSnapshot(item.key);
+      removedKeys.push(item.key);
+      freedBytes += bytes;
+    }
+    return {
+      removedCount: removedKeys.length,
+      removedKeys,
+      freedBytes,
+      remaining: all.length - removedKeys.length,
+    };
+  }
+
+  async inspectLegacyKvRecord() {
+    const rec = await readKvRecord(LEGACY_LIVE_STATE_KV_KEY);
+    if (!rec) return { exists: false, bytes: 0, liveExists: Boolean(await readKvRecord(LIVE_STATE_KV_KEY)) };
+    const liveRec = await readKvRecord(LIVE_STATE_KV_KEY);
+    return {
+      exists: true,
+      bytes: JSON.stringify(rec).length,
+      liveExists: Boolean(liveRec?.payload),
+    };
+  }
+
+  async deleteLegacyKvRecordIfSafe() {
+    const liveRec = await readKvRecord(LIVE_STATE_KV_KEY);
+    if (!liveRec?.payload) {
+      return { deleted: false, bytes: 0 };
+    }
+    const oldRec = await readKvRecord(LEGACY_LIVE_STATE_KV_KEY);
+    if (!oldRec) return { deleted: false, bytes: 0 };
+    const bytes = JSON.stringify(oldRec).length;
+    const ok = await deleteKvRecord(LEGACY_LIVE_STATE_KV_KEY);
+    return { deleted: ok, bytes: ok ? bytes : 0 };
+  }
+
+  trimAuditLog(maxKeep = AUDIT_LOG_MAX) {
+    const limit = Math.max(10, Number(maxKeep) || AUDIT_LOG_MAX);
+    const beforeCount = Array.isArray(this.#state.auditLog) ? this.#state.auditLog.length : 0;
+    if (beforeCount <= limit) return { removedCount: 0, freedBytes: 0, beforeCount, afterCount: beforeCount };
+    const removed = this.#state.auditLog.slice(limit);
+    const freedBytes = JSON.stringify(removed).length;
+    this.update((s) => {
+      s.auditLog = s.auditLog.slice(0, limit);
+    }, '', ['auditLog']);
+    return { removedCount: removed.length, freedBytes, beforeCount, afterCount: limit };
   }
 
   async listSnapshots() {
@@ -1422,6 +1519,21 @@ async function readKvRecord(key) {
     });
   } catch {
     return null;
+  }
+}
+
+async function deleteKvRecord(key) {
+  if (!globalThis.indexedDB) return false;
+  try {
+    const db = await openBackupDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(KV_STORE_NAME, 'readwrite');
+      tx.objectStore(KV_STORE_NAME).delete(key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    return false;
   }
 }
 

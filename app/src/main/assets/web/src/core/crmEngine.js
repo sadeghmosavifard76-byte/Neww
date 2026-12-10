@@ -31,9 +31,11 @@ const CRM_KEYS = Object.freeze({
   calls: 'emperor_calls_v4',
   cd: 'emperor_cd_v4',
   codes: 'emperor_codes_v4',
-  tpl: 'emperor_tpl_v4',
   uiDetails: 'emperor_profile_details_v4',
 });
+
+/** کلید منسوخ CRM که هیچ بخشی از برنامه آن را نمی‌خواند یا نمی‌نویسد */
+export const DEAD_CRM_LS_KEYS = Object.freeze(['emperor_tpl_v4']);
 
 const SOURCE_FLAGS = Object.freeze([
   { bit: 1, label: 'دفترچه کل' },
@@ -933,6 +935,88 @@ class CrmRepository {
     const cur = this.getDetailsOpenState();
     cur[sectionKey] = Boolean(isOpen);
     writeLs(CRM_KEYS.uiDetails, cur);
+  }
+
+  /**
+   * شناسایی رکوردهای کاملاً خالی در مخزن CRM (بدون دست زدن به هیچ مشتری، تولد، یادداشت، تماس یا کد)
+   */
+  inspectLowRiskBloat() {
+    const d = this.#data || {};
+    const emptyCrmKeys = Object.entries(d.crm || {})
+      .filter(([, v]) => !v || (typeof v === 'object' && !v.mmdd && !v.full))
+      .map(([k]) => k);
+    const emptyCxKeys = Object.entries(d.cx || {})
+      .filter(([, v]) => {
+        if (!v || typeof v !== 'object') return true;
+        return (
+          !v.name &&
+          !v.city &&
+          !v.instagram &&
+          !v.note &&
+          !v.del &&
+          (!Array.isArray(v.expenses) || v.expenses.length === 0)
+        );
+      })
+      .map(([k]) => k);
+    const emptyOmKeys = Object.entries(d.om || {})
+      .filter(([, v]) => {
+        if (!v || typeof v !== 'object') return true;
+        return Object.entries(v).every(([ek, ev]) => ek === 'u' || ev === '' || ev === null || ev === undefined);
+      })
+      .map(([k]) => k);
+    const emptyCdKeys = Object.entries(d.cd || {})
+      .filter(([, v]) => {
+        if (!v || typeof v !== 'object') return true;
+        const hasTaste = v.taste && typeof v.taste === 'object' && Object.values(v.taste).some((tv) => Boolean(tv));
+        return (
+          !Number(v.sourceMask) &&
+          !v.feedback &&
+          !v.nextCall &&
+          !v.questionnaire &&
+          !v.referredBy &&
+          !(Number(v.referralsCount) > 0) &&
+          (!Array.isArray(v.notes) || v.notes.length === 0) &&
+          (!Array.isArray(v.altPhones) || v.altPhones.length === 0) &&
+          !hasTaste
+        );
+      })
+      .map(([k]) => k);
+
+    const estBytes =
+      emptyCrmKeys.reduce((s, k) => s + k.length + JSON.stringify(d.crm[k] ?? null).length + 4, 0) +
+      emptyCxKeys.reduce((s, k) => s + k.length + JSON.stringify(d.cx[k] ?? null).length + 4, 0) +
+      emptyOmKeys.reduce((s, k) => s + k.length + JSON.stringify(d.om[k] ?? null).length + 4, 0) +
+      emptyCdKeys.reduce((s, k) => s + k.length + JSON.stringify(d.cd[k] ?? null).length + 4, 0);
+
+    return {
+      emptyCrmCount: emptyCrmKeys.length,
+      emptyCxCount: emptyCxKeys.length,
+      emptyOmCount: emptyOmKeys.length,
+      emptyCdCount: emptyCdKeys.length,
+      totalCount: emptyCrmKeys.length + emptyCxKeys.length + emptyOmKeys.length + emptyCdKeys.length,
+      estimatedBytes: estBytes,
+      keys: { emptyCrmKeys, emptyCxKeys, emptyOmKeys, emptyCdKeys },
+    };
+  }
+
+  /**
+   * پاک‌سازی ایمن رکوردهای کاملاً خالی در CRM (فقط ریسک کم)
+   */
+  pruneLowRiskBloat() {
+    const info = this.inspectLowRiskBloat();
+    if (info.totalCount === 0) return { removedCount: 0, freedBytes: 0 };
+    const beforeBytes = JSON.stringify(this.#data).length;
+    this.mutate((d) => {
+      for (const k of info.keys.emptyCrmKeys) delete d.crm[k];
+      for (const k of info.keys.emptyCxKeys) delete d.cx[k];
+      for (const k of info.keys.emptyOmKeys) delete d.om[k];
+      for (const k of info.keys.emptyCdKeys) delete d.cd[k];
+    });
+    const afterBytes = JSON.stringify(this.#data).length;
+    return {
+      removedCount: info.totalCount,
+      freedBytes: Math.max(0, beforeBytes - afterBytes),
+    };
   }
 }
 

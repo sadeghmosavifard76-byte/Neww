@@ -1,136 +1,23 @@
 /**
- * ماژول «ابزارها، اتصال به سرور، اعضا و دسترسی‌ها، پشتیبان‌گیری و تنظیمات»
+ * ماژول «🔐 حساب و دسترسی‌ها»
  *
- * طراحی ساده، منظم و موبایل‌محور (۳۹۰ پیکسل به بالا):
- * - کارت کوچک «اتصال به سرور» با نقطه وضعیت و دکمه‌های بزرگ و هم‌اندازه
- * - «اعضا و دسترسی‌ها» با کارت‌های خوانای هر عضو + صفحه ویرایش دسترسی با ۴ سطح انتخابی،
- *   دکمه‌های آماده، کپی از عضو دیگر، کلید «اطلاعات خصوصی»، جستجو و نوار ثابت پایین
- * - حفظ کامل شناسه‌ها (id)، data-attributeها و منطق ورود، همگام‌سازی و مجوزها
+ * متمرکز بر:
+ * - ورود و خروج حساب سرور
+ * - اعضا و دسترسی‌ها (۴ سطح ساده + کلید اطلاعات خصوصی)
+ * - نام و نقش شما و گزارش فعالیت‌ها
+ * - قالب‌های پیام آماده، فهرست‌های پایه فروشگاه، هشدارها و ویجت من
+ *
+ * تمام امور همگام‌سازی، پشتیبان‌گیری، بازیابی، بایگانی و تنظیمات سرور در صفحه «داده و پشتیبان» است.
  */
 
 import { esc, cleanText, uid, ROLE_PRESETS, can, sessionStore } from '../core/security.js';
-import { faNumber, formatToman, displayJalali } from '../core/jalali.js';
-import {
-  ordersMetaRepo,
-  previewLegacyBackupMigrationAsync,
-  commitLegacyBackupMigration,
-  rollbackLegacyBackupMigration,
-} from '../core/ordersEngine.js';
-import { crmRepo } from '../core/crmEngine.js';
-import { downloadBlob, exportFullBackupJson, parseBackupJson } from '../services/importExport.js';
+import { faNumber } from '../core/jalali.js';
+import { ordersMetaRepo } from '../core/ordersEngine.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
-import { openSupabaseCustomerSyncModal } from './supabaseSyncModal.js';
 
-let pendingMigrationPreview = null;
-let pendingMigrationFileName = '';
-let pendingMigrationFileSize = 0;
-let migrationBusy = false;
-let migrationProgress = null;
-let lastMigrationReport = null;
-const openToolCards = new Set();
+const openToolCards = new Set(['auth']);
 let pendingScrollCard = '';
-
-function formatFileSizeFa(bytes) {
-  const n = Number(bytes) || 0;
-  if (n >= 1024 * 1024) return `${faNumber((n / (1024 * 1024)).toFixed(2))} مگابایت`;
-  if (n >= 1024) return `${faNumber(Math.round(n / 1024))} کیلوبایت`;
-  return `${faNumber(n)} بایت`;
-}
-
-function buildMigrationPreviewRowsHtml(preview) {
-  const cats = preview?.categories || {};
-  const crmParts = cats.crmData?.parts || {};
-  const bucketNames = (cats.unmapped?.buckets || []).map((b) => b.key).join('، ');
-  const list = [
-    { label: 'سفارش‌ها (orders)', s: cats.orders },
-    { label: 'مرسوله‌های پستی (ships)', s: cats.ships },
-    { label: 'تماس‌های پیگیری (calls)', s: cats.calls },
-    { label: 'CRM · تولد مشتریان (crm)', s: crmParts.crm },
-    { label: 'CRM · پروفایل دستی (cx)', s: crmParts.cx },
-    { label: 'CRM · سلیقه و پرسشنامه (cd)', s: crmParts.cd },
-    { label: 'CRM · یادآوری‌ها (rem)', s: crmParts.rem },
-    { label: 'CRM · متای سفارش (om)', s: crmParts.om },
-    { label: 'CRM · کدهای ثابت (codes)', s: crmParts.codes },
-    { label: 'CRM · تماس‌های خط (pbxCalls)', s: crmParts.pbxCalls },
-  ];
-  if ((cats.templates?.inFile || 0) > 0) {
-    list.push({ label: 'قالب‌های پیام (از unmapped.tpl)', s: cats.templates });
-  }
-  list.push({
-    label: bucketNames ? `آرشیو نگاشت‌نشده (${bucketNames})` : 'آرشیو نگاشت‌نشده (legacyArchive)',
-    s: cats.unmapped,
-  });
-
-  return list
-    .map(({ label, s }) => {
-      const inFile = s?.inFile ?? 0;
-      const newCount = s?.newCount ?? 0;
-      const dupCount = s?.duplicateCount ?? 0;
-      const rejCount = s?.rejectedCount ?? 0;
-      return `
-        <tr>
-          <td>${esc(label)}</td>
-          <td>${faNumber(inFile)}</td>
-          <td><strong>${faNumber(newCount)}</strong></td>
-          <td>${faNumber(dupCount)}</td>
-          <td>${rejCount > 0 ? `<span class="pill pill-danger">${faNumber(rejCount)}</span>` : faNumber(0)}</td>
-        </tr>`;
-    })
-    .join('');
-}
-
-function buildNotImportedListHtml(notImported, downloadBtnId = '', openByDefault = true) {
-  const items = Array.isArray(notImported) ? notImported : [];
-  if (!items.length) {
-    return '<p class="small ok mt-2">✓ همه رکوردهای فایل آماده ورود هستند و هیچ موردی رد یا حذف نمی‌شود.</p>';
-  }
-  return `
-    <details class="mt-2" ${openByDefault ? 'open' : ''}>
-      <summary class="small fw-bold" style="cursor:pointer;">
-        ⚠️ فهرست کامل مواردی که وارد نمی‌شوند (${faNumber(items.length)} مورد — هیچ داده‌ای بی‌صدا حذف نشده است)
-      </summary>
-      <div class="table-wrap scroll-y-md mt-2">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>دسته</th>
-              <th>نام مشتری / شناسه</th>
-              <th>تاریخ</th>
-              <th>مبلغ (تومان)</th>
-              <th>دلیل</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${items
-              .map((r) => {
-                const nameAndId = r.customerName
-                  ? `${esc(r.customerName)}${r.id ? `<div class="mono small muted">${esc(r.id)}</div>` : ''}`
-                  : `<span class="mono small">${esc(r.ref || r.id || '—')}</span>`;
-                const amtCell =
-                  r.amount !== null && r.amount !== undefined && Number.isFinite(Number(r.amount))
-                    ? formatToman(r.amount)
-                    : '—';
-                return `
-              <tr>
-                <td class="small">${esc(r.categoryLabel || r.category || '—')}</td>
-                <td class="small">${nameAndId}</td>
-                <td class="small mono">${esc(r.date || '—')}</td>
-                <td class="small">${amtCell}</td>
-                <td class="small">${esc(r.reason || 'نامعتبر')}</td>
-              </tr>`;
-              })
-              .join('')}
-          </tbody>
-        </table>
-      </div>
-      ${
-        downloadBtnId
-          ? `<div class="mt-2"><button type="button" class="btn btn-sm" id="${esc(downloadBtnId)}">دانلود فهرست کامل موارد واردنشده (JSON)</button></div>`
-          : ''
-      }
-    </details>`;
-}
 
 export function openToolsCard(cardKey) {
   if (!cardKey) return;
@@ -837,30 +724,25 @@ function openUserPermsModal(ctx, user) {
 }
 
 /* ============================================================================
- * نمای اصلی صفحه «ابزارها»
+ * نمای اصلی صفحه «حساب و دسترسی‌ها»
  * ============================================================================ */
 
 export async function renderToolsView(root, ctx) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
   const isAdmin = role.role === 'admin' || can(role, 'admin.roles');
-  const snapshots = await ctx.store.listSnapshots();
   const isAuthed = sessionStore.isAuthenticated();
   const sessUser = sessionStore.getUser();
   const userEmail = sessUser?.email || '';
-  const archivedOrders = state.orders.filter((o) => o.archived);
-  const archivedCustomers = state.customers.filter((c) => c.archived);
   const alerts = state.settings.alerts || { enabled: true, sound: true, showUnshipped: true, showMissed: true, showBirthdays: true };
   const dial = state.settings.dial || { enabled: true, side: 'left' };
   const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
-  const preMigrationSnap = snapshots.find((s) => s.key === 'snap_pre-legacy-migration');
 
-  const isLocalMode = state.settings.backendMode === 'local';
-  const connStatusTone = isLocalMode || isAuthed ? 'ok' : 'warn';
-  const connStatusLabel = isLocalMode ? 'ذخیره روی دستگاه' : isAuthed ? 'متصل' : 'نیاز به ورود';
+  const isLocalMode = state.settings.backendMode !== 'rest';
+  const authStatusTone = isLocalMode || isAuthed ? 'ok' : 'warn';
+  const authStatusLabel = isLocalMode ? 'حالت محلی' : isAuthed ? 'وارد شده' : 'نیاز به ورود';
 
   const activeRoleLabel = ROLE_PRESETS[normalizeRoleKey(state.settings.activeRoleKey)]?.label || role.label || 'مدیر کل';
-  const totalArchived = archivedOrders.length + archivedCustomers.length;
   const usersList = state.users || [];
 
   const isOpen = (key) => openToolCards.has(key);
@@ -875,357 +757,68 @@ export async function renderToolsView(root, ctx) {
   `;
 
   root.innerHTML = `
-    <div class="tools-stack">
-      ${secHead('☁️', 'سرور، پشتیبان‌گیری و انتقال داده')}
+    <div class="ws-link-strip" role="navigation" aria-label="بخش‌های سیستم">
+      <button type="button" class="ws-link-pill" id="tools-nav-data">💾 داده و پشتیبان</button>
+      <span class="ws-link-pill is-active">🔐 حساب و دسترسی‌ها</span>
+    </div>
 
-      <!-- ۱. اتصال به سرور و Supabase -->
-      <details class="tool-acc" data-tool-card="sync" ${isOpen('sync') ? 'open' : ''}>
+    <div class="tools-stack">
+      ${secHead('🔐', 'حساب کاربری، تیم و دسترسی‌ها')}
+
+      <!-- ۱. ورود و حساب سرور -->
+      <details class="tool-acc" data-tool-card="auth" ${isOpen('auth') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">☁️</span>
-            <span>اتصال به سرور و Supabase</span>
+            <span class="tool-acc-icon" aria-hidden="true">🔐</span>
+            <span>ورود و حساب کاربری سرور</span>
           </span>
           <span class="tool-acc-end">
-            <span class="tool-status ${esc(connStatusTone)}">
+            <span class="tool-status ${esc(authStatusTone)}">
               <span class="tool-dot" aria-hidden="true"></span>
-              ${esc(connStatusLabel)}
+              ${esc(authStatusLabel)}
             </span>
             <span class="tool-acc-chev" aria-hidden="true">▾</span>
           </span>
         </summary>
         <div class="tool-acc-body">
-          <p class="small muted">تغییرات دو دستگاه با هم ادغام می‌شود و اطلاعات پاک‌شده دوباره برنمی‌گردد.</p>
-
-          <form id="backend-form" class="stack">
-            <div class="field">
-              <label for="bk-mode">روش ذخیره اطلاعات</label>
-              <select class="select" id="bk-mode">
-                <option value="local" ${isLocalMode ? 'selected' : ''}>ذخیره روی همین دستگاه (آفلاین)</option>
-                <option value="rest" ${!isLocalMode ? 'selected' : ''}>اتصال به سرور فروشگاه (چند دستگاه)</option>
-              </select>
-            </div>
-
-            <div class="field" id="grp-rest-url" ${isLocalMode ? 'hidden' : ''}>
-              <label for="bk-rest-url">آدرس سرور فروشگاه</label>
-              <div class="toolbar">
-                <input class="input ltr flex-1" id="bk-rest-url" placeholder="/api/v1 یا آدرس سایت شما" value="${esc(state.settings.domesticBaseUrl || '/api/v1')}" />
-                <button type="button" class="btn btn-sm" id="bk-fill-self">همین سرور</button>
-              </div>
-            </div>
-
-            <div class="tool-btn-grid-2">
-              <button type="button" class="btn btn-lg-eq" id="bk-test-btn">تست اتصال</button>
-              <button type="button" class="btn btn-lg-eq" id="bk-push-btn">ارسال به سرور</button>
-              <button type="button" class="btn btn-lg-eq" id="bk-pull-btn">دریافت از سرور</button>
-              <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره</button>
-            </div>
-            <button type="button" class="btn btn-gold btn-lg-eq" id="bk-supabase-btn">
-              ☁️ اتصال و استخراج دقیق مشتریان و خریدها از Supabase
-            </button>
-          </form>
-
           ${
             !isLocalMode
-              ? `<hr class="divider" />
-                 <form id="auth-form" class="stack auth-login-card">
+              ? `<form id="auth-form" class="stack auth-login-card">
                    <div class="auth-brand-head">
                      <img src="./assets/emperor-logo.webp" alt="لوگوی امپراطور چرم" class="auth-brand-logo" width="52" height="52" />
                      <div>
-                       <strong class="auth-brand-title">ورود به حساب امپراطور چرم</strong>
-                       <div class="small muted">اتصال امن به سرور و همگام‌سازی چند دستگاه</div>
+                       <strong class="auth-brand-title">حساب کاربری امپراطور چرم</strong>
+                       <div class="small muted">ورود امن به سرور فروشگاه برای همگام‌سازی دستگاه‌ها</div>
                      </div>
                    </div>
                    ${
                      isAuthed
                        ? `<div class="toolbar justify-between">
                             <span class="tool-status ok"><span class="tool-dot"></span>${esc(userEmail)}</span>
-                            <div class="toolbar">
-                              ${sessUser?.role === 'admin' ? '<button type="button" class="btn btn-sm" id="bk-server-backup">پشتیبان سرور</button>' : ''}
-                              <button type="button" class="btn btn-sm btn-danger" id="auth-logout-btn">خروج</button>
-                            </div>
+                            <button type="button" class="btn btn-sm btn-danger" id="auth-logout-btn">خروج از حساب</button>
                           </div>`
                        : `<div class="form-grid-2">
                             <input class="input ltr" id="auth-email" type="email" required placeholder="ایمیل" />
                             <input class="input ltr" id="auth-pass" type="password" required placeholder="رمز عبور" />
                           </div>
-                          <button type="submit" class="btn btn-gold btn-lg-eq">ورود به سرور</button>`
+                          <button type="submit" class="btn btn-gold btn-lg-eq">ورود به حساب سرور</button>`
                    }
                  </form>`
-              : ''
+              : `<div class="auth-login-card stack">
+                   <div class="auth-brand-head">
+                     <img src="./assets/emperor-logo.webp" alt="لوگوی امپراطور چرم" class="auth-brand-logo" width="52" height="52" />
+                     <div>
+                       <strong class="auth-brand-title">در حال کار روی همین دستگاه (آفلاین)</strong>
+                       <div class="small muted">برای ورود به حساب سرور و اتصال چند دستگاه، روش ذخیره را از «داده و پشتیبان» روی سرور بگذارید.</div>
+                     </div>
+                   </div>
+                   <button type="button" class="btn btn-lg-eq" id="tools-go-server-cfg">تنظیم اتصال به سرور در داده و پشتیبان ←</button>
+                 </div>`
           }
         </div>
       </details>
 
-      <!-- ۲. پشتیبان‌گیری و بازیابی (JSON) -->
-      <details class="tool-acc" data-tool-card="backup" ${isOpen('backup') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">💾</span>
-            <span>پشتیبان‌گیری و بازیابی (JSON)</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status">${faNumber(snapshots.length)} نسخه ذخیره</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-primary btn-lg-eq" id="bk-snap-now">ذخیره نسخه فوری</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-dl-json">دانلود فایل پشتیبان</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-up-json">بارگذاری / بازیابی از فایل</button>
-          </div>
-
-          <p class="small muted">نسخه‌های خودکار روی همین دستگاه (${faNumber(snapshots.length)} مورد):</p>
-          ${
-            snapshots.length
-              ? `<div class="stack">
-                  ${snapshots
-                    .slice(0, 5)
-                    .map(
-                      (sp) => `
-                    <div class="tool-member-row">
-                      <span class="small">${esc(sp.label || sp.key)} · ${esc(new Date(sp.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
-                      <button type="button" class="btn btn-sm" data-snap-restore="${esc(sp.key)}">↩ بازگردانی</button>
-                    </div>`
-                    )
-                    .join('')}
-                </div>`
-              : '<p class="small muted">هنوز نسخه‌ای ذخیره نشده است.</p>'
-          }
-        </div>
-      </details>
-
-      <!-- ۳. انتقال اطلاعات از نسخه قدیمی -->
-      <details class="tool-acc" data-tool-card="migration" ${isOpen('migration') || pendingMigrationPreview || lastMigrationReport || migrationBusy ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">🚚</span>
-            <span>انتقال اطلاعات از نسخه قدیمی</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status ${pendingMigrationPreview || lastMigrationReport ? 'ok' : migrationBusy ? 'warn' : ''}">
-              ${
-                migrationBusy
-                  ? 'در حال پردازش...'
-                  : pendingMigrationPreview
-                    ? 'آماده تأیید'
-                    : lastMigrationReport
-                      ? 'انتقال انجام شد'
-                      : 'پشتیبان کامل'
-              }
-            </span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <p class="small muted">
-            سفارش‌ها، مرسوله‌ها، تماس‌ها، داده‌های CRM (تولد، پروفایل، سلیقه، یادآوری، متا، کدها و خط تلفن) و داده‌های نگاشت‌نشده (آرشیو) را بدون تکراری، با تبدیل خودکار ریال به تومان و ذخیره نسخه برگشت منتقل می‌کند.
-          </p>
-          <input type="file" id="legacy-mig-file" accept=".json,application/json" hidden />
-          <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-gold btn-lg-eq" id="legacy-mig-pick" ${migrationBusy ? 'disabled' : ''}>انتخاب فایل پشتیبان (JSON)</button>
-            ${
-              preMigrationSnap
-                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="legacy-mig-rollback" ${migrationBusy ? 'disabled' : ''}>↩ برگشت به قبل از انتقال</button>`
-                : ''
-            }
-          </div>
-
-          <div id="legacy-mig-progress" class="order-card mt-2" ${migrationBusy ? '' : 'hidden'}>
-            <div class="order-card-top">
-              <strong id="legacy-mig-progress-label" class="small">${esc(migrationProgress?.label || 'در حال پردازش فایل...')}</strong>
-              <span id="legacy-mig-progress-pct" class="pill pill-info">${faNumber(migrationProgress?.pct ?? 0)}٪</span>
-            </div>
-            <div style="height:8px;border-radius:999px;background:var(--surface-2,#e9e3d8);overflow:hidden;margin-top:8px;">
-              <div id="legacy-mig-progress-bar" style="height:100%;width:${Math.max(0, Math.min(100, Number(migrationProgress?.pct) || 0))}%;background:var(--brand,#7b1e34);transition:width .18s ease;"></div>
-            </div>
-          </div>
-
-          ${
-            pendingMigrationPreview && !migrationBusy
-              ? `<div class="order-card mt-2">
-                  <div class="order-card-top">
-                    <div>
-                      <strong>فایل: ${esc(pendingMigrationFileName)}</strong>
-                      ${pendingMigrationFileSize ? `<div class="small muted">حجم: ${esc(formatFileSizeFa(pendingMigrationFileSize))}</div>` : ''}
-                    </div>
-                    <div class="toolbar">
-                      ${
-                        pendingMigrationPreview.amountsInRial
-                          ? '<span class="pill pill-warn">تبدیل ریال به تومان (÷۱۰)</span>'
-                          : '<span class="pill">مبالغ به تومان</span>'
-                      }
-                      <span class="pill pill-info">پیش‌نمایش بدون تغییر</span>
-                    </div>
-                  </div>
-                  <div class="kpi-grid mt-2">
-                    <div class="kpi-card"><span class="kpi-label">کل رکوردهای فایل</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.inFile ?? pendingMigrationPreview.totalInFile)}</strong></div>
-                    <div class="kpi-card ok"><span class="kpi-label">آماده ورود (جدید)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.newCount ?? pendingMigrationPreview.newCount)}</strong></div>
-                    <div class="kpi-card warn"><span class="kpi-label">تکراری (شناسه id یکسان)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.duplicateCount ?? pendingMigrationPreview.duplicateCount)}</strong></div>
-                    <div class="kpi-card ${(pendingMigrationPreview.totals?.rejectedCount || 0) > 0 ? 'bad' : 'info'}">
-                      <span class="kpi-label">ردشده / کد حفظ‌شده</span>
-                      <strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.rejectedCount || 0)} / ${faNumber(pendingMigrationPreview.preservedCodesCount || 0)}</strong>
-                    </div>
-                  </div>
-                  ${
-                    (pendingMigrationPreview.suspectDuplicateOrdersCount || 0) > 0
-                      ? `<p class="small mt-2">
-                          <span class="pill pill-warn">احتمال تکراری: ${faNumber(pendingMigrationPreview.suspectDuplicateOrdersCount)} سفارش</span>
-                          این سفارش‌ها شناسه متفاوت اما محتوای مشابه دارند؛ <strong>هیچ‌کدام حذف نمی‌شوند</strong> و با برچسب «احتمال تکراری» وارد می‌شوند.
-                        </p>`
-                      : ''
-                  }
-                  <div class="table-wrap mt-2">
-                    <table class="data-table">
-                      <thead>
-                        <tr>
-                          <th>دسته داده</th>
-                          <th>در فایل</th>
-                          <th>وارد می‌شود</th>
-                          <th>تکراری (id)</th>
-                          <th>ردشده</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${buildMigrationPreviewRowsHtml(pendingMigrationPreview)}
-                      </tbody>
-                    </table>
-                  </div>
-                  ${buildNotImportedListHtml(pendingMigrationPreview.notImported || pendingMigrationPreview.rejected, 'legacy-mig-dl-rejected', true)}
-                  <div class="tool-btn-grid-2 mt-2">
-                    <button type="button" class="btn btn-primary btn-lg-eq" id="legacy-mig-commit" ${!pendingMigrationPreview.hasAnyImportable || migrationBusy ? 'disabled' : ''}>تأیید و انتقال کامل</button>
-                    <button type="button" class="btn btn-lg-eq" id="legacy-mig-cancel" ${migrationBusy ? 'disabled' : ''}>انصراف</button>
-                  </div>
-                </div>`
-              : ''
-          }
-
-          ${
-            lastMigrationReport && !pendingMigrationPreview && !migrationBusy
-              ? `<div class="order-card mt-2">
-                  <div class="order-card-top">
-                    <div>
-                      <strong>گزارش انتقال: ${esc(lastMigrationReport.fileName || 'پشتیبان قدیمی')}</strong>
-                      <div class="small muted">${esc(new Date(lastMigrationReport.completedAt || Date.now()).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</div>
-                    </div>
-                    <div class="toolbar">
-                      ${lastMigrationReport.amountsInRial ? '<span class="pill pill-warn">ریال ← تومان</span>' : ''}
-                      <span class="pill ${lastMigrationReport.pushStatus?.attempted ? (lastMigrationReport.pushStatus.ok ? 'pill-ok' : 'pill-warn') : 'pill-info'}">
-                        ${esc(lastMigrationReport.pushStatus?.message || 'ذخیره محلی انجام شد.')}
-                      </span>
-                    </div>
-                  </div>
-                  ${
-                    (lastMigrationReport.suspectDuplicateOrdersCount || 0) > 0
-                      ? `<p class="small mt-2">
-                          <span class="pill pill-warn">برچسب «احتمال تکراری»: ${faNumber(lastMigrationReport.suspectDuplicateOrdersCount)} سفارش</span>
-                          بدون حذف وارد شدند تا در صورت نیاز بررسی کنید.
-                        </p>`
-                      : ''
-                  }
-                  <div class="table-wrap mt-2">
-                    <table class="data-table">
-                      <thead>
-                        <tr>
-                          <th>دسته داده</th>
-                          <th>در فایل</th>
-                          <th>وارد شد</th>
-                          <th>رد شد</th>
-                          <th>قبل</th>
-                          <th>کل در برنامه (بعد)</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${(lastMigrationReport.rows || [])
-                          .map((r) => {
-                            const skippedTotal = r.skippedTotal ?? (r.duplicates || 0) + (r.rejected || 0);
-                            return `
-                          <tr>
-                            <td>${esc(r.label)}</td>
-                            <td>${r.inFile === null || r.inFile === undefined ? '—' : faNumber(r.inFile)}</td>
-                            <td><strong>${faNumber(r.added)}</strong></td>
-                            <td>${skippedTotal > 0 ? `<span class="pill ${r.rejected > 0 ? 'pill-danger' : 'pill-warn'}">${faNumber(skippedTotal)}</span>` : faNumber(0)}</td>
-                            <td>${faNumber(r.before)}</td>
-                            <td><strong>${faNumber(r.after)}</strong></td>
-                          </tr>`;
-                          })
-                          .join('')}
-                      </tbody>
-                    </table>
-                  </div>
-                  ${
-                    (lastMigrationReport.unmappedBuckets || []).length
-                      ? `<p class="small muted mt-2">
-                          بخش‌های ذخیره‌شده در آرشیو (legacyArchive): ${esc(lastMigrationReport.unmappedBuckets.map((b) => `${b.key} (${faNumber(b.inFile)})`).join(' · '))}
-                        </p>`
-                      : ''
-                  }
-                  ${buildNotImportedListHtml(lastMigrationReport.notImported || lastMigrationReport.rejected, 'legacy-mig-dl-rejected', false)}
-                  <div class="tool-btn-grid-2 mt-2">
-                    <button type="button" class="btn btn-sm btn-lg-eq" id="legacy-mig-dl-report">دانلود گزارش کامل (JSON)</button>
-                    <button type="button" class="btn btn-sm btn-lg-eq" id="legacy-mig-clear-report">بستن گزارش</button>
-                  </div>
-                </div>`
-              : ''
-          }
-        </div>
-      </details>
-
-      <!-- ۴. بایگانی و بازگردانی -->
-      <details class="tool-acc" data-tool-card="archive" ${isOpen('archive') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">🗄️</span>
-            <span>بایگانی و بازگردانی</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status">${faNumber(totalArchived)} مورد</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <div class="small fw-bold">سفارش‌های بایگانی‌شده (${faNumber(archivedOrders.length)})</div>
-          ${
-            archivedOrders.length
-              ? archivedOrders
-                  .map(
-                    (o) => `
-                <div class="tool-member-row">
-                  <div>
-                    <strong>#${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)}</strong>
-                    <div class="small muted">${esc(o.product)} · ${displayJalali(o.date)} · ${formatToman(o.amount)}</div>
-                  </div>
-                  <button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>
-                </div>`
-                  )
-                  .join('')
-              : '<p class="muted small">سفارشی در بایگانی نیست.</p>'
-          }
-
-          <hr class="divider" />
-          <div class="small fw-bold">مشتریان بایگانی‌شده (${faNumber(archivedCustomers.length)})</div>
-          ${
-            archivedCustomers.length
-              ? archivedCustomers
-                  .map(
-                    (c) => `
-                <div class="tool-member-row">
-                  <div>
-                    <strong>${esc(c.name)}</strong>
-                    <div class="small muted mono">${esc(c.phone)} · ${esc(c.city || '—')}</div>
-                  </div>
-                  <button type="button" class="btn btn-sm btn-primary" data-rest-cus="${esc(c.id)}">↩ بازگردانی</button>
-                </div>`
-                  )
-                  .join('')
-              : '<p class="muted small">مشتری در بایگانی نیست.</p>'
-          }
-        </div>
-      </details>
-
-      ${secHead('👥', 'تیم، دسترسی‌ها و امنیت')}
-
-      <!-- ۵. اعضا و دسترسی‌ها (الگوی ساده و منظم مرجع) -->
+      <!-- ۲. اعضا و دسترسی‌ها (الگوی ساده و منظم مرجع) -->
       <details class="tool-acc" data-tool-card="perms" ${isOpen('perms') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
@@ -1481,8 +1074,24 @@ export async function renderToolsView(root, ctx) {
           </div>
         </div>
       </details>
+
+      <!-- لینک ساده به صفحه یکپارچه داده و پشتیبان -->
+      <div class="panel">
+        <div class="order-card-top">
+          <div>
+            <strong>💾 پشتیبان‌گیری، همگام‌سازی و انتقال داده</strong>
+            <div class="small muted">تمام تنظیمات سرور، پشتیبان‌ها و انتقال از نسخه قدیمی در یک صفحه جمع شده است.</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="tools-go-data-backup">رفتن به داده و پشتیبان ←</button>
+        </div>
+      </div>
     </div>
   `;
+
+  // جابه‌جایی سریع به صفحه «داده و پشتیبان»
+  root.querySelector('#tools-nav-data')?.addEventListener('click', () => ctx.navigate('data'));
+  root.querySelector('#tools-go-server-cfg')?.addEventListener('click', () => ctx.actions.openDataBackupSection('server'));
+  root.querySelector('#tools-go-data-backup')?.addEventListener('click', () => ctx.actions.openDataBackupSection('sync'));
 
   // حفظ وضعیت باز/بسته کارت‌ها حین کار کاربر
   root.querySelectorAll('details[data-tool-card]').forEach((det) => {
@@ -1499,69 +1108,6 @@ export async function renderToolsView(root, ctx) {
       requestAnimationFrame(() => targetCard.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
   }
-
-  // تغییر روش ذخیره (آفلاین / سرور)
-  const modeSel = root.querySelector('#bk-mode');
-  modeSel?.addEventListener('change', () => {
-    const val = modeSel.value;
-    root.querySelector('#grp-rest-url').hidden = val !== 'rest';
-  });
-
-  root.querySelector('#bk-fill-self')?.addEventListener('click', () => {
-    const inp = root.querySelector('#bk-rest-url');
-    if (inp) inp.value = '/api/v1';
-  });
-
-  // ذخیره تنظیمات اتصال
-  root.querySelector('#backend-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    ctx.store.update((s) => {
-      s.settings.backendMode = modeSel.value === 'rest' ? 'rest' : 'local';
-      s.settings.domesticBaseUrl = cleanText(root.querySelector('#bk-rest-url').value, 200) || '/api/v1';
-    }, `تغییر روش ذخیره اطلاعات به ${modeSel.value === 'rest' ? 'سرور فروشگاه' : 'دستگاه'}`);
-    showToast('تنظیمات اتصال ذخیره شد.', 'ok');
-    ctx.actions.refreshConnectionBadge();
-  });
-
-  // تست اتصال، ارسال، دریافت، پشتیبان سرور
-  root.querySelector('#bk-test-btn')?.addEventListener('click', async () => {
-    const res = await getActiveAdapter().healthCheck();
-    showToast(res.message, res.ok ? 'ok' : 'warn');
-    ctx.actions.refreshConnectionBadge();
-  });
-  root.querySelector('#bk-pull-btn')?.addEventListener('click', async () => {
-    try {
-      const res = await getActiveAdapter().pull();
-      showToast(res.message, 'ok');
-    } catch (err) {
-      showToast(`خطا در دریافت: ${err.message}`, 'bad');
-    }
-  });
-  root.querySelector('#bk-push-btn')?.addEventListener('click', async () => {
-    try {
-      const res = await getActiveAdapter().push();
-      showToast(res.message, 'ok');
-    } catch (err) {
-      showToast(`خطا در ارسال: ${err.message}`, 'bad');
-    }
-  });
-  root.querySelector('#bk-server-backup')?.addEventListener('click', async () => {
-    try {
-      const adapter = getActiveAdapter();
-      if (!adapter.createServerBackup) {
-        showToast('پشتیبان سرور فقط در حالت متصل به سرور در دسترس است.', 'warn');
-        return;
-      }
-      const res = await adapter.createServerBackup();
-      showToast(res.message || 'نسخه پشتیبان روی سرور ذخیره شد.', 'ok');
-    } catch (err) {
-      showToast(`خطا در پشتیبان سرور: ${err.message}`, 'bad');
-    }
-  });
-
-  root.querySelector('#bk-supabase-btn')?.addEventListener('click', () => {
-    openSupabaseCustomerSyncModal(ctx);
-  });
 
   // ورود و خروج سرور
   root.querySelector('#auth-form')?.addEventListener('submit', async (e) => {
@@ -1672,162 +1218,6 @@ export async function renderToolsView(root, ctx) {
     });
   });
 
-  // انتقال از پشتیبان نسخه قدیمی (تکه‌تکه، کامل، با پیش‌نمایش و گزارش قبل و بعد)
-  const updateMigrationProgressUi = (info) => {
-    migrationProgress = info;
-    const box = root.querySelector('#legacy-mig-progress');
-    if (box) box.hidden = false;
-    const lbl = root.querySelector('#legacy-mig-progress-label');
-    if (lbl && info?.label) lbl.textContent = info.label;
-    const pctEl = root.querySelector('#legacy-mig-progress-pct');
-    const pct = Math.max(0, Math.min(100, Number(info?.pct) || 0));
-    if (pctEl) pctEl.textContent = `${faNumber(pct)}٪`;
-    const bar = root.querySelector('#legacy-mig-progress-bar');
-    if (bar) bar.style.width = `${pct}%`;
-  };
-
-  const migInput = root.querySelector('#legacy-mig-file');
-  root.querySelector('#legacy-mig-pick')?.addEventListener('click', () => {
-    if (migrationBusy) return;
-    migInput?.click();
-  });
-  migInput?.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    migInput.value = '';
-    if (!file || migrationBusy) return;
-    if (file.size > 30 * 1024 * 1024) {
-      showToast('حجم فایل پشتیبان نباید بیش از ۳۰ مگابایت باشد.', 'bad');
-      return;
-    }
-    migrationBusy = true;
-    lastMigrationReport = null;
-    pendingMigrationPreview = null;
-    pendingMigrationFileName = file.name;
-    pendingMigrationFileSize = file.size;
-    migrationProgress = { label: 'در حال خواندن فایل پشتیبان...', pct: 2 };
-    openToolCards.add('migration');
-    renderToolsView(root, ctx);
-
-    try {
-      const text = await file.text();
-      pendingMigrationPreview = await previewLegacyBackupMigrationAsync(text, ctx.store.getState(), {
-        onProgress: updateMigrationProgressUi,
-      });
-    } catch (err) {
-      pendingMigrationPreview = null;
-      pendingMigrationFileName = '';
-      pendingMigrationFileSize = 0;
-      showToast(err.message || 'خطا در خواندن فایل پشتیبان.', 'bad');
-    } finally {
-      migrationBusy = false;
-      migrationProgress = null;
-      renderToolsView(root, ctx);
-    }
-  });
-
-  root.querySelector('#legacy-mig-cancel')?.addEventListener('click', () => {
-    if (migrationBusy) return;
-    pendingMigrationPreview = null;
-    pendingMigrationFileName = '';
-    pendingMigrationFileSize = 0;
-    renderToolsView(root, ctx);
-  });
-
-  root.querySelector('#legacy-mig-commit')?.addEventListener('click', async () => {
-    if (!pendingMigrationPreview || migrationBusy) return;
-    const previewToCommit = pendingMigrationPreview;
-    const fileNameToCommit = pendingMigrationFileName;
-    migrationBusy = true;
-    migrationProgress = { label: 'در حال آماده‌سازی انتقال...', pct: 3 };
-    openToolCards.add('migration');
-    renderToolsView(root, ctx);
-
-    try {
-      const curSettings = ctx.store.getState().settings || {};
-      const canAutoPush = curSettings.backendMode === 'rest' && sessionStore.isAuthenticated();
-      const res = await commitLegacyBackupMigration(previewToCommit, ctx, {
-        onProgress: updateMigrationProgressUi,
-        fileName: fileNameToCommit,
-        autoPush: canAutoPush,
-        pushFn: canAutoPush ? () => getActiveAdapter().push() : null,
-      });
-      pendingMigrationPreview = null;
-      pendingMigrationFileName = '';
-      pendingMigrationFileSize = 0;
-      lastMigrationReport = res;
-      showToast(
-        `انتقال کامل شد: ${faNumber(res.importedOrders)} سفارش، ${faNumber(res.importedShips)} مرسوله، ${faNumber(res.importedCalls)} تماس و داده‌های CRM وارد شد.`,
-        'ok'
-      );
-    } catch (err) {
-      showToast(err.message || 'خطا در انتقال اطلاعات.', 'bad');
-    } finally {
-      migrationBusy = false;
-      migrationProgress = null;
-      renderToolsView(root, ctx);
-    }
-  });
-
-  root.querySelector('#legacy-mig-rollback')?.addEventListener('click', async () => {
-    if (migrationBusy) return;
-    const ok = await rollbackLegacyBackupMigration(ctx);
-    if (ok) {
-      pendingMigrationPreview = null;
-      pendingMigrationFileName = '';
-      pendingMigrationFileSize = 0;
-      lastMigrationReport = null;
-    }
-    showToast(
-      ok ? 'تمام اطلاعات (سفارش‌ها، تماس‌ها، CRM و آرشیو) به وضعیت قبل از انتقال برگشت داده شد.' : 'نسخه برگشت یافت نشد.',
-      ok ? 'ok' : 'warn'
-    );
-    renderToolsView(root, ctx);
-  });
-
-  root.querySelector('#legacy-mig-dl-rejected')?.addEventListener('click', () => {
-    const items =
-      pendingMigrationPreview?.notImported ||
-      pendingMigrationPreview?.rejected ||
-      lastMigrationReport?.notImported ||
-      lastMigrationReport?.rejected ||
-      [];
-    if (!items.length) return;
-    downloadBlob(
-      `emperor-migration-not-imported-${Date.now()}.json`,
-      JSON.stringify({ count: items.length, items }, null, 2),
-      'application/json;charset=utf-8'
-    );
-    showToast('فهرست کامل موارد واردنشده دانلود شد.', 'ok');
-  });
-
-  root.querySelector('#legacy-mig-dl-report')?.addEventListener('click', () => {
-    if (!lastMigrationReport) return;
-    downloadBlob(
-      `emperor-migration-report-${Date.now()}.json`,
-      JSON.stringify(lastMigrationReport, null, 2),
-      'application/json;charset=utf-8'
-    );
-    showToast('گزارش کامل انتقال دانلود شد.', 'ok');
-  });
-
-  root.querySelector('#legacy-mig-clear-report')?.addEventListener('click', () => {
-    lastMigrationReport = null;
-    renderToolsView(root, ctx);
-  });
-
-  // بازگردانی نسخه‌های محلی (با پشتیبانی از بازگردانی همزمان CRM و متادیتا در اسنپ‌شات انتقال)
-  root.querySelectorAll('[data-snap-restore]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const ok = await ctx.store.restoreSnapshot(btn.dataset.snapRestore, {
-        onExtra(extra) {
-          if (extra?.crmData) crmRepo.importSnapshot(extra.crmData, { merge: false });
-          if (extra?.ordersMeta) ordersMetaRepo.importSnapshot(extra.ordersMeta, { merge: false });
-        },
-      });
-      showToast(ok ? 'نسخه پشتیبان با موفقیت بازگردانی شد.' : 'بازگردانی ناموفق بود.', ok ? 'ok' : 'bad');
-    });
-  });
-
   // هشدارها و دکمه سریع
   root.querySelector('#save-ux-btn')?.addEventListener('click', () => {
     ctx.store.update((s) => {
@@ -1908,68 +1298,6 @@ export async function renderToolsView(root, ctx) {
     });
   });
 
-  // بازگردانی از بایگانی
-  root.querySelectorAll('[data-rest-ord]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.restOrd;
-      ordersMetaRepo.setArchived(id, false, state.settings.operatorName);
-      ctx.store.update((s) => {
-        const o = s.orders.find((x) => x.id === id);
-        if (o) o.archived = false;
-      }, 'بازگردانی سفارش از بایگانی');
-      showToast('سفارش از بایگانی بازگردانی شد.', 'ok');
-    });
-  });
-
-  root.querySelectorAll('[data-rest-cus]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.restCus;
-      ctx.store.update((s) => {
-        const c = s.customers.find((x) => x.id === id);
-        if (c) c.archived = false;
-      }, 'بازگردانی مشتری از بایگانی');
-      showToast('مشتری از بایگانی بازگردانی شد.', 'ok');
-    });
-  });
-
-  // پشتیبان‌گیری
-  root.querySelector('#bk-snap-now')?.addEventListener('click', async () => {
-    const ok = await ctx.store.saveSnapshot();
-    showToast(ok ? 'نسخه پشتیبان روی همین دستگاه ذخیره شد.' : 'ذخیره نسخه روی دستگاه ممکن نشد.', ok ? 'ok' : 'warn');
-    renderToolsView(root, ctx);
-  });
-  root.querySelector('#bk-dl-json')?.addEventListener('click', () => {
-    exportFullBackupJson(ctx.store.getState());
-    showToast('فایل پشتیبان دانلود شد.', 'ok');
-  });
-  root.querySelector('#bk-up-json')?.addEventListener('click', () => {
-    const fileInput = document.getElementById('global-file-json');
-    if (!fileInput) return;
-    fileInput.addEventListener(
-      'change',
-      async (ev) => {
-        const file = ev.target.files?.[0];
-        fileInput.value = '';
-        if (!file) return;
-        if (file.size > 20 * 1024 * 1024) {
-          showToast('حجم فایل پشتیبان نباید بیش از ۲۰ مگابایت باشد.', 'bad');
-          return;
-        }
-        try {
-          const text = await file.text();
-          const parsed = parseBackupJson(text);
-          await ctx.store.saveSnapshot('pre-restore');
-          ctx.store.replaceAll(parsed, `بازیابی پشتیبان از فایل ${file.name}`);
-          showToast('پشتیبان با موفقیت بازیابی شد.', 'ok');
-        } catch (err) {
-          showToast(err.message, 'bad');
-        }
-      },
-      { once: true }
-    );
-    fileInput.click();
-  });
-
   // فهرست‌های پایه
   root.querySelector('#save-lists-btn')?.addEventListener('click', () => {
     const splitList = (val) =>
@@ -1992,7 +1320,7 @@ export async function renderToolsView(root, ctx) {
     showToast('فهرست‌ها ذخیره شدند.', 'ok');
   });
 
-  // باز کردن تنظیمات ویجت من از بخش ابزارها
+  // باز کردن تنظیمات ویجت من از بخش حساب و تنظیمات
   root.querySelector('#open-widget-settings-btn')?.addEventListener('click', () => {
     ctx.actions.openWidgetSettings?.();
   });

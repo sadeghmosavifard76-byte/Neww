@@ -49,7 +49,8 @@ const ROUTES = Object.freeze({
   crm: { permission: 'crm.view', title: 'CRM و تماس‌ها', exportName: 'renderCrmView', repos: ['crm'], load: () => loadModule('mod:crm', () => import('./modules/crm.js')) },
   analytics: { permission: 'analytics.view', title: 'نمای کلی و تحلیل', exportName: 'renderAnalyticsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:analytics', () => import('./modules/analytics.js')) },
   accounting: { permission: 'accounting.view', title: 'حسابداری', exportName: 'renderAccountingView', repos: ['acc'], load: () => loadModule('mod:accounting', () => import('./modules/accounting.js')) },
-  tools: { permission: 'today.view', title: 'ابزارها و امنیت', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
+  data: { permission: 'today.view', title: 'داده و پشتیبان', exportName: 'renderDataBackupView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:data', () => import('./modules/dataBackup.js')) },
+  tools: { permission: 'today.view', title: 'حساب و دسترسی‌ها', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
 });
 
 const loadOrdersMod = () => ROUTES.orders.load();
@@ -57,6 +58,7 @@ const loadParcelsMod = () => ROUTES.parcels.load();
 const loadCustomersMod = () => ROUTES.customers.load();
 const loadCrmMod = () => ROUTES.crm.load();
 const loadAccountingMod = () => ROUTES.accounting.load();
+const loadDataBackupMod = () => ROUTES.data.load();
 const loadToolsMod = () => ROUTES.tools.load();
 const loadCustomerProfileMod = () => loadModule('mod:customerProfile', () => import('./modules/customerProfileModal.js'));
 const loadTeamChatMod = () => loadModule('mod:teamChat', () => import('./modules/teamChat.js'));
@@ -65,7 +67,6 @@ const loadSupportChatMod = () => loadModule('mod:supportChat', () => import('./m
 const loadPhoneLookupMod = () => loadModule('mod:phoneLookup', () => import('./modules/phoneLookup.js'));
 const loadSupabaseSyncMod = () => loadModule('mod:supabaseSync', () => import('./modules/supabaseSyncModal.js'));
 const loadFloatingWidgetMod = () => loadModule('mod:floatingWidget', () => import('./modules/floatingWidget.js'));
-const loadImportExportMod = () => loadModule('svc:importExport', () => import('./services/importExport.js'));
 const loadCrmEngineMod = () => loadModule('core:crmEngine', () => import('./core/crmEngine.js'));
 const loadAccEngineMod = () => loadModule('core:accountingEngine', () => import('./core/accountingEngine.js'));
 const loadOrdersEngineMod = () => loadModule('core:ordersEngine', () => import('./core/ordersEngine.js'));
@@ -167,11 +168,20 @@ const ctx = {
         m.setCustomersSubTab('notes');
         navigate('customers');
       }),
-    openToolsSection: (cardKey) =>
-      runLazyAction(loadToolsMod, (m) => {
-        m.openToolsCard(cardKey);
-        navigate('tools');
+    openDataBackupSection: (cardKey) =>
+      runLazyAction(loadDataBackupMod, (m) => {
+        m.openDataBackupCard(cardKey || 'sync');
+        navigate('data');
       }),
+    openToolsSection: (cardKey) => {
+      if (['sync', 'backup', 'migration', 'archive', 'server'].includes(cardKey)) {
+        return ctx.actions.openDataBackupSection(cardKey);
+      }
+      return runLazyAction(loadToolsMod, (m) => {
+        m.openToolsCard(cardKey || 'auth');
+        navigate('tools');
+      });
+    },
     openWidgetSettings: (tab) =>
       runLazyAction(loadFloatingWidgetMod, (m) => m.openMyWidgetSettings(tab || 'icons')),
     openSupabaseSync: () =>
@@ -425,15 +435,14 @@ function renderUserMenuPopover() {
       </div>
     </div>
     <div class="um-list">
+      <button type="button" class="um-item" id="um-data-backup" role="menuitem"><span>💾</span><span>داده، همگام‌سازی و پشتیبان</span></button>
+      <button type="button" class="um-item" id="um-account" role="menuitem"><span>🔐</span><span>حساب و دسترسی‌ها</span></button>
       ${
         isAdmin
           ? `<button type="button" class="um-item" id="um-members" role="menuitem"><span>👥</span><span>اعضا و دسترسی‌ها</span></button>
-             <button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>آمار فعالیت‌ها</span></button>`
+             <button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>گزارش فعالیت‌ها</span></button>`
           : ''
       }
-      <button type="button" class="um-item" id="um-sync-now" role="menuitem"><span>🔄</span><span>همگام‌سازی همین الان</span></button>
-      <button type="button" class="um-item" id="um-download-backup" role="menuitem"><span>⬇️</span><span>دانلود بکاپ</span></button>
-      <button type="button" class="um-item" id="um-daily-backups" role="menuitem"><span>💾</span><span>بکاپ‌های روزانه</span></button>
       <hr class="divider" />
       <button type="button" class="um-item um-danger" id="um-logout" role="menuitem">
         <span>🚪</span><span>${isRest && !isAuthed ? 'ورود به حساب سرور' : 'خروج از حساب'}</span>
@@ -441,6 +450,14 @@ function renderUserMenuPopover() {
     </div>
   `;
 
+  pop.querySelector('#um-data-backup')?.addEventListener('click', () => {
+    closeUserMenu();
+    ctx.actions.openDataBackupSection('sync');
+  });
+  pop.querySelector('#um-account')?.addEventListener('click', () => {
+    closeUserMenu();
+    ctx.actions.openToolsSection('auth');
+  });
   pop.querySelector('#um-members')?.addEventListener('click', () => {
     closeUserMenu();
     ctx.actions.openToolsSection('perms');
@@ -448,39 +465,6 @@ function renderUserMenuPopover() {
   pop.querySelector('#um-audit')?.addEventListener('click', () => {
     closeUserMenu();
     ctx.actions.openToolsSection('audit');
-  });
-  pop.querySelector('#um-daily-backups')?.addEventListener('click', () => {
-    closeUserMenu();
-    ctx.actions.openToolsSection('backup');
-  });
-  pop.querySelector('#um-download-backup')?.addEventListener('click', () => {
-    closeUserMenu();
-    runLazyAction(loadImportExportMod, (m) => {
-      m.exportFullBackupJson(store.getState());
-      showToast('فایل پشتیبان دانلود شد.', 'ok');
-    });
-  });
-  pop.querySelector('#um-sync-now')?.addEventListener('click', async () => {
-    closeUserMenu();
-    try {
-      const adapter = getActiveAdapter();
-      if (store.getState().settings.backendMode === 'rest') {
-        if (!sessionStore.isAuthenticated()) {
-          showToast('ابتدا وارد حساب سرور شوید.', 'warn');
-          ctx.actions.openToolsSection('sync');
-          return;
-        }
-        await adapter.pull();
-        const res = await adapter.push();
-        showToast(res.message || 'همگام‌سازی انجام شد.', 'ok');
-      } else {
-        const res = await adapter.push();
-        showToast(res.message || 'نسخه پشتیبان محلی ذخیره شد.', 'ok');
-      }
-      refreshConnectionBadge();
-    } catch (err) {
-      showToast(`خطا در همگام‌سازی: ${err.message}`, 'bad');
-    }
   });
   pop.querySelector('#um-logout')?.addEventListener('click', () => {
     closeUserMenu();
@@ -587,39 +571,38 @@ function openMobileMoreSheet() {
   `;
 
   openDialog({
-    title: '☰ منوی یکپارچه',
+    title: '☰ منوی کامل و کارهای سریع',
     html: `
       <div class="old-menu-sheet">
-        ${catHead('🛍️', 'فروش، سفارش و ارسال')}
+        ${catHead('📦', 'کار روزانه، سفارش و ارسال')}
         <div class="old-menu-grid">
-          ${tileBtn({ icon: '➕', title: 'ثبت سفارش دستی', attr: 'data-more-dial="new-order"' })}
-          ${tileBtn({ icon: '📥', title: 'ورود اکسل سفارش', attr: 'data-more-dial="import-excel"' })}
+          ${tileBtn({ icon: '➕', title: 'ثبت سفارش جدید', attr: 'data-more-dial="new-order"' })}
+          ${tileBtn({ icon: '📥', title: 'ورود سفارش از اکسل', attr: 'data-more-dial="import-excel"' })}
           ${tileBtn({ icon: '🔗', title: 'سفارش‌های لینکی', id: 'more-link-orders' })}
-          ${hasRoute('packing') ? tileBtn({ icon: '📦', title: 'بسته‌بندی و ارسال', attr: 'data-more-go="packing"' }) : ''}
           ${hasRoute('parcels') ? tileBtn({ icon: '📮', title: 'کد رهگیری پست', attr: 'data-more-go="parcels"' }) : ''}
-          ${tileBtn({ icon: '📎', title: 'ورود رسید / فایل', attr: 'data-more-dial="import-receipt"' })}
+          ${tileBtn({ icon: '📎', title: 'ورود رسید پستی', attr: 'data-more-dial="import-receipt"' })}
         </div>
 
-        ${catHead('👥', 'مشتریان، CRM و ارتباط')}
+        ${catHead('👥', 'مشتریان و ارتباطات')}
         <div class="old-menu-grid">
           ${hasRoute('customers') ? tileBtn({ icon: '👤', title: 'مشتریان و باشگاه', attr: 'data-more-go="customers"' }) : ''}
           ${tileBtn({ icon: '🔍', title: 'استعلام شماره', attr: 'data-more-dial="phone-lookup"' })}
-          ${tileBtn({ icon: '☎️', title: 'ثبت تماس CRM', attr: 'data-more-dial="new-call"' })}
-          ${tileBtn({ icon: '📨', title: 'ارسال انبوه پیام', attr: 'data-more-dial="bulk-msg"' })}
+          ${tileBtn({ icon: '☎️', title: 'ثبت تماس جدید', attr: 'data-more-dial="new-call"' })}
+          ${tileBtn({ icon: '📨', title: 'ارسال پیام انبوه', attr: 'data-more-dial="bulk-msg"' })}
           ${tileBtn({ icon: '🎧', title: 'میز پشتیبانی', attr: 'data-more-dial="support-chat"' })}
-          ${tileBtn({ icon: '💬', title: 'گروه و چت تیم', attr: 'data-more-dial="team-chat"' })}
+          ${tileBtn({ icon: '💬', title: 'چت تیم و وظایف', attr: 'data-more-dial="team-chat"' })}
         </div>
 
-        ${catHead('💰', 'مالی، تحلیل و همگام‌سازی')}
+        ${catHead('💰', 'مالی و گزارش‌ها')}
         <div class="old-menu-grid">
           ${hasRoute('accounting') ? tileBtn({ icon: '🧮', title: 'حسابداری', attr: 'data-more-go="accounting"' }) : ''}
           ${hasRoute('analytics') ? tileBtn({ icon: '📊', title: 'نمای کلی و تحلیل', attr: 'data-more-go="analytics"' }) : ''}
-          ${tileBtn({ icon: '☁️', title: 'استخراج از Supabase', id: 'more-supabase-sync' })}
-          ${hasRoute('tools') ? tileBtn({ icon: '💾', title: 'پشتیبان و تنظیمات', attr: 'data-more-go="tools"' }) : ''}
         </div>
 
-        ${catHead('⚙️', 'تنظیمات سریع')}
+        ${catHead('⚙️', 'سیستم و ظاهر')}
         <div class="old-menu-grid">
+          ${hasRoute('data') ? tileBtn({ icon: '💾', title: 'داده و پشتیبان', attr: 'data-more-go="data"' }) : ''}
+          ${hasRoute('tools') ? tileBtn({ icon: '🔐', title: 'حساب و دسترسی‌ها', attr: 'data-more-go="tools"' }) : ''}
           ${tileBtn({ icon: '✨', title: 'ویجت من', id: 'more-widget-cfg' })}
           ${tileBtn({ icon: isDark ? '☀️' : '🌙', title: isDark ? 'حالت روشن' : 'حالت تاریک', id: 'more-theme-toggle' })}
         </div>
@@ -649,10 +632,6 @@ function openMobileMoreSheet() {
       body.querySelector('#more-link-orders')?.addEventListener('click', () => {
         close();
         ctx.actions.openLinkOrdersModal();
-      });
-      body.querySelector('#more-supabase-sync')?.addEventListener('click', () => {
-        close();
-        ctx.actions.openSupabaseSync();
       });
       body.querySelector('#more-widget-cfg')?.addEventListener('click', () => {
         close();
@@ -690,7 +669,7 @@ function bindGlobalEvents() {
   document.getElementById('btn-support-chat')?.addEventListener('click', () => ctx.actions.openSupportChat());
   document.getElementById('btn-link-orders')?.addEventListener('click', () => ctx.actions.openLinkOrdersModal());
   document.getElementById('conn-status-btn')?.addEventListener('click', () => {
-    ctx.actions.openToolsSection('sync');
+    ctx.actions.openDataBackupSection('sync');
   });
 
   // ناحیه کاربری (User Account Menu)

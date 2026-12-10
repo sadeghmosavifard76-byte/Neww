@@ -10,8 +10,8 @@ WORKDIR /app
 COPY server/ ./server/
 COPY web/ ./web/
 
-# پوشه ذخیره دائمی دیتابیس (متصل به Docker Volume)
-RUN mkdir -p /data && chown -R node:node /app /data
+# پوشه ذخیره دائمی دیتابیس (متصل به Docker Volume با دسترسی محدود به مالک)
+RUN mkdir -p /data && chmod 700 /data && chown -R node:node /app /data
 
 USER node
 
