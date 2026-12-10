@@ -1535,9 +1535,9 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
       pushRejected('crmData.rem', 'CRM (یادآوری‌ها)', idx, '', 'ساختار رکورد یادآوری نامعتبر است.');
       return;
     }
-    const text = cleanText(r.text || r.tp || r.note || r.msg || '', 400);
-    const date = normalizeJalaliDateLoose(r.date || r.dt, '');
-    const rawPhone = r.phone || r.ph || '';
+    const text = cleanText(r.text || r.tp || r.note || r.msg || r.x || '', 400);
+    const date = normalizeJalaliDateLoose(r.date || r.dt || r.d, '');
+    const rawPhone = r.phone || r.ph || r.p || '';
     const canonPhone = toCanonicalPhone(rawPhone);
     const rawDigits = toLatinDigits(String(rawPhone)).replace(/\D/g, '');
     const phone = canonPhone || rawDigits;
@@ -1548,6 +1548,7 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
     }
     const norm = {
       ...r,
+      id: r.id || r.i || undefined,
       phone,
       date: date || toJalaliISO(),
       text,
@@ -2010,7 +2011,8 @@ export async function commitLegacyBackupMigration(
   await yieldToMain();
 
   const orderCodePairs = [];
-  const custCodePairs = [];
+  // کدهای ثابت مشتریان فایل پشتیبان اولویت دارند تا شماره‌ی مشتری هرگز عوض نشود
+  const custCodePairs = Object.entries(preview.normalizedCrmData?.codes?.customers || {});
   for (const o of preview.normalizedOrders) {
     if (o.oc >= 1001) orderCodePairs.push([o.id, o.oc]);
     if (o.cc >= 1001 && toCanonicalPhone(o.phone)) custCodePairs.push([toCanonicalPhone(o.phone), o.cc]);
