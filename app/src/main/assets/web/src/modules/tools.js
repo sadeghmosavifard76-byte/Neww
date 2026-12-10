@@ -80,46 +80,53 @@ function buildMigrationPreviewRowsHtml(preview) {
     .join('');
 }
 
-function buildRejectedDetailsHtml(rejected, downloadBtnId = '') {
-  const items = Array.isArray(rejected) ? rejected : [];
-  if (!items.length) return '';
-  const shown = items.slice(0, 50);
+function buildNotImportedListHtml(notImported, downloadBtnId = '', openByDefault = true) {
+  const items = Array.isArray(notImported) ? notImported : [];
+  if (!items.length) {
+    return '<p class="small ok mt-2">✓ همه رکوردهای فایل آماده ورود هستند و هیچ موردی رد یا حذف نمی‌شود.</p>';
+  }
   return `
-    <details class="mt-2">
+    <details class="mt-2" ${openByDefault ? 'open' : ''}>
       <summary class="small fw-bold" style="cursor:pointer;">
-        ⚠️ موارد ردشده یا مشکل‌دار (${faNumber(items.length)} مورد — هیچ داده‌ای بی‌صدا حذف نشده است)
+        ⚠️ فهرست کامل مواردی که وارد نمی‌شوند (${faNumber(items.length)} مورد — هیچ داده‌ای بی‌صدا حذف نشده است)
       </summary>
-      <div class="table-wrap mt-2">
+      <div class="table-wrap scroll-y-md mt-2">
         <table class="data-table">
           <thead>
             <tr>
               <th>دسته</th>
-              <th>شناسه / ردیف</th>
+              <th>نام مشتری / شناسه</th>
+              <th>تاریخ</th>
+              <th>مبلغ (تومان)</th>
               <th>دلیل</th>
             </tr>
           </thead>
           <tbody>
-            ${shown
-              .map(
-                (r) => `
+            ${items
+              .map((r) => {
+                const nameAndId = r.customerName
+                  ? `${esc(r.customerName)}${r.id ? `<div class="mono small muted">${esc(r.id)}</div>` : ''}`
+                  : `<span class="mono small">${esc(r.ref || r.id || '—')}</span>`;
+                const amtCell =
+                  r.amount !== null && r.amount !== undefined && Number.isFinite(Number(r.amount))
+                    ? formatToman(r.amount)
+                    : '—';
+                return `
               <tr>
-                <td>${esc(r.category || '—')}</td>
-                <td class="mono small">${esc(r.ref || '—')}</td>
+                <td class="small">${esc(r.categoryLabel || r.category || '—')}</td>
+                <td class="small">${nameAndId}</td>
+                <td class="small mono">${esc(r.date || '—')}</td>
+                <td class="small">${amtCell}</td>
                 <td class="small">${esc(r.reason || 'نامعتبر')}</td>
-              </tr>`
-              )
+              </tr>`;
+              })
               .join('')}
           </tbody>
         </table>
       </div>
       ${
-        items.length > shown.length
-          ? `<p class="small muted mt-2">نمایش ${faNumber(shown.length)} مورد اول از ${faNumber(items.length)} مورد ردشده. برای مشاهده کامل، فایل JSON را دانلود کنید.</p>`
-          : ''
-      }
-      ${
         downloadBtnId
-          ? `<div class="mt-2"><button type="button" class="btn btn-sm" id="${esc(downloadBtnId)}">دانلود فهرست کامل ردشده‌ها (JSON)</button></div>`
+          ? `<div class="mt-2"><button type="button" class="btn btn-sm" id="${esc(downloadBtnId)}">دانلود فهرست کامل موارد واردنشده (JSON)</button></div>`
           : ''
       }
     </details>`;
@@ -1054,20 +1061,28 @@ export async function renderToolsView(root, ctx) {
                   <div class="kpi-grid mt-2">
                     <div class="kpi-card"><span class="kpi-label">کل رکوردهای فایل</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.inFile ?? pendingMigrationPreview.totalInFile)}</strong></div>
                     <div class="kpi-card ok"><span class="kpi-label">آماده ورود (جدید)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.newCount ?? pendingMigrationPreview.newCount)}</strong></div>
-                    <div class="kpi-card warn"><span class="kpi-label">تکراری (بدون ساخت مجدد)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.duplicateCount ?? pendingMigrationPreview.duplicateCount)}</strong></div>
+                    <div class="kpi-card warn"><span class="kpi-label">تکراری (شناسه id یکسان)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.duplicateCount ?? pendingMigrationPreview.duplicateCount)}</strong></div>
                     <div class="kpi-card ${(pendingMigrationPreview.totals?.rejectedCount || 0) > 0 ? 'bad' : 'info'}">
                       <span class="kpi-label">ردشده / کد حفظ‌شده</span>
                       <strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.rejectedCount || 0)} / ${faNumber(pendingMigrationPreview.preservedCodesCount || 0)}</strong>
                     </div>
                   </div>
+                  ${
+                    (pendingMigrationPreview.suspectDuplicateOrdersCount || 0) > 0
+                      ? `<p class="small mt-2">
+                          <span class="pill pill-warn">احتمال تکراری: ${faNumber(pendingMigrationPreview.suspectDuplicateOrdersCount)} سفارش</span>
+                          این سفارش‌ها شناسه متفاوت اما محتوای مشابه دارند؛ <strong>هیچ‌کدام حذف نمی‌شوند</strong> و با برچسب «احتمال تکراری» وارد می‌شوند.
+                        </p>`
+                      : ''
+                  }
                   <div class="table-wrap mt-2">
                     <table class="data-table">
                       <thead>
                         <tr>
                           <th>دسته داده</th>
                           <th>در فایل</th>
-                          <th>جدید</th>
-                          <th>تکراری</th>
+                          <th>وارد می‌شود</th>
+                          <th>تکراری (id)</th>
                           <th>ردشده</th>
                         </tr>
                       </thead>
@@ -1076,7 +1091,7 @@ export async function renderToolsView(root, ctx) {
                       </tbody>
                     </table>
                   </div>
-                  ${buildRejectedDetailsHtml(pendingMigrationPreview.rejected, 'legacy-mig-dl-rejected')}
+                  ${buildNotImportedListHtml(pendingMigrationPreview.notImported || pendingMigrationPreview.rejected, 'legacy-mig-dl-rejected', true)}
                   <div class="tool-btn-grid-2 mt-2">
                     <button type="button" class="btn btn-primary btn-lg-eq" id="legacy-mig-commit" ${!pendingMigrationPreview.hasAnyImportable || migrationBusy ? 'disabled' : ''}>تأیید و انتقال کامل</button>
                     <button type="button" class="btn btn-lg-eq" id="legacy-mig-cancel" ${migrationBusy ? 'disabled' : ''}>انصراف</button>
@@ -1100,33 +1115,40 @@ export async function renderToolsView(root, ctx) {
                       </span>
                     </div>
                   </div>
+                  ${
+                    (lastMigrationReport.suspectDuplicateOrdersCount || 0) > 0
+                      ? `<p class="small mt-2">
+                          <span class="pill pill-warn">برچسب «احتمال تکراری»: ${faNumber(lastMigrationReport.suspectDuplicateOrdersCount)} سفارش</span>
+                          بدون حذف وارد شدند تا در صورت نیاز بررسی کنید.
+                        </p>`
+                      : ''
+                  }
                   <div class="table-wrap mt-2">
                     <table class="data-table">
                       <thead>
                         <tr>
                           <th>دسته داده</th>
                           <th>در فایل</th>
-                          <th>وارد شده</th>
-                          <th>تکراری</th>
-                          <th>ردشده</th>
+                          <th>وارد شد</th>
+                          <th>رد شد</th>
                           <th>قبل</th>
-                          <th>بعد</th>
+                          <th>کل در برنامه (بعد)</th>
                         </tr>
                       </thead>
                       <tbody>
                         ${(lastMigrationReport.rows || [])
-                          .map(
-                            (r) => `
+                          .map((r) => {
+                            const skippedTotal = r.skippedTotal ?? (r.duplicates || 0) + (r.rejected || 0);
+                            return `
                           <tr>
                             <td>${esc(r.label)}</td>
                             <td>${r.inFile === null || r.inFile === undefined ? '—' : faNumber(r.inFile)}</td>
                             <td><strong>${faNumber(r.added)}</strong></td>
-                            <td>${faNumber(r.duplicates)}</td>
-                            <td>${r.rejected > 0 ? `<span class="pill pill-danger">${faNumber(r.rejected)}</span>` : faNumber(0)}</td>
+                            <td>${skippedTotal > 0 ? `<span class="pill ${r.rejected > 0 ? 'pill-danger' : 'pill-warn'}">${faNumber(skippedTotal)}</span>` : faNumber(0)}</td>
                             <td>${faNumber(r.before)}</td>
                             <td><strong>${faNumber(r.after)}</strong></td>
-                          </tr>`
-                          )
+                          </tr>`;
+                          })
                           .join('')}
                       </tbody>
                     </table>
@@ -1138,7 +1160,7 @@ export async function renderToolsView(root, ctx) {
                         </p>`
                       : ''
                   }
-                  ${buildRejectedDetailsHtml(lastMigrationReport.rejected, 'legacy-mig-dl-rejected')}
+                  ${buildNotImportedListHtml(lastMigrationReport.notImported || lastMigrationReport.rejected, 'legacy-mig-dl-rejected', false)}
                   <div class="tool-btn-grid-2 mt-2">
                     <button type="button" class="btn btn-sm btn-lg-eq" id="legacy-mig-dl-report">دانلود گزارش کامل (JSON)</button>
                     <button type="button" class="btn btn-sm btn-lg-eq" id="legacy-mig-clear-report">بستن گزارش</button>
@@ -1763,14 +1785,19 @@ export async function renderToolsView(root, ctx) {
   });
 
   root.querySelector('#legacy-mig-dl-rejected')?.addEventListener('click', () => {
-    const rejectedList = pendingMigrationPreview?.rejected || lastMigrationReport?.rejected || [];
-    if (!rejectedList.length) return;
+    const items =
+      pendingMigrationPreview?.notImported ||
+      pendingMigrationPreview?.rejected ||
+      lastMigrationReport?.notImported ||
+      lastMigrationReport?.rejected ||
+      [];
+    if (!items.length) return;
     downloadBlob(
-      `emperor-migration-rejected-${Date.now()}.json`,
-      JSON.stringify({ count: rejectedList.length, items: rejectedList }, null, 2),
+      `emperor-migration-not-imported-${Date.now()}.json`,
+      JSON.stringify({ count: items.length, items }, null, 2),
       'application/json;charset=utf-8'
     );
-    showToast('فهرست موارد ردشده دانلود شد.', 'ok');
+    showToast('فهرست کامل موارد واردنشده دانلود شد.', 'ok');
   });
 
   root.querySelector('#legacy-mig-dl-report')?.addEventListener('click', () => {

@@ -20,6 +20,7 @@ import {
 } from './jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { calculateCustomerTier } from './tiers.js';
+import { APP_CONFIG } from '../../config/app.config.js';
 import { calculateOrderPaymentStatus, calculateCustomerPaymentTotals } from './paymentStatus.js';
 
 const CRM_KEYS = Object.freeze({
@@ -346,6 +347,17 @@ function writeLs(key, value) {
 }
 
 function createSeedCrmData() {
+  if (!APP_CONFIG.features.enableSampleDataOnEmpty) {
+    return {
+      crm: {},
+      rem: [],
+      cx: {},
+      om: {},
+      cd: {},
+      codes: { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 },
+      pbxCalls: [],
+    };
+  }
   const today = toJalaliISO();
   const in4Days = addDaysToJalali(today, 4);
   const yesterday = addDaysToJalali(today, -1);

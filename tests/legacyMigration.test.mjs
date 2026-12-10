@@ -91,11 +91,22 @@ function buildSyntheticFullTransfer() {
         status: 'delivered',
       },
       {
-        // تکراری نسبت به سفارش اول با فرمت شماره متفاوت (09... و ارقام فارسی)
-        id: 'leg_ord_1_dup',
+        // همان روز، همان مشتری (با فرمت 09... و ارقام فارسی)، همان محصول و مبلغ ولی id متفاوت:
+        // قانون جدید ۳: نباید حذف شود! باید وارد شود و برچسب «احتمال تکراری» بخورد.
+        id: 'leg_ord_1_diff_id',
         date: '۱۴۰۴/۱۱/۱۰',
         name: 'سارا محمدی',
         phone: '۰۹۱۲۳۴۵۶۷۸۹',
+        city: 'تهران',
+        product: 'کفش چرم کلاسیک',
+        amount: 45000000,
+      },
+      {
+        // تکراری واقعی: id دقیقاً یکسان با سفارش اول -> باید رد شود و در notImported با نام، تاریخ، مبلغ و دلیل بیاید
+        id: 'leg_ord_1',
+        date: '1404/11/10',
+        name: 'سارا محمدی',
+        phone: '09123456789',
         city: 'تهران',
         product: 'کفش چرم کلاسیک',
         amount: 45000000,
@@ -325,10 +336,27 @@ test('previewLegacyBackupMigration is read-only, converts Rial->Toman, counts al
   assert.equal(JSON.stringify(crmRepo.getData()), beforeCrmJson);
 
   assert.equal(preview.amountsInRial, true);
-  assert.equal(preview.categories.orders.inFile, 5);
-  assert.equal(preview.categories.orders.newCount, 2);
-  assert.equal(preview.categories.orders.duplicateCount, 1);
+  assert.equal(preview.categories.orders.inFile, 6);
+  // سه سفارش جدید وارد می‌شوند: leg_ord_1، leg_ord_1_diff_id (با برچسب احتمال تکراری)، و leg_ord_2
+  assert.equal(preview.categories.orders.newCount, 3);
+  assert.equal(preview.categories.orders.duplicateCount, 1); // فقط leg_ord_1 با id تکراری
   assert.equal(preview.categories.orders.rejectedCount, 2);
+  assert.equal(preview.categories.orders.suspectDuplicateCount, 1);
+  assert.equal(preview.suspectDuplicateOrdersCount, 1);
+
+  // سفارش با id متفاوت ولی محتوای یکسان حذف نشده و برچسب «احتمال تکراری» خورده است
+  const o1Diff = preview.normalizedOrders.find((o) => o.id === 'leg_ord_1_diff_id');
+  assert.ok(o1Diff, 'سفارش با id متفاوت و محتوای مشابه نباید حذف شود');
+  assert.ok(o1Diff.tags.includes('احتمال تکراری'), 'سفارش مشابه با id متفاوت باید برچسب احتمال تکراری داشته باشد');
+
+  // فهرست کامل موارد واردنشده (notImported) شامل نام مشتری، تاریخ، مبلغ و دلیل است
+  const dupOrderEntry = preview.notImported.find((x) => x.category === 'orders' && x.kind === 'duplicate');
+  assert.ok(dupOrderEntry);
+  assert.equal(dupOrderEntry.id, 'leg_ord_1');
+  assert.equal(dupOrderEntry.customerName, 'سارا محمدی');
+  assert.equal(dupOrderEntry.date, '1404/11/10');
+  assert.equal(dupOrderEntry.amount, 4500000);
+  assert.ok(dupOrderEntry.reason.includes('شناسه'));
 
   // تبدیل ریال به تومان (تقسیم بر ۱۰) برای amount و dep/deposit
   const o1 = preview.normalizedOrders.find((o) => o.id === 'leg_ord_1');
@@ -404,12 +432,13 @@ test('async chunked preview + commit imports everything, produces accurate Befor
 
   assert.equal(pushCalled, true);
   assert.equal(report1.pushStatus.ok, true);
+  assert.equal(report1.suspectDuplicateOrdersCount, 1);
   assert.ok(commitProgressEvents.some((e) => e.stage === 'snapshot'));
   assert.equal(commitProgressEvents[commitProgressEvents.length - 1].pct, 100);
 
-  // بررسی ذخیره در store
+  // بررسی ذخیره در store (هر ۳ سفارش با id متفاوت وارد شده‌اند، حتی ۲ سفارش مشابه)
   const stAfter = ctx.store.getState();
-  assert.equal(stAfter.orders.length, 2);
+  assert.equal(stAfter.orders.length, 3);
   assert.equal(stAfter.customers.length, 2);
   assert.equal(stAfter.parcels.length, 1);
   assert.equal(stAfter.calls.length, 2);
@@ -417,6 +446,7 @@ test('async chunked preview + commit imports everything, produces accurate Befor
   assert.equal(countLegacyArchiveItems(stAfter.legacyArchive), 7);
   assert.deepEqual(stAfter.legacyArchive.buckets.sv, [{ id: 'sv_1', name: 'تأمین‌کننده قدیم' }]);
   assert.deepEqual(stAfter.legacyArchive.buckets.settings, { legacyTheme: 'gold' });
+  assert.ok(stAfter.orders.find((o) => o.id === 'leg_ord_1_diff_id')?.tags?.includes('احتمال تکراری'));
 
   // بررسی فیلدهای calls (حفظ product و legacy و followUpDone)
   const importedCall1 = stAfter.calls.find((c) => c.id === 'call_leg_1');
@@ -436,11 +466,13 @@ test('async chunked preview + commit imports everything, produces accurate Befor
   assert.equal(crmAfter.pbxCalls.length, 1);
   assert.equal(crmAfter.pbxCalls[0].extName, 'داخلی ۱۰۱ (مریم)');
 
-  // بررسی گزارش قبل و بعد
+  // بررسی گزارش قبل و بعد و «در فایل / وارد شد / رد شد / کل در برنامه»
   const ordRow = report1.rows.find((r) => r.key === 'orders');
+  assert.equal(ordRow.inFile, 6);
   assert.equal(ordRow.before, 0);
-  assert.equal(ordRow.after, 2);
-  assert.equal(ordRow.added, 2);
+  assert.equal(ordRow.after, 3);
+  assert.equal(ordRow.added, 3);
+  assert.equal(ordRow.skippedTotal, 3); // 1 duplicate id + 2 rejected
   const callsRow = report1.rows.find((r) => r.key === 'calls');
   assert.equal(callsRow.before, 0);
   assert.equal(callsRow.after, 2);
@@ -451,7 +483,7 @@ test('async chunked preview + commit imports everything, produces accurate Befor
   assert.equal(archRow.before, 0);
   assert.equal(archRow.after, 7);
 
-  // اجرای مجدد (Idempotency): نباید هیچ رکورد جدیدی بسازد
+  // اجرای مجدد (Idempotency): نباید هیچ رکورد جدیدی بسازد (با id)
   const preview2 = await previewLegacyBackupMigrationAsync(payload, ctx.store.getState(), { chunkSize: 1 });
   assert.equal(preview2.hasAnyImportable, false);
   assert.equal(preview2.totals.newCount, 0);
@@ -467,17 +499,15 @@ test('async chunked preview + commit imports everything, produces accurate Befor
   assert.equal(report2.importedShips, 0);
   assert.equal(report2.importedCalls, 0);
   assert.equal(report2.importedArchive, 0);
-  assert.equal(ctx.store.getState().orders.length, 2);
+  assert.equal(ctx.store.getState().orders.length, 3);
   assert.equal(ctx.store.getState().calls.length, 2);
   assert.equal(crmRepo.getData().pbxCalls.length, 1);
 
   // بررسی بازگردانی کامل (Rollback) به وضعیت دقیق پیش از انتقال
-  // اول مطمئن می‌شویم اسنپ‌شات پیش از اجرای اول را ذخیره کرده‌ایم یا آخرین اسنپ‌شات را تست می‌کنیم:
-  // برای تست rollback از حالت صفر، یک بار چرخه تمیز اجرا و بلافاصله rollback می‌کنیم
   const ctxClean = resetEnvironment();
   const prevClean = await previewLegacyBackupMigrationAsync(payload, ctxClean.store.getState());
   await commitLegacyBackupMigration(prevClean, ctxClean);
-  assert.equal(ctxClean.store.getState().orders.length, 2);
+  assert.equal(ctxClean.store.getState().orders.length, 3);
   assert.equal(crmRepo.getData().pbxCalls.length, 1);
 
   const rolledBack = await rollbackLegacyBackupMigration(ctxClean);

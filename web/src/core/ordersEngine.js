@@ -1155,25 +1155,68 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
   const existingState = currentState || {};
   const existingCrm = options.crmData || crmRepo.getData() || {};
   const rejected = [];
+  const notImported = [];
 
-  const pushRejected = (category, categoryLabel, index, id, reason) => {
-    rejected.push({
+  const pushNotImported = ({
+    category,
+    categoryLabel,
+    kind = 'rejected',
+    index = -1,
+    id = '',
+    customerName = '',
+    date = '',
+    amount = null,
+    phone = '',
+    reason = '',
+  }) => {
+    const idStr = id ? String(id) : '';
+    const nameStr = customerName ? String(customerName) : '';
+    const ref = idStr || nameStr || (index >= 0 ? `ردیف ${index + 1}` : '—');
+    const entry = {
       category,
       categoryLabel,
+      kind,
       index,
-      id: id ? String(id) : '',
+      id: idStr,
+      ref,
+      customerName: nameStr,
+      date: date ? String(date) : '',
+      amount: amount !== null && amount !== undefined && Number.isFinite(Number(amount)) ? Number(amount) : null,
+      phone: phone ? String(phone) : '',
+      reason,
+    };
+    notImported.push(entry);
+    if (kind === 'rejected') {
+      rejected.push(entry);
+    }
+  };
+
+  const pushRejected = (category, categoryLabel, index, id, reason, meta = {}) => {
+    pushNotImported({
+      category,
+      categoryLabel,
+      kind: 'rejected',
+      index,
+      id,
+      customerName: meta.customerName || '',
+      date: meta.date || '',
+      amount: meta.amount ?? null,
+      phone: meta.phone || '',
       reason,
     });
   };
 
-  // ۱) آماده‌سازی مجموعه‌های تکراری‌یاب سفارش‌ها
+  // ۱) آماده‌سازی تکراری‌یاب سفارش‌ها:
+  // قانون قطعی: سفارش فقط وقتی تکراری (رد/عدم ورود) محسوب می‌شود که id قدیمی آن یکسان باشد.
+  // اگر محتوا (تاریخ + شماره + محصول + مبلغ) یکسان ولی id متفاوت بود، سفارش وارد می‌شود و برچسب «احتمال تکراری» می‌خورد.
   const existingOrderIds = new Set((existingState.orders || []).map((o) => o?.id).filter(Boolean));
-  const existingOrderKeys = new Set();
+  const existingContentKeys = new Set();
   for (const o of existingState.orders || []) {
     if (!o || typeof o !== 'object') continue;
     const d = normalizeJalaliDateLoose(o.date, '');
-    existingOrderKeys.add(buildOrderDedupeKey(d, o.phone, o.customerName || o.name, o.product, orderAmountToman(o)));
+    existingContentKeys.add(buildOrderDedupeKey(d, o.phone, o.customerName || o.name, o.product, orderAmountToman(o)));
   }
+  const missingIdContentOccurrences = new Map();
 
   const normalizedTopOm = {};
   for (const [oid, entry] of Object.entries(root.rawOm)) {
@@ -1181,7 +1224,13 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
     normalizedTopOm[oid] = convertOmEntryIfRial(entry, root.fileIsRial);
   }
 
-  const ordersStats = { inFile: root.rawOrders.length, newCount: 0, duplicateCount: 0, rejectedCount: 0 };
+  const ordersStats = {
+    inFile: root.rawOrders.length,
+    newCount: 0,
+    duplicateCount: 0,
+    rejectedCount: 0,
+    suspectDuplicateCount: 0,
+  };
   const normalizedOrders = [];
   const statusMap = {
     shipped: 'shipped',
@@ -1201,19 +1250,38 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
     const rawPhoneStr = cleanText(item.phone || '', 30);
     const rawProd = cleanText(item.product || '', 140);
     const rawId = cleanText(item.id || '', 120);
+    const rawDate = normalizeJalaliDateLoose(item.date, '');
 
     const amtCheck = parseNumericField(item.amount);
     if (!rawName && !rawPhoneStr && !rawProd && !amtCheck.provided) {
       ordersStats.rejectedCount += 1;
-      pushRejected('orders', 'سفارش‌ها', idx, rawId, 'اطلاعات اصلی سفارش (نام مشتری، تلفن، محصول و مبلغ) خالی است.');
+      pushRejected('orders', 'سفارش‌ها', idx, rawId, 'اطلاعات اصلی سفارش (نام مشتری، تلفن، محصول و مبلغ) خالی است.', {
+        customerName: rawName,
+        date: rawDate,
+        amount: null,
+        phone: rawPhoneStr,
+      });
       return;
     }
 
     if (!amtCheck.ok || amtCheck.value < 0) {
       ordersStats.rejectedCount += 1;
-      pushRejected('orders', 'سفارش‌ها', idx, rawId || rawName, 'مبلغ سفارش نامعتبر یا منفی است.');
+      pushRejected('orders', 'سفارش‌ها', idx, rawId || rawName, 'مبلغ سفارش نامعتبر یا منفی است.', {
+        customerName: rawName,
+        date: rawDate,
+        amount: amtCheck.ok ? amtCheck.value : null,
+        phone: rawPhoneStr,
+      });
       return;
     }
+
+    const isRial =
+      root.fileIsRial ||
+      item.unit === 'rial' ||
+      (!root.fileIsExplicitToman && item.oc !== undefined && item.amountRial === undefined);
+
+    const amountToman = isRial ? Math.round(amtCheck.value / 10) : Math.round(amtCheck.value);
+    const amountRial = isRial ? Math.round(amtCheck.value) : amountToman * 10;
 
     const omRaw = (rawId && root.rawOm[rawId]) || {};
     const depRaw =
@@ -1225,34 +1293,62 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
     const depCheck = parseNumericField(depRaw);
     if (!depCheck.ok || depCheck.value < 0) {
       ordersStats.rejectedCount += 1;
-      pushRejected('orders', 'سفارش‌ها', idx, rawId || rawName, 'مبلغ بیعانه (dep) نامعتبر یا منفی است.');
+      pushRejected('orders', 'سفارش‌ها', idx, rawId || rawName, 'مبلغ بیعانه (dep) نامعتبر یا منفی است.', {
+        customerName: rawName,
+        date: rawDate,
+        amount: amountToman,
+        phone: rawPhoneStr,
+      });
       return;
     }
 
-    const isRial =
-      root.fileIsRial ||
-      item.unit === 'rial' ||
-      (!root.fileIsExplicitToman && item.oc !== undefined && item.amountRial === undefined);
-
-    const amountToman = isRial ? Math.round(amtCheck.value / 10) : Math.round(amtCheck.value);
-    const amountRial = isRial ? Math.round(amtCheck.value) : amountToman * 10;
     const depositToman = isRial ? Math.round(depCheck.value / 10) : Math.round(depCheck.value);
 
-    const date = normalizeJalaliDateLoose(item.date, toJalaliISO());
+    const date = rawDate || toJalaliISO();
     const canonPhone = toCanonicalPhone(rawPhoneStr);
     const displayPhone = canonPhone ? formatDisplayPhone(canonPhone) : rawPhoneStr;
     const product = rawProd || 'محصول چرمی';
     const customerName = rawName || 'مشتری';
-    const dedupeKey = buildOrderDedupeKey(date, rawPhoneStr, customerName, product, amountToman);
-    const id = rawId || `ord_mig_${stableHash(`${item.oc || ''}|${dedupeKey}`)}`;
+    const contentKey = buildOrderDedupeKey(date, rawPhoneStr, customerName, product, amountToman);
 
-    if (existingOrderIds.has(id) || existingOrderKeys.has(dedupeKey)) {
+    let id = rawId;
+    if (!id) {
+      const baseSig = `${item.oc || ''}|${contentKey}`;
+      const occ = (missingIdContentOccurrences.get(baseSig) || 0) + 1;
+      missingIdContentOccurrences.set(baseSig, occ);
+      id = `ord_mig_${stableHash(baseSig)}_${occ}`;
+    }
+
+    // تکراری واقعی: فقط در صورت یکسان بودن شناسه قدیمی (id)
+    if (existingOrderIds.has(id)) {
       ordersStats.duplicateCount += 1;
+      pushNotImported({
+        category: 'orders',
+        categoryLabel: 'سفارش‌ها',
+        kind: 'duplicate',
+        index: idx,
+        id,
+        customerName,
+        date,
+        amount: amountToman,
+        phone: displayPhone,
+        reason: 'تکراری (شناسه id سفارش قبلاً در برنامه یا همین فایل ثبت شده است)',
+      });
       return;
     }
 
+    // اگر محتوا مشابه ولی id متفاوت بود: سفارش را حتماً وارد کن و فقط برچسب «احتمال تکراری» بزن
+    const isSuspectDuplicate = existingContentKeys.has(contentKey);
+    const mergedTags = Array.isArray(item.tags) ? [...item.tags] : [];
+    if (isSuspectDuplicate) {
+      ordersStats.suspectDuplicateCount += 1;
+      if (!mergedTags.includes('احتمال تکراری')) {
+        mergedTags.push('احتمال تکراری');
+      }
+    }
+
     existingOrderIds.add(id);
-    existingOrderKeys.add(dedupeKey);
+    existingContentKeys.add(contentKey);
     ordersStats.newCount += 1;
 
     const sups = parseSuppliersList(item.sups, item.supplier);
@@ -1288,7 +1384,7 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
       parcel: item.parcel || null,
       barcode: cleanText(item.parcel?.barcode || item.barcode || '', 30),
       delay: item.delay ?? null,
-      tags: Array.isArray(item.tags) ? item.tags : [],
+      tags: mergedTags,
       src: item.src || 'legacy-migration',
       link_id: item.link_id || '',
       barcodeNotified: Boolean(item.barcodeNotified),
@@ -1318,11 +1414,24 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
     const bc = toLatinDigits(sh.barcode || '').replace(/\D/g, '');
     if (!bc) {
       shipsStats.rejectedCount += 1;
-      pushRejected('ships', 'مرسوله‌ها', idx, sh.id || sh.receiver || sh.name || '', 'کد رهگیری (بارکد) مرسوله خالی یا فاقد رقم است.');
+      pushRejected('ships', 'مرسوله‌ها', idx, sh.id || '', 'کد رهگیری (بارکد) مرسوله خالی یا فاقد رقم است.', {
+        customerName: cleanText(sh.receiver || sh.name || '', 80),
+        date: normalizeJalaliDateLoose(sh.date, ''),
+      });
       return;
     }
     if (existingBarcodes.has(bc)) {
       shipsStats.duplicateCount += 1;
+      pushNotImported({
+        category: 'ships',
+        categoryLabel: 'مرسوله‌ها',
+        kind: 'duplicate',
+        index: idx,
+        id: sh.id || bc,
+        customerName: cleanText(sh.receiver || sh.name || '', 80),
+        date: normalizeJalaliDateLoose(sh.date, ''),
+        reason: `تکراری (بارکد ${bc} قبلاً ثبت شده است)`,
+      });
       return;
     }
     existingBarcodes.add(bc);
@@ -1401,6 +1510,19 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
     }
     if (existingCallIds.has(candidate.id) || (ck && existingCallKeys.has(ck))) {
       callsStats.duplicateCount += 1;
+      pushNotImported({
+        category: 'calls',
+        categoryLabel: 'تماس‌ها',
+        kind: 'duplicate',
+        index: idx,
+        id: candidate.id,
+        customerName: candidate.customerName,
+        date: candidate.date,
+        phone: candidate.phone,
+        reason: existingCallIds.has(candidate.id)
+          ? 'تکراری (شناسه تماس قبلاً ثبت شده است)'
+          : 'تکراری (تماس مشابه در همین تاریخ/ساعت و شماره قبلاً ثبت شده است)',
+      });
       return;
     }
 
@@ -1855,9 +1977,13 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
         newCount: totalNewAll,
         duplicateCount: totalDuplicateAll,
         rejectedCount: rejected.length,
+        notImportedCount: notImported.length,
+        suspectDuplicateOrdersCount: ordersStats.suspectDuplicateCount,
       },
+      suspectDuplicateOrdersCount: ordersStats.suspectDuplicateCount,
       hasAnyImportable: totalNewAll > 0 || templatesStats.newCount > 0,
       rejected,
+      notImported,
       beforeCounts: captureCategoryCounts(existingState, existingCrm),
     };
   };
@@ -2037,23 +2163,16 @@ export async function commitLegacyBackupMigration(
     { merge: true }
   );
 
-  // ۴) آماده‌سازی تکه‌تکه سفارش‌ها، مشتریان (O(1) با Map)، مرسوله‌ها، تماس‌ها و آرشیو
+  // ۴) آماده‌سازی تکه‌تکه سفارش‌ها (قانون قطعی: تکراری‌یابی فقط با id)، مشتریان (O(1) با Map)، مرسوله‌ها، تماس‌ها و آرشیو
   const curState = ctx.store.getState();
   const existingOrderIds = new Set((curState.orders || []).map((o) => o?.id).filter(Boolean));
-  const existingOrderKeys = new Set(
-    (curState.orders || []).map((o) =>
-      buildOrderDedupeKey(normalizeJalaliDateLoose(o.date, ''), o.phone, o.customerName || o.name, o.product, orderAmountToman(o))
-    )
-  );
   const ordersToAdd = [];
   for (let i = 0; i < preview.normalizedOrders.length; i += chunkSize) {
     const end = Math.min(i + chunkSize, preview.normalizedOrders.length);
     for (let j = i; j < end; j += 1) {
       const o = preview.normalizedOrders[j];
-      const dk = buildOrderDedupeKey(o.date, o.phone, o.customerName, o.product, o.amount);
-      if (existingOrderIds.has(o.id) || existingOrderKeys.has(dk)) continue;
+      if (existingOrderIds.has(o.id)) continue;
       existingOrderIds.add(o.id);
-      existingOrderKeys.add(dk);
       ordersToAdd.push({ ...o });
     }
     const pct = 28 + Math.round((end / Math.max(1, preview.normalizedOrders.length)) * 27);
@@ -2452,15 +2571,17 @@ export async function commitLegacyBackupMigration(
     importedCustomers: addedCustomersCount,
     importedTemplates: addedTemplatesCount,
     importedArchive: addedArchiveCount,
+    suspectDuplicateOrdersCount: cats.orders?.suspectDuplicateCount ?? preview.suspectDuplicateOrdersCount ?? 0,
     skippedDuplicates: preview.totals?.duplicateCount ?? preview.duplicateCount,
     rejectedCount: (preview.rejected || []).length,
     rejected: preview.rejected || [],
+    notImported: preview.notImported || preview.rejected || [],
     amountsInRial: Boolean(preview.amountsInRial),
     fileName: fileName || '',
     completedAt: Date.now(),
     before,
     after,
-    rows,
+    rows: rows.map((r) => ({ ...r, skippedTotal: (r.duplicates || 0) + (r.rejected || 0) })),
     unmappedBuckets: cats.unmapped?.buckets || [],
     pushStatus,
   };
