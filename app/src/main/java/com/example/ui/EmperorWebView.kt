@@ -38,8 +38,21 @@ import java.io.File
 
 private class EmperorJsBridge(
     private val context: Context,
+    private val trustedHost: String,
 ) {
     var webView: WebView? = null
+
+    /** فقط صفحه‌ی خود برنامه اجازه‌ی استفاده از اثر انگشت و رمز ذخیره‌شده را دارد */
+    private fun isTrusted(): Boolean {
+        val u = try {
+            webView?.url?.let { android.net.Uri.parse(it) }
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        val host = u.host?.lowercase().orEmpty()
+        val scheme = u.scheme?.lowercase().orEmpty()
+        return scheme == "https" && (host == trustedHost || host == "appassets.androidplatform.net")
+    }
     private val activity: FragmentActivity? = run {
         var c: Context? = context
         while (c is ContextWrapper) {
@@ -56,16 +69,17 @@ private class EmperorJsBridge(
     }
 
     @JavascriptInterface
-    fun biometricAvailable(): Boolean = vault?.isAvailable() == true
+    fun biometricAvailable(): Boolean = isTrusted() && vault?.isAvailable() == true
 
     @JavascriptInterface
-    fun biometricEnabled(): Boolean = vault?.isEnabled() == true
+    fun biometricEnabled(): Boolean = isTrusted() && vault?.isEnabled() == true
 
     @JavascriptInterface
-    fun biometricDisable() { vault?.disable() }
+    fun biometricDisable() { if (isTrusted()) vault?.disable() }
 
     @JavascriptInterface
     fun biometricEnroll(email: String, password: String) {
+        if (!isTrusted()) return
         val v = vault ?: return
         activity?.runOnUiThread {
             v.enroll(email, password) { ok ->
@@ -76,6 +90,7 @@ private class EmperorJsBridge(
 
     @JavascriptInterface
     fun biometricLogin() {
+        if (!isTrusted()) return
         val v = vault ?: return
         activity?.runOnUiThread {
             v.unlock { email, pass ->
@@ -184,13 +199,14 @@ fun EmperorWebView(
                     allowFileAccess = false
                     allowContentAccess = true
                     loadsImagesAutomatically = true
-                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     cacheMode = WebSettings.LOAD_DEFAULT
                     useWideViewPort = true
                     loadWithOverviewMode = true
                 }
 
-                val bridge = EmperorJsBridge(ctx)
+                val trustedHost = android.net.Uri.parse(targetUrl).host?.lowercase().orEmpty()
+                val bridge = EmperorJsBridge(ctx, trustedHost)
                 bridge.webView = this
                 addJavascriptInterface(bridge, "EmperorAndroid")
 
@@ -228,6 +244,11 @@ fun EmperorWebView(
                         }
 
                         if (scheme != "http" && scheme != "https") {
+                            safeStartIntent(ctx, Intent(Intent.ACTION_VIEW, uri))
+                            return true
+                        }
+                        // سایت‌های بیرونی داخل برنامه باز نمی‌شوند تا به اثر انگشت و رمز دسترسی نداشته باشند
+                        if (host != trustedHost && host != "appassets.androidplatform.net") {
                             safeStartIntent(ctx, Intent(Intent.ACTION_VIEW, uri))
                             return true
                         }

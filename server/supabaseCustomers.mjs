@@ -171,7 +171,8 @@ async function fetchWithTimeout(fetchImpl, url, options = {}, timeoutMs = 25000)
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...options, signal: controller.signal });
+    // ریدایرکت ممنوع است تا کلید به آدرس دیگری ارسال نشود
+    return await fetchImpl(url, { ...options, redirect: 'error', signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
