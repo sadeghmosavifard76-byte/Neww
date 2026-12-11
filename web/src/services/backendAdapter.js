@@ -500,6 +500,7 @@ export class DockerRestAdapter {
     let attempt = 0;
     while (attempt < maxRetries) {
       attempt += 1;
+      await store.ensureAllLoaded?.();
       const state = store.getState();
       const knownRev = readRev(this.baseUrl);
       const dirty = store.getDirtySections ? store.getDirtySections() : ['*'];

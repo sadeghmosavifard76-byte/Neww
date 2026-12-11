@@ -388,7 +388,7 @@ export async function writeChangedChunks(
   }
 
   // هرگز بخش بارگذاری‌نشده (deferred) را با آرایه خالی رونویسی نکن!
-  if (!writeAll && loadedDeferred) {
+  if (loadedDeferred) {
     for (const name of DEFERRED_CHUNK_SECTIONS) {
       if (chunksToWrite.has(name) && !loadedDeferred.has(name)) {
         chunksToWrite.delete(name);
@@ -405,7 +405,7 @@ export async function writeChangedChunks(
     splitOrd = splitOrders(state.orders || []);
   }
 
-  const metaRec = buildMetaRecord(state, prevMetaCounts, writeAll ? null : loadedDeferred, splitOrd);
+  const metaRec = buildMetaRecord(state, prevMetaCounts, loadedDeferred, splitOrd);
 
   await new Promise((resolve, reject) => {
     const tx = db.transaction(kvStoreName, 'readwrite');

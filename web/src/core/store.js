@@ -796,6 +796,8 @@ export class AppStore {
   #dirtySections = new Set();
   #hydrated = false;
   #hydratePromise = null;
+  #hydrateDone = false;
+  #preHydrateQueue = [];
   #chunkedMode = false;
   #loadedDeferred = new Set(['orders_history', 'orders_archived', 'customers', 'calls', 'parcels', 'expenses', 'teamChat', 'supportChat', 'legacyArchive', 'auditLog']);
   #deferredLoadPromise = null;
@@ -1109,7 +1111,13 @@ export class AppStore {
     this.#hasPendingWrite = false;
     this.#pendingPersist = this.#pendingPersist
       .catch(() => false)
-      .then(() => this.#writeNow());
+      .then(async () => {
+        // هرگز قبل از پایان بارگذاری اولیه چیزی ننویس (وضعیت ناقص نباید جای داده‌ی کامل را بگیرد)
+        if (this.#hydratePromise && !this.#hydrateDone) {
+          try { await this.#hydratePromise; } catch { /* ignore */ }
+        }
+        return this.#writeNow();
+      });
     return this.#pendingPersist;
   }
 
@@ -1256,8 +1264,27 @@ export class AppStore {
     if (!globalThis.indexedDB) return Promise.resolve(false);
     if (this.#hydratePromise) return this.#hydratePromise;
     this.#hydrated = true;
-    this.#hydratePromise = this.#doHydrateFromIndexedDb();
+    // تغییرهایی که قبل از پایان بارگذاری انجام می‌شوند در صف می‌مانند و بعد از آن دوباره اعمال می‌شوند
+    // (تا هیچ‌وقت وضعیت ناقص روی داده‌ی کامل نوشته نشود)
+    this.#hydratePromise = this.#doHydrateFromIndexedDb().then(
+      (r) => this.#finishHydrate(r),
+      (e) => { this.#finishHydrate(false); throw e; }
+    );
     return this.#hydratePromise;
+  }
+
+  #finishHydrate(result) {
+    this.#hydrateDone = true;
+    const queued = this.#preHydrateQueue;
+    this.#preHydrateQueue = [];
+    for (const q of queued) {
+      try {
+        this.update(q.mutator, q.auditAction, q.sectionHints);
+      } catch {
+        // ignore
+      }
+    }
+    return result;
   }
 
   async #doHydrateFromIndexedDb() {
@@ -1401,6 +1428,9 @@ export class AppStore {
   }
 
   update(mutator, auditAction = '', sectionHints = null) {
+    if (this.#hydratePromise && !this.#hydrateDone) {
+      this.#preHydrateQueue.push({ mutator, auditAction, sectionHints });
+    }
     const beforeRefs = {};
     const beforePrints = {};
     for (const key of TRACKED_SECTIONS) {

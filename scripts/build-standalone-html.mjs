@@ -79,11 +79,15 @@ function transformModule(absPath, code) {
   // 0a) Dynamic imports -> bundled modules (vendor files are not bundled)
   out = out.replace(/import\(\s*(['"])(\.[^'"]+)\1\s*\)/g, (_m, _q, spec) => {
     const target = path.resolve(path.dirname(absPath), spec);
+    if (toModuleId(target) === './vendor/pdfjs/pdf.min.js') {
+      return 'globalThis.__standalonePdfjs.loadLib()';
+    }
     if (!fs.existsSync(target) || toModuleId(target).startsWith('./vendor/')) {
       return `Promise.reject(new Error('در نسخه تک‌فایل این بخش (خواندن PDF) در دسترس نیست'))`;
     }
     return `Promise.resolve().then(() => __require(${JSON.stringify(toModuleId(target))}))`;
   });
+  out = out.replace(/new URL\(\s*'\.\.\/\.\.\/vendor\/pdfjs\/pdf\.worker\.min\.js'\s*,\s*import\.meta\.url\s*\)\.href/g, 'globalThis.__standalonePdfjs.workerUrl');
   // 0b) Web Workers cannot load from a single file: use the main-thread fallback
   out = out.replace("if (typeof Worker !== 'function') return null;", 'return null;');
 
@@ -152,7 +156,36 @@ const moduleDefs = jsFiles.map((absPath) => {
   return `__define(${JSON.stringify(id)}, function(__require, __exports) {\n${transformed}\n});`;
 });
 
-const runtimeScript = `(function() {
+// pdf.js (gzip + base64) so PDF receipts can be read inside the single file
+import zlib from 'node:zlib';
+const gz64 = (f) => zlib.gzipSync(fs.readFileSync(path.join(WEB_DIR, 'vendor', 'pdfjs', f)), { level: 9 }).toString('base64');
+const pdfjsPayload = `(function(){
+  const LIB = '${gz64('pdf.min.js')}';
+  const WORKER = '${gz64('pdf.worker.min.js')}';
+  async function toUrl(b64) {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const text = await new Response(stream).text();
+    return URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
+  }
+  let libPromise = null;
+  const api = {
+    workerUrl: '',
+    loadLib() {
+      if (!libPromise) {
+        libPromise = Promise.all([toUrl(LIB), toUrl(WORKER)]).then(([lib, worker]) => {
+          api.workerUrl = worker;
+          return import(lib);
+        });
+      }
+      return libPromise;
+    },
+  };
+  globalThis.__standalonePdfjs = api;
+})();
+`;
+
+const runtimeScript = pdfjsPayload + `(function() {
   'use strict';
   const __factories = Object.create(null);
   const __cache = Object.create(null);
@@ -233,7 +266,7 @@ html = html.replace(
   /<meta\s+http-equiv="Content-Security-Policy"[\s\S]*?\/>/,
   `<meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'sha256-${scriptHash}'; style-src 'sha256-${styleHash}'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'sha256-${scriptHash}' blob:; worker-src blob:; style-src 'sha256-${styleHash}'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';"
   />`
 );
 
