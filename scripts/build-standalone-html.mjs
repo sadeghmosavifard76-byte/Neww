@@ -19,7 +19,7 @@ function walkJs(dir) {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walkJs(full));
+    if (entry.isDirectory()) { if (entry.name !== 'vendor') out.push(...walkJs(full)); }
     else if (entry.isFile() && entry.name.endsWith('.js')) out.push(full);
   }
   return out.sort();
@@ -74,6 +74,30 @@ function transformModule(absPath, code) {
   out = out.replace(/^export\s+(const|let|var)\s+(\w+)/gm, (_m, kw, name) => {
     exportedNames.add(name);
     return `${kw} ${name}`;
+  });
+
+  // 0a) Dynamic imports -> bundled modules (vendor files are not bundled)
+  out = out.replace(/import\(\s*(['"])(\.[^'"]+)\1\s*\)/g, (_m, _q, spec) => {
+    const target = path.resolve(path.dirname(absPath), spec);
+    if (!fs.existsSync(target) || toModuleId(target).startsWith('./vendor/')) {
+      return `Promise.reject(new Error('در نسخه تک‌فایل این بخش (خواندن PDF) در دسترس نیست'))`;
+    }
+    return `Promise.resolve().then(() => __require(${JSON.stringify(toModuleId(target))}))`;
+  });
+  // 0b) Web Workers cannot load from a single file: use the main-thread fallback
+  out = out.replace("if (typeof Worker !== 'function') return null;", 'return null;');
+
+  // 0) import.meta is not allowed in a classic script
+  out = out.replace(/import\.meta\.url/g, 'document.baseURI');
+
+  // 4b) Local export lists: export { a, b as c };  (no "from")
+  out = out.replace(/^export\s*\{([^}]*)\}[ \t]*;?[ \t]*$/gm, (_m, bindings) => {
+    const names = bindings.split(',').map((s) => s.trim()).filter(Boolean);
+    const lines = names.map((item) => {
+      const asMatch = item.match(/^(\w+)\s+as\s+(\w+)$/);
+      return asMatch ? `__exports.${asMatch[2]} = ${asMatch[1]};` : (exportedNames.add(item), '');
+    });
+    return lines.join(' ');
   });
 
   // 5) Transform re-exports: export { a, b as c } from './dep.js';
@@ -180,8 +204,9 @@ function collectInlineAssets(dir, relPrefix) {
     if (!mime) continue;
     const b64 = fs.readFileSync(full).toString('base64');
     const dataUri = `data:${mime};base64,${b64}`;
-    inlineAssets.set(`./${relPrefix}${entry.name}`, dataUri);
+    // "../" first, otherwise "./" would match inside it and leave a stray "."
     inlineAssets.set(`../${relPrefix}${entry.name}`, dataUri);
+    inlineAssets.set(`./${relPrefix}${entry.name}`, dataUri);
   }
 }
 collectInlineAssets(path.join(WEB_DIR, 'assets'), 'assets/');
