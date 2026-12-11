@@ -6,13 +6,6 @@ services:
     container_name: emperor-leather
     restart: unless-stopped
     init: true
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
     ports:
       - "${APP_PORT:-3000}:3000"
     environment:
