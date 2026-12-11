@@ -1,15 +1,8 @@
-/**
- * ابزارهای بومی فارسی: اعداد، مبلغ تومان، شماره موبایل ایران، بارکد پست و تقویم شمسی (جلالی)
- */
+/** ابزارهای بومی فارسی: اعداد، تومان، موبایل، بارکد پست و تقویم شمسی */
 
 const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 
-/**
- * تبدیل اعداد فارسی و عربی به لاتین برای پردازش و ذخیره استاندارد
- * @param {unknown} input
- * @returns {string}
- */
 export function toLatinDigits(input) {
   const t = String(input ?? '');
   if (!/[۰-۹٠-٩]/.test(t)) return t;
@@ -18,43 +11,23 @@ export function toLatinDigits(input) {
     .replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
 }
 
-/**
- * نمایش اعداد به فارسی با جداکننده هزارگان
- * @param {number|string} num
- * @returns {string}
- */
 const FA_FMT = new Intl.NumberFormat('fa-IR');
 export function faNumber(num) {
+  if (typeof num === 'number') return Number.isFinite(num) ? FA_FMT.format(num) : '۰';
   const n = Number(toLatinDigits(num).replace(/[^\d.-]/g, ''));
-  if (!Number.isFinite(n)) return '۰';
-  return FA_FMT.format(n);
+  return Number.isFinite(n) ? FA_FMT.format(n) : '۰';
 }
 
-/**
- * نمایش مبلغ به تومان
- * @param {number|string} amount
- * @returns {string}
- */
 export function formatToman(amount) {
   return `${faNumber(Math.round(Number(amount) || 0))} تومان`;
 }
 
-/**
- * پارس عدد تمیز از ورودی کاربر (با حذف کاما و حروف اضافه)
- * @param {unknown} val
- * @returns {number}
- */
 export function parseAmount(val) {
   const cleaned = toLatinDigits(val).replace(/[^\d.-]/g, '');
   const n = Number(cleaned);
   return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
 }
 
-/**
- * نرمال‌سازی شماره موبایل ایران به قالب استاندارد 09XXXXXXXXX
- * @param {unknown} raw
- * @returns {string}
- */
 export function normalizePhone(raw) {
   let digits = toLatinDigits(raw).replace(/\D/g, '');
   if (digits.startsWith('0098')) digits = digits.slice(4);
@@ -63,24 +36,11 @@ export function normalizePhone(raw) {
   return digits;
 }
 
-/**
- * تبدیل شماره موبایل به قالب بین‌المللی 989XXXXXXXXX برای واتساپ/تلگرام/تماس
- * @param {string} raw
- * @returns {string}
- */
 export function toIntlPhone(raw) {
   const local = normalizePhone(raw);
-  if (local.length === 11 && local.startsWith('09')) {
-    return `98${local.slice(1)}`;
-  }
-  return local;
+  return local.length === 11 && local.startsWith('09') ? `98${local.slice(1)}` : local;
 }
 
-/**
- * نرمال‌سازی متن فارسی برای جستجوی هوشمند (یکسان‌سازی ی/ك، حذف نیم‌فاصله و اعراب)
- * @param {unknown} text
- * @returns {string}
- */
 export function normalizePersian(text) {
   return toLatinDigits(text)
     .replace(/[يئ]/g, 'ی')
@@ -93,16 +53,9 @@ export function normalizePersian(text) {
     .toLowerCase();
 }
 
-/**
- * اعتبارسنجی کد رهگیری ۲۴ رقمی شرکت ملی پست ایران
- * @param {unknown} code
- * @returns {{ valid: boolean, normalized: string, reason: string }}
- */
 export function validateIranPostBarcode(code) {
   const normalized = toLatinDigits(code).replace(/\D/g, '');
-  if (!normalized) {
-    return { valid: false, normalized: '', reason: 'کد رهگیری خالی است' };
-  }
+  if (!normalized) return { valid: false, normalized: '', reason: 'کد رهگیری خالی است' };
   if (normalized.length !== 24) {
     return {
       valid: false,
@@ -113,32 +66,51 @@ export function validateIranPostBarcode(code) {
   return { valid: true, normalized, reason: 'معتبر' };
 }
 
-/**
- * تاریخ امروز به قالب جلالی استاندارد YYYY/MM/DD (با ارقام لاتین برای مرتب‌سازی دقیق)
- * @param {Date} date
- * @returns {string}
- */
-export function toJalaliISO(date = new Date()) {
-  try {
-    const parts = new Intl.DateTimeFormat('en-u-ca-persian', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(date);
-    const y = parts.find((p) => p.type === 'year')?.value || '1405';
-    const m = parts.find((p) => p.type === 'month')?.value || '01';
-    const d = parts.find((p) => p.type === 'day')?.value || '01';
-    return `${y}/${m.padStart(2, '0')}/${d.padStart(2, '0')}`;
-  } catch {
-    return date.toISOString().slice(0, 10).replace(/-/g, '/');
-  }
+let JALALI_ISO_FMT = null;
+let JALALI_LONG_FMT = null;
+const JALALI_ISO_CACHE = new Map();
+let TODAY_LONG_KEY = -1;
+let TODAY_LONG_VAL = '';
+
+function localDayKey(d) {
+  const t = d.getTime();
+  return Number.isFinite(t) ? d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate() : null;
 }
 
-/**
- * نمایش خوانای تاریخ شمسی برای کاربر
- * @param {string} jalaliIso
- * @returns {string}
- */
+export function toJalaliISO(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const key = localDayKey(d);
+  if (key !== null && JALALI_ISO_CACHE.has(key)) return JALALI_ISO_CACHE.get(key);
+  let res;
+  try {
+    if (!JALALI_ISO_FMT) {
+      JALALI_ISO_FMT = new Intl.DateTimeFormat('en-u-ca-persian', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+    }
+    const parts = JALALI_ISO_FMT.formatToParts(d);
+    let y = '1405';
+    let m = '01';
+    let day = '01';
+    for (let i = 0; i < parts.length; i += 1) {
+      const p = parts[i];
+      if (p.type === 'year') y = p.value;
+      else if (p.type === 'month') m = p.value;
+      else if (p.type === 'day') day = p.value;
+    }
+    res = `${y}/${m.padStart(2, '0')}/${day.padStart(2, '0')}`;
+  } catch {
+    res = d.toISOString().slice(0, 10).replace(/-/g, '/');
+  }
+  if (key !== null) {
+    if (JALALI_ISO_CACHE.size > 400) JALALI_ISO_CACHE.clear();
+    JALALI_ISO_CACHE.set(key, res);
+  }
+  return res;
+}
+
 const JALALI_HTML_ESCAPE = Object.freeze({
   '&': '&amp;',
   '<': '&lt;',
@@ -155,28 +127,31 @@ export function displayJalali(jalaliIso) {
     .replace(/[&<>"'`]/g, (ch) => JALALI_HTML_ESCAPE[ch]);
 }
 
-/**
- * نمایش تاریخ و روز هفته امروز به فارسی
- * @returns {string}
- */
 export function todayLongPersian() {
+  const now = new Date();
+  const key = localDayKey(now);
+  if (key !== null && key === TODAY_LONG_KEY && TODAY_LONG_VAL) return TODAY_LONG_VAL;
+  let val;
   try {
-    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    }).format(new Date());
+    if (!JALALI_LONG_FMT) {
+      JALALI_LONG_FMT = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      });
+    }
+    val = JALALI_LONG_FMT.format(now);
   } catch {
-    return displayJalali(toJalaliISO());
+    val = displayJalali(toJalaliISO(now));
   }
+  if (key !== null) {
+    TODAY_LONG_KEY = key;
+    TODAY_LONG_VAL = val;
+  }
+  return val;
 }
 
-/**
- * محاسبه فاصله تقریبی روز تا تولد بعدی بر اساس ماه/روز شمسی (MM/DD)
- * @param {string} birthJalali مثال: 1375/09/14 یا 09/14
- * @returns {number|null}
- */
 export function daysUntilJalaliBirthday(birthJalali) {
   const norm = toLatinDigits(birthJalali).replace(/-/g, '/').trim();
   const match = norm.match(/(?:\d{4}\/)?(\d{1,2})\/(\d{1,2})/);
@@ -191,13 +166,6 @@ export function daysUntilJalaliBirthday(birthJalali) {
   return diff >= 0 ? diff : diff + 365;
 }
 
-/**
- * تبدیل دقیق تاریخ شمسی (جلالی) به میلادی [gy, gm, gd]
- * @param {number} jy
- * @param {number} jm
- * @param {number} jd
- * @returns {[number, number, number]}
- */
 export function jalaliToGregorian(jy, jm, jd) {
   let y = Number(jy);
   const m = Number(jm);
@@ -239,4 +207,3 @@ export function jalaliToGregorian(jy, jm, jd) {
   }
   return [gy, gm, gd];
 }
-

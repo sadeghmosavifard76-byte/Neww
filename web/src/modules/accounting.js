@@ -20,6 +20,7 @@ import { crmRepo, normalizeSupplierName } from '../core/crmEngine.js';
 import {
   accRepo,
   getAccountingContextHelpers,
+  getCachedAccountingBundle,
   Money,
   Dates,
   Validator,
@@ -84,6 +85,7 @@ const uiState = {
   supplier: '',
   payMethod: '',
   ordersPageSize: 50,
+  expensesLimit: 50,
   showRecycleBin: false,
   masked: false,
   locked: false,
@@ -422,8 +424,10 @@ export function renderAccountingView(root, ctx) {
   uiState.lastActivityAt = Date.now();
 
   const { omMap, cxMap } = getAccountingContextHelpers();
-  const summary = Calc.calculatePeriodSummary({
+  const isSummaryTab = uiState.subTab === 'summary';
+  const bundle = getCachedAccountingBundle({
     orders: state.orders,
+    rev: state.rev,
     accData,
     omMap,
     cxMap,
@@ -436,19 +440,16 @@ export function renderAccountingView(root, ctx) {
       supplier: uiState.supplier,
       payMethod: uiState.payMethod,
     },
+    anchorYm: uiState.month,
+    deductCommission: uiState.deductCommission,
+    includeMonthly: isSummaryTab,
+    includeReceivables: true,
+    includeLtv: true,
   });
-
-  const receivables = Reports.computeReceivables(state.orders, accData, omMap);
-  const ltvList = Reports.computeCustomerLtv(state.orders, accData, omMap, cxMap);
+  const { summary, receivables, ltvList, sellersList, suppliersList, monthly12, prevSummary, yoySummary } = bundle;
   const { alerts, insights } = Reports.buildAlertsAndInsights(summary, accData, receivables, ltvList);
   const isClosed = accRepo.isPeriodClosed(uiState.month);
   const masked = uiState.masked;
-
-  const sellersList = Array.from(new Set(state.orders.map((o) => cleanText(o.seller, 60)).filter(Boolean)));
-  const suppliersList = Array.from(new Set([
-    ...(accData.suppliers || []).map((s) => s.name),
-    ...state.orders.map((o) => normalizeSupplierName(o.supplier)),
-  ].filter(Boolean)));
 
   const viewMode = getSavedViewMode('accounting', 'r');
 
@@ -563,12 +564,16 @@ export function renderAccountingView(root, ctx) {
     uiState.month = Dates.shiftYM(uiState.month, -1);
     uiState.startDate = '';
     uiState.endDate = '';
+    uiState.ordersPageSize = 50;
+    uiState.expensesLimit = 50;
     renderAccountingView(root, ctx);
   });
   root.querySelector('#acc-next-m')?.addEventListener('click', () => {
     uiState.month = Dates.shiftYM(uiState.month, 1);
     uiState.startDate = '';
     uiState.endDate = '';
+    uiState.ordersPageSize = 50;
+    uiState.expensesLimit = 50;
     renderAccountingView(root, ctx);
   });
   root.querySelector('#acc-month-inp')?.addEventListener('change', (ev) => {
@@ -577,6 +582,8 @@ export function renderAccountingView(root, ctx) {
       uiState.month = mVal;
       uiState.startDate = '';
       uiState.endDate = '';
+      uiState.ordersPageSize = 50;
+      uiState.expensesLimit = 50;
       renderAccountingView(root, ctx);
     } else if (mVal) {
       showToast('فرمت ماه باید به شکل YYYY/MM باشد (مثلاً 1405/09).', 'warn');
@@ -595,6 +602,8 @@ export function renderAccountingView(root, ctx) {
     uiState.category = root.querySelector('#acc-flt-cat').value;
     uiState.supplier = root.querySelector('#acc-flt-sup').value;
     uiState.payMethod = root.querySelector('#acc-flt-pay').value;
+    uiState.ordersPageSize = 50;
+    uiState.expensesLimit = 50;
     renderAccountingView(root, ctx);
   });
   root.querySelector('#acc-clear-flt')?.addEventListener('click', () => {
@@ -604,6 +613,8 @@ export function renderAccountingView(root, ctx) {
     uiState.category = '';
     uiState.supplier = '';
     uiState.payMethod = '';
+    uiState.ordersPageSize = 50;
+    uiState.expensesLimit = 50;
     renderAccountingView(root, ctx);
   });
 
@@ -617,7 +628,25 @@ export function renderAccountingView(root, ctx) {
   });
 
   const bodyEl = root.querySelector('#acc-tab-body');
-  const shared = { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed, viewMode };
+  const shared = {
+    ctx,
+    state,
+    summary,
+    accData,
+    omMap,
+    cxMap,
+    role,
+    actor,
+    masked,
+    insights,
+    isClosed,
+    viewMode,
+    receivables,
+    ltvList,
+    monthly12,
+    prevSummary,
+    yoySummary,
+  };
 
   if (uiState.subTab === 'summary') renderSummaryTab(bodyEl, shared);
   else if (uiState.subTab === 'orders') renderOrdersTab(bodyEl, shared);
@@ -634,16 +663,23 @@ export function renderAccountingView(root, ctx) {
  * زیرتب ۱: خلاصه و داشبورد سود و زیان + نمودار SVG + قفل دوره
  * ============================================================================ */
 
-function renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed }) {
+function renderSummaryTab(container, shared) {
+  const { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed } = shared;
   const prevYm = Dates.shiftYM(uiState.month, -1);
   const yoyYm = Dates.shiftYM(uiState.month, -12);
-  const prevSummary = Calc.calculatePeriodSummary({ orders: state.orders, accData, omMap, cxMap, filters: { month: prevYm } });
-  const yoySummary = Calc.calculatePeriodSummary({ orders: state.orders, accData, omMap, cxMap, filters: { month: yoyYm } });
-  const monthly12 = Calc.calculateMonthlyNetProfit(state.orders, accData, omMap, cxMap, {
-    anchorYm: uiState.month,
-    monthsCount: 12,
-    deductCommission: uiState.deductCommission,
-  });
+  const prevSummary =
+    shared.prevSummary ||
+    Calc.calculatePeriodSummary({ orders: state.orders, accData, omMap, cxMap, filters: { month: prevYm } });
+  const yoySummary =
+    shared.yoySummary ||
+    Calc.calculatePeriodSummary({ orders: state.orders, accData, omMap, cxMap, filters: { month: yoyYm } });
+  const monthly12 =
+    shared.monthly12 ||
+    Calc.calculateMonthlyNetProfit(state.orders, accData, omMap, cxMap, {
+      anchorYm: uiState.month,
+      monthsCount: 12,
+      deductCommission: uiState.deductCommission,
+    });
   const curMonthly = monthly12.currentMonth || {
     netProfit: summary.finalProfit,
     sellerCommission: 0,
@@ -905,13 +941,34 @@ function renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMa
 
   container.querySelector('#sum-deduct-comm')?.addEventListener('change', (e) => {
     uiState.deductCommission = e.target.checked;
-    renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed });
+    const nextBundle = getCachedAccountingBundle({
+      orders: state.orders,
+      rev: state.rev,
+      accData,
+      omMap,
+      cxMap,
+      filters: {
+        month: uiState.month,
+        startDate: uiState.startDate,
+        endDate: uiState.endDate,
+        seller: uiState.seller,
+        category: uiState.category,
+        supplier: uiState.supplier,
+        payMethod: uiState.payMethod,
+      },
+      anchorYm: uiState.month,
+      deductCommission: uiState.deductCommission,
+      includeMonthly: true,
+      includeReceivables: false,
+      includeLtv: false,
+    });
+    renderSummaryTab(container, { ...shared, monthly12: nextBundle.monthly12 });
   });
 
   container.querySelectorAll('[data-bd-dim]').forEach((btn) => {
     btn.addEventListener('click', () => {
       uiState.breakdownDim = btn.dataset.bdDim;
-      renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed });
+      renderSummaryTab(container, shared);
     });
   });
 
@@ -924,7 +981,7 @@ function renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMa
         uiState.breakdownSortCol = col;
         uiState.breakdownSortDir = col === 'label' ? 'asc' : 'desc';
       }
-      renderSummaryTab(container, { ctx, state, summary, accData, omMap, cxMap, role, actor, masked, insights, isClosed });
+      renderSummaryTab(container, shared);
     });
   });
 
@@ -1158,6 +1215,7 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
   const budgets = accData.settings.categoryBudgets || {};
   const deletedList = (accData.expenses || []).filter((e) => e.deletedAt);
   const accounts = accData.accounts || [];
+  const visibleExpenses = summary.expenseItems.slice(0, uiState.expensesLimit);
 
   container.innerHTML = `
     <!-- بودجه ماهانه دسته‌ها -->
@@ -1222,10 +1280,10 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
         <h3>💸 لیست هزینه‌های دوره (${faNumber(summary.expenseItems.length)} مورد · جمع: ${esc(fmt(summary.expensesTotal, masked))})</h3>
       </div>
       ${
-        summary.expenseItems.length
+        visibleExpenses.length
           ? viewMode === 'c'
             ? `<div class="u-card-grid">
-                ${summary.expenseItems
+                ${visibleExpenses
                   .map((e) => {
                     const cat = EXP_MAP[e.type] || { label: e.type, icon: '🧾' };
                     const recLbl = e.recur?.every === 'monthly' ? 'ماهانه' : e.recur?.every === 'quarterly' ? 'فصلی' : e.recur?.every === 'yearly' ? 'سالانه' : 'یک‌بار';
@@ -1256,7 +1314,7 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
                 <table class="u-list-table">
                   <thead><tr><th>تاریخ</th><th>دسته</th><th>شرح</th><th class="col-hide-sm">تکرار</th><th>مبلغ مؤثر</th><th class="col-hide-sm">رسید</th><th class="no-print">عملیات</th></tr></thead>
                   <tbody>
-                    ${summary.expenseItems
+                    ${visibleExpenses
                       .map((e) => {
                         const cat = EXP_MAP[e.type] || { label: e.type, icon: '🧾' };
                         const recLbl = e.recur?.every === 'monthly' ? 'ماهانه' : e.recur?.every === 'quarterly' ? 'فصلی' : e.recur?.every === 'yearly' ? 'سالانه' : 'یک‌بار';
@@ -1287,8 +1345,20 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
               </div>`
           : '<div class="empty-state">هزینه‌ای برای این دوره ثبت نشده است.</div>'
       }
+      ${
+        summary.expenseItems.length > visibleExpenses.length
+          ? `<div class="toolbar justify-center mt-2">
+               <button type="button" class="btn btn-sm" id="exp-load-more">نمایش بیشتر (${faNumber(summary.expenseItems.length - visibleExpenses.length)} باقی‌مانده)</button>
+             </div>`
+          : ''
+      }
     </div>
   `;
+
+  container.querySelector('#exp-load-more')?.addEventListener('click', () => {
+    uiState.expensesLimit += 50;
+    renderExpensesTab(container, { summary, accData, role, actor, masked, viewMode });
+  });
 
   container.querySelector('#exp-bin-btn')?.addEventListener('click', () => {
     uiState.showRecycleBin = !uiState.showRecycleBin;

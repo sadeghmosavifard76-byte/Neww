@@ -39,8 +39,14 @@ function fmt(n, masked, approx = false) {
  * ۱. تب مطالبات اقساطی و بیعانه‌های باز (Receivables & Deposits)
  * ============================================================================ */
 
-export function renderReceivablesTab(container, { ctx, state, accData, omMap, role, actor, masked, viewMode = 'r' }) {
-  const rec = Reports.computeReceivables(state.orders, accData, omMap);
+let recPendingLimit = 50;
+let recDepositsLimit = 50;
+
+export function renderReceivablesTab(container, shared) {
+  const { ctx, state, accData, omMap, role, actor, masked, viewMode = 'r' } = shared;
+  const rec = shared.receivables || Reports.computeReceivables(state.orders, accData, omMap);
+  const visiblePending = rec.pending.slice(0, recPendingLimit);
+  const visibleDeposits = rec.deposits.slice(0, recDepositsLimit);
   const canSettle = hasPermission(role, 'acc.settle');
   const canCsv = hasPermission(role, 'acc.csv');
 
@@ -82,10 +88,10 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
         </div>
       </div>
       ${
-        rec.pending.length
+        visiblePending.length
           ? viewMode === 'c'
             ? `<div class="u-card-grid">
-                ${rec.pending
+                ${visiblePending
                   .map((r) =>
                     renderEntityCard({
                       tone: r.ageDays > 30 ? 'bad' : r.ageDays > 7 ? 'warn' : 'info',
@@ -120,7 +126,7 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
                     </tr>
                   </thead>
                   <tbody>
-                    ${rec.pending
+                    ${visiblePending
                       .map(
                         (r) => `<tr>
                           ${canSettle ? `<td><input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" /></td>` : ''}
@@ -140,6 +146,13 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
               </div>`
           : '<div class="empty-state">همه‌ی مطالبات اقساطی تسویه شده‌اند 🎉</div>'
       }
+      ${
+        rec.pending.length > visiblePending.length
+          ? `<div class="toolbar justify-center mt-2">
+               <button type="button" class="btn btn-sm" id="rec-pending-more">نمایش بیشتر (${faNumber(rec.pending.length - visiblePending.length)} مورد دیگر)</button>
+             </div>`
+          : ''
+      }
     </div>
 
     <div class="two-col">
@@ -149,10 +162,10 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
           <span class="pill pill-warn">${faNumber(rec.deposits.length)} مورد</span>
         </div>
         ${
-          rec.deposits.length
+          visibleDeposits.length
             ? viewMode === 'c'
               ? `<div class="u-card-grid">
-                  ${rec.deposits
+                  ${visibleDeposits
                     .map((d) =>
                       renderEntityCard({
                         tone: d.remaining > 0 ? 'bad' : 'ok',
@@ -179,7 +192,7 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
                   <table class="u-list-table">
                     <thead><tr><th>سفارش</th><th>مشتری</th><th>کل سفارش</th><th>بیعانه</th><th>مانده</th><th>عملیات</th></tr></thead>
                     <tbody>
-                      ${rec.deposits
+                      ${visibleDeposits
                         .map(
                           (d) => `<tr>
                             <td>#${faNumber(d.code || d.orderId)}</td>
@@ -195,6 +208,13 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
                   </table>
                 </div>`
             : '<div class="empty-state">بیعانه یا سفارش مانده‌داری ثبت نشده است.</div>'
+        }
+        ${
+          rec.deposits.length > visibleDeposits.length
+            ? `<div class="toolbar justify-center mt-2">
+                 <button type="button" class="btn btn-sm" id="rec-dep-more">نمایش بیشتر (${faNumber(rec.deposits.length - visibleDeposits.length)} مورد دیگر)</button>
+               </div>`
+            : ''
         }
       </div>
 
@@ -251,6 +271,16 @@ export function renderReceivablesTab(container, { ctx, state, accData, omMap, ro
       </div>
     </div>
   `;
+
+  container.querySelector('#rec-pending-more')?.addEventListener('click', () => {
+    recPendingLimit += 50;
+    renderReceivablesTab(container, shared);
+  });
+
+  container.querySelector('#rec-dep-more')?.addEventListener('click', () => {
+    recDepositsLimit += 50;
+    renderReceivablesTab(container, shared);
+  });
 
   container.querySelector('#rec-chk-all')?.addEventListener('change', (e) => {
     container.querySelectorAll('.rec-chk').forEach((c) => {
@@ -1070,7 +1100,8 @@ export function renderLedgerTab(container, { summary, accData, role, actor, mask
  * ۵. تب گزارش‌های سودآوری، پورسانت فروشندگان، LTV و لاگ ممیزی (Reports & Audit)
  * ============================================================================ */
 
-export function renderReportsAuditTab(container, { ctx, state, summary, accData, omMap, cxMap, role, masked }) {
+export function renderReportsAuditTab(container, shared) {
+  const { ctx, state, summary, accData, omMap, cxMap, role, masked } = shared;
   const bySeller = Reports.groupBreakdown(summary.rows, (r) => r.order.seller || 'نامشخص');
   const byCat = Reports.groupBreakdown(summary.rows, (r) => detectProductCategory(r.order.product));
   const bySup = Reports.groupBreakdown(summary.rows, (r) => normalizeSupplierName(r.order.supplier));
@@ -1083,7 +1114,7 @@ export function renderReportsAuditTab(container, { ctx, state, summary, accData,
   }).slice(0, 15);
   const byReturnReason = Calc.buildReturnReasonsReport(state.orders, accData, omMap);
   const commissions = Calc.calculateSellerCommissions(summary.rows, accData.settings);
-  const ltvList = Reports.computeCustomerLtv(state.orders, accData, omMap, cxMap).slice(0, 25);
+  const ltvList = (shared.ltvList || Reports.computeCustomerLtv(state.orders, accData, omMap, cxMap)).slice(0, 25);
   const canAudit = hasPermission(role, 'acc.audit');
   const canCsv = hasPermission(role, 'acc.csv');
   const auditLogs = canAudit ? accRepo.getAuditLog().slice(0, 80) : [];

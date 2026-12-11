@@ -149,6 +149,7 @@ export function mergeById(localArr = [], remoteArr = []) {
 }
 
 async function splitPayload(state) {
+  await store.ensureAllLoaded?.();
   const [crmRepo, accRepo, ordersMetaRepo] = await Promise.all([
     getCrmRepo(),
     getAccRepo(),

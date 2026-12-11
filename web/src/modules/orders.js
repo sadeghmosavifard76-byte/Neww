@@ -163,45 +163,82 @@ export function applyOrdersFilterFromOverview(preset = {}) {
 }
 
 function getEnrichedOrders(state) {
-  ordersMetaRepo.ensureOrderCodes(state.orders);
-  return state.orders.map((o) => ordersMetaRepo.enrichOrder(o));
+  return ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev).enriched;
 }
 
 function getFilteredOrders(enriched) {
   const q = normalizePersian(filters.query);
-  const filtered = enriched
-    .filter((o) => Boolean(o.archived) === filters.showArchived)
-    .filter((o) => (!filters.wf ? true : o.ws === filters.wf))
-    .filter((o) => (!filters.shipStatus ? true : o.shipStatus === filters.shipStatus))
-    .filter((o) => (!filters.month ? true : o.month === filters.month))
-    .filter((o) => (!filters.dateFrom ? true : (o.date || '') >= filters.dateFrom))
-    .filter((o) => (!filters.dateTo ? true : (o.date || '') <= filters.dateTo))
-    .filter((o) => (!filters.seller ? true : o.seller === filters.seller))
-    .filter((o) => (!filters.supplier ? true : o.sups.includes(filters.supplier) || o.supplier === filters.supplier))
-    .filter((o) => (!filters.tag ? true : o.tags.includes(filters.tag)))
-    .filter((o) => (!filters.followup ? true : (o.manualNote?.s || '') === filters.followup))
-    .filter((o) => (!filters.color ? true : o.color === filters.color))
-    .filter((o) => (!filters.size ? true : String(o.size || '') === filters.size))
-    .filter((o) => (!filters.payment ? true : o.paymentMethod === filters.payment))
-    .filter((o) => (!filters.onlyDeposit ? true : o.paymentMethod === 'deposit' || Boolean(o.om?.dpo) || ((o.deposit || 0) > 0 && (o.deposit || 0) < o.amountToman)))
-    .filter((o) => (!filters.onlyFlagged ? true : Boolean(o.flagged)))
-    .filter((o) => {
-      if (!q) return true;
-      const hay = normalizePersian(
-        `${o.oc} ${o.cc} ${o.customerName} ${o.phone} ${o.displayPhone} ${o.city} ${o.address} ${o.product} ${o.parcel?.barcode || o.barcode || ''} ${o.seller} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
-      );
-      return hay.includes(q);
-    });
+  const showArchived = filters.showArchived;
+  const wf = filters.wf;
+  const shipStatus = filters.shipStatus;
+  const month = filters.month;
+  const dateFrom = filters.dateFrom;
+  const dateTo = filters.dateTo;
+  const seller = filters.seller;
+  const supplier = filters.supplier;
+  const tag = filters.tag;
+  const followup = filters.followup;
+  const color = filters.color;
+  const size = filters.size;
+  const payment = filters.payment;
+  const onlyDeposit = filters.onlyDeposit;
+  const onlyFlagged = filters.onlyFlagged;
+
+  const filtered = [];
+  let totalAmount = 0;
+
+  for (let i = 0; i < enriched.length; i += 1) {
+    const o = enriched[i];
+    if (Boolean(o.archived) !== showArchived) continue;
+    if (wf && o.ws !== wf) continue;
+    if (shipStatus && o.shipStatus !== shipStatus) continue;
+    if (month && o.month !== month) continue;
+    if (dateFrom && (o.date || '') < dateFrom) continue;
+    if (dateTo && (o.date || '') > dateTo) continue;
+    if (seller && o.seller !== seller) continue;
+    if (supplier && !o.sups.includes(supplier) && o.supplier !== supplier) continue;
+    if (tag && !o.tags.includes(tag)) continue;
+    if (followup && (o.manualNote?.s || '') !== followup) continue;
+    if (color && o.color !== color) continue;
+    if (size && String(o.size || '') !== size) continue;
+    if (payment && o.paymentMethod !== payment) continue;
+    if (
+      onlyDeposit &&
+      !(
+        o.paymentMethod === 'deposit' ||
+        Boolean(o.om?.dpo) ||
+        ((o.deposit || 0) > 0 && (o.deposit || 0) < o.amountToman)
+      )
+    ) {
+      continue;
+    }
+    if (onlyFlagged && !o.flagged) continue;
+    if (q) {
+      let hay = o._searchHay;
+      if (hay === undefined) {
+        hay = normalizePersian(
+          `${o.oc} ${o.cc} ${o.customerName || ''} ${o.phone || ''} ${o.displayPhone || ''} ${o.city || ''} ${o.address || ''} ${o.product || ''} ${o.parcel?.barcode || o.barcode || ''} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
+        );
+        o._searchHay = hay;
+      }
+      if (!hay.includes(q)) continue;
+    }
+    filtered.push(o);
+    totalAmount += o.amountToman || 0;
+  }
 
   filtered.sort((a, b) => {
+    const ad = a.date || '';
+    const bd = b.date || '';
     if (filters.sort === 'unshipped_first') {
       const aUn = a.shipStatus === 'unshipped' || a.shipStatus === 'suspicious' ? 0 : 1;
       const bUn = b.shipStatus === 'unshipped' || b.shipStatus === 'suspicious' ? 0 : 1;
       if (aUn !== bUn) return aUn - bUn;
-      return String(b.date || '').localeCompare(String(a.date || ''));
+      return bd > ad ? 1 : bd < ad ? -1 : 0;
     }
     if (filters.sort === 'oldest') {
-      return String(a.date || '').localeCompare(String(b.date || '')) || (a.oc || 0) - (b.oc || 0);
+      if (ad !== bd) return ad < bd ? -1 : 1;
+      return (a.oc || 0) - (b.oc || 0);
     }
     if (filters.sort === 'amount_desc') {
       return (b.amountToman || 0) - (a.amountToman || 0);
@@ -209,9 +246,11 @@ function getFilteredOrders(enriched) {
     if (filters.sort === 'name_asc') {
       return String(a.customerName || '').localeCompare(String(b.customerName || ''), 'fa');
     }
-    return String(b.date || '').localeCompare(String(a.date || '')) || (b.oc || 0) - (a.oc || 0);
+    if (bd !== ad) return bd > ad ? 1 : -1;
+    return (b.oc || 0) - (a.oc || 0);
   });
 
+  filtered._totalAmount = totalAmount;
   return filtered;
 }
 
@@ -249,30 +288,28 @@ export function renderOrdersView(root, ctx) {
   const canPrint = can(role, 'o.print');
   const canSms = can(role, 'o.sms') || can(role, 'orders.message');
 
-  const enrichedAll = getEnrichedOrders(state);
-  const activePool = enrichedAll.filter((o) => Boolean(o.archived) === filters.showArchived);
-  const months = Array.from(new Set(enrichedAll.map((o) => o.month).filter(Boolean))).sort().reverse();
+  const cachedBundle = ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev);
+  const enrichedAll = cachedBundle.enriched;
+  const wsCounts = filters.showArchived ? cachedBundle.wsCountsArchived : cachedBundle.wsCountsActive;
+  const months = cachedBundle.months;
   const list = getFilteredOrders(enrichedAll);
   const visible = list.slice(0, filters.limit);
-  const totalAmount = list.reduce((s, o) => s + (o.amountToman || 0), 0);
+  const totalAmount = list._totalAmount ?? 0;
   const activeChips = getActiveFilterChips();
 
-  // نقشه سریع سطح مشتری برای نمایش نشان SVG روی کارت‌ها و فهرست سفارش‌ها
-  const customerTierMap = new Map();
-  const customerOrdersBucket = new Map();
-  for (const ord of enrichedAll) {
-    if (ord.archived) continue;
-    const key = ord.canonicalPhone || (ord.cc ? `cc_${ord.cc}` : '');
-    if (!key) continue;
-    if (!customerOrdersBucket.has(key)) customerOrdersBucket.set(key, []);
-    customerOrdersBucket.get(key).push(ord);
-  }
-  for (const [k, ords] of customerOrdersBucket.entries()) {
-    customerTierMap.set(k, calculateCustomerTier(ords));
-  }
+  // محاسبه تنبل سطح مشتری فقط برای ردیف‌های دیده‌شده (۴۰ ردیف) با استفاده از نقشه کش‌شده
+  const customerTierCache = new Map();
+  const ordersByCustomer = cachedBundle.ordersByCustomer;
   const getTierForOrder = (ord) => {
     const key = ord.canonicalPhone || (ord.cc ? `cc_${ord.cc}` : '');
-    return customerTierMap.get(key) || calculateCustomerTier([ord]);
+    if (!key) return calculateCustomerTier([ord]);
+    let tier = customerTierCache.get(key);
+    if (!tier) {
+      const ords = ordersByCustomer.get(key);
+      tier = calculateCustomerTier(ords && ords.length ? ords : [ord]);
+      customerTierCache.set(key, tier);
+    }
+    return tier;
   };
 
   const viewMode = getSavedViewMode('orders', 'c');
@@ -324,11 +361,11 @@ export function renderOrdersView(root, ctx) {
       <!-- نوار وضعیت کاری فشرده (data-wf) -->
       <div class="chip-bar ord-compact-chips" id="ord-wf-bar">
         <button type="button" class="chip ${!filters.wf ? 'active' : ''}" data-wf="">
-          همه (${faNumber(activePool.length)})
+          همه (${faNumber(wsCounts.all)})
         </button>
         ${Object.values(WORK_STATUSES)
           .map((w) => {
-            const cnt = activePool.filter((o) => o.ws === w.key).length;
+            const cnt = wsCounts[w.key] || 0;
             return `<button type="button" class="chip ${filters.wf === w.key ? 'active' : ''}" data-wf="${esc(w.key)}">
               ${esc(w.label)} (${faNumber(cnt)})
             </button>`;
@@ -574,7 +611,7 @@ export function renderOrdersView(root, ctx) {
         next.focus();
         next.setSelectionRange(pos, pos);
       }
-    }, 220);
+    }, 200);
   });
 
   root.querySelectorAll('[data-date-preset]').forEach((btn) => {

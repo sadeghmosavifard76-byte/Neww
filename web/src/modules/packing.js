@@ -25,9 +25,12 @@ import {
   renderEntityCard,
 } from '../ui/listCards.js';
 
+const PACKING_PAGE_SIZE = 50;
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
 let pkFl = 'all'; // 'all' | 'todo' | 'done'
 let pkQuery = '';
+let pkLimit = PACKING_PAGE_SIZE;
+let pkSearchTimer = null;
 const pkOpen = new Map(); // وضعیت باز/بسته هر گروه
 
 function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
@@ -104,28 +107,49 @@ export function renderPackingView(root, ctx) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
   const canPack = can(role, 'w.pack') || can(role, 'packing.update');
-  ordersMetaRepo.ensureOrderCodes(state.orders);
+  const { enriched } = ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev);
 
-  const allUnshipped = state.orders
-    .map((o) => ordersMetaRepo.enrichOrder(o))
-    .filter((o) => !o.archived && o.ws !== 'cancelled' && o.shipStatus !== 'shipped' && o.shipStatus !== 'hist')
-    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const allUnshipped = [];
+  let packedCount = 0;
+  for (let i = 0; i < enriched.length; i += 1) {
+    const o = enriched[i];
+    if (!o.archived && o.ws !== 'cancelled' && o.shipStatus !== 'shipped' && o.shipStatus !== 'hist') {
+      allUnshipped.push(o);
+      if (o.packed) packedCount += 1;
+    }
+  }
+  allUnshipped.sort((a, b) => {
+    const ad = a.date || '';
+    const bd = b.date || '';
+    return ad < bd ? -1 : ad > bd ? 1 : 0;
+  });
 
-  const packedCount = allUnshipped.filter((o) => o.packed).length;
   const todoCount = allUnshipped.length - packedCount;
   const q = normalizePersian(pkQuery);
 
-  const queue = allUnshipped
-    .filter((o) => (pkFl === 'todo' ? !o.packed : pkFl === 'done' ? o.packed : true))
-    .filter((o) => {
-      if (!q) return true;
-      const city = detectCityFromAddress(o.address, o.city);
-      return normalizePersian(`${o.oc} ${o.customerName} ${o.product} ${city} ${o.address} ${o.supplier}`).includes(q);
-    });
+  const queue = [];
+  for (let i = 0; i < allUnshipped.length; i += 1) {
+    const o = allUnshipped[i];
+    if (pkFl === 'todo' && o.packed) continue;
+    if (pkFl === 'done' && !o.packed) continue;
+    if (q) {
+      let hay = o._searchHay;
+      if (hay === undefined) {
+        hay = normalizePersian(
+          `${o.oc} ${o.cc} ${o.customerName || ''} ${o.phone || ''} ${o.displayPhone || ''} ${o.city || ''} ${o.address || ''} ${o.product || ''} ${o.parcel?.barcode || o.barcode || ''} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
+        );
+        o._searchHay = hay;
+      }
+      if (!hay.includes(q)) continue;
+    }
+    queue.push(o);
+  }
 
+  const visibleQueue = queue.slice(0, pkLimit);
   const groups = new Map();
-  for (const o of queue) {
-    const detectedCity = detectCityFromAddress(o.address, o.city) || 'شهر نامشخص';
+  for (let i = 0; i < visibleQueue.length; i += 1) {
+    const o = visibleQueue[i];
+    const detectedCity = o.city || 'شهر نامشخص';
     const key =
       pkBy === 'date'
         ? displayJalali(o.date)
@@ -266,6 +290,16 @@ export function renderPackingView(root, ctx) {
             })
             .join('')
     }
+
+    ${
+      queue.length > visibleQueue.length
+        ? `<div class="center-row mt-2">
+            <button type="button" class="btn btn-soft" id="pk-load-more">
+              نمایش بیشتر (${faNumber(queue.length - visibleQueue.length)} مورد باقی‌مانده · نمایش ${faNumber(visibleQueue.length)} از ${faNumber(queue.length)})
+            </button>
+          </div>`
+        : ''
+    }
   `;
 
   root.querySelectorAll('[data-ws-nav]').forEach((btn) => {
@@ -307,6 +341,7 @@ export function renderPackingView(root, ctx) {
   root.querySelectorAll('[data-pkby]').forEach((btn) => {
     btn.addEventListener('click', () => {
       pkBy = btn.dataset.pkby;
+      pkLimit = PACKING_PAGE_SIZE;
       renderPackingView(root, ctx);
     });
   });
@@ -314,18 +349,30 @@ export function renderPackingView(root, ctx) {
   root.querySelectorAll('[data-pkfl]').forEach((btn) => {
     btn.addEventListener('click', () => {
       pkFl = btn.dataset.pkfl;
+      pkLimit = PACKING_PAGE_SIZE;
       renderPackingView(root, ctx);
     });
   });
 
-  root.querySelector('#pk-search')?.addEventListener('input', (e) => {
-    pkQuery = e.target.value;
+  root.querySelector('#pk-load-more')?.addEventListener('click', () => {
+    pkLimit += PACKING_PAGE_SIZE;
     renderPackingView(root, ctx);
-    const next = root.querySelector('#pk-search');
-    if (next) {
-      next.focus();
-      next.setSelectionRange(next.value.length, next.value.length);
-    }
+  });
+
+  root.querySelector('#pk-search')?.addEventListener('input', (e) => {
+    const val = e.target.value;
+    const pos = e.target.selectionStart ?? val.length;
+    clearTimeout(pkSearchTimer);
+    pkSearchTimer = setTimeout(() => {
+      pkQuery = val;
+      pkLimit = PACKING_PAGE_SIZE;
+      renderPackingView(root, ctx);
+      const next = root.querySelector('#pk-search');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(pos, pos);
+      }
+    }, 200);
   });
 
   root.querySelectorAll('[data-pk]').forEach((chk) => {

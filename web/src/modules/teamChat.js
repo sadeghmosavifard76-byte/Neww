@@ -21,12 +21,15 @@ const CHANNEL_CATEGORIES = Object.freeze([
 
 const WEEKDAYS = Object.freeze(['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه']);
 
+const TC_FEED_PAGE_SIZE = 50;
+
 let activeTab = 'channels'; // 'channels' | 'dms' | 'tasks'
 let activeChannelId = 'ch_general';
 let activePeer = '';
 let mobilePane = 'list'; // 'list' | 'chat'
 let taskTab = 'mine'; // 'mine' | 'given' | 'mgr'
 let taskScopeFilter = 'all'; // 'all' | 'daily' | 'weekly'
+let feedLimit = TC_FEED_PAGE_SIZE;
 
 function formatMsgTime(ts) {
   if (!ts) return '';
@@ -67,6 +70,7 @@ function ensureChannelsList(rawChannels) {
 export function openTeamChatModal(ctx, initialTab = '') {
   if (initialTab) activeTab = initialTab;
   mobilePane = 'list';
+  feedLimit = TC_FEED_PAGE_SIZE;
 
   const renderInto = (bodyEl, close) => {
     const state = ctx.store.getState();
@@ -120,7 +124,25 @@ export function openTeamChatModal(ctx, initialTab = '') {
 
     // ─── ۱) بخش گروه: کانال‌ها + فهرست همکاران ───
     if (activeTab === 'channels') {
-      const feed = messages.filter((m) => m.channelId === activeChannelId);
+      const chStats = new Map();
+      const feed = [];
+      for (let i = 0; i < messages.length; i += 1) {
+        const m = messages[i];
+        let st = chStats.get(m.channelId);
+        if (!st) {
+          st = { count: 0, last: null };
+          chStats.set(m.channelId, st);
+        }
+        st.count += 1;
+        st.last = m;
+        if (m.channelId === activeChannelId) feed.push(m);
+      }
+      const dmCountsByPeer = new Map();
+      for (let i = 0; i < dms.length; i += 1) {
+        const k = normalizePersian(dms[i].peer || '');
+        if (k) dmCountsByPeer.set(k, (dmCountsByPeer.get(k) || 0) + 1);
+      }
+      const visibleFeed = feed.length > feedLimit ? feed.slice(-feedLimit) : feed;
       const groupedChannelsHtml = CHANNEL_CATEGORIES.map((cat) => {
         const list = channels.filter((c) => (c.category || 'عمومی') === cat.key);
         if (!list.length) return '';
@@ -129,8 +151,9 @@ export function openTeamChatModal(ctx, initialTab = '') {
             <div class="fs-cat-title">${esc(cat.label)}</div>
             ${list
               .map((ch) => {
-                const chMsgs = messages.filter((m) => m.channelId === ch.id);
-                const last = chMsgs[chMsgs.length - 1] || null;
+                const st = chStats.get(ch.id);
+                const cnt = st ? st.count : 0;
+                const last = st ? st.last : null;
                 return `
                   <button
                     type="button"
@@ -141,7 +164,7 @@ export function openTeamChatModal(ctx, initialTab = '') {
                     <span class="fs-thread-info">
                       <span class="fs-thread-row">
                         <strong class="fs-thread-name">${esc(ch.name)}</strong>
-                        <span class="fs-thread-badge">${faNumber(chMsgs.length)}</span>
+                        <span class="fs-thread-badge">${faNumber(cnt)}</span>
                       </span>
                       <span class="fs-thread-preview">${esc(last ? `${last.sender}: ${last.body}` : 'بدون پیام')}</span>
                     </span>
@@ -161,8 +184,9 @@ export function openTeamChatModal(ctx, initialTab = '') {
               ? colleagues
                   .map((peer) => {
                     const pInit = peer.charAt(0) || 'ه';
-                    const pRole = userRoleMap.get(normalizePersian(peer)) || 'همکار تیم';
-                    const dmCount = dms.filter((d) => samePerson(d.peer, peer)).length;
+                    const pNorm = normalizePersian(peer);
+                    const pRole = userRoleMap.get(pNorm) || 'همکار تیم';
+                    const dmCount = dmCountsByPeer.get(pNorm) || 0;
                     return `
                       <button type="button" class="fs-thread-item" data-tc-jump-dm="${esc(peer)}">
                         <span class="fs-thread-avatar is-peer">${esc(pInit)}</span>
@@ -205,8 +229,15 @@ export function openTeamChatModal(ctx, initialTab = '') {
 
             <div class="fs-chat-feed" id="tc-feed">
               ${
-                feed.length
-                  ? feed
+                feed.length > visibleFeed.length
+                  ? `<div class="toolbar justify-center mb-2">
+                       <button type="button" class="btn btn-sm" id="tc-feed-more">نمایش پیام‌های قدیمی‌تر (${faNumber(feed.length - visibleFeed.length)} پیام دیگر)</button>
+                     </div>`
+                  : ''
+              }
+              ${
+                visibleFeed.length
+                  ? visibleFeed
                       .map((m) => {
                         const mine = samePerson(m.sender, me);
                         return `
@@ -240,7 +271,24 @@ export function openTeamChatModal(ctx, initialTab = '') {
       `;
     } else if (activeTab === 'dms') {
       // ─── ۲) چت تیمی خصوصی (همکاران) ───
-      const dmFeed = dms.filter((m) => samePerson(m.peer, activePeer));
+      const activePeerNorm = normalizePersian(activePeer || '');
+      const dmStats = new Map();
+      const dmFeed = [];
+      for (let i = 0; i < dms.length; i += 1) {
+        const d = dms[i];
+        const k = normalizePersian(d.peer || '');
+        if (k) {
+          let st = dmStats.get(k);
+          if (!st) {
+            st = { count: 0, last: null };
+            dmStats.set(k, st);
+          }
+          st.count += 1;
+          st.last = d;
+          if (k === activePeerNorm) dmFeed.push(d);
+        }
+      }
+      const visibleDmFeed = dmFeed.length > feedLimit ? dmFeed.slice(-feedLimit) : dmFeed;
 
       contentHtml = `
         <div class="fs-chat-body">
@@ -252,20 +300,22 @@ export function openTeamChatModal(ctx, initialTab = '') {
                   colleagues.length
                     ? colleagues
                         .map((peer) => {
-                          const peerMsgs = dms.filter((d) => samePerson(d.peer, peer));
-                          const last = peerMsgs[peerMsgs.length - 1] || null;
-                          const pRole = userRoleMap.get(normalizePersian(peer)) || 'همکار تیم';
+                          const pNorm = normalizePersian(peer);
+                          const st = dmStats.get(pNorm);
+                          const cnt = st ? st.count : 0;
+                          const last = st ? st.last : null;
+                          const pRole = userRoleMap.get(pNorm) || 'همکار تیم';
                           return `
                             <button
                               type="button"
-                              class="fs-thread-item ${samePerson(peer, activePeer) ? 'active' : ''}"
+                              class="fs-thread-item ${pNorm === activePeerNorm ? 'active' : ''}"
                               data-tc-peer="${esc(peer)}"
                             >
                               <span class="fs-thread-avatar is-peer">${esc(peer.charAt(0) || 'ه')}</span>
                               <span class="fs-thread-info">
                                 <span class="fs-thread-row">
                                   <strong class="fs-thread-name">${esc(peer)}</strong>
-                                  <span class="fs-thread-badge">${faNumber(peerMsgs.length)}</span>
+                                  <span class="fs-thread-badge">${faNumber(cnt)}</span>
                                 </span>
                                 <span class="fs-thread-preview">${esc(last ? last.body : pRole)}</span>
                               </span>
@@ -293,8 +343,15 @@ export function openTeamChatModal(ctx, initialTab = '') {
 
             <div class="fs-chat-feed" id="tc-feed">
               ${
-                dmFeed.length
-                  ? dmFeed
+                dmFeed.length > visibleDmFeed.length
+                  ? `<div class="toolbar justify-center mb-2">
+                       <button type="button" class="btn btn-sm" id="tc-feed-more">نمایش پیام‌های قدیمی‌تر (${faNumber(dmFeed.length - visibleDmFeed.length)} پیام دیگر)</button>
+                     </div>`
+                  : ''
+              }
+              ${
+                visibleDmFeed.length
+                  ? visibleDmFeed
                       .map((m) => {
                         const mine = samePerson(m.sender, me);
                         return `
@@ -551,10 +608,16 @@ export function openTeamChatModal(ctx, initialTab = '') {
 
     bodyEl.querySelector('#tc-close-fs')?.addEventListener('click', close);
 
+    bodyEl.querySelector('#tc-feed-more')?.addEventListener('click', () => {
+      feedLimit += TC_FEED_PAGE_SIZE;
+      renderInto(bodyEl, close);
+    });
+
     bodyEl.querySelectorAll('[data-tc-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeTab = btn.dataset.tcTab;
         mobilePane = 'list';
+        feedLimit = TC_FEED_PAGE_SIZE;
         renderInto(bodyEl, close);
       });
     });
@@ -563,6 +626,7 @@ export function openTeamChatModal(ctx, initialTab = '') {
       btn.addEventListener('click', () => {
         activeChannelId = btn.dataset.tcCh;
         mobilePane = 'chat';
+        feedLimit = TC_FEED_PAGE_SIZE;
         renderInto(bodyEl, close);
       });
     });
@@ -572,6 +636,7 @@ export function openTeamChatModal(ctx, initialTab = '') {
         activePeer = btn.dataset.tcJumpDm;
         activeTab = 'dms';
         mobilePane = 'chat';
+        feedLimit = TC_FEED_PAGE_SIZE;
         renderInto(bodyEl, close);
       });
     });
@@ -580,6 +645,7 @@ export function openTeamChatModal(ctx, initialTab = '') {
       btn.addEventListener('click', () => {
         activePeer = btn.dataset.tcPeer;
         mobilePane = 'chat';
+        feedLimit = TC_FEED_PAGE_SIZE;
         renderInto(bodyEl, close);
       });
     });

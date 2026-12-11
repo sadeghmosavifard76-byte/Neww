@@ -22,26 +22,31 @@ import {
 } from '../ui/listCards.js';
 import { syncLinkOrderBack } from './ordersLinkModal.js';
 
+const PARCELS_PAGE_SIZE = 50;
 let searchQuery = '';
 let matchFilter = 'all'; // 'all' | 'linked' | 'unlinked'
+let parcelsLimit = PARCELS_PAGE_SIZE;
+let parcelsSearchTimer = null;
 
-export function renderParcelsView(root, ctx) {
-  const state = ctx.store.getState();
-  const role = ctx.store.getRoleState();
-  const canSmart = can(role, 'p.smart') || can(role, 'parcels.import');
-  const canImport = can(role, 'p.pickpdf') || can(role, 'p.paste') || can(role, 'parcels.import');
+let PARCELS_INDEX_CACHE = { ref: null, len: -1, rev: null, hays: null, linkedCount: 0, cityBars: [] };
 
-  const q = normalizePersian(searchQuery);
-  const parcels = state.parcels.filter((p) => {
-    if (matchFilter === 'linked' && !p.orderId) return false;
-    if (matchFilter === 'unlinked' && p.orderId) return false;
-    if (!q) return true;
-    return normalizePersian(`${p.name} ${p.city} ${p.barcode}`).includes(q);
-  });
-
-  const linkedCount = state.parcels.filter((p) => Boolean(p.orderId)).length;
+export function getParcelsSearchData(parcels, rev = null) {
+  const list = Array.isArray(parcels) ? parcels : [];
+  if (
+    PARCELS_INDEX_CACHE.ref === list &&
+    PARCELS_INDEX_CACHE.len === list.length &&
+    PARCELS_INDEX_CACHE.rev === rev &&
+    PARCELS_INDEX_CACHE.hays
+  ) {
+    return PARCELS_INDEX_CACHE;
+  }
+  const hays = new Array(list.length);
+  let linkedCount = 0;
   const cityCounts = new Map();
-  for (const p of state.parcels) {
+  for (let i = 0; i < list.length; i += 1) {
+    const p = list[i];
+    hays[i] = normalizePersian(`${p.name || ''} ${p.city || ''} ${p.barcode || ''}`);
+    if (p.orderId) linkedCount += 1;
     const city = p.city || 'نامشخص';
     cityCounts.set(city, (cityCounts.get(city) || 0) + 1);
   }
@@ -49,6 +54,28 @@ export function renderParcelsView(root, ctx) {
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6)
     .map(([label, value]) => ({ label, value, display: `${faNumber(value)} مرسوله` }));
+
+  PARCELS_INDEX_CACHE = { ref: list, len: list.length, rev, hays, linkedCount, cityBars };
+  return PARCELS_INDEX_CACHE;
+}
+
+export function renderParcelsView(root, ctx) {
+  const state = ctx.store.getState();
+  const role = ctx.store.getRoleState();
+  const canSmart = can(role, 'p.smart') || can(role, 'parcels.import');
+  const canImport = can(role, 'p.pickpdf') || can(role, 'p.paste') || can(role, 'parcels.import');
+
+  const { hays, linkedCount, cityBars } = getParcelsSearchData(state.parcels, state.rev);
+  const q = normalizePersian(searchQuery);
+  const parcels = [];
+  for (let i = 0; i < state.parcels.length; i += 1) {
+    const p = state.parcels[i];
+    if (matchFilter === 'linked' && !p.orderId) continue;
+    if (matchFilter === 'unlinked' && p.orderId) continue;
+    if (q && !hays[i].includes(q)) continue;
+    parcels.push(p);
+  }
+  const visibleParcels = parcels.slice(0, parcelsLimit);
 
   const viewMode = getSavedViewMode('parcels', 'c');
 
@@ -103,63 +130,74 @@ export function renderParcelsView(root, ctx) {
 
       ${
         parcels.length
-          ? viewMode === 'c'
-            ? `<div class="u-card-grid">
-                ${parcels
-                  .map((p) =>
-                    renderEntityCard({
-                      tone: p.orderId ? 'ok' : 'warn',
-                      titleHtml: esc(p.name),
-                      statusHtml: `<span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل به سفارش' : 'آزاد'}</span>`,
-                      metaItems: [
-                        `<span>📍 ${esc(p.city || 'نامشخص')}</span>`,
-                        `<span>📅 ${displayJalali(p.date)}</span>`,
-                      ],
-                      highlightHtml: `<span class="mono ltr fw-bold">📦 ${esc(p.barcode)}</span>`,
-                      actionsHtml: `
-                        <div class="toolbar gap-xs">
-                          <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(p.barcode)}`)}" target="_blank" rel="noopener noreferrer">پیگیری در پست ↗</a>
-                          ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">مشاهده سفارش</button>` : ''}
-                        </div>
-                      `,
-                    })
-                  )
-                  .join('')}
-              </div>`
-            : `<div class="table-wrap">
-                <table class="data-table u-list-table">
-                  <thead>
-                    <tr>
-                      <th>گیرنده</th>
-                      <th class="col-hide-sm">شهر و تاریخ</th>
-                      <th>کد رهگیری</th>
-                      <th>وضعیت</th>
-                      <th>عملیات</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${parcels
-                      .map(
-                        (p) => `<tr>
-                          <td>
-                            <strong>${esc(p.name)}</strong>
-                            <div class="small muted show-sm-only">${esc(p.city || '—')} · ${displayJalali(p.date)}</div>
-                          </td>
-                          <td class="col-hide-sm small muted">${esc(p.city || '—')} · ${displayJalali(p.date)}</td>
-                          <td class="mono ltr small">${esc(p.barcode)}</td>
-                          <td><span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل' : 'آزاد'}</span></td>
-                          <td>
+          ? `${
+              viewMode === 'c'
+                ? `<div class="u-card-grid">
+                    ${visibleParcels
+                      .map((p) =>
+                        renderEntityCard({
+                          tone: p.orderId ? 'ok' : 'warn',
+                          titleHtml: esc(p.name),
+                          statusHtml: `<span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل به سفارش' : 'آزاد'}</span>`,
+                          metaItems: [
+                            `<span>📍 ${esc(p.city || 'نامشخص')}</span>`,
+                            `<span>📅 ${displayJalali(p.date)}</span>`,
+                          ],
+                          highlightHtml: `<span class="mono ltr fw-bold">📦 ${esc(p.barcode)}</span>`,
+                          actionsHtml: `
                             <div class="toolbar gap-xs">
-                              <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(p.barcode)}`)}" target="_blank" rel="noopener noreferrer">پست ↗</a>
-                              ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">سفارش</button>` : ''}
+                              <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(p.barcode)}`)}" target="_blank" rel="noopener noreferrer">پیگیری در پست ↗</a>
+                              ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">مشاهده سفارش</button>` : ''}
                             </div>
-                          </td>
-                        </tr>`
+                          `,
+                        })
                       )
                       .join('')}
-                  </tbody>
-                </table>
-              </div>`
+                  </div>`
+                : `<div class="table-wrap">
+                    <table class="data-table u-list-table">
+                      <thead>
+                        <tr>
+                          <th>گیرنده</th>
+                          <th class="col-hide-sm">شهر و تاریخ</th>
+                          <th>کد رهگیری</th>
+                          <th>وضعیت</th>
+                          <th>عملیات</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${visibleParcels
+                          .map(
+                            (p) => `<tr>
+                              <td>
+                                <strong>${esc(p.name)}</strong>
+                                <div class="small muted show-sm-only">${esc(p.city || '—')} · ${displayJalali(p.date)}</div>
+                              </td>
+                              <td class="col-hide-sm small muted">${esc(p.city || '—')} · ${displayJalali(p.date)}</td>
+                              <td class="mono ltr small">${esc(p.barcode)}</td>
+                              <td><span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل' : 'آزاد'}</span></td>
+                              <td>
+                                <div class="toolbar gap-xs">
+                                  <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(p.barcode)}`)}" target="_blank" rel="noopener noreferrer">پست ↗</a>
+                                  ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">سفارش</button>` : ''}
+                                </div>
+                              </td>
+                            </tr>`
+                          )
+                          .join('')}
+                      </tbody>
+                    </table>
+                  </div>`
+            }
+            ${
+              parcels.length > visibleParcels.length
+                ? `<div class="center-row mt-2">
+                    <button type="button" class="btn btn-soft" id="prc-load-more">
+                      نمایش بیشتر (${faNumber(parcels.length - visibleParcels.length)} مرسوله باقی‌مانده · نمایش ${faNumber(visibleParcels.length)} از ${faNumber(parcels.length)})
+                    </button>
+                  </div>`
+                : ''
+            }`
           : '<div class="empty-state"><strong>مرسوله‌ای پیدا نشد.</strong></div>'
       }
     </section>
@@ -206,17 +244,28 @@ export function renderParcelsView(root, ctx) {
     openPostalPrintModal(printable);
   });
   root.querySelector('#prc-search')?.addEventListener('input', (e) => {
-    searchQuery = e.target.value;
+    const val = e.target.value;
+    const pos = e.target.selectionStart ?? val.length;
+    clearTimeout(parcelsSearchTimer);
+    parcelsSearchTimer = setTimeout(() => {
+      searchQuery = val;
+      parcelsLimit = PARCELS_PAGE_SIZE;
+      renderParcelsView(root, ctx);
+      const next = root.querySelector('#prc-search');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(pos, pos);
+      }
+    }, 200);
+  });
+  root.querySelector('#prc-load-more')?.addEventListener('click', () => {
+    parcelsLimit += PARCELS_PAGE_SIZE;
     renderParcelsView(root, ctx);
-    const next = root.querySelector('#prc-search');
-    if (next) {
-      next.focus();
-      next.setSelectionRange(next.value.length, next.value.length);
-    }
   });
   root.querySelectorAll('[data-pm]').forEach((btn) => {
     btn.addEventListener('click', () => {
       matchFilter = btn.dataset.pm;
+      parcelsLimit = PARCELS_PAGE_SIZE;
       renderParcelsView(root, ctx);
     });
   });
@@ -236,8 +285,8 @@ export function openReceiptImportModal(ctx) {
   const enrichStagedWithSmartMatch = (rows) => {
     const asParcels = rows.map((r) => ({
       id: r.id,
-      receiver: r.name,
-      name: r.name,
+      receiver: r.cleanName || r.name,
+      name: r.cleanName || r.name,
       city: r.city,
       date: r.date || toJalaliISO(),
       barcode: r.barcode,
@@ -245,6 +294,7 @@ export function openReceiptImportModal(ctx) {
     const smartMatches = matchAll(orders, asParcels, { eligibleSuppliers });
     const byBarcode = new Map(smartMatches.map((m) => [m.barcode, m]));
     return rows.map((r) => {
+      const isSuspiciousRead = r.readStatus === 'مشکوک';
       const m = byBarcode.get(r.barcode);
       if (m) {
         return {
@@ -254,10 +304,15 @@ export function openReceiptImportModal(ctx) {
           matchStatus: m.status,
           matchReason: m.reason,
           delay: m.delay,
-          approved: m.status === 'shipped',
+          approved: !isSuspiciousRead && m.status === 'shipped',
         };
       }
-      return { ...r, matchStatus: r.matchedOrderId ? 'suspicious' : '', matchReason: r.matchedOrderId ? 'تطبیق عمومی نام' : '' };
+      return {
+        ...r,
+        matchStatus: r.matchedOrderId ? 'suspicious' : '',
+        matchReason: r.matchedOrderId ? 'تطبیق عمومی نام' : '',
+        approved: isSuspiciousRead ? false : r.approved,
+      };
     });
   };
 
@@ -298,7 +353,10 @@ export function openReceiptImportModal(ctx) {
               s.parcels.unshift({
                 id: uid('prc'),
                 date: row.date || toJalaliISO(),
-                name: row.name,
+                name: row.cleanName || row.name,
+                originalName: row.originalName || row.name,
+                cleanName: row.cleanName || row.name,
+                readStatus: row.readStatus || 'مطمئن',
                 city: row.city,
                 barcode: row.barcode,
                 orderId: row.matchedOrderId || '',
@@ -365,13 +423,18 @@ export function openReceiptImportModal(ctx) {
             <div class="order-card">
               <div class="toolbar justify-between">
                 <strong>مرسوله ${faNumber(oneIdx + 1)} از ${faNumber(stagedRows.length)}</strong>
-                <span class="pill ${r.matchStatus === 'shipped' ? 'pill-ok' : r.matchStatus === 'suspicious' ? 'pill-gold' : 'pill-muted'}">
-                  ${r.matchReason ? esc(r.matchReason) : 'بدون تطبیق خودکار'}
-                </span>
+                <div class="toolbar gap-xs">
+                  <span class="pill ${r.readStatus === 'مشکوک' ? 'pill-warn' : 'pill-ok'}">${esc(r.readStatus || 'مطمئن')}</span>
+                  <span class="pill ${r.matchStatus === 'shipped' ? 'pill-ok' : r.matchStatus === 'suspicious' ? 'pill-gold' : 'pill-muted'}">
+                    ${r.matchReason ? esc(r.matchReason) : 'بدون تطبیق خودکار'}
+                  </span>
+                </div>
               </div>
               <progress class="bar-progress ok" max="100" value="${pct}"></progress>
               <div class="mt-2">
-                <strong>${esc(r.name)} · ${esc(r.city)}</strong>
+                <strong>${esc(r.cleanName || r.name)} · ${esc(r.city)}</strong>
+                ${r.originalName && r.originalName !== (r.cleanName || r.name) ? `<div class="small muted">نام اصلی: ${esc(r.originalName)}</div>` : ''}
+                ${r.readStatus === 'مشکوک' && r.readReasons?.length ? `<div class="small muted">⚠️ ${esc(r.readReasons.join(' · '))}</div>` : ''}
                 <div class="mono ltr small">${esc(r.barcode)}</div>
               </div>
               <div class="field mt-2">
@@ -409,7 +472,12 @@ export function openReceiptImportModal(ctx) {
                 <div class="order-card">
                   <div class="order-card-top">
                     <div>
-                      <strong>${esc(r.name)} · ${esc(r.city)}</strong>
+                      <div class="toolbar gap-xs">
+                        <strong>${esc(r.cleanName || r.name)} · ${esc(r.city)}</strong>
+                        <span class="pill ${r.readStatus === 'مشکوک' ? 'pill-warn' : 'pill-ok'}">${esc(r.readStatus || 'مطمئن')}</span>
+                      </div>
+                      ${r.originalName && r.originalName !== (r.cleanName || r.name) ? `<div class="small muted">نام اصلی: ${esc(r.originalName)}</div>` : ''}
+                      ${r.readStatus === 'مشکوک' && r.readReasons?.length ? `<div class="small muted">⚠️ ${esc(r.readReasons.join(' · '))}</div>` : ''}
                       <div class="mono ltr small">${esc(r.barcode)}</div>
                       ${r.matchReason ? `<div class="small muted">${esc(r.matchReason)}</div>` : ''}
                     </div>
@@ -445,7 +513,7 @@ export function openReceiptImportModal(ctx) {
         });
         previewEl.querySelector('#rcp-pick-sure')?.addEventListener('click', () => {
           stagedRows.forEach((r) => {
-            r.approved = r.matchStatus === 'shipped' || Boolean(r.matchedOrderId);
+            r.approved = r.readStatus !== 'مشکوک' && (r.matchStatus === 'shipped' || Boolean(r.matchedOrderId));
           });
           renderPreview();
         });

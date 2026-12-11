@@ -10,13 +10,10 @@
  */
 
 import { store } from './core/store.js';
-import { bindGlobalTierBadgeHandler } from './core/tiers.js';
 import { esc, hasPermission, can, sessionStore } from './core/security.js';
-import { faNumber, todayLongPersian, daysUntilJalaliBirthday } from './core/jalali.js';
+import { faNumber, todayLongPersian, daysUntilJalaliBirthday, toJalaliISO } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
-import { purgeExpiredOrderPhotos } from './services/photoStore.js';
 import { showToast, closeDialog, openDialog } from './ui/feedback.js';
-import { installMessageLinkLogger } from './services/messaging.js';
 import { serverIsReachable, requireLogin, logoutAndReload } from './ui/loginGate.js';
 
 const moduleCache = new Map();
@@ -41,16 +38,16 @@ async function loadModule(key, loader) {
 }
 
 const ROUTES = Object.freeze({
-  today: { permission: 'today.view', title: 'امروز', exportName: 'renderTodayView', repos: ['crm'], load: () => loadModule('mod:today', () => import('./modules/today.js')) },
-  orders: { permission: 'orders.view', title: 'سفارش‌ها', exportName: 'renderOrdersView', repos: ['orders', 'crm', 'acc'], load: () => loadModule('mod:orders', () => import('./modules/orders.js')) },
-  packing: { permission: 'packing.view', title: 'صف ارسال', exportName: 'renderPackingView', repos: ['orders'], load: () => loadModule('mod:packing', () => import('./modules/packing.js')) },
-  parcels: { permission: 'parcels.view', title: 'ارسال و پست', exportName: 'renderParcelsView', repos: ['orders'], load: () => loadModule('mod:parcels', () => import('./modules/parcels.js')) },
-  customers: { permission: 'customers.view', title: 'مشتری‌ها', exportName: 'renderCustomersView', repos: ['crm'], load: () => loadModule('mod:customers', () => import('./modules/customers.js')) },
-  crm: { permission: 'crm.view', title: 'ارتباط با مشتری', exportName: 'renderCrmView', repos: ['crm'], load: () => loadModule('mod:crm', () => import('./modules/crm.js')) },
-  analytics: { permission: 'analytics.view', title: 'گزارش‌ها و آمار', exportName: 'renderAnalyticsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:analytics', () => import('./modules/analytics.js')) },
-  accounting: { permission: 'accounting.view', title: 'حسابداری', exportName: 'renderAccountingView', repos: ['acc'], load: () => loadModule('mod:accounting', () => import('./modules/accounting.js')) },
-  data: { permission: 'today.view', title: 'پشتیبان و سرور', exportName: 'renderDataBackupView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:data', () => import('./modules/dataBackup.js')) },
-  tools: { permission: 'today.view', title: 'تیم و تنظیمات', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
+  today: { permission: 'today.view', title: 'امروز', exportName: 'renderTodayView', repos: [], sections: [], load: () => loadModule('mod:today', () => import('./modules/today.js')) },
+  orders: { permission: 'orders.view', title: 'سفارش‌ها', exportName: 'renderOrdersView', repos: ['orders', 'crm', 'acc'], sections: ['orders', 'customers', 'parcels'], load: () => loadModule('mod:orders', () => import('./modules/orders.js')) },
+  packing: { permission: 'packing.view', title: 'صف ارسال', exportName: 'renderPackingView', repos: ['orders'], sections: ['orders', 'parcels'], load: () => loadModule('mod:packing', () => import('./modules/packing.js')) },
+  parcels: { permission: 'parcels.view', title: 'ارسال و پست', exportName: 'renderParcelsView', repos: ['orders'], sections: ['orders', 'parcels'], load: () => loadModule('mod:parcels', () => import('./modules/parcels.js')) },
+  customers: { permission: 'customers.view', title: 'مشتری‌ها', exportName: 'renderCustomersView', repos: ['crm'], sections: ['orders', 'customers', 'calls'], load: () => loadModule('mod:customers', () => import('./modules/customers.js')) },
+  crm: { permission: 'crm.view', title: 'ارتباط با مشتری', exportName: 'renderCrmView', repos: ['crm'], sections: ['orders', 'customers', 'calls'], load: () => loadModule('mod:crm', () => import('./modules/crm.js')) },
+  analytics: { permission: 'analytics.view', title: 'گزارش‌ها و آمار', exportName: 'renderAnalyticsView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'customers', 'expenses'], load: () => loadModule('mod:analytics', () => import('./modules/analytics.js')) },
+  accounting: { permission: 'accounting.view', title: 'حسابداری', exportName: 'renderAccountingView', repos: ['acc'], sections: ['orders', 'customers', 'expenses'], load: () => loadModule('mod:accounting', () => import('./modules/accounting.js')) },
+  data: { permission: 'today.view', title: 'پشتیبان و سرور', exportName: 'renderDataBackupView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'customers', 'calls', 'parcels', 'expenses', 'teamChat', 'supportChat', 'legacyArchive', 'auditLog'], load: () => loadModule('mod:data', () => import('./modules/dataBackup.js')) },
+  tools: { permission: 'today.view', title: 'تیم و تنظیمات', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'legacyArchive', 'auditLog'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
 });
 
 const loadOrdersMod = () => ROUTES.orders.load();
@@ -156,13 +153,13 @@ const ctx = {
     openReceiptImport: () =>
       runLazyAction(loadParcelsMod, (m) => m.openReceiptImportModal(ctx)),
     openTeamChat: () =>
-      runLazyAction(loadTeamChatMod, (m) => m.openTeamChatModal(ctx, 'channels')),
+      runLazyAction(() => Promise.all([store.ensureSectionsLoaded?.(['teamChat']), loadTeamChatMod()]).then(([, m]) => m), (m) => m.openTeamChatModal(ctx, 'channels')),
     openTeamTasks: () =>
-      runLazyAction(loadTeamChatMod, (m) => m.openTeamChatModal(ctx, 'tasks')),
+      runLazyAction(() => Promise.all([store.ensureSectionsLoaded?.(['teamChat']), loadTeamChatMod()]).then(([, m]) => m), (m) => m.openTeamChatModal(ctx, 'tasks')),
     openBulkMessaging: (seg) =>
       runLazyAction(loadBulkMessagingMod, (m) => m.openBulkMessagingModal(seg)),
     openSupportChat: () =>
-      runLazyAction(loadSupportChatMod, (m) => m.openSupportChatModal(ctx)),
+      runLazyAction(() => Promise.all([store.ensureSectionsLoaded?.(['supportChat']), loadSupportChatMod()]).then(([, m]) => m), (m) => m.openSupportChatModal(ctx)),
     openCustomerNotes: () =>
       runLazyAction(loadCustomersMod, (m) => {
         m.setCustomersSubTab('notes');
@@ -212,34 +209,74 @@ function applyShellPreferences() {
   renderUrgentBanner();
 }
 
+let URGENT_COUNTS_CACHE = { key: '', value: null };
+
 function computeUrgentCountsFast(state) {
-  const activeOrders = state.orders.filter((o) => !o.archived);
-  const unshipped = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing').length;
-  const crmMod = moduleCache.get('core:crmEngine');
+  const orders = state.orders || [];
+  const calls = state.calls || [];
+  const customers = state.customers || [];
+  const mc = store.getMetaCounts?.() || null;
+  const useCrm = (currentRoute === 'crm' || currentRoute === 'customers') && (!mc || (mc.ordersHistoryLoaded && mc.customersLoaded));
+  const crmMod = useCrm ? moduleCache.get('core:crmEngine') : null;
+  const crmVer = crmMod?.crmRepo?.version || 0;
+  const todayIso = toJalaliISO();
+  const key = `${state.rev}|${state.updatedAt}|${orders.length}|${calls.length}|${customers.length}|${mc?.ordersHistoryLoaded ? 1 : 0}|${mc?.callsLoaded ? 1 : 0}|${mc?.customersLoaded ? 1 : 0}|${useCrm ? crmVer : 'fast'}|${todayIso}`;
+  if (URGENT_COUNTS_CACHE.value && URGENT_COUNTS_CACHE.key === key) {
+    return URGENT_COUNTS_CACHE.value;
+  }
+
+  let activeCount = !mc || mc.ordersHistoryLoaded ? 0 : mc.historyActiveCount || 0;
+  let unshipped = 0;
+  for (let i = 0; i < orders.length; i += 1) {
+    const o = orders[i];
+    if (o.archived) continue;
+    activeCount += 1;
+    if (o.status === 'pending' || o.status === 'packing') unshipped += 1;
+  }
+
+  let missed = 0;
+  let openFollowUps = 0;
+  if (!mc || mc.callsLoaded) {
+    for (let i = 0; i < calls.length; i += 1) {
+      const c = calls[i];
+      if (!c.followUpDone) {
+        if (c.missed) missed += 1;
+        if (c.followUpDate || c.missed) openFollowUps += 1;
+      }
+    }
+  } else {
+    missed = mc.missedCallsCount || 0;
+    openFollowUps = mc.openFollowUpsCount || 0;
+  }
+
+  let result;
   if (crmMod?.buildAllCustomerProfiles && crmMod?.buildDailyCallQueue) {
     const profiles = crmMod.buildAllCustomerProfiles(state);
     const queueBuckets = crmMod.buildDailyCallQueue(profiles);
-    const queueCount = Object.values(queueBuckets).reduce((acc, list) => acc + list.length, 0);
-    const missed = state.calls.filter((c) => c.missed && !c.followUpDone).length + queueBuckets.pbx_missed.length;
-    const bdays = profiles.filter((p) => p.daysToBirthday !== null && p.daysToBirthday <= 3).length;
-    return { activeCount: activeOrders.length, unshipped, queueCount, missed, bdays };
+    let queueCount = 0;
+    for (const list of Object.values(queueBuckets)) queueCount += list.length;
+    let bdays = 0;
+    for (let i = 0; i < profiles.length; i += 1) {
+      if (profiles[i].daysToBirthday !== null && profiles[i].daysToBirthday <= 3) bdays += 1;
+    }
+    result = { activeCount, unshipped, queueCount, missed: missed + queueBuckets.pbx_missed.length, bdays };
+  } else {
+    let bdays = 0;
+    if (!mc || mc.customersLoaded) {
+      for (let i = 0; i < customers.length; i += 1) {
+        const c = customers[i];
+        if (!c || c.archived || !c.birthday) continue;
+        const d = daysUntilJalaliBirthday(c.birthday);
+        if (d !== null && d <= 3) bdays += 1;
+      }
+    } else if (mc.bdaysDate === todayIso) {
+      bdays = mc.bdays3Count || 0;
+    }
+    result = { activeCount, unshipped, queueCount: openFollowUps + bdays, missed, bdays };
   }
-  // محاسبه سبک بدون ساخت پروفایل کامل هزاران مشتری در لحظه شروع
-  const missed = state.calls.filter((c) => c.missed && !c.followUpDone).length;
-  const openFollowUps = state.calls.filter((c) => !c.followUpDone && (c.followUpDate || c.missed)).length;
-  let bdays = 0;
-  for (const c of state.customers || []) {
-    if (!c || c.archived || !c.birthday) continue;
-    const d = daysUntilJalaliBirthday(c.birthday);
-    if (d !== null && d <= 3) bdays += 1;
-  }
-  return {
-    activeCount: activeOrders.length,
-    unshipped,
-    queueCount: openFollowUps + bdays,
-    missed,
-    bdays,
-  };
+
+  URGENT_COUNTS_CACHE = { key, value: result };
+  return result;
 }
 
 function renderUrgentBanner() {
@@ -309,9 +346,17 @@ function updateHeaderAndBadges() {
 
   const { activeCount, unshipped: unshippedCount, queueCount, missed: missedCount, bdays: bdaysCount } =
     computeUrgentCountsFast(state);
-  const newLinks = state.linkOrders.filter((l) => l.status === 'new').length;
-  const openTasks = (state.teamChat?.tasks || []).filter((t) => !t.done).length;
-  const openSupport = (state.supportChat?.threads || []).filter((t) => !t.resolved).length;
+  let newLinks = 0;
+  const links = state.linkOrders || [];
+  for (let i = 0; i < links.length; i += 1) {
+    if (links[i].status === 'new') newLinks += 1;
+  }
+  const { openTasks, openSupport } = store.getMetaCounts
+    ? store.getMetaCounts()
+    : {
+        openTasks: (state.teamChat?.tasks || []).filter((t) => !t.done).length,
+        openSupport: (state.supportChat?.threads || []).filter((t) => !t.resolved).length,
+      };
 
   const ordCountEl = document.getElementById('nav-count-orders');
   if (ordCountEl) ordCountEl.textContent = faNumber(activeCount);
@@ -520,8 +565,9 @@ function renderCurrentView() {
   const def = ROUTES[routeKey] || ROUTES.today;
   const cacheKey = `mod:${routeKey}`;
   const cached = moduleCache.get(cacheKey);
+  const needsSections = (def.sections || []).some((s) => store.isSectionLoaded && !store.isSectionLoaded(s));
 
-  if (cached && typeof cached[def.exportName] === 'function') {
+  if (cached && typeof cached[def.exportName] === 'function' && !needsSections) {
     cached[def.exportName](root, ctx);
     return;
   }
@@ -530,12 +576,19 @@ function renderCurrentView() {
   renderLoadingPlaceholder(root, def.title);
 
   const loadTimeout = new Promise((_, rej) => setTimeout(() => rej(new Error('بارگذاری طولانی شد؛ اتصال را بررسی کنید.')), 20000));
-  Promise.race([Promise.all([def.load(), ensureRepoSubscriptions(def.repos)]), loadTimeout])
+  Promise.race([
+    Promise.all([
+      def.load(),
+      ensureRepoSubscriptions(def.repos),
+      def.sections?.length && store.ensureSectionsLoaded ? store.ensureSectionsLoaded(def.sections) : Promise.resolve(true),
+    ]),
+    loadTimeout,
+  ])
     .then(([mod]) => {
       if (seq !== renderSeq || currentRoute !== routeKey) return;
       if (typeof mod?.[def.exportName] === 'function') {
         mod[def.exportName](root, ctx);
-        updateHeaderAndBadges();
+        if (def.repos?.length) updateHeaderAndBadges();
       }
     })
     .catch((err) => {
@@ -786,22 +839,27 @@ function dismissBrandSplash() {
     splash.classList.add('off');
     window.setTimeout(() => {
       splash.hidden = true;
-    }, 450);
+    }, 220);
   };
   splash.addEventListener('click', hideNow, { once: true });
-  window.setTimeout(hideNow, 480);
+  window.setTimeout(hideNow, 120);
+}
+
+function scheduleIdle(fn, timeoutMs = 4000) {
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(fn, { timeout: timeoutMs });
+  } else {
+    window.setTimeout(fn, Math.min(timeoutMs, 1200));
+  }
 }
 
 async function bootstrap() {
   // نمایش فوری و صریح هرگونه خطا در ذخیره‌سازی IndexedDB / مرورگر (هرگز بی‌صدا رد نشود)
   store.onPersistError?.((msg) => showToast(msg, 'bad'));
 
-  // بازیابی ایمن وضعیت از IndexedDB (کلید emperor_leather_big) + مهاجرت یک‌باره از localStorage
+  // بارگذاری موازی ماژول صفحه «امروز» و داده‌های محلی IndexedDB (بدون مسدود کردن با شبکه یا CRM)
+  const todayPreload = ROUTES.today.load();
   await store.hydrateFromIndexedDb?.();
-  if (await serverIsReachable()) {
-    dismissBrandSplash();
-    await requireLogin();
-  }
 
   let reloginInProgress = false;
   sessionStore.onExpired((reason) => {
@@ -830,28 +888,47 @@ async function bootstrap() {
   });
 
   bindGlobalEvents();
-  installMessageLinkLogger();
-  bindGlobalTierBadgeHandler();
   store.subscribe(handleStateChange);
 
+  await todayPreload.catch(() => {});
   renderCurrentView();
-  syncRouteSectionInBackground(currentRoute);
-  refreshConnectionBadge();
-  autoDetectDockerServer();
   dismissBrandSplash();
 
-  // بارگذاری تنبل ویجت شناور پس از رندر صفحه اول تا زمان شروع برنامه کند نشود
-  window.setTimeout(() => {
+  // بررسی سرور و همگام‌سازی دلتا به‌صورت غیرمسدودکننده در پس‌زمینه تا صفحه «امروز» بلافاصله آماده باشد
+  serverIsReachable()
+    .then(async (reachable) => {
+      if (reachable && !sessionStore.isAuthenticated()) {
+        await requireLogin();
+        refreshConnectionBadge();
+        renderCurrentView();
+      } else if (reachable) {
+        syncRouteSectionInBackground(currentRoute);
+      }
+      refreshConnectionBadge();
+      autoDetectDockerServer();
+    })
+    .catch(() => {
+      refreshConnectionBadge();
+    });
+
+  // بارگذاری تنبل شنونده‌های عمومی و ویجت شناور در زمان بی‌کاری پس از نمایش صفحه اول
+  scheduleIdle(() => {
+    import('./services/messaging.js').then((m) => m.installMessageLinkLogger()).catch(() => {});
+    import('./core/tiers.js').then((m) => m.bindGlobalTierBadgeHandler()).catch(() => {});
     loadFloatingWidgetMod()
       .then((m) => m.initFloatingWidget(ctx))
       .catch(() => {});
-  }, 150);
-
-  // ذخیره خودکار اسنپ‌شات روزانه و پاک‌سازی عکس‌های بالای ۹۰ روز در پس‌زمینه
-  window.setTimeout(() => {
-    store.saveSnapshot().catch(() => {});
-    purgeExpiredOrderPhotos().catch(() => {});
   }, 1500);
+
+  // ذخیره اسنپ‌شات روزانه (فقط اگر امروز ذخیره نشده باشد) و پاک‌سازی عکس‌های منقضی در زمان بی‌کاری
+  window.setTimeout(() => {
+    scheduleIdle(() => {
+      store.saveSnapshot(undefined, null, { onlyIfMissing: true }).catch(() => {});
+      import('./services/photoStore.js')
+        .then((m) => m.purgeExpiredOrderPhotos())
+        .catch(() => {});
+    }, 5000);
+  }, 30000);
 }
 
 bootstrap();

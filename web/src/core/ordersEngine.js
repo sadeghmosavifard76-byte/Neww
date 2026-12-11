@@ -108,39 +108,70 @@ function writeLs(key, val) {
  * ۱. نرمال‌سازی، تشخیص شهر و اعتبارسنجی
  * ============================================================================ */
 
+const SELLER_CODE_MAP = Object.freeze({ F: 'فرشته', B: 'بهار', K: 'بنفشه', FB: 'فرشته + بهار' });
+const EMPTY_OM = Object.freeze({});
+const EMPTY_NOTE = Object.freeze({ s: '', t: '', u: 0 });
+const EMPTY_TAGS = Object.freeze([]);
+const SUPPLIER_SPLIT_RE = /[+،,|/]/;
+
 export function normalizeSellerCode(raw) {
   const s = cleanText(raw, 60);
   if (!s) return 'نامشخص';
-  const map = { F: 'فرشته', B: 'بهار', K: 'بنفشه', FB: 'فرشته + بهار' };
-  return map[s.toUpperCase()] || s;
+  if (s.length <= 2) {
+    const mapped = SELLER_CODE_MAP[s.toUpperCase()];
+    if (mapped) return mapped;
+  }
+  return s;
 }
+
+const IRAN_CITIES_NORM = Object.freeze(IRAN_CITIES.map((city) => [city, normalizePersian(city)]));
 
 export function detectCityFromAddress(address = '', explicitCity = '') {
   const cleanExplicit = cleanText(explicitCity, 40);
   if (cleanExplicit && cleanExplicit !== '—' && cleanExplicit !== 'نامشخص') return cleanExplicit;
+  if (!address) return '';
   const norm = normalizePersian(address);
   if (!norm) return '';
-  for (const city of IRAN_CITIES) {
-    if (norm.includes(normalizePersian(city))) return city;
+  for (let i = 0; i < IRAN_CITIES_NORM.length; i += 1) {
+    if (norm.includes(IRAN_CITIES_NORM[i][1])) return IRAN_CITIES_NORM[i][0];
   }
   return '';
 }
 
 export function parseSuppliersList(raw, fallbackSingle = '') {
-  if (Array.isArray(raw)) {
-    const arr = raw.map((x) => cleanText(x, 60)).filter(Boolean);
-    if (arr.length) return Array.from(new Set(arr));
+  if (Array.isArray(raw) && raw.length > 0) {
+    if (raw.length === 1) {
+      const only = cleanText(raw[0], 60);
+      if (only) return [only];
+    } else {
+      const seen = new Set();
+      const arr = [];
+      for (let i = 0; i < raw.length; i += 1) {
+        const cleaned = cleanText(raw[i], 60);
+        if (cleaned && !seen.has(cleaned)) {
+          seen.add(cleaned);
+          arr.push(cleaned);
+        }
+      }
+      if (arr.length) return arr;
+    }
   }
   const text = cleanText(typeof raw === 'string' && raw ? raw : fallbackSingle, 160);
   if (!text) return [];
-  return Array.from(
-    new Set(
-      text
-        .split(/[+،,|/]/)
-        .map((x) => cleanText(x, 60))
-        .filter(Boolean)
-    )
-  );
+  if (!SUPPLIER_SPLIT_RE.test(text)) {
+    return [text.length > 60 ? text.slice(0, 60) : text];
+  }
+  const parts = text.split(SUPPLIER_SPLIT_RE);
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const cleaned = cleanText(parts[i], 60);
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+    }
+  }
+  return out;
 }
 
 export function getShipStatus(order) {
@@ -154,18 +185,18 @@ export function getShipStatus(order) {
   return 'unshipped';
 }
 
-function getDefaultWorkStatus(order) {
+function getDefaultWorkStatus(order, precomputedShipStatus = null) {
   if (!order) return 'review';
   if (order.status === 'cancelled') return 'cancelled';
-  if (getShipStatus(order) === 'shipped') return 'sent';
+  if ((precomputedShipStatus || getShipStatus(order)) === 'shipped') return 'sent';
   if (order.status === 'packing') return 'transit';
   return 'review';
 }
 
-export function getEffectiveWorkStatus(order, omEntry = null) {
+export function getEffectiveWorkStatus(order, omEntry = null, precomputedShipStatus = null) {
   const om = omEntry || ordersMetaRepo.getOm(order?.id);
   if (om?.ws && WORK_STATUSES[om.ws]) return om.ws;
-  return getDefaultWorkStatus(order);
+  return getDefaultWorkStatus(order, precomputedShipStatus);
 }
 
 export function isOrderArchived(order, omEntry = null) {
@@ -283,6 +314,8 @@ class OrdersMetaRepository {
   #matchEligibleSuppliers = ['همراه چرم', 'کارگاه مرکزی'];
   #linkConfig = { formUrl: '' };
   #listeners = new Set();
+  #enrichedCache = null;
+  version = 0;
 
   constructor() {
     this.#load();
@@ -311,6 +344,8 @@ class OrdersMetaRepository {
   }
 
   #emit() {
+    this.version += 1;
+    this.#enrichedCache = null;
     for (const fn of this.#listeners) fn();
   }
 
@@ -346,7 +381,7 @@ class OrdersMetaRepository {
   }
 
   getNote(orderId) {
-    return (orderId && this.#notes[orderId]) || { s: '', t: '', u: 0 };
+    return (orderId && this.#notes[orderId]) || EMPTY_NOTE;
   }
 
   setNote(orderId, { s = '', t = '' }) {
@@ -445,11 +480,22 @@ class OrdersMetaRepository {
    * کدها پس از تخصیص هرگز تغییر نمی‌کنند.
    */
   ensureOrderCodes(orders = []) {
+    const orderCodes = this.#codes.orderCodes;
+    let hasMissing = false;
+    for (let i = 0; i < orders.length; i += 1) {
+      const o = orders[i];
+      if (o && o.id && !orderCodes[o.id]) {
+        hasMissing = true;
+        break;
+      }
+    }
+    if (!hasMissing) return orderCodes;
+
     let changed = false;
     let maxAssigned = Math.max(1000, Number(this.#codes.nextOc || 1001) - 1);
     const usedCodes = new Set();
 
-    for (const val of Object.values(this.#codes.orderCodes)) {
+    for (const val of Object.values(orderCodes)) {
       const n = Number(val);
       if (Number.isInteger(n) && n >= 1001) {
         usedCodes.add(n);
@@ -460,8 +506,8 @@ class OrdersMetaRepository {
       if (!o || !o.id) continue;
       const existingCode = Number(o.oc || o.code);
       if (Number.isInteger(existingCode) && existingCode >= 1001) {
-        if (!this.#codes.orderCodes[o.id] && !usedCodes.has(existingCode)) {
-          this.#codes.orderCodes[o.id] = existingCode;
+        if (!orderCodes[o.id] && !usedCodes.has(existingCode)) {
+          orderCodes[o.id] = existingCode;
           usedCodes.add(existingCode);
           if (existingCode > maxAssigned) maxAssigned = existingCode;
           changed = true;
@@ -471,24 +517,30 @@ class OrdersMetaRepository {
 
     // سفارش‌های بدون کد بر اساس زودترین تاریخ مرتب شده و شماره می‌خورند
     const unassigned = orders
-      .filter((o) => o && o.id && !this.#codes.orderCodes[o.id])
-      .sort((a, b) => String(a.date || '9999/99/99').localeCompare(String(b.date || '9999/99/99')));
+      .filter((o) => o && o.id && !orderCodes[o.id])
+      .sort((a, b) => {
+        const ad = a.date || '9999/99/99';
+        const bd = b.date || '9999/99/99';
+        return ad < bd ? -1 : ad > bd ? 1 : 0;
+      });
 
     for (const o of unassigned) {
       do {
         maxAssigned += 1;
       } while (usedCodes.has(maxAssigned));
-      this.#codes.orderCodes[o.id] = maxAssigned;
+      orderCodes[o.id] = maxAssigned;
       usedCodes.add(maxAssigned);
       changed = true;
     }
 
     if (changed || this.#codes.nextOc <= maxAssigned) {
       this.#codes.nextOc = maxAssigned + 1;
+      this.version += 1;
+      this.#enrichedCache = null;
       writeLs(LEGACY_ORDER_KEYS.codes, this.#codes);
     }
 
-    return this.#codes.orderCodes;
+    return orderCodes;
   }
 
   getOrderCode(order) {
@@ -503,6 +555,8 @@ class OrdersMetaRepository {
     if (usedBy) return null; // کد رزروشده قبلاً اشغال شده
     this.#codes.orderCodes[orderId] = code;
     if (code >= this.#codes.nextOc) this.#codes.nextOc = code + 1;
+    this.version += 1;
+    this.#enrichedCache = null;
     writeLs(LEGACY_ORDER_KEYS.codes, this.#codes);
     return code;
   }
@@ -533,6 +587,8 @@ class OrdersMetaRepository {
     }
     if (reserved > 0) {
       this.#codes.nextOc = maxNext;
+      this.version += 1;
+      this.#enrichedCache = null;
       writeLs(LEGACY_ORDER_KEYS.codes, this.#codes);
     }
     return reserved;
@@ -551,15 +607,26 @@ class OrdersMetaRepository {
   /**
    * غنی‌سازی کامل یک شیء سفارش برای نمایش در لیست/جزئیات/خروجی
    */
-  enrichOrder(order) {
-    const om = this.getOm(order.id);
-    const note = this.getNote(order.id);
-    const oc = this.getOrderCode(order);
-    const cc = this.getCustomerCode(order.phone, order.customerCode);
-    const canonPhone = toCanonicalPhone(order.phone);
+  enrichOrder(order, _ctx = null) {
+    const id = order.id;
+    const om = (id && this.#om[id]) || EMPTY_OM;
+    const note = (id && this.#notes[id]) || EMPTY_NOTE;
+    const oc = this.#codes.orderCodes[id] || Number(order.oc || order.code) || 0;
+    const canonPhone = _ctx ? _ctx.canonPhone : toCanonicalPhone(order.phone);
+    let cc;
+    if (_ctx) {
+      if (canonPhone) {
+        cc = _ctx.custMap[canonPhone] || 0;
+      } else {
+        const fb = Number(order.customerCode);
+        cc = Number.isInteger(fb) && fb >= 1001 ? fb : 0;
+      }
+    } else {
+      cc = this.getCustomerCode(order.phone, order.customerCode);
+    }
     const shipStatus = getShipStatus(order);
-    const ws = getEffectiveWorkStatus(order, om);
-    const archived = isOrderArchived(order, om);
+    const ws = getEffectiveWorkStatus(order, om, shipStatus);
+    const archived = Boolean(order.archived || om.del);
     const sups = parseSuppliersList(order.sups, order.supplier);
     const parcel =
       order.parcel ||
@@ -574,20 +641,25 @@ class OrdersMetaRepository {
     const delay =
       order.delay !== undefined && order.delay !== null
         ? order.delay
-        : computeOrderDelayDays(order.date, parcel?.date);
+        : parcel?.date
+          ? computeOrderDelayDays(order.date, parcel.date)
+          : null;
+    const amtToman = orderAmountToman(order);
+    const displayPhone = canonPhone ? `0${canonPhone.slice(2)}` : order.phone || '';
+    const flagged = id && this.#flags[id] !== undefined ? Boolean(this.#flags[id]) : Boolean(order.flagged);
 
     return {
       ...order,
       oc,
       code: oc || order.code,
       cc,
-      month: String(order.date || '').slice(0, 7),
+      month: order.date ? String(order.date).slice(0, 7) : '',
       canonicalPhone: canonPhone,
-      displayPhone: canonPhone ? formatDisplayPhone(canonPhone) : order.phone || '',
+      displayPhone,
       city: detectCityFromAddress(order.address, order.city),
       postal_code: order.postal_code || order.postalCode || '',
-      amountToman: orderAmountToman(order),
-      amountRial: order.amountRial || Math.round(orderAmountToman(order) * 10),
+      amountToman: amtToman,
+      amountRial: order.amountRial || Math.round(amtToman * 10),
       sups,
       supplier: sups[0] || order.supplier || 'نامشخص',
       seller: normalizeSellerCode(order.seller),
@@ -597,15 +669,108 @@ class OrdersMetaRepository {
       archived,
       del: archived,
       dby: om.dby || order.archivedBy || '',
-      flagged: this.isFlagged(order.id, order),
+      flagged,
       manualNote: note,
-      packed: this.isPacked(order.id),
+      packed: Boolean(id && this.#pk[id]),
       parcel,
       delay,
-      tags: Array.isArray(order.tags) ? order.tags : [],
+      tags: Array.isArray(order.tags) ? order.tags : EMPTY_TAGS,
       match_reason: order.match_reason || '',
       om,
     };
+  }
+
+  /**
+   * غنی‌سازی کش‌شده کل سفارش‌ها در یک عبور (به‌همراه اندیس جستجو، ماه‌ها، شمارنده‌های وضعیت و دسته‌بندی مشتری)
+   * تخصیص کد مشتریانِ جدید به‌صورت یکجا (یک‌بار نوشتن در localStorage به‌جای N بار) انجام می‌شود.
+   */
+  getEnrichedOrdersCached(orders = [], rev = null) {
+    const list = Array.isArray(orders) ? orders : [];
+    const crmVer = crmRepo.version || 0;
+    const hit = this.#enrichedCache;
+    if (
+      hit &&
+      hit.ordersRef === list &&
+      hit.len === list.length &&
+      hit.rev === rev &&
+      hit.metaVer === this.version &&
+      hit.crmVer === crmVer
+    ) {
+      return hit.result;
+    }
+
+    this.ensureOrderCodes(list);
+
+    // تخصیص یکجای کد مشتریانِ بدون کد تا enrichOrder موجب N بار نوشتن localStorage نشود
+    const custMap = crmRepo.getData?.()?.codes?.customers || {};
+    const len = list.length;
+    const canonPhones = new Array(len);
+    const missingCustEntries = [];
+    for (let i = 0; i < len; i += 1) {
+      const o = list[i];
+      if (!o) {
+        canonPhones[i] = '';
+        continue;
+      }
+      const canon = toCanonicalPhone(o.phone);
+      canonPhones[i] = canon;
+      if (canon && !custMap[canon]) {
+        const fb = Number(o.customerCode);
+        missingCustEntries.push([canon, Number.isInteger(fb) && fb >= 1001 ? fb : null]);
+      }
+    }
+    if (missingCustEntries.length > 0 && crmRepo.ensureCustomerCodesBatch) {
+      crmRepo.ensureCustomerCodesBatch(missingCustEntries);
+    }
+
+    const enriched = new Array(len);
+    const monthsSet = new Set();
+    const ordersByCustomer = new Map();
+    const wsCountsActive = { all: 0, review: 0, transit: 0, sent: 0, cancelled: 0 };
+    const wsCountsArchived = { all: 0, review: 0, transit: 0, sent: 0, cancelled: 0 };
+    const ctx = { canonPhone: '', custMap };
+
+    for (let i = 0; i < len; i += 1) {
+      ctx.canonPhone = canonPhones[i];
+      const e = this.enrichOrder(list[i], ctx);
+      enriched[i] = e;
+
+      if (e.month) monthsSet.add(e.month);
+      const bucketCounts = e.archived ? wsCountsArchived : wsCountsActive;
+      bucketCounts.all += 1;
+      if (bucketCounts[e.ws] !== undefined) bucketCounts[e.ws] += 1;
+
+      if (!e.archived) {
+        const custKey = e.canonicalPhone || (e.cc ? `cc_${e.cc}` : '');
+        if (custKey) {
+          let arr = ordersByCustomer.get(custKey);
+          if (!arr) {
+            arr = [];
+            ordersByCustomer.set(custKey, arr);
+          }
+          arr.push(e);
+        }
+      }
+    }
+
+    const months = Array.from(monthsSet).sort().reverse();
+    const result = {
+      enriched,
+      months,
+      wsCountsActive,
+      wsCountsArchived,
+      ordersByCustomer,
+    };
+
+    this.#enrichedCache = {
+      ordersRef: list,
+      len,
+      rev,
+      metaVer: this.version,
+      crmVer: crmRepo.version || 0,
+      result,
+    };
+    return result;
   }
 
   exportSnapshot() {

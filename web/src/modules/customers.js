@@ -50,6 +50,8 @@ import {
   renderEntityCard,
 } from '../ui/listCards.js';
 
+const CUS_PAGE_SIZE = 50;
+
 const ui = {
   subTab: 'list', // 'list' | 'birthdays' | 'club' | 'sales' | 'report' | 'notes' | 'calls'
   query: '',
@@ -57,13 +59,61 @@ const ui = {
   sortBy: 'latest', // 'latest' | 'net' | 'points' | 'orders' | 'name'
   dateFrom: '',
   dateTo: '',
-  limit: 60,
+  limit: CUS_PAGE_SIZE,
   clubTier: 'all',
-  clubLimit: 60,
+  clubLimit: CUS_PAGE_SIZE,
+  birthdaysLimit: CUS_PAGE_SIZE,
+  notesLimit: CUS_PAGE_SIZE,
   callRange: { preset: '30d', from: '', to: '' },
 };
 
 let searchTimer = null;
+
+const SEGMENT_STATS_CACHE = new WeakMap();
+
+export function getCustomerSegmentStats(allProfiles) {
+  const cached = SEGMENT_STATS_CACHE.get(allProfiles);
+  if (cached) return cached;
+
+  let buyersCnt = 0;
+  let leadsCnt = 0;
+  let questCnt = 0;
+  let refCnt = 0;
+  const segCounts = {
+    all: 0,
+    buyer: 0,
+    Gold: 0,
+    Pro: 0,
+    VIP: 0,
+  };
+
+  for (let i = 0; i < allProfiles.length; i += 1) {
+    const p = allProfiles[i];
+    if (!p.isPhoneOnlyLead) segCounts.all += 1;
+    if (p.isBuyer) {
+      buyersCnt += 1;
+      segCounts.buyer += 1;
+      if (p.tier === 'Gold' || p.tier === 'Pro' || p.tier === 'VIP') {
+        segCounts[p.tier] += 1;
+      }
+    } else {
+      leadsCnt += 1;
+    }
+    if (p.hasQuestionnaire) questCnt += 1;
+    if (p.hasReferral) refCnt += 1;
+    const tags = p.tags;
+    for (let j = 0; j < tags.length; j += 1) {
+      const k = tags[j].key;
+      if (k !== 'all' && k !== 'buyer' && k !== 'Gold' && k !== 'Pro' && k !== 'VIP') {
+        segCounts[k] = (segCounts[k] || 0) + 1;
+      }
+    }
+  }
+
+  const res = { buyersCnt, leadsCnt, questCnt, refCnt, segCounts };
+  SEGMENT_STATS_CACHE.set(allProfiles, res);
+  return res;
+}
 
 export function setCustomersSubTab(tab = 'list') {
   const allowed = new Set(['list', 'birthdays', 'club', 'sales', 'report', 'notes', 'calls']);
@@ -100,32 +150,49 @@ export function isPrivateAccessAllowed(store) {
   return hasPermission(role, 'customers.view');
 }
 
-function matchesSearch(p, rawQuery) {
+function compileCustomerSearch(rawQuery) {
   const trimmed = String(rawQuery || '').trim();
-  if (!trimmed) return true;
+  if (!trimmed) return null;
   const latin = toLatinDigits(trimmed);
-
-  // جستجوی کد مشتری («مشتری 1001» یا «کد 1001»)
   const custCodeMatch = latin.match(/(?:مشتری|کد)\s*#?(\d{4,})/);
-  if (custCodeMatch) return String(p.code) === custCodeMatch[1];
-
-  // جستجوی کد سفارش («سفارش 1001»)
+  if (custCodeMatch) return { kind: 'custCode', val: custCodeMatch[1] };
   const ordCodeMatch = latin.match(/سفارش\s*#?(\d{4,})/);
-  if (ordCodeMatch) return p.orders.some((o) => String(o.stableCode) === ordCodeMatch[1]);
+  if (ordCodeMatch) return { kind: 'ordCode', val: ordCodeMatch[1] };
+  return {
+    kind: 'general',
+    fourDigit: /^\d{4}$/.test(latin) ? latin : '',
+    q: normalizePersian(trimmed),
+  };
+}
 
-  // عدد ۴ رقمی خالی = هم کد مشتری هم کد سفارش و هم بخشی از شماره
-  if (/^\d{4}$/.test(latin)) {
-    if (String(p.code) === latin) return true;
-    if (p.orders.some((o) => String(o.stableCode) === latin)) return true;
+function matchesCompiledSearch(p, compiled) {
+  if (!compiled) return true;
+  if (compiled.kind === 'custCode') return (p._codeStr || String(p.code)) === compiled.val;
+  if (compiled.kind === 'ordCode') {
+    if (p._orderCodesSet) return p._orderCodesSet.has(compiled.val);
+    return p.orders.some((o) => String(o.stableCode) === compiled.val);
   }
+  if (compiled.fourDigit) {
+    if ((p._codeStr || String(p.code)) === compiled.fourDigit) return true;
+    if (p._orderCodesSet) {
+      if (p._orderCodesSet.has(compiled.fourDigit)) return true;
+    } else if (p.orders.some((o) => String(o.stableCode) === compiled.fourDigit)) {
+      return true;
+    }
+  }
+  const hay =
+    p._searchHay !== undefined
+      ? p._searchHay
+      : normalizePersian(
+          `${p.name} ${p.displayPhone} ${p.phone} ${p.city} ${p.instagram} ${p.lastOrderDate} ${p.orders
+            .map((o) => o.product)
+            .join(' ')}`
+        );
+  return hay.includes(compiled.q);
+}
 
-  const q = normalizePersian(trimmed);
-  const hay = normalizePersian(
-    `${p.name} ${p.displayPhone} ${p.phone} ${p.city} ${p.instagram} ${p.lastOrderDate} ${p.orders
-      .map((o) => o.product)
-      .join(' ')}`
-  );
-  return hay.includes(q);
+function matchesSearch(p, rawQuery) {
+  return matchesCompiledSearch(p, compileCustomerSearch(rawQuery));
 }
 
 function matchesSegment(p, seg) {
@@ -249,6 +316,8 @@ export function renderCustomersView(root, ctx) {
   root.querySelectorAll('[data-csub]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.subTab = btn.dataset.csub;
+      ui.birthdaysLimit = CUS_PAGE_SIZE;
+      ui.notesLimit = CUS_PAGE_SIZE;
       renderCustomersView(root, ctx);
     });
   });
@@ -265,23 +334,31 @@ export function renderCustomersView(root, ctx) {
 }
 
 function renderListTab(allProfiles, canEdit, canExportCsv) {
-  const filtered = allProfiles
-    .filter((p) => matchesSegment(p, ui.segment))
-    .filter((p) => matchesSearch(p, ui.query))
-    .filter((p) => (!ui.dateFrom ? true : Boolean(p.lastOrderDate) && p.lastOrderDate >= ui.dateFrom))
-    .filter((p) => (!ui.dateTo ? true : Boolean(p.lastOrderDate) && p.lastOrderDate <= ui.dateTo))
-    .sort((a, b) => {
-      if (ui.sortBy === 'net') return b.netSales - a.netSales;
-      if (ui.sortBy === 'points') return b.points - a.points;
-      if (ui.sortBy === 'orders') return b.orderCount - a.orderCount;
-      if (ui.sortBy === 'name') return a.name.localeCompare(b.name, 'fa');
-      return String(b.lastOrderDate || '').localeCompare(String(a.lastOrderDate || ''));
-    });
+  const compiledSearch = compileCustomerSearch(ui.query);
+  const seg = ui.segment;
+  const dateFrom = ui.dateFrom;
+  const dateTo = ui.dateTo;
 
-  const buyersCnt = allProfiles.filter((p) => p.isBuyer).length;
-  const leadsCnt = allProfiles.filter((p) => !p.isBuyer).length;
-  const questCnt = allProfiles.filter((p) => p.hasQuestionnaire).length;
-  const refCnt = allProfiles.filter((p) => p.hasReferral).length;
+  const filtered = [];
+  for (let i = 0; i < allProfiles.length; i += 1) {
+    const p = allProfiles[i];
+    if (!matchesSegment(p, seg)) continue;
+    if (compiledSearch && !matchesCompiledSearch(p, compiledSearch)) continue;
+    if (dateFrom && (!p.lastOrderDate || p.lastOrderDate < dateFrom)) continue;
+    if (dateTo && (!p.lastOrderDate || p.lastOrderDate > dateTo)) continue;
+    filtered.push(p);
+  }
+  filtered.sort((a, b) => {
+    if (ui.sortBy === 'net') return b.netSales - a.netSales;
+    if (ui.sortBy === 'points') return b.points - a.points;
+    if (ui.sortBy === 'orders') return b.orderCount - a.orderCount;
+    if (ui.sortBy === 'name') return a.name.localeCompare(b.name, 'fa');
+    const ad = a.lastOrderDate || '';
+    const bd = b.lastOrderDate || '';
+    return bd > ad ? 1 : bd < ad ? -1 : 0;
+  });
+
+  const { buyersCnt, leadsCnt, questCnt, refCnt, segCounts } = getCustomerSegmentStats(allProfiles);
   const visible = filtered.slice(0, ui.limit);
 
   const viewMode = getSavedViewMode('customers', 'c');
@@ -329,7 +406,7 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
 
       <div class="chip-bar">
         ${SEGMENT_CHIPS.map((c) => {
-          const cnt = allProfiles.filter((p) => matchesSegment(p, c.key)).length;
+          const cnt = segCounts[c.key] || 0;
           return `<button type="button" class="chip ${ui.segment === c.key ? 'active' : ''}" data-cseg="${esc(c.key)}">
             ${esc(c.label)} (${faNumber(cnt)})
           </button>`;
@@ -359,12 +436,7 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
                         p.city ? `<span>📍 ${esc(p.city)}</span>` : '',
                         p.lastOrderDate ? `<span>آخرین خرید: ${displayJalali(p.lastOrderDate)}</span>` : '',
                       ],
-                      financeHtml: `
-                        <div class="toolbar justify-between">
-                          <span>فروش خالص: <strong>${formatToman(p.netSales)}</strong></span>
-                          <span class="toolbar gap-xs">${p.tags.slice(0, 2).map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('')}</span>
-                        </div>
-                      `,
+                      financeHtml: `<div class="toolbar justify-between"><span>فروش خالص: <strong>${formatToman(p.netSales)}</strong></span><span class="toolbar gap-xs">${p.tags.slice(0, 2).map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('')}</span></div>`,
                       stripHtml: p.lapsedSubtitle ? `<div class="small pill pill-warn">🕰️ ${esc(p.lapsedSubtitle)}</div>` : '',
                     });
                   })
@@ -425,13 +497,22 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
 }
 
 function renderBirthdaysTab(allProfiles) {
-  const withBday = allProfiles
-    .filter((p) => p.daysToBirthday !== null)
-    .sort((a, b) => a.daysToBirthday - b.daysToBirthday);
-  const todayCnt = withBday.filter((p) => p.daysToBirthday === 0).length;
-  const d7Cnt = withBday.filter((p) => p.daysToBirthday <= 7).length;
-  const d30Cnt = withBday.filter((p) => p.daysToBirthday <= 30).length;
-  const calledCnt = withBday.filter((p) => p.birthdayCalledRecently).length;
+  const withBday = [];
+  let todayCnt = 0;
+  let d7Cnt = 0;
+  let d30Cnt = 0;
+  let calledCnt = 0;
+  for (let i = 0; i < allProfiles.length; i += 1) {
+    const p = allProfiles[i];
+    if (p.daysToBirthday === null) continue;
+    withBday.push(p);
+    if (p.daysToBirthday === 0) todayCnt += 1;
+    if (p.daysToBirthday <= 7) d7Cnt += 1;
+    if (p.daysToBirthday <= 30) d30Cnt += 1;
+    if (p.birthdayCalledRecently) calledCnt += 1;
+  }
+  withBday.sort((a, b) => a.daysToBirthday - b.daysToBirthday);
+  const visibleBday = withBday.slice(0, ui.birthdaysLimit);
 
   return `
     <section class="kpi-grid">
@@ -444,9 +525,9 @@ function renderBirthdaysTab(allProfiles) {
     <section class="panel">
       <h3>🎂 تقویم تولد مشتریان (مرتب بر اساس نزدیک‌ترین تولد)</h3>
       ${
-        withBday.length
+        visibleBday.length
           ? `<div class="card-grid">
-              ${withBday
+              ${visibleBday
                 .map((p) => {
                   const when =
                     p.daysToBirthday === 0
@@ -474,6 +555,15 @@ function renderBirthdaysTab(allProfiles) {
                 })
                 .join('')}
             </div>`
+            + (
+              withBday.length > visibleBday.length
+                ? `<div class="toolbar justify-end mt-3">
+                     <button type="button" class="btn btn-primary btn-sm" id="cus-bday-more">
+                       نمایش بیشتر (${faNumber(withBday.length - visibleBday.length)} مورد دیگر)
+                     </button>
+                   </div>`
+                : ''
+            )
           : '<div class="empty-state"><strong>تاریخ تولدی ثبت نشده است.</strong></div>'
       }
     </section>
@@ -481,12 +571,21 @@ function renderBirthdaysTab(allProfiles) {
 }
 
 function renderClubTab(allProfiles) {
-  const buyers = allProfiles.filter((p) => p.isBuyer).sort((a, b) => b.points - a.points);
-  const goldCnt = buyers.filter((p) => p.tier === 'Gold').length;
-  const proCnt = buyers.filter((p) => p.tier === 'Pro').length;
-  const vipCnt = buyers.filter((p) => p.tier === 'VIP').length;
+  const buyers = [];
+  let goldCnt = 0;
+  let proCnt = 0;
+  let vipCnt = 0;
+  for (let i = 0; i < allProfiles.length; i += 1) {
+    const p = allProfiles[i];
+    if (!p.isBuyer) continue;
+    buyers.push(p);
+    if (p.tier === 'Gold') goldCnt += 1;
+    else if (p.tier === 'Pro') proCnt += 1;
+    else if (p.tier === 'VIP') vipCnt += 1;
+  }
+  buyers.sort((a, b) => b.points - a.points);
 
-  const filtered = buyers.filter((p) => (ui.clubTier === 'all' ? true : p.tier === ui.clubTier));
+  const filtered = ui.clubTier === 'all' ? buyers : buyers.filter((p) => p.tier === ui.clubTier);
   const visible = filtered.slice(0, ui.clubLimit);
 
   return `
@@ -555,15 +654,20 @@ function renderClubTab(allProfiles) {
 }
 
 function renderSalesTab(allProfiles) {
-  const gross = allProfiles.reduce((s, p) => s + p.grossSales, 0);
-  const returns = allProfiles.reduce((s, p) => s + p.totalReturns, 0);
-  const net = allProfiles.reduce((s, p) => s + p.netSales, 0);
-  const costs = allProfiles.reduce((s, p) => s + p.totalCosts, 0);
-
+  let gross = 0;
+  let returns = 0;
+  let net = 0;
+  let costs = 0;
   const payMap = new Map();
   const prodMap = new Map();
-  for (const p of allProfiles) {
-    for (const o of p.orders) {
+  for (let i = 0; i < allProfiles.length; i += 1) {
+    const p = allProfiles[i];
+    gross += p.grossSales;
+    returns += p.totalReturns;
+    net += p.netSales;
+    costs += p.totalCosts;
+    for (let j = 0; j < p.orders.length; j += 1) {
+      const o = p.orders[j];
       if (o.om.cancelled) continue;
       const lbl = OM_PAYMENT_LABELS[o.om.payment] || 'ثبت‌نشده';
       payMap.set(lbl, (payMap.get(lbl) || 0) + o.amountToman);
@@ -593,10 +697,13 @@ function renderSalesTab(allProfiles) {
 }
 
 function renderReportTab(allProfiles) {
-  const segCounts = SEGMENT_CHIPS.filter((c) => c.key !== 'all').map((c) => {
-    const cnt = allProfiles.filter((p) => matchesSegment(p, c.key)).length;
-    return { label: c.label, value: cnt, display: `${faNumber(cnt)} نفر` };
-  }).filter((x) => x.value > 0);
+  const { segCounts: cachedSegCounts } = getCustomerSegmentStats(allProfiles);
+  const segCounts = SEGMENT_CHIPS.filter((c) => c.key !== 'all')
+    .map((c) => {
+      const cnt = cachedSegCounts[c.key] || 0;
+      return { label: c.label, value: cnt, display: `${faNumber(cnt)} نفر` };
+    })
+    .filter((x) => x.value > 0);
 
   const srcMap = new Map();
   for (const p of allProfiles) {
@@ -623,14 +730,15 @@ function renderNotesTab(allProfiles) {
       items.push({ phone: p.phone, name: p.name, kind: 'یادداشت کارشناس', date: n.date || '', text: n.text });
     }
   }
+  const visibleItems = items.slice(0, ui.notesLimit);
 
   return `
     <section class="panel">
       <h3>📝 همه یادداشت‌ها و پیشنهادهای مشتریان (${faNumber(items.length)})</h3>
       ${
-        items.length
+        visibleItems.length
           ? `<div class="stack">
-              ${items
+              ${visibleItems
                 .map(
                   (it) => `
                 <article class="order-card">
@@ -647,6 +755,15 @@ function renderNotesTab(allProfiles) {
                 )
                 .join('')}
             </div>`
+            + (
+              items.length > visibleItems.length
+                ? `<div class="toolbar justify-end mt-3">
+                     <button type="button" class="btn btn-primary btn-sm" id="cus-notes-more">
+                       نمایش بیشتر (${faNumber(items.length - visibleItems.length)} مورد دیگر)
+                     </button>
+                   </div>`
+                : ''
+            )
           : '<div class="empty-state"><strong>یادداشتی ثبت نشده است.</strong></div>'
       }
     </section>
@@ -692,7 +809,7 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       ui.query = val;
-      ui.limit = 60;
+      ui.limit = CUS_PAGE_SIZE;
       renderCustomersView(root, ctx);
       const next = root.querySelector('#cus-search');
       if (next) {
@@ -718,13 +835,23 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
   root.querySelectorAll('[data-cseg]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.segment = btn.dataset.cseg;
-      ui.limit = 60;
+      ui.limit = CUS_PAGE_SIZE;
       renderCustomersView(root, ctx);
     });
   });
 
   root.querySelector('#cus-load-more')?.addEventListener('click', () => {
-    ui.limit += 60;
+    ui.limit += CUS_PAGE_SIZE;
+    renderCustomersView(root, ctx);
+  });
+
+  root.querySelector('#cus-bday-more')?.addEventListener('click', () => {
+    ui.birthdaysLimit += CUS_PAGE_SIZE;
+    renderCustomersView(root, ctx);
+  });
+
+  root.querySelector('#cus-notes-more')?.addEventListener('click', () => {
+    ui.notesLimit += CUS_PAGE_SIZE;
     renderCustomersView(root, ctx);
   });
 
@@ -774,13 +901,13 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
   root.querySelectorAll('[data-club-tier]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.clubTier = btn.dataset.clubTier;
-      ui.clubLimit = 60;
+      ui.clubLimit = CUS_PAGE_SIZE;
       renderCustomersView(root, ctx);
     });
   });
 
   root.querySelector('#club-load-more')?.addEventListener('click', () => {
-    ui.clubLimit += 60;
+    ui.clubLimit += CUS_PAGE_SIZE;
     renderCustomersView(root, ctx);
   });
 

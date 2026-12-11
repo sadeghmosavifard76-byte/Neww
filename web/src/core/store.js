@@ -483,118 +483,117 @@ function createStarterState() {
 export function migrateStateToV5(rawState) {
   const s = rawState && typeof rawState === 'object' ? { ...rawState } : createStarterState();
   const prevVer = Number(s.schemaVersion || 1);
+  const alreadyV5 = prevVer >= 5;
 
-  s.orders = Array.isArray(s.orders)
-    ? s.orders.map((o) => {
-        if (!o || typeof o !== 'object') return o;
-        return {
-          ...o,
-          history: Array.isArray(o.history) ? o.history : [],
-          returns: Array.isArray(o.returns) ? o.returns : [],
-          barcodeNotifiedAt: o.barcodeNotifiedAt || (o.barcodeNotified ? o.updatedAt || '' : ''),
-          barcodeNotifiedBy: o.barcodeNotifiedBy || '',
-        };
-      })
-    : [];
+  if (!Array.isArray(s.orders)) s.orders = [];
+  if (!Array.isArray(s.calls)) s.calls = [];
+  if (!Array.isArray(s.expenses)) s.expenses = [];
+  if (!Array.isArray(s.users)) s.users = [];
 
-  s.calls = Array.isArray(s.calls)
-    ? s.calls.map((c) => {
-        if (!c || typeof c !== 'object') return c;
-        const time = typeof c.time === 'string' ? c.time.trim() : '';
-        const ts = Number.isFinite(Number(c.ts)) ? Number(c.ts) : 0;
-        const direction = c.direction === 'inbound' || c.direction === 'outbound' ? c.direction : 'outbound';
-        const missed =
-          typeof c.missed === 'boolean'
-            ? c.missed
-            : c.result === 'بی‌پاسخ' || c.result === 'عدم پاسخ';
-        return {
-          ...c,
-          date: c.date || toJalaliISO(),
-          time,
-          ts,
-          direction,
-          missed,
-          durationSec: Number.isFinite(Number(c.durationSec)) ? Math.max(0, Math.round(Number(c.durationSec))) : 0,
-          operator: c.operator || 'نامشخص',
-          topic: c.topic || 'سایر',
-        };
-      })
-    : [];
-
-  s.expenses = Array.isArray(s.expenses)
-    ? s.expenses.map((e) => {
-        if (!e || typeof e !== 'object') return e;
-        return {
-          ...e,
-          date: e.date || toJalaliISO(),
-          title: e.title || e.note || 'هزینه',
-          amount: Math.max(0, Math.round(Number(e.amount) || 0)),
-          category: e.category || e.type || 'سایر',
-          customerPhone: e.customerPhone || '',
-          orderId: e.orderId || '',
-        };
-      })
-    : [];
-
-  s.users = Array.isArray(s.users)
-    ? s.users.map((u) => ({
-        ...u,
-        active: u?.active !== false,
-      }))
-    : [];
+  if (!alreadyV5) {
+    const today = toJalaliISO();
+    for (let i = 0; i < s.orders.length; i += 1) {
+      const o = s.orders[i];
+      if (!o || typeof o !== 'object') continue;
+      if (!Array.isArray(o.history)) o.history = [];
+      if (!Array.isArray(o.returns)) o.returns = [];
+      if (o.barcodeNotifiedAt === undefined) o.barcodeNotifiedAt = o.barcodeNotified ? o.updatedAt || '' : '';
+      if (o.barcodeNotifiedBy === undefined) o.barcodeNotifiedBy = '';
+    }
+    for (let i = 0; i < s.calls.length; i += 1) {
+      const c = s.calls[i];
+      if (!c || typeof c !== 'object') continue;
+      c.date = c.date || today;
+      c.time = typeof c.time === 'string' ? c.time.trim() : '';
+      c.ts = Number.isFinite(Number(c.ts)) ? Number(c.ts) : 0;
+      c.direction = c.direction === 'inbound' || c.direction === 'outbound' ? c.direction : 'outbound';
+      c.missed = typeof c.missed === 'boolean' ? c.missed : c.result === 'بی‌پاسخ' || c.result === 'عدم پاسخ';
+      c.durationSec = Number.isFinite(Number(c.durationSec)) ? Math.max(0, Math.round(Number(c.durationSec))) : 0;
+      c.operator = c.operator || 'نامشخص';
+      c.topic = c.topic || 'سایر';
+    }
+    for (let i = 0; i < s.expenses.length; i += 1) {
+      const e = s.expenses[i];
+      if (!e || typeof e !== 'object') continue;
+      e.date = e.date || today;
+      e.title = e.title || e.note || 'هزینه';
+      e.amount = Math.max(0, Math.round(Number(e.amount) || 0));
+      e.category = e.category || e.type || 'سایر';
+      if (e.customerPhone === undefined) e.customerPhone = '';
+      if (e.orderId === undefined) e.orderId = '';
+    }
+    for (let i = 0; i < s.users.length; i += 1) {
+      if (s.users[i] && s.users[i].active === undefined) s.users[i].active = true;
+    }
+  }
 
   s.settings = {
     ...(s.settings || {}),
     lapsedBuyerDays: Number(s.settings?.lapsedBuyerDays) >= 7 ? Number(s.settings.lapsedBuyerDays) : 60,
   };
 
-  // مهاجرت امن کانال‌های گروهی (حفظ پیام‌های قبلی و افزودن کانال اعلان‌ها و دسته‌بندی‌ها)
-  const requiredChannels = [
-    { id: 'ch_general', name: 'گفتگوی عمومی', icon: '💬', category: 'عمومی' },
-    { id: 'ch_orders', name: 'سفارش‌ها', icon: '📦', category: 'کار روزانه' },
-    { id: 'ch_support', name: 'پشتیبانی و تماس', icon: '☎️', category: 'کار روزانه' },
-    { id: 'ch_announcements', name: 'اعلان‌ها', icon: '📣', category: 'مدیریت' },
-  ];
-  const existingCh = Array.isArray(s.teamChat?.channels) ? s.teamChat.channels : [];
-  const mergedChannels = [];
-  for (const def of requiredChannels) {
-    const found = existingCh.find((c) => c?.id === def.id);
-    mergedChannels.push(found ? { ...def, ...found, category: found.category || def.category } : { ...def });
+  if (!s.teamChat || typeof s.teamChat !== 'object') s.teamChat = {};
+  const existingCh = Array.isArray(s.teamChat.channels) ? s.teamChat.channels : [];
+  if (!alreadyV5 || existingCh.length < 4) {
+    const requiredChannels = [
+      { id: 'ch_general', name: 'گفتگوی عمومی', icon: '💬', category: 'عمومی' },
+      { id: 'ch_orders', name: 'سفارش‌ها', icon: '📦', category: 'کار روزانه' },
+      { id: 'ch_support', name: 'پشتیبانی و تماس', icon: '☎️', category: 'کار روزانه' },
+      { id: 'ch_announcements', name: 'اعلان‌ها', icon: '📣', category: 'مدیریت' },
+    ];
+    const mergedChannels = [];
+    for (const def of requiredChannels) {
+      const found = existingCh.find((c) => c?.id === def.id);
+      mergedChannels.push(found ? { ...def, ...found, category: found.category || def.category } : { ...def });
+    }
+    for (const extra of existingCh) {
+      if (extra?.id && !mergedChannels.some((c) => c.id === extra.id)) {
+        mergedChannels.push({ category: 'عمومی', ...extra });
+      }
+    }
+    s.teamChat.channels = mergedChannels;
   }
-  for (const extra of existingCh) {
-    if (extra?.id && !mergedChannels.some((c) => c.id === extra.id)) {
-      mergedChannels.push({ category: 'عمومی', ...extra });
+  if (!Array.isArray(s.teamChat.tasks)) s.teamChat.tasks = [];
+  else if (!alreadyV5) {
+    for (let i = 0; i < s.teamChat.tasks.length; i += 1) {
+      const t = s.teamChat.tasks[i];
+      if (!t) continue;
+      t.scope = t.scope === 'weekly' ? 'weekly' : 'daily';
+      t.kind = t.kind === 'assigned' || t.kind === 'self' ? t.kind : 'self';
+      t.assignedBy = t.assignedBy || '';
+      t.weekday = Number.isInteger(Number(t.weekday)) ? Number(t.weekday) : 0;
+      t.reminderTime = typeof t.reminderTime === 'string' ? t.reminderTime : '';
     }
   }
-  if (!s.teamChat || typeof s.teamChat !== 'object') s.teamChat = {};
-  s.teamChat.channels = mergedChannels;
-  s.teamChat.tasks = Array.isArray(s.teamChat.tasks)
-    ? s.teamChat.tasks.map((t) => ({
-        ...t,
-        scope: t?.scope === 'weekly' ? 'weekly' : 'daily',
-        kind: t?.kind === 'assigned' || t?.kind === 'self' ? t.kind : 'self',
-        assignedBy: t?.assignedBy || '',
-        weekday: Number.isInteger(Number(t?.weekday)) ? Number(t.weekday) : 0,
-        reminderTime: typeof t?.reminderTime === 'string' ? t.reminderTime : '',
-      }))
-    : [];
 
-  // حفظ غیرمخرب آرشیو داده‌های نگاشت‌نشده نسخه قدیمی
   if (!s.legacyArchive || typeof s.legacyArchive !== 'object' || Array.isArray(s.legacyArchive)) {
     s.legacyArchive = { importedAt: 0, sources: [], buckets: {} };
-  } else {
-    s.legacyArchive = {
-      importedAt: Number(s.legacyArchive.importedAt) || 0,
-      sources: Array.isArray(s.legacyArchive.sources) ? s.legacyArchive.sources : [],
-      buckets:
-        s.legacyArchive.buckets && typeof s.legacyArchive.buckets === 'object' && !Array.isArray(s.legacyArchive.buckets)
-          ? s.legacyArchive.buckets
-          : {},
-    };
   }
 
-  // مهاجرت امن شماره‌گذاری مشتری و سفارش (شروع از ۱۰۰۱، یکتا و غیرتکراری بدون از دست رفتن هیچ داده‌ای)
-  migrateNumberingState(s);
+  // در نسخه ۵ اگر شماره‌گذاری مشتریان و سفارش‌ها از قبل معتبر باشد، از مرتب‌سازی سنگین صرف‌نظر کن
+  let needsNumbering = !alreadyV5 || !(s.counters?.nextOrderCode >= 1001 && s.counters?.nextCustomerCode >= 1001);
+  if (!needsNumbering) {
+    const custs = Array.isArray(s.customers) ? s.customers : [];
+    for (let i = 0; i < custs.length; i += 1) {
+      const c = custs[i];
+      if (c && (!Number.isInteger(c.code) || c.code < 1001)) {
+        needsNumbering = true;
+        break;
+      }
+    }
+  }
+  if (!needsNumbering) {
+    for (let i = 0; i < s.orders.length; i += 1) {
+      const o = s.orders[i];
+      if (o && (!Number.isInteger(o.code) || o.code < 1001 || (o.phone && (!Number.isInteger(o.customerCode) || o.customerCode < 1001)))) {
+        needsNumbering = true;
+        break;
+      }
+    }
+  }
+  if (needsNumbering) {
+    migrateNumberingState(s);
+  }
 
   if (prevVer < 5) {
     s.schemaVersion = 5;
@@ -659,9 +658,15 @@ export function migrateNumberingState(s) {
     }
   }
 
+  const cmpDate = (a, b) => {
+    const ad = String(a.date || '9999/99/99');
+    const bd = String(b.date || '9999/99/99');
+    return ad < bd ? -1 : ad > bd ? 1 : 0;
+  };
+
   const ordersNeedingCode = s.orders
     .filter((o) => o && typeof o === 'object' && (!Number.isInteger(Number(o.code)) || Number(o.code) < 1001))
-    .sort((a, b) => String(a.date || '9999/99/99').localeCompare(String(b.date || '9999/99/99')));
+    .sort(cmpDate);
 
   for (const o of ordersNeedingCode) {
     while (usedOrdCodes.has(nextOrd)) nextOrd += 1;
@@ -674,7 +679,7 @@ export function migrateNumberingState(s) {
   const byCustCode = new Map(s.customers.filter((c) => c?.code >= 1001).map((c) => [Number(c.code), c]));
   const ordersChrono = [...s.orders]
     .filter((o) => o && typeof o === 'object')
-    .sort((a, b) => String(a.date || '9999/99/99').localeCompare(String(b.date || '9999/99/99')));
+    .sort(cmpDate);
 
   for (const o of ordersChrono) {
     const ph = normalizePhone(o.phone);
@@ -787,8 +792,14 @@ export class AppStore {
   #pendingPersist = Promise.resolve(true);
   #persistTimer = null;
   #hasPendingWrite = false;
+  #pendingIdbSections = new Set();
   #dirtySections = new Set();
   #hydrated = false;
+  #hydratePromise = null;
+  #chunkedMode = false;
+  #loadedDeferred = new Set(['orders_history', 'orders_archived', 'customers', 'calls', 'parcels', 'expenses', 'teamChat', 'supportChat', 'legacyArchive', 'auditLog']);
+  #deferredLoadPromise = null;
+  #metaCounts = null;
   #hadLegacyLocalStorage = false;
   #legacyUpdatedAt = 0;
   #lastSavedAt = 0;
@@ -845,11 +856,150 @@ export class AppStore {
     return {
       key: LIVE_STATE_KV_KEY,
       backend: this.#storageBackend,
+      chunked: this.#chunkedMode,
       debounceMs: this.#debounceMs,
       lastSavedAt: this.#lastSavedAt,
       lastError: this.#lastPersistError,
       pending: this.#hasPendingWrite || Boolean(this.#persistTimer),
     };
+  }
+
+  getMetaCounts() {
+    const ordersHistoryLoaded = !this.#chunkedMode || this.#loadedDeferred.has('orders_history');
+    const callsLoaded = !this.#chunkedMode || this.#loadedDeferred.has('calls');
+    const customersLoaded = !this.#chunkedMode || this.#loadedDeferred.has('customers');
+    const m = this.#chunkedMode && this.#metaCounts ? this.#metaCounts : null;
+    const openTasks = !this.#chunkedMode || this.#loadedDeferred.has('teamChat')
+      ? (this.#state.teamChat?.tasks || []).filter((t) => t && !t.done).length
+      : m?.openTasks || 0;
+    const openSupport = !this.#chunkedMode || this.#loadedDeferred.has('supportChat')
+      ? (this.#state.supportChat?.threads || []).filter((t) => t && !t.resolved).length
+      : m?.openSupport || 0;
+    return {
+      openTasks,
+      openSupport,
+      ordersHistoryLoaded,
+      callsLoaded,
+      customersLoaded,
+      historyActiveCount: ordersHistoryLoaded ? 0 : m?.historyActiveCount || 0,
+      historySales: ordersHistoryLoaded ? 0 : m?.historySales || 0,
+      openFollowUpsCount: m?.openFollowUpsCount || 0,
+      missedCallsCount: m?.missedCallsCount || 0,
+      topFollowUps: m?.topFollowUps || [],
+      bdaysDate: m?.bdaysDate || '',
+      bdays3Count: m?.bdays3Count || 0,
+      upcomingBirthdays: m?.upcomingBirthdays || [],
+    };
+  }
+
+  isSectionLoaded(sectionName) {
+    if (!this.#chunkedMode) return true;
+    if (sectionName === 'orders') {
+      return this.#loadedDeferred.has('orders_history') && this.#loadedDeferred.has('orders_archived');
+    }
+    return this.#loadedDeferred.has(sectionName);
+  }
+
+  async ensureSectionsLoaded(sections = []) {
+    if (!this.#chunkedMode || !globalThis.indexedDB) return true;
+    const needed = [];
+    for (const s of sections) {
+      const expanded = s === 'orders' ? ['orders_history', 'orders_archived'] : [s];
+      for (const key of expanded) {
+        if (key && !this.#loadedDeferred.has(key) && DEFERRED_NAMES.has(key) && !needed.includes(key)) {
+          needed.push(key);
+        }
+      }
+    }
+    if (!needed.length) return true;
+    try {
+      const [db, mod] = await Promise.all([openBackupDb(), loadChunkedMod()]);
+      const recs = await mod.readDeferredChunkRecords(db, KV_STORE_NAME, needed);
+      let changed = false;
+      let existingOrderIds = null;
+      for (const name of needed) {
+        if (this.#loadedDeferred.has(name)) continue;
+        this.#loadedDeferred.add(name);
+        const val = recs[name];
+        if (val === undefined) continue;
+        if ((name === 'orders_history' || name === 'orders_archived') && Array.isArray(val) && val.length) {
+          if (!existingOrderIds) {
+            existingOrderIds = new Set(this.#state.orders.map((o) => o?.id));
+          }
+          for (let i = 0; i < val.length; i += 1) {
+            const o = val[i];
+            if (o && !existingOrderIds.has(o.id)) {
+              existingOrderIds.add(o.id);
+              this.#state.orders.push(o);
+              changed = true;
+            }
+          }
+        } else if (name === 'customers' && Array.isArray(val)) {
+          if (!this.#state.customers.length) this.#state.customers = val;
+          changed = true;
+        } else if (name === 'calls' && Array.isArray(val)) {
+          if (!this.#state.calls.length) this.#state.calls = val;
+          changed = true;
+        } else if (name === 'parcels' && Array.isArray(val)) {
+          if (!this.#state.parcels.length) this.#state.parcels = val;
+          changed = true;
+        } else if (name === 'expenses' && Array.isArray(val)) {
+          if (!this.#state.expenses.length) this.#state.expenses = val;
+          changed = true;
+        } else if (name === 'teamChat' && val && typeof val === 'object') {
+          this.#state.teamChat = { ...this.#state.teamChat, ...val };
+          changed = true;
+        } else if (name === 'supportChat' && val && typeof val === 'object') {
+          this.#state.supportChat = { ...this.#state.supportChat, ...val };
+          changed = true;
+        } else if (name === 'legacyArchive' && val && typeof val === 'object') {
+          this.#state.legacyArchive = val;
+          changed = true;
+        } else if (name === 'auditLog' && Array.isArray(val)) {
+          if (this.#state.auditLog.length <= 1) this.#state.auditLog = val;
+          changed = true;
+        }
+      }
+      return changed;
+    } catch {
+      return false;
+    }
+  }
+
+  async ensureAllLoaded() {
+    return this.ensureSectionsLoaded(Array.from(DEFERRED_NAMES));
+  }
+
+  #scheduleDeferredHydration() {
+    if (!this.#chunkedMode || this.#deferredLoadPromise) return;
+    const batches = [
+      ['orders_history'],
+      ['customers'],
+      ['calls'],
+      ['orders_archived', 'parcels'],
+      ['expenses', 'teamChat', 'supportChat', 'legacyArchive', 'auditLog'],
+    ];
+    let idx = 0;
+    const scheduleNext = (delayMs) => {
+      if (idx >= batches.length) {
+        this.#deferredLoadPromise = null;
+        return;
+      }
+      const runBatch = () => {
+        const batch = batches[idx++];
+        this.#deferredLoadPromise = this.ensureSectionsLoaded(batch)
+          .catch(() => false)
+          .finally(() => scheduleNext(250));
+      };
+      setTimeout(() => {
+        if (typeof globalThis.requestIdleCallback === 'function') {
+          globalThis.requestIdleCallback(runBatch, { timeout: 2500 });
+        } else {
+          runBatch();
+        }
+      }, delayMs);
+    };
+    scheduleNext(350);
   }
 
   getDirtySections() {
@@ -956,6 +1106,7 @@ export class AppStore {
   }
 
   #enqueueWriteNow() {
+    this.#hasPendingWrite = false;
     this.#pendingPersist = this.#pendingPersist
       .catch(() => false)
       .then(() => this.#writeNow());
@@ -964,6 +1115,43 @@ export class AppStore {
 
   async #writeNow() {
     this.#hasPendingWrite = false;
+    const dirtyNow = Array.from(this.#pendingIdbSections);
+    this.#pendingIdbSections.clear();
+
+    const stamp = this.#state.updatedAt || Date.now();
+    const rev = this.#state.rev || 1;
+
+    // مسیر سریع و تکه‌ای در IndexedDB برای داده‌های بزرگ (فقط بخش‌های تغییرکرده ذخیره می‌شوند، نه کل ۱۰ مگابایت)
+    if (globalThis.indexedDB && (this.#chunkedMode || this.#isLargeState())) {
+      try {
+        const [db, mod] = await Promise.all([openBackupDb(), loadChunkedMod()]);
+        const writeAll = !this.#chunkedMode || dirtyNow.includes('*');
+        const res = await mod.writeChangedChunks(db, KV_STORE_NAME, LIVE_STATE_KV_KEY, this.#state, dirtyNow, {
+          writeAll,
+          loadedDeferred: this.#loadedDeferred,
+          prevMetaCounts: this.#metaCounts,
+        });
+        this.#chunkedMode = true;
+        if (res?.metaCounts) this.#metaCounts = res.metaCounts;
+        this.#storageBackend = 'indexeddb-chunked';
+        this.#lastSavedAt = Date.now();
+        this.#lastPersistError = '';
+        try {
+          globalThis.localStorage?.removeItem(STORAGE_KEY);
+          globalThis.localStorage?.setItem(
+            STORAGE_OVERFLOW_KEY,
+            JSON.stringify({ updatedAt: stamp, rev, storage: 'indexeddb-chunked', key: LIVE_STATE_KV_KEY })
+          );
+        } catch {
+          // نشانگر اختیاری
+        }
+        return true;
+      } catch (chunkErr) {
+        // در صورت شکست مسیر تکه‌ای، به مسیر استاندارد fallback می‌کنیم
+        this.#lastPersistError = chunkErr?.message || '';
+      }
+    }
+
     let serialized = '';
     try {
       serialized = JSON.stringify(this.#state);
@@ -972,10 +1160,7 @@ export class AppStore {
       return false;
     }
 
-    const stamp = this.#state.updatedAt || Date.now();
-    const rev = this.#state.rev || 1;
-
-    // مسیر اصلی: ذخیره غیرمسدودکننده در IndexedDB با کلید emperor_leather_big (بدون محدودیت ۵ مگابایت localStorage)
+    // مسیر استاندارد برای داده‌های کوچک و سازگاری با کلید emperor_leather_big
     if (globalThis.indexedDB) {
       const idbResult = await writeKvRecord(LIVE_STATE_KV_KEY, { updatedAt: stamp, rev, payload: serialized });
       if (idbResult.ok) {
@@ -989,12 +1174,11 @@ export class AppStore {
             JSON.stringify({ updatedAt: stamp, rev, storage: 'indexeddb', key: LIVE_STATE_KV_KEY })
           );
         } catch {
-          // نشانگر کوچک اختیاری است؛ داده اصلی در IndexedDB ذخیره شده است
+          // نشانگر اختیاری
         }
         return true;
       }
 
-      // در صورت خطای IndexedDB، تلاش برای ذخیره اضطراری در localStorage و در صورت شکست، نمایش خطای واضح
       try {
         if (globalThis.localStorage) {
           globalThis.localStorage.setItem(STORAGE_KEY, serialized);
@@ -1021,7 +1205,6 @@ export class AppStore {
       return false;
     }
 
-    // محیط بدون IndexedDB (مانند تست‌های Node.js یا مرورگر محدود)
     if (globalThis.localStorage) {
       try {
         globalThis.localStorage.setItem(STORAGE_KEY, serialized);
@@ -1043,6 +1226,16 @@ export class AppStore {
     return true;
   }
 
+  #isLargeState() {
+    const s = this.#state;
+    return (
+      (s.orders?.length || 0) +
+      (s.customers?.length || 0) +
+      (s.parcels?.length || 0) +
+      (s.calls?.length || 0) >= 200
+    );
+  }
+
   async flushPersistence() {
     if (this.#persistTimer) {
       clearTimeout(this.#persistTimer);
@@ -1059,14 +1252,71 @@ export class AppStore {
     }
   }
 
-  async hydrateFromIndexedDb() {
-    if (this.#hydrated || !globalThis.indexedDB) return false;
+  hydrateFromIndexedDb() {
+    if (!globalThis.indexedDB) return Promise.resolve(false);
+    if (this.#hydratePromise) return this.#hydratePromise;
     this.#hydrated = true;
+    this.#hydratePromise = this.#doHydrateFromIndexedDb();
+    return this.#hydratePromise;
+  }
+
+  async #doHydrateFromIndexedDb() {
     try {
-      let rec = await readKvRecord(LIVE_STATE_KV_KEY);
+      const db = await openBackupDb();
+      const chunkMeta = await readKvRecordFromDb(db, 'chunk:meta');
+      const localUpdatedAt = this.#hadLegacyLocalStorage ? this.#legacyUpdatedAt : 0;
+
+      // ۱) مسیر فوق‌سریع تکه‌ای: فقط متادیتا + سفارش‌های ارسال‌نشده + لینک‌های خرید خوانده می‌شود
+      if (chunkMeta && chunkMeta.chunkVersion === 2 && (Number(chunkMeta.updatedAt) || 0) >= localUpdatedAt) {
+        const mod = await loadChunkedMod();
+        const chunked = await mod.readChunkedStartup(db, KV_STORE_NAME);
+        if (chunked && chunked.meta) {
+          const starter = createStarterState();
+          const m = chunked.meta;
+          this.#state = {
+            ...starter,
+            schemaVersion: m.schemaVersion || 5,
+            rev: m.rev || 1,
+            updatedAt: m.updatedAt || Date.now(),
+            orders: chunked.ordersPending,
+            customers: [],
+            calls: [],
+            linkOrders: chunked.linkOrders,
+            parcels: [],
+            expenses: [],
+            teamChat: { ...starter.teamChat, messages: [], dms: [], tasks: [] },
+            supportChat: { threads: [] },
+            legacyArchive: { importedAt: 0, sources: [], buckets: {} },
+            auditLog: [],
+            counters: m.counters || starter.counters,
+            accountingSettings: { ...starter.accountingSettings, ...(m.accountingSettings || {}) },
+            users: Array.isArray(m.users) && m.users.length ? m.users : starter.users,
+            lists: { ...starter.lists, ...(m.lists || {}) },
+            templates: Array.isArray(m.templates) && m.templates.length ? m.templates : starter.templates,
+            settings: {
+              ...starter.settings,
+              ...(m.settings || {}),
+              backendMode: m.settings?.backendMode === 'rest' ? 'rest' : 'local',
+              domesticBaseUrl: m.settings?.domesticBaseUrl || starter.settings.domesticBaseUrl,
+              alerts: { ...starter.settings.alerts, ...(m.settings?.alerts || {}) },
+              dial: { ...starter.settings.dial, ...(m.settings?.dial || {}) },
+            },
+          };
+          this.#chunkedMode = true;
+          this.#metaCounts = m.metaCounts || null;
+          this.#loadedDeferred = new Set();
+          this.#storageBackend = 'indexeddb-chunked';
+          this.#notify();
+          this.#scheduleDeferredHydration();
+          return true;
+        }
+      }
+
+      // ۲) مسیر خواندن از کلید یکپارچه قدیمی emperor_leather_big (با JSON.parse سریع بومی بدون reviver)
+      let rec = await readKvRecordFromDb(db, LIVE_STATE_KV_KEY);
       let migratedLegacyKey = false;
       if (!rec || !rec.payload) {
-        const oldRec = await readKvRecord(LEGACY_LIVE_STATE_KV_KEY);
+        const oldRec = await readKvRecordFromDb(db, LEGACY_LIVE_STATE_KV_KEY);
         if (oldRec && oldRec.payload) {
           rec = oldRec;
           migratedLegacyKey = true;
@@ -1074,10 +1324,8 @@ export class AppStore {
       }
 
       const idbUpdatedAt = Number(rec?.updatedAt) || 0;
-      const localUpdatedAt = this.#hadLegacyLocalStorage ? this.#legacyUpdatedAt : 0;
       const inMemoryUpdatedAt = Number(this.#state?.updatedAt) || 0;
 
-      // اگر نسخه IndexedDB جدیدتر یا برابر بود و داده معتبر داشت، آن را بارگذاری کن
       const shouldUseIdb =
         Boolean(rec?.payload) &&
         (idbUpdatedAt >= localUpdatedAt || !this.#hadLegacyLocalStorage) &&
@@ -1093,8 +1341,9 @@ export class AppStore {
         }
       }
 
-      // مهاجرت یک‌باره از localStorage (یا کلید قدیمی app_state_v4) به emperor_leather_big در IndexedDB
+      // مهاجرت یک‌باره از localStorage یا کلید قدیمی
       if (this.#hadLegacyLocalStorage || migratedLegacyKey) {
+        this.#pendingIdbSections.add('*');
         const migratedOk = await this.#writeNow();
         if (migratedOk) {
           this.#hadLegacyLocalStorage = false;
@@ -1107,6 +1356,31 @@ export class AppStore {
             await deleteKvRecord(LEGACY_LIVE_STATE_KV_KEY);
           }
         }
+      } else if (loadedFromIdb && this.#isLargeState()) {
+        // تبدیل غیرمسدودکننده داده بزرگ به ساختار تکه‌ای در زمان بی‌کاری تا شروع‌های بعدی زیر ۱ ثانیه شوند
+        const migrateInIdle = () => {
+          if (this.#chunkedMode) return;
+          loadChunkedMod()
+            .then((mod) =>
+              mod.writeChangedChunks(db, KV_STORE_NAME, LIVE_STATE_KV_KEY, this.#state, ['*'], {
+                writeAll: true,
+                loadedDeferred: this.#loadedDeferred,
+              })
+            )
+            .then((res) => {
+              this.#chunkedMode = true;
+              if (res?.metaCounts) this.#metaCounts = res.metaCounts;
+              this.#storageBackend = 'indexeddb-chunked';
+            })
+            .catch(() => {});
+        };
+        setTimeout(() => {
+          if (typeof globalThis.requestIdleCallback === 'function') {
+            globalThis.requestIdleCallback(migrateInIdle, { timeout: 3000 });
+          } else {
+            migrateInIdle();
+          }
+        }, 4000);
       }
 
       if (loadedFromIdb) {
@@ -1149,24 +1423,28 @@ export class AppStore {
         this.#state.auditLog.length = AUDIT_LOG_MAX;
       }
       this.#dirtySections.add('auditLog');
+      this.#pendingIdbSections.add('auditLog');
     }
 
     if (Array.isArray(sectionHints) && sectionHints.length) {
       this.markDirtySections(sectionHints);
+      for (const s of sectionHints) if (s) this.#pendingIdbSections.add(s);
     } else if (typeof sectionHints === 'string' && sectionHints) {
       this.#dirtySections.add(sectionHints);
+      this.#pendingIdbSections.add(sectionHints);
     }
 
     let detectedAny = false;
     for (const key of TRACKED_SECTIONS) {
       if (this.#state[key] !== beforeRefs[key] || sectionFingerprint(this.#state[key]) !== beforePrints[key]) {
         this.#dirtySections.add(key);
+        this.#pendingIdbSections.add(key);
         detectedAny = true;
       }
     }
-    // اگر داخل یک آرایه یا شیء به‌صورت in-place تغییر رخ داد (بدون تغییر طول/اول/آخر)، همگام‌سازی کامل امن را نشانه‌گذاری کن
     if (!detectedAny && !sectionHints) {
       this.#dirtySections.add('*');
+      this.#pendingIdbSections.add('*');
     }
 
     this.#persist();
@@ -1191,7 +1469,9 @@ export class AppStore {
         this.#state.auditLog.length = AUDIT_LOG_MAX;
       }
     }
+    this.#loadedDeferred = new Set(DEFERRED_NAMES);
     this.#dirtySections.add('*');
+    this.#pendingIdbSections.add('*');
     this.#persist();
     this.#notify();
   }
@@ -1302,7 +1582,29 @@ export class AppStore {
   /**
    * ذخیره اسنپ‌شات خودکار در IndexedDB (بکاپ روزانه و اسنپ‌شات برگشت با سقف حداکثر MAX_SNAPSHOTS نسخه)
    */
-  async saveSnapshot(label = toJalaliISO(), extra = null) {
+  async hasSnapshot(label = toJalaliISO()) {
+    const key = `snap_${label}`;
+    if (this.#memorySnapshots.has(key)) return true;
+    if (!globalThis.indexedDB) return false;
+    try {
+      const db = await openBackupDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
+        const os = tx.objectStore(BACKUP_STORE_NAME);
+        const req = typeof os.getKey === 'function' ? os.getKey(key) : os.get(key);
+        req.onsuccess = () => resolve(Boolean(req.result));
+        req.onerror = () => resolve(false);
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  async saveSnapshot(label = toJalaliISO(), extra = null, { onlyIfMissing = false } = {}) {
+    if (onlyIfMissing && (await this.hasSnapshot(label))) {
+      return false;
+    }
+    await this.ensureAllLoaded();
     const key = `snap_${label}`;
     const record = {
       key,
@@ -1379,18 +1681,19 @@ export class AppStore {
 
   async inspectLegacyKvRecord() {
     const rec = await readKvRecord(LEGACY_LIVE_STATE_KV_KEY);
-    if (!rec) return { exists: false, bytes: 0, liveExists: Boolean(await readKvRecord(LIVE_STATE_KV_KEY)) };
     const liveRec = await readKvRecord(LIVE_STATE_KV_KEY);
+    const liveExists = Boolean(liveRec?.payload || liveRec?.chunked);
+    if (!rec) return { exists: false, bytes: 0, liveExists };
     return {
       exists: true,
       bytes: JSON.stringify(rec).length,
-      liveExists: Boolean(liveRec?.payload),
+      liveExists,
     };
   }
 
   async deleteLegacyKvRecordIfSafe() {
     const liveRec = await readKvRecord(LIVE_STATE_KV_KEY);
-    if (!liveRec?.payload) {
+    if (!liveRec?.payload && !liveRec?.chunked) {
       return { deleted: false, bytes: 0 };
     }
     const oldRec = await readKvRecord(LEGACY_LIVE_STATE_KV_KEY);
@@ -1473,6 +1776,25 @@ export class AppStore {
   }
 }
 
+const DEFERRED_NAMES = new Set([
+  'orders_history',
+  'orders_archived',
+  'customers',
+  'calls',
+  'parcels',
+  'expenses',
+  'teamChat',
+  'supportChat',
+  'legacyArchive',
+  'auditLog',
+]);
+
+let chunkedModPromise = null;
+function loadChunkedMod() {
+  if (!chunkedModPromise) chunkedModPromise = import('./chunkedStorage.js');
+  return chunkedModPromise;
+}
+
 function openBackupDb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(BACKUP_DB_NAME, 2);
@@ -1486,6 +1808,15 @@ function openBackupDb() {
       }
     };
     req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function readKvRecordFromDb(db, key) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(KV_STORE_NAME, 'readonly');
+    const req = tx.objectStore(KV_STORE_NAME).get(key);
+    req.onsuccess = () => resolve(req.result || null);
     req.onerror = () => reject(req.error);
   });
 }
@@ -1511,12 +1842,7 @@ async function readKvRecord(key) {
   if (!globalThis.indexedDB) return null;
   try {
     const db = await openBackupDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(KV_STORE_NAME, 'readonly');
-      const req = tx.objectStore(KV_STORE_NAME).get(key);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
-    });
+    return await readKvRecordFromDb(db, key);
   } catch {
     return null;
   }

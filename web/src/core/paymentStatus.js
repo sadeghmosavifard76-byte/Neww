@@ -13,9 +13,12 @@ import { formatToman, faNumber } from './jalali.js';
  */
 function orderGrossToman(order) {
   if (!order) return 0;
-  if (Number(order.amountRial) > 0) return Math.round(Number(order.amountRial) / 10);
-  if (Number(order.amountToman) > 0) return Math.round(Number(order.amountToman));
-  return Math.max(0, Math.round(Number(order.amount) || 0));
+  const rial = order.amountRial;
+  if (rial > 0) return Math.round(Number(rial) / 10);
+  const toman = order.amountToman;
+  if (toman > 0) return Math.round(Number(toman));
+  const amt = Number(order.amount);
+  return amt > 0 ? Math.round(amt) : 0;
 }
 
 /**
@@ -23,9 +26,12 @@ function orderGrossToman(order) {
  */
 function orderDepositToman(order) {
   if (!order) return 0;
-  if (Number(order.depositRial) > 0) return Math.round(Number(order.depositRial) / 10);
-  if (Number(order.depositToman) > 0) return Math.round(Number(order.depositToman));
-  return Math.max(0, Math.round(Number(order.deposit) || 0));
+  const rial = order.depositRial;
+  if (rial > 0) return Math.round(Number(rial) / 10);
+  const toman = order.depositToman;
+  if (toman > 0) return Math.round(Number(toman));
+  const dep = Number(order.deposit);
+  return dep > 0 ? Math.round(dep) : 0;
 }
 
 /**

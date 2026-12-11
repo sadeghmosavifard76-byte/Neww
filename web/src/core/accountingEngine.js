@@ -192,6 +192,7 @@ export const Money = Object.freeze({
  * ============================================================================ */
 
 const PARSE_CACHE = new Map();
+const EPOCH_DAY_CACHE = new Map();
 export const Dates = Object.freeze({
   isJalaliLeap(jy) {
     const r = ((Number(jy) % 33) + 33) % 33;
@@ -288,10 +289,19 @@ export const Dates = Object.freeze({
 
   /** تبدیل تاریخ شمسی به شماره روز مطلق میلادی جهت محاسبه دقیق روزهای بازه */
   toEpochDay(isoJalali) {
+    const key = typeof isoJalali === 'string' ? isoJalali : null;
+    if (key !== null && EPOCH_DAY_CACHE.has(key)) return EPOCH_DAY_CACHE.get(key);
     const p = Dates.parseJalali(isoJalali);
-    if (!p) return null;
-    const [gy, gm, gd] = jalaliToGregorian(p.y, p.m, p.d);
-    return Math.floor(Date.UTC(gy, gm - 1, gd) / 86400000);
+    let out = null;
+    if (p) {
+      const [gy, gm, gd] = jalaliToGregorian(p.y, p.m, p.d);
+      out = Math.floor(Date.UTC(gy, gm - 1, gd) / 86400000);
+    }
+    if (key !== null) {
+      if (EPOCH_DAY_CACHE.size > 20000) EPOCH_DAY_CACHE.clear();
+      EPOCH_DAY_CACHE.set(key, out);
+    }
+    return out;
   },
 
   isDateInRange(dateIso, startIso, endIso) {
@@ -576,15 +586,19 @@ function createSeedAccountingData() {
  * ۶. ماژول محاسبات خالص حسابداری (Calc)
  * ============================================================================ */
 
+const EMPTY_ACC_OM = Object.freeze({});
+const EMPTY_ACC_FIN = Object.freeze({});
+
 export const Calc = Object.freeze({
   /** محاسبه خودکار نسبت بهای خرید تقریبی (بیس‌پوینت) از سفارش‌های کامل (حداقل ۱۰ سفارش) */
   computeAutoApproxBuyBp(orders, orderFinMap, omMap) {
     let salesSum = 0;
     let buySum = 0;
     let count = 0;
-    for (const o of orders) {
+    for (let i = 0; i < orders.length; i += 1) {
+      const o = orders[i];
       if (o.archived) continue;
-      const om = omMap?.[o.id] || {};
+      const om = omMap?.[o.id] || EMPTY_ACC_OM;
       if (om.cancelled || o.status === 'cancelled' || om.depositOnly) continue;
       const fin = orderFinMap?.[o.id];
       const buy = Money.roundMoney(fin?.buy ?? o.accounting?.buyCost ?? 0);
@@ -603,7 +617,7 @@ export const Calc = Object.freeze({
    * فرمول دقیق سود یک سفارش (مطابق بخش ۴-۳)
    * تمام خروجی‌ها عدد صحیح تومان هستند تا مجموع ردیف‌ها دقیقاً برابر سود کل باشد.
    */
-  calculateOrderFinancial(order, settings, orderFin, om = {}, autoApproxBp = 5500) {
+  calculateOrderFinancial(order, settings, orderFin, om = EMPTY_ACC_OM, autoApproxBp = 5500) {
     const gross = Money.roundMoney(orderAmountToman(order));
     const cancelled = Boolean(om.cancelled || order.status === 'cancelled' || order.status === 'canceled');
     const depositOnly = Boolean(om.depositOnly);
@@ -773,18 +787,26 @@ export const Calc = Object.freeze({
     const months = Dates.listMonthsBetween(startIso, endIso);
     if (!months.length) return { items: [], total: 0, byCategory: {} };
 
-    const active = (expenses || []).filter((e) => !e.deletedAt);
+    const list = expenses || [];
     const items = [];
     const byCategory = {};
     let total = 0;
+    const singleMonth = months.length === 1 ? months[0] : null;
+    const singleMonthInt = singleMonth ? Dates.ymToInt(singleMonth) : null;
+    const singleMonthOverlap = singleMonth ? Dates.overlapDaysInMonth(singleMonth, startIso, endIso) : null;
+    const startEpoch = Dates.toEpochDay(startIso);
+    const endEpoch = Dates.toEpochDay(endIso);
 
-    for (const exp of active) {
+    for (let i = 0; i < list.length; i += 1) {
+      const exp = list[i];
+      if (!exp || exp.deletedAt) continue;
       const parsed = Dates.parseJalali(exp.date);
       if (!parsed) continue;
       const recurEvery = exp.recur?.every || (exp.recurring ? 'monthly' : 'none');
 
       if (recurEvery === 'none') {
-        if (Dates.isDateInRange(parsed.iso, startIso, endIso)) {
+        const dEpoch = Dates.toEpochDay(parsed.iso);
+        if (dEpoch !== null && (startEpoch === null || dEpoch >= startEpoch) && (endEpoch === null || dEpoch <= endEpoch)) {
           const amt = Money.roundMoney(exp.amount);
           items.push({ ...exp, effectiveDate: parsed.iso, effectiveYm: parsed.ym, effectiveAmount: amt, prorated: false });
           total += amt;
@@ -797,14 +819,40 @@ export const Calc = Object.freeze({
       const startYmInt = Dates.ymToInt(parsed.ym);
       const untilParsed = exp.recur?.until ? Dates.parseJalali(exp.recur.until) : null;
       const untilYmInt = untilParsed ? Dates.ymToInt(untilParsed.ym) : null;
-      const skipSet = new Set(Array.isArray(exp.recur?.skip) ? exp.recur.skip : []);
+      const skipArr = Array.isArray(exp.recur?.skip) && exp.recur.skip.length > 0 ? exp.recur.skip : null;
+      const skipSet = skipArr ? new Set(skipArr) : null;
 
-      for (const ym of months) {
+      if (singleMonth) {
+        if (singleMonthInt === null || singleMonthInt < startYmInt) continue;
+        if (untilYmInt !== null && singleMonthInt > untilYmInt) continue;
+        if ((singleMonthInt - startYmInt) % step !== 0) continue;
+        if (skipSet && skipSet.has(singleMonth)) continue;
+        const { overlap, totalDays } = singleMonthOverlap;
+        if (overlap <= 0) continue;
+        const baseAmt = Money.roundMoney(exp.amount);
+        const prorated = overlap < totalDays;
+        const effAmt = prorated ? Money.roundMoney((baseAmt * overlap) / totalDays) : baseAmt;
+        items.push({
+          ...exp,
+          effectiveDate: `${singleMonth}/${String(Math.min(parsed.d, totalDays)).padStart(2, '0')}`,
+          effectiveYm: singleMonth,
+          effectiveAmount: effAmt,
+          prorated,
+          overlapDays: overlap,
+          monthDays: totalDays,
+        });
+        total += effAmt;
+        byCategory[exp.type] = (byCategory[exp.type] || 0) + effAmt;
+        continue;
+      }
+
+      for (let mi = 0; mi < months.length; mi += 1) {
+        const ym = months[mi];
         const curInt = Dates.ymToInt(ym);
         if (curInt === null || curInt < startYmInt) continue;
         if (untilYmInt !== null && curInt > untilYmInt) continue;
         if ((curInt - startYmInt) % step !== 0) continue;
-        if (skipSet.has(ym)) continue;
+        if (skipSet && skipSet.has(ym)) continue;
 
         const { overlap, totalDays } = Dates.overlapDaysInMonth(ym, startIso, endIso);
         if (overlap <= 0) continue;
@@ -849,7 +897,7 @@ export const Calc = Object.freeze({
   /**
    * خلاصه کامل مالی دوره (تضمین مطلق: جمع سود تک‌تک سفارش‌ها == ordersProfit)
    */
-  calculatePeriodSummary({ orders, accData, omMap, cxMap, filters = {} }) {
+  calculatePeriodSummary({ orders, accData, omMap, cxMap, filters = {}, _precomputed = null }) {
     const today = toJalaliISO();
     const month = filters.month || today.slice(0, 7);
     const startIso = filters.startDate && Dates.isValidJalaliDate(filters.startDate)
@@ -859,28 +907,17 @@ export const Calc = Object.freeze({
       ? Dates.parseJalali(filters.endDate).iso
       : Dates.monthEnd(month);
 
-    const activeOrders = (orders || []).filter((o) => !o.archived);
-    const autoApproxBp = Calc.computeAutoApproxBuyBp(activeOrders, accData.orderFin, omMap);
+    const activeOrders = _precomputed?.activeOrders ?? (orders || []).filter((o) => !o.archived);
+    const autoApproxBp = _precomputed?.autoApproxBp ?? Calc.computeAutoApproxBuyBp(activeOrders, accData.orderFin, omMap);
+
+    const startEpoch = startIso ? Dates.toEpochDay(startIso) : null;
+    const endEpoch = endIso ? Dates.toEpochDay(endIso) : null;
+    const sellerFilterNorm = filters.seller ? normalizePersian(filters.seller) : '';
+    const candidateOrders = _precomputed?.candidateOrders ?? activeOrders;
+    const skipDateCheck = Boolean(_precomputed?.skipDateCheck);
 
     const rows = [];
-    for (const o of activeOrders) {
-      if (!Dates.isDateInRange(o.date, startIso, endIso)) continue;
-      const om = omMap?.[o.id] || {};
-      const fin = accData.orderFin?.[o.id];
-      const row = Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoApproxBp);
-
-      if (filters.seller && !normalizePersian(o.seller || '').includes(normalizePersian(filters.seller))) continue;
-      if (filters.category && detectProductCategory(o.product) !== filters.category) continue;
-      if (filters.supplier) {
-        const supName = normalizeSupplierName(o.supplier);
-        const supId = fin?.supplierId || '';
-        if (supName !== filters.supplier && supId !== filters.supplier) continue;
-      }
-      if (filters.payMethod && row.payKey !== filters.payMethod) continue;
-
-      rows.push(row);
-    }
-
+    let orderCount = 0;
     let grossSales = 0;
     let totalReturns = 0;
     let netSales = 0;
@@ -902,7 +939,25 @@ export const Calc = Object.freeze({
     let returnCount = 0;
     let exchangeCount = 0;
 
-    for (const r of rows) {
+    const finByOrderId = _precomputed?.finByOrderId || null;
+    for (let i = 0; i < candidateOrders.length; i += 1) {
+      const o = candidateOrders[i];
+      if (!skipDateCheck) {
+        const d = Dates.toEpochDay(o.date);
+        if (d === null || (startEpoch !== null && d < startEpoch) || (endEpoch !== null && d > endEpoch)) continue;
+      }
+      if (sellerFilterNorm && !normalizePersian(o.seller || '').includes(sellerFilterNorm)) continue;
+      if (filters.category && detectProductCategory(o.product) !== filters.category) continue;
+      const fin = accData.orderFin?.[o.id];
+      if (filters.supplier) {
+        const supName = normalizeSupplierName(o.supplier);
+        const supId = fin?.supplierId || '';
+        if (supName !== filters.supplier && supId !== filters.supplier) continue;
+      }
+      const r = finByOrderId?.get(o.id) || Calc.calculateOrderFinancial(o, accData.settings, fin, omMap?.[o.id] || {}, autoApproxBp);
+      if (filters.payMethod && r.payKey !== filters.payMethod) continue;
+
+      rows.push(r);
       if (r.cancelled) {
         cancelledCount += 1;
         cancelledGross += r.cancelledGross;
@@ -913,6 +968,7 @@ export const Calc = Object.freeze({
         openDepositsTotal += r.depositToman;
         continue;
       }
+      orderCount += 1;
       grossSales += r.gross;
       totalReturns += r.returnAmount;
       netSales += r.netSales;
@@ -963,7 +1019,7 @@ export const Calc = Object.freeze({
       month,
       autoApproxBp,
       rows,
-      orderCount: rows.filter((r) => !r.cancelled && !r.depositOnly).length,
+      orderCount,
       grossSales,
       totalReturns,
       netSales,
@@ -1045,20 +1101,60 @@ export const Calc = Object.freeze({
     accData,
     omMap = {},
     cxMap = {},
-    { anchorYm = toJalaliISO().slice(0, 7), monthsCount = 12, deductCommission = false } = {}
+    { anchorYm = toJalaliISO().slice(0, 7), monthsCount = 12, deductCommission = false, _precomputed = null } = {}
   ) {
-    const months = [];
+    const activeOrders = _precomputed?.activeOrders ?? (orders || []).filter((o) => !o.archived);
+    const autoApproxBp = _precomputed?.autoApproxBp ?? Calc.computeAutoApproxBuyBp(activeOrders, accData.orderFin, omMap);
+    const targetYms = [];
     for (let i = monthsCount - 1; i >= 0; i -= 1) {
-      const ym = Dates.shiftYM(anchorYm, -i);
-      const s = Calc.calculatePeriodSummary({ orders, accData, omMap, cxMap, filters: { month: ym } });
+      targetYms.push(Dates.shiftYM(anchorYm, -i));
+    }
+
+    let ordersByYm = _precomputed?.ordersByYm || null;
+    if (!ordersByYm) {
+      ordersByYm = new Map();
+      for (const ym of targetYms) ordersByYm.set(ym, []);
+      for (let i = 0; i < activeOrders.length; i += 1) {
+        const o = activeOrders[i];
+        const parsed = Dates.parseJalali(o.date);
+        if (!parsed) continue;
+        const bucket = ordersByYm.get(parsed.ym);
+        if (bucket) bucket.push(o);
+      }
+    }
+
+    const months = [];
+    let totalNetProfit = 0;
+    const finByOrderId = _precomputed?.finByOrderId || null;
+    for (let i = 0; i < targetYms.length; i += 1) {
+      const ym = targetYms[i];
+      const bucket = ordersByYm.get(ym) || [];
+      const s = Calc.calculatePeriodSummary({
+        orders: bucket,
+        accData,
+        omMap,
+        cxMap,
+        filters: { month: ym },
+        _precomputed: { activeOrders, autoApproxBp, candidateOrders: bucket, skipDateCheck: true, finByOrderId },
+      });
       const sellerComms = Calc.calculateSellerCommissions(s.rows, accData.settings || {});
-      const sellerCommission = sellerComms.reduce((acc, c) => acc + c.commission, 0);
-      const confirmedRows = s.rows.filter((r) => !r.cancelled && !r.depositOnly && !r.missingBuy);
-      const confirmedProfitSum = confirmedRows.reduce((acc, r) => acc + r.profit, 0);
+      let sellerCommission = 0;
+      for (let j = 0; j < sellerComms.length; j += 1) sellerCommission += sellerComms[j].commission;
+
+      let confirmedCount = 0;
+      let confirmedProfitSum = 0;
+      for (let j = 0; j < s.rows.length; j += 1) {
+        const r = s.rows[j];
+        if (!r.cancelled && !r.depositOnly && !r.missingBuy) {
+          confirmedCount += 1;
+          confirmedProfitSum += r.profit;
+        }
+      }
       const avgProfitConfirmed =
-        confirmedRows.length > 0 ? Money.roundMoney(confirmedProfitSum / confirmedRows.length) : 0;
+        confirmedCount > 0 ? Money.roundMoney(confirmedProfitSum / confirmedCount) : 0;
 
       const netProfit = deductCommission ? s.finalProfit - sellerCommission : s.finalProfit;
+      totalNetProfit += netProfit;
       months.push({
         ym,
         sales: s.netSales,
@@ -1072,13 +1168,12 @@ export const Calc = Object.freeze({
         profit: netProfit,
         netProfit,
         missingBuyCount: s.missingBuyCount,
-        confirmedCount: confirmedRows.length,
+        confirmedCount,
         avgProfitConfirmed,
         isApprox: s.estimatedCount > 0 || s.missingBuyCount > 0,
       });
     }
     const currentMonth = months[months.length - 1] || null;
-    const totalNetProfit = months.reduce((acc, m) => acc + m.netProfit, 0);
     return {
       months,
       currentMonth,
@@ -1434,19 +1529,21 @@ export const Reports = Object.freeze({
     return series;
   },
 
-  computeReceivables(orders, accData, omMap) {
+  computeReceivables(orders, accData, omMap, _precomputed = null) {
     const today = toJalaliISO();
-    const active = (orders || []).filter((o) => !o.archived);
-    const autoBp = Calc.computeAutoApproxBuyBp(active, accData.orderFin, omMap);
+    const active = _precomputed?.activeOrders ?? (orders || []).filter((o) => !o.archived);
+    const autoBp = _precomputed?.autoApproxBp ?? Calc.computeAutoApproxBuyBp(active, accData.orderFin, omMap);
     const pending = [];
     const settled = [];
     const deposits = [];
     const aging = { d0_7: 0, d8_30: 0, d31_plus: 0, count0_7: 0, count8_30: 0, count31_plus: 0 };
 
-    for (const o of active) {
-      const om = omMap?.[o.id] || {};
-      const fin = accData.orderFin?.[o.id] || {};
-      const r = Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp);
+    const finByOrderId = _precomputed?.finByOrderId || null;
+    for (let i = 0; i < active.length; i += 1) {
+      const o = active[i];
+      const om = omMap?.[o.id] || EMPTY_ACC_OM;
+      const fin = accData.orderFin?.[o.id] || EMPTY_ACC_FIN;
+      const r = finByOrderId?.get(o.id) || Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp);
       if (r.cancelled) continue;
       if (r.depositOnly || r.remainingDeposit > 0) {
         deposits.push({
@@ -1654,16 +1751,17 @@ export const Reports = Object.freeze({
     }));
   },
 
-  computeCustomerLtv(orders, accData, omMap, cxMap) {
-    const activeOrders = (orders || []).filter((o) => !o.archived);
-    const autoBp = Calc.computeAutoApproxBuyBp(activeOrders, accData.orderFin, omMap);
+  computeCustomerLtv(orders, accData, omMap, cxMap, _precomputed = null) {
+    const activeOrders = _precomputed?.activeOrders ?? (orders || []).filter((o) => !o.archived);
+    const autoBp = _precomputed?.autoApproxBp ?? Calc.computeAutoApproxBuyBp(activeOrders, accData.orderFin, omMap);
     const map = new Map();
 
+    const finByOrderId = _precomputed?.finByOrderId || null;
     for (const o of activeOrders) {
       const phone = toCanonicalPhone(o.phone) || o.phone || o.customerName;
       const om = omMap?.[o.id] || {};
       const fin = accData.orderFin?.[o.id] || {};
-      const r = Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp);
+      const r = finByOrderId?.get(o.id) || Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp);
       if (r.cancelled || r.depositOnly) continue;
       if (!map.has(phone)) {
         map.set(phone, {
@@ -1936,6 +2034,7 @@ class AccountingRepository {
   #data;
   #listeners = new Set();
   #undoStack = [];
+  version = 0;
 
   constructor() {
     this.#data = this.#load();
@@ -1982,6 +2081,7 @@ class AccountingRepository {
   }
 
   #emit() {
+    this.version += 1;
     for (const fn of this.#listeners) fn(this.#data);
   }
 
@@ -2540,3 +2640,288 @@ export function getAccountingContextHelpers() {
     cxMap: crmData.cx || {},
   };
 }
+
+/* ============================================================================
+ * ۱۲. کش هوشمند محاسبات سنگین حسابداری بر اساس rev و بازه تاریخ
+ * ============================================================================ */
+
+let ACC_BUNDLE_CACHE = {
+  baseKey: '',
+  activeOrders: null,
+  autoApproxBp: 5500,
+  ordersByYm: null,
+  sellersList: null,
+  suppliersList: null,
+  receivables: null,
+  ltvList: null,
+  summaryMap: new Map(),
+  monthlyMap: new Map(),
+};
+
+export function clearAccountingCache() {
+  ACC_BUNDLE_CACHE = {
+    baseKey: '',
+    activeOrders: null,
+    autoApproxBp: 5500,
+    ordersByYm: null,
+    sellersList: null,
+    suppliersList: null,
+    receivables: null,
+    ltvList: null,
+    summaryMap: new Map(),
+    monthlyMap: new Map(),
+  };
+}
+
+function buildAccountingBaseKey({ orders, rev, accData }) {
+  const len = Array.isArray(orders) ? orders.length : 0;
+  const finCount = accData?.orderFin ? Object.keys(accData.orderFin).length : 0;
+  const expCount = Array.isArray(accData?.expenses) ? accData.expenses.length : 0;
+  return [
+    rev ?? '',
+    len,
+    accRepo.version,
+    crmRepo.version,
+    finCount,
+    expCount,
+    toJalaliISO(),
+  ].join('|');
+}
+
+function ensureAccountingBase({ orders, rev, accData, omMap }) {
+  const baseKey = buildAccountingBaseKey({ orders, rev, accData });
+  if (ACC_BUNDLE_CACHE.baseKey === baseKey && ACC_BUNDLE_CACHE.activeOrders) {
+    return ACC_BUNDLE_CACHE;
+  }
+
+  const activeOrders = [];
+  const ordersByYm = new Map();
+  const sellersSet = new Set();
+  const suppliersSet = new Set();
+  const orderFinMap = accData.orderFin || EMPTY_ACC_FIN;
+  let bpSalesSum = 0;
+  let bpBuySum = 0;
+  let bpCount = 0;
+  const srcOrders = orders || [];
+
+  for (let i = 0; i < srcOrders.length; i += 1) {
+    const o = srcOrders[i];
+    if (!o || o.archived) continue;
+    activeOrders.push(o);
+    const parsed = Dates.parseJalali(o.date);
+    if (parsed) {
+      let bucket = ordersByYm.get(parsed.ym);
+      if (!bucket) {
+        bucket = [];
+        ordersByYm.set(parsed.ym, bucket);
+      }
+      bucket.push(o);
+    }
+    if (o.seller) sellersSet.add(o.seller);
+    if (o.supplier) suppliersSet.add(normalizeSupplierName(o.supplier));
+
+    const om = omMap?.[o.id] || EMPTY_ACC_OM;
+    if (!om.cancelled && o.status !== 'cancelled' && !om.depositOnly) {
+      const fin = orderFinMap[o.id];
+      const buy = Money.roundMoney(fin?.buy ?? o.accounting?.buyCost ?? 0);
+      const gross = orderAmountToman(o);
+      if (buy > 0 && gross > 0) {
+        bpSalesSum += gross;
+        bpBuySum += buy;
+        bpCount += 1;
+      }
+    }
+  }
+
+  const autoApproxBp =
+    bpCount < 10 || bpSalesSum <= 0
+      ? 5500
+      : Math.min(9500, Math.max(1000, Math.round((bpBuySum / bpSalesSum) * 10000)));
+  const finByOrderId = new Map();
+  for (let i = 0; i < activeOrders.length; i += 1) {
+    const o = activeOrders[i];
+    const fin = orderFinMap[o.id];
+    const om = omMap?.[o.id] || EMPTY_ACC_OM;
+    finByOrderId.set(o.id, Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoApproxBp));
+  }
+
+  ACC_BUNDLE_CACHE = {
+    baseKey,
+    activeOrders,
+    autoApproxBp,
+    ordersByYm,
+    finByOrderId,
+    sellersList: Array.from(sellersSet),
+    suppliersList: Array.from(suppliersSet),
+    receivables: null,
+    ltvList: null,
+    summaryMap: new Map(),
+    monthlyMap: new Map(),
+  };
+  return ACC_BUNDLE_CACHE;
+}
+
+function applyDeductCommissionToggle(monthlyBase, deductCommission) {
+  if (!deductCommission) return monthlyBase;
+  let totalNetProfit = 0;
+  const months = monthlyBase.months.map((m) => {
+    const netProfit = m.baseProfit - m.sellerCommission;
+    totalNetProfit += netProfit;
+    return { ...m, profit: netProfit, netProfit };
+  });
+  return {
+    months,
+    currentMonth: months[months.length - 1] || null,
+    totalNetProfit,
+    deductCommission: true,
+    approxLabel: monthlyBase.approxLabel,
+  };
+}
+
+/**
+ * دریافت نتایج کش‌شده محاسبات حسابداری برای یک بازه تاریخ و rev.
+ * محاسبه‌های مستقل از فیلتر (autoApproxBp، مطالبات، LTV، لیست فروشندگان/تأمین‌کنندگان)
+ * فقط یک‌بار به ازای هر تغییر داده حساب می‌شوند و با تغییر فیلتر یا تب دوباره اجرا نمی‌شوند.
+ */
+export function getCachedAccountingBundle({
+  orders,
+  rev,
+  accData,
+  omMap,
+  cxMap,
+  filters = {},
+  anchorYm,
+  deductCommission = false,
+  includeMonthly = false,
+  includeReceivables = false,
+  includeLtv = false,
+}) {
+  const base = ensureAccountingBase({ orders, rev, accData, omMap });
+  const pre = {
+    activeOrders: base.activeOrders,
+    autoApproxBp: base.autoApproxBp,
+    ordersByYm: base.ordersByYm,
+    finByOrderId: base.finByOrderId,
+  };
+
+  const filterKey = [
+    filters.month || '',
+    filters.startDate || '',
+    filters.endDate || '',
+    filters.seller || '',
+    filters.category || '',
+    filters.supplier || '',
+    filters.payMethod || '',
+  ].join('|');
+
+  let summary = base.summaryMap.get(filterKey);
+  if (!summary) {
+    const isSingleMonthOnly =
+      !filters.startDate &&
+      !filters.endDate &&
+      Boolean(filters.month);
+    const monthBucket = isSingleMonthOnly ? (base.ordersByYm.get(filters.month) || []) : null;
+    summary = Calc.calculatePeriodSummary({
+      orders: monthBucket || base.activeOrders,
+      accData,
+      omMap,
+      cxMap,
+      filters,
+      _precomputed: monthBucket
+        ? { activeOrders: base.activeOrders, autoApproxBp: base.autoApproxBp, candidateOrders: monthBucket, skipDateCheck: true, finByOrderId: base.finByOrderId }
+        : { activeOrders: base.activeOrders, autoApproxBp: base.autoApproxBp, finByOrderId: base.finByOrderId },
+    });
+    if (base.summaryMap.size >= 24) {
+      const firstKey = base.summaryMap.keys().next().value;
+      base.summaryMap.delete(firstKey);
+    }
+    base.summaryMap.set(filterKey, summary);
+  }
+
+  let receivables = base.receivables;
+  if (includeReceivables && !receivables) {
+    receivables = Reports.computeReceivables(base.activeOrders, accData, omMap, pre);
+    base.receivables = receivables;
+  }
+
+  let ltvList = base.ltvList;
+  if (includeLtv && !ltvList) {
+    ltvList = Reports.computeCustomerLtv(base.activeOrders, accData, omMap, cxMap, pre);
+    base.ltvList = ltvList;
+  }
+
+  let monthly12 = null;
+  let prevSummary = null;
+  let yoySummary = null;
+
+  if (includeMonthly) {
+    const effAnchor = anchorYm || summary.month || toJalaliISO().slice(0, 7);
+    let mEntry = base.monthlyMap.get(effAnchor);
+    if (!mEntry) {
+      const monthly12Base = Calc.calculateMonthlyNetProfit(base.activeOrders, accData, omMap, cxMap, {
+        anchorYm: effAnchor,
+        monthsCount: 12,
+        deductCommission: false,
+        _precomputed: pre,
+      });
+      const prevYm = Dates.shiftYM(effAnchor, -1);
+      const yoyYm = Dates.shiftYM(effAnchor, -12);
+      const getMonthSummaryCached = (ym) => {
+        const mk = `${ym}||||||`;
+        let hit = base.summaryMap.get(mk);
+        if (!hit) {
+          const bucket = base.ordersByYm.get(ym) || [];
+          hit = Calc.calculatePeriodSummary({
+            orders: bucket,
+            accData,
+            omMap,
+            cxMap,
+            filters: { month: ym },
+            _precomputed: { activeOrders: base.activeOrders, autoApproxBp: base.autoApproxBp, candidateOrders: bucket, skipDateCheck: true, finByOrderId: base.finByOrderId },
+          });
+          if (base.summaryMap.size >= 24) {
+            const fk = base.summaryMap.keys().next().value;
+            base.summaryMap.delete(fk);
+          }
+          base.summaryMap.set(mk, hit);
+        }
+        return hit;
+      };
+      mEntry = {
+        monthly12Base,
+        monthly12WithComm: null,
+        prevSummary: getMonthSummaryCached(prevYm),
+        yoySummary: getMonthSummaryCached(yoyYm),
+      };
+      if (base.monthlyMap.size >= 12) {
+        const fk = base.monthlyMap.keys().next().value;
+        base.monthlyMap.delete(fk);
+      }
+      base.monthlyMap.set(effAnchor, mEntry);
+    }
+    if (deductCommission) {
+      if (!mEntry.monthly12WithComm) {
+        mEntry.monthly12WithComm = applyDeductCommissionToggle(mEntry.monthly12Base, true);
+      }
+      monthly12 = mEntry.monthly12WithComm;
+    } else {
+      monthly12 = mEntry.monthly12Base;
+    }
+    prevSummary = mEntry.prevSummary;
+    yoySummary = mEntry.yoySummary;
+  }
+
+  return {
+    summary,
+    receivables,
+    ltvList,
+    monthly12,
+    prevSummary,
+    yoySummary,
+    sellersList: base.sellersList,
+    suppliersList: base.suppliersList,
+    autoApproxBp: base.autoApproxBp,
+    activeOrders: base.activeOrders,
+  };
+}
+

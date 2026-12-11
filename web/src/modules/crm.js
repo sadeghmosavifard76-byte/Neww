@@ -59,7 +59,7 @@ import {
   bindCallerPreviewEvents,
 } from './phoneLookup.js';
 
-const CRM_PAGE_SIZE = 40;
+const CRM_PAGE_SIZE = 50;
 let crmCardsSearchTimer = null;
 
 const crmUi = {
@@ -432,6 +432,7 @@ function renderTastesTab(profiles, tasteStats) {
 
 function renderCrmCardsTab(profiles, role) {
   const curMonth = toJalaliISO().slice(5, 7);
+  const curMonthPrefix = `${curMonth}/`;
   const filters = [
     { key: 'all', label: 'همه', test: () => true },
     { key: 'has_taste', label: 'دارای سلیقه', test: (p) => p.hasTaste },
@@ -440,22 +441,63 @@ function renderCrmCardsTab(profiles, role) {
     { key: 'next_call', label: 'تماس بعدی', test: (p) => Boolean(p.nextCall) || p.openReminders.length > 0 },
     { key: 'feedback', label: 'پیشنهاد و انتقاد', test: (p) => Boolean(p.feedback) },
     { key: 'bought', label: 'قبلاً خرید کرده', test: (p) => p.isBuyer },
-    { key: 'bday_month', label: 'تولد این ماه', test: (p) => p.birthday.mmdd.startsWith(`${curMonth}/`) },
+    { key: 'bday_month', label: 'تولد این ماه', test: (p) => p.birthday.mmdd.startsWith(curMonthPrefix) },
   ];
 
-  const activeDef = filters.find((f) => f.key === crmUi.cardFilter) || filters[0];
   const q = normalizePersian(crmUi.cardQuery);
-  const visible = profiles
-    .filter(activeDef.test)
-    .filter((p) => {
-      if (!q) return true;
-      const hay = normalizePersian(
-        `${p.name} ${p.displayPhone} ${p.city} ${Object.values(p.taste).join(' ')} ${p.note} ${p.feedback} ${p.expertNotes
-          .map((n) => n.text)
-          .join(' ')}`
-      );
-      return hay.includes(q);
-    });
+  const filterCounts = {
+    all: profiles.length,
+    has_taste: 0,
+    has_note: 0,
+    no_answer: 0,
+    next_call: 0,
+    feedback: 0,
+    bought: 0,
+    bday_month: 0,
+  };
+  const visible = [];
+  const activeKey = crmUi.cardFilter;
+  for (let i = 0; i < profiles.length; i += 1) {
+    const p = profiles[i];
+    const isHasTaste = p.hasTaste;
+    const isHasNote = p.expertNotes.length > 0 || Boolean(p.note);
+    const isNoAnswer = p.hasNoAnswerNote;
+    const isNextCall = Boolean(p.nextCall) || p.openReminders.length > 0;
+    const isFeedback = Boolean(p.feedback);
+    const isBought = p.isBuyer;
+    const isBdayMonth = p.birthday.mmdd.startsWith(curMonthPrefix);
+
+    if (isHasTaste) filterCounts.has_taste += 1;
+    if (isHasNote) filterCounts.has_note += 1;
+    if (isNoAnswer) filterCounts.no_answer += 1;
+    if (isNextCall) filterCounts.next_call += 1;
+    if (isFeedback) filterCounts.feedback += 1;
+    if (isBought) filterCounts.bought += 1;
+    if (isBdayMonth) filterCounts.bday_month += 1;
+
+    let matchFilter = true;
+    if (activeKey === 'has_taste') matchFilter = isHasTaste;
+    else if (activeKey === 'has_note') matchFilter = isHasNote;
+    else if (activeKey === 'no_answer') matchFilter = isNoAnswer;
+    else if (activeKey === 'next_call') matchFilter = isNextCall;
+    else if (activeKey === 'feedback') matchFilter = isFeedback;
+    else if (activeKey === 'bought') matchFilter = isBought;
+    else if (activeKey === 'bday_month') matchFilter = isBdayMonth;
+
+    if (!matchFilter) continue;
+    if (q) {
+      const hay =
+        p._crmCardHay !== undefined
+          ? p._crmCardHay
+          : normalizePersian(
+              `${p.name} ${p.displayPhone} ${p.city} ${Object.values(p.taste).join(' ')} ${p.note} ${p.feedback} ${p.expertNotes
+                .map((n) => n.text)
+                .join(' ')}`
+            );
+      if (!hay.includes(q)) continue;
+    }
+    visible.push(p);
+  }
 
   // دسترسی‌های ریزدانه بخش ۱۴
   const canExport = role.isAdmin || role.permissions?.includes('*') || role.permissions?.includes('crm.export_csv') || role.permissions?.includes('crm.view');
@@ -485,7 +527,7 @@ function renderCrmCardsTab(profiles, role) {
       <div class="chip-bar">
         ${filters
           .map((f) => {
-            const cnt = profiles.filter(f.test).length;
+            const cnt = filterCounts[f.key] || 0;
             return `<button type="button" class="chip ${crmUi.cardFilter === f.key ? 'active' : ''}" data-cflt="${esc(f.key)}">
               ${esc(f.label)} (${faNumber(cnt)})
             </button>`;
@@ -778,7 +820,7 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
         next.focus();
         next.setSelectionRange(pos, pos);
       }
-    }, 220);
+    }, 200);
   });
   root.querySelector('#crm-exp-18')?.addEventListener('click', () => {
     exportCrm18Csv(profiles);

@@ -93,7 +93,16 @@ const COLOR_DICT = [
   'زرشکی', 'سرمه‌ای', 'سرمه ای', 'سفید', 'کرم', 'طوسی', 'خاکستری', 'سبز', 'زیتونی', 'قرمز', 'نخودی',
 ];
 
+const COLOR_DICT_NORM = Object.freeze(
+  COLOR_DICT.map((c) => [
+    normalizePersian(c),
+    c === 'قهوه ای' ? 'قهوه‌ای' : c === 'سرمه ای' ? 'سرمه‌ای' : c,
+  ])
+);
+
 const NO_ANSWER_REGEX = /(جواب\s*نداد|برنداشت|خاموش|قطع\s*کرد|مشکل\s*اتصال)/;
+const CANON_09_RE = /^09\d{9}$/;
+const CANON_989_RE = /^989\d{9}$/;
 
 /* ---------- نرمال‌سازی شماره موبایل و تاریخ شمسی ---------- */
 
@@ -102,13 +111,16 @@ const NO_ANSWER_REGEX = /(جواب\s*نداد|برنداشت|خاموش|قطع\s
  */
 const PHONE_CACHE = new Map();
 export function toCanonicalPhone(raw) {
-  const key = typeof raw === 'string' ? raw : null;
-  if (key !== null) {
-    const hit = PHONE_CACHE.get(key);
+  if (typeof raw === 'string') {
+    if (!raw) return '';
+    const hit = PHONE_CACHE.get(raw);
     if (hit !== undefined) return hit;
-    const val = computeCanonicalPhone(key);
+    let val;
+    if (raw.length === 11 && CANON_09_RE.test(raw)) val = `98${raw.slice(1)}`;
+    else if (raw.length === 12 && CANON_989_RE.test(raw)) val = raw;
+    else val = computeCanonicalPhone(raw);
     if (PHONE_CACHE.size > 50000) PHONE_CACHE.clear();
-    PHONE_CACHE.set(key, val);
+    PHONE_CACHE.set(raw, val);
     return val;
   }
   return computeCanonicalPhone(raw);
@@ -121,7 +133,7 @@ function computeCanonicalPhone(raw) {
   if (d.startsWith('9809') && d.length === 13) d = `98${d.slice(3)}`;
   else if (d.startsWith('09') && d.length === 11) d = `98${d.slice(1)}`;
   else if (d.startsWith('9') && d.length === 10) d = `98${d}`;
-  return /^989\d{9}$/.test(d) ? d : '';
+  return CANON_989_RE.test(d) ? d : '';
 }
 
 /**
@@ -178,6 +190,9 @@ export function reminderCompositeKey(r) {
  * نمایش استاندارد 09xxxxxxxxx برای خوانایی
  */
 export function formatDisplayPhone(canonOrRaw) {
+  if (typeof canonOrRaw === 'string' && canonOrRaw.length === 12 && CANON_989_RE.test(canonOrRaw)) {
+    return `0${canonOrRaw.slice(2)}`;
+  }
   const c = toCanonicalPhone(canonOrRaw);
   if (c) return `0${c.slice(2)}`;
   const d = toLatinDigits(String(canonOrRaw || '')).replace(/\D/g, '');
@@ -188,8 +203,17 @@ export function formatDisplayPhone(canonOrRaw) {
  * نرمال‌سازی ورودی تولد (۲ یا ۳ بخش با ارقام فارسی/لاتین)
  * خروجی: { mmdd: '09/14', full: '1374/09/14' | '', birthYear: 1374 | null }
  */
+const EMPTY_BIRTHDAY = Object.freeze({ mmdd: '', full: '', birthYear: null });
+const BIRTHDAY_PARSE_CACHE = new Map();
+
 export function parseBirthdayInput(raw) {
-  const clean = toLatinDigits(String(raw || '')).trim().replace(/[-.\s]+/g, '/');
+  if (!raw) return { mmdd: '', full: '', birthYear: null };
+  const key = typeof raw === 'string' ? raw : null;
+  if (key !== null) {
+    const hit = BIRTHDAY_PARSE_CACHE.get(key);
+    if (hit !== undefined) return { mmdd: hit.mmdd, full: hit.full, birthYear: hit.birthYear };
+  }
+  const clean = toLatinDigits(String(raw)).trim().replace(/[-.\s]+/g, '/');
   if (!clean) return { mmdd: '', full: '', birthYear: null };
   const parts = clean.split('/').filter(Boolean).map(Number);
   if (parts.some((n) => !Number.isFinite(n))) return { mmdd: '', full: '', birthYear: null };
@@ -214,25 +238,41 @@ export function parseBirthdayInput(raw) {
   if (m < 1 || m > 12 || d < 1 || d > 31) return { mmdd: '', full: '', birthYear: null };
   const mm = String(m).padStart(2, '0');
   const dd = String(d).padStart(2, '0');
-  return {
+  const res = {
     mmdd: `${mm}/${dd}`,
     full: y ? `${y}/${mm}/${dd}` : '',
     birthYear: y,
   };
+  if (key !== null) {
+    if (BIRTHDAY_PARSE_CACHE.size > 4000) BIRTHDAY_PARSE_CACHE.clear();
+    BIRTHDAY_PARSE_CACHE.set(key, res);
+    return { mmdd: res.mmdd, full: res.full, birthYear: res.birthYear };
+  }
+  return res;
 }
 
 /**
  * تبدیل تاریخ شمسی (YYYY/MM/DD) به عدد تقریبی روز برای محاسبه فاصله روزها
  */
+const ORDINAL_DAYS_CACHE = new Map();
+
 function jalaliToOrdinalDays(iso) {
-  const clean = toLatinDigits(String(iso || '')).replace(/-/g, '/');
+  const key = typeof iso === 'string' ? iso : String(iso || '');
+  if (!key) return null;
+  if (ORDINAL_DAYS_CACHE.has(key)) return ORDINAL_DAYS_CACHE.get(key);
+  const clean = toLatinDigits(key).replace(/-/g, '/');
   const m = clean.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  const monthDays = mo <= 6 ? (mo - 1) * 31 : 6 * 31 + (mo - 7) * 30;
-  return y * 365 + Math.floor(y / 4) + monthDays + d;
+  let res = null;
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const monthDays = mo <= 6 ? (mo - 1) * 31 : 6 * 31 + (mo - 7) * 30;
+    res = y * 365 + Math.floor(y / 4) + monthDays + d;
+  }
+  if (ORDINAL_DAYS_CACHE.size > 10000) ORDINAL_DAYS_CACHE.clear();
+  ORDINAL_DAYS_CACHE.set(key, res);
+  return res;
 }
 
 export function daysBetweenJalali(fromIso, toIso = toJalaliISO()) {
@@ -281,8 +321,37 @@ export function orderAmountToman(order) {
 /**
  * تشخیص خودکار روش پرداخت از متن آزاد
  */
+const PAYMENT_FAST_MAP = Object.freeze({
+  cash: 'cash',
+  card: 'cash',
+  gateway: 'cash',
+  snappay: 'snappay',
+  digipay: 'digipay',
+  torobpay: 'torobpay',
+});
+const PAYMENT_DETECT_CACHE = new Map();
+
 export function detectPaymentMethod(text, fallback = 'unset') {
-  const norm = normalizePersian(text || '');
+  if (!text) return fallback;
+  if (typeof text === 'string') {
+    const fast = PAYMENT_FAST_MAP[text];
+    if (fast) return fast;
+    const cacheKey = `${fallback}|${text}`;
+    const hit = PAYMENT_DETECT_CACHE.get(cacheKey);
+    if (hit !== undefined) return hit;
+    const norm = normalizePersian(text);
+    let res;
+    if (!norm) res = fallback;
+    else if (norm.includes('اسنپ') || norm.includes('snapp')) res = 'snappay';
+    else if (norm.includes('دیجی') || norm.includes('digi')) res = 'digipay';
+    else if (norm.includes('ترب') || norm.includes('torob')) res = 'torobpay';
+    else if (norm.includes('نقد') || norm.includes('کارت') || norm.includes('پوز') || norm.includes('درگاه') || norm === 'card' || norm === 'cash' || norm === 'gateway') res = 'cash';
+    else res = fallback === 'unset' ? 'other' : fallback;
+    if (PAYMENT_DETECT_CACHE.size > 4000) PAYMENT_DETECT_CACHE.clear();
+    PAYMENT_DETECT_CACHE.set(cacheKey, res);
+    return res;
+  }
+  const norm = normalizePersian(text);
   if (!norm) return fallback;
   if (norm.includes('اسنپ') || norm.includes('snapp')) return 'snappay';
   if (norm.includes('دیجی') || norm.includes('digi')) return 'digipay';
@@ -293,33 +362,62 @@ export function detectPaymentMethod(text, fallback = 'unset') {
   return fallback === 'unset' ? 'other' : fallback;
 }
 
+const PRODUCT_CS_CACHE = new Map();
+const SIZE_RE = /(?:سایز|size|\b)(3[4-9]|4[0-6])\b/i;
+
 /**
  * ردیاب خودکار رنگ و سایز (۳۴ تا ۴۶) از روی نام محصول
  */
 export function detectColorAndSize(productName, explicitColor = '', explicitSize = '') {
-  const norm = normalizePersian(productName || '');
   let color = cleanText(explicitColor, 30);
-  if (!color) {
-    for (const c of COLOR_DICT) {
-      if (norm.includes(normalizePersian(c))) {
-        color = c === 'قهوه ای' ? 'قهوه‌ای' : c === 'سرمه ای' ? 'سرمه‌ای' : c;
+  let size = cleanText(explicitSize, 20);
+  if (color && size) return { color, size };
+  if (!productName) return { color, size };
+
+  const pKey = typeof productName === 'string' ? productName : String(productName);
+  let cached = PRODUCT_CS_CACHE.get(pKey);
+  if (!cached) {
+    let pColor = '';
+    const norm = normalizePersian(pKey);
+    for (let i = 0; i < COLOR_DICT_NORM.length; i += 1) {
+      if (norm.includes(COLOR_DICT_NORM[i][0])) {
+        pColor = COLOR_DICT_NORM[i][1];
         break;
       }
     }
+    let pSize = '';
+    const latin = toLatinDigits(pKey);
+    const sm = latin.match(SIZE_RE);
+    if (sm) pSize = sm[1];
+    cached = { color: pColor, size: pSize };
+    if (PRODUCT_CS_CACHE.size > 4000) PRODUCT_CS_CACHE.clear();
+    PRODUCT_CS_CACHE.set(pKey, cached);
   }
-  let size = cleanText(explicitSize, 20);
-  if (!size) {
-    const latin = toLatinDigits(String(productName || ''));
-    const sm = latin.match(/(?:سایز|size|\b)(3[4-9]|4[0-6])\b/i);
-    if (sm) size = sm[1];
-  }
-  return { color, size };
+  return { color: color || cached.color, size: size || cached.size };
 }
+
+const SUPPLIER_NAME_CACHE = new Map();
 
 /**
  * نرمال‌سازی نام تأمین‌کننده‌های هم‌معنی
  */
 export function normalizeSupplierName(name) {
+  if (!name) return 'نامشخص';
+  if (typeof name === 'string') {
+    const hit = SUPPLIER_NAME_CACHE.get(name);
+    if (hit !== undefined) return hit;
+    const n = normalizePersian(name);
+    let res;
+    if (!n) res = 'نامشخص';
+    else if (n.includes('مرکز') || n.includes('اصلی')) res = 'کارگاه مرکزی';
+    else if (n.includes('تبریز')) res = 'تأمین تبریز';
+    else if (n.includes('مشهد')) res = 'تأمین مشهد';
+    else if (n.includes('تهران')) res = 'تأمین تهران';
+    else res = cleanText(name, 50);
+    if (SUPPLIER_NAME_CACHE.size > 2000) SUPPLIER_NAME_CACHE.clear();
+    SUPPLIER_NAME_CACHE.set(name, res);
+    return res;
+  }
   const n = normalizePersian(name || '');
   if (!n) return 'نامشخص';
   if (n.includes('مرکز') || n.includes('اصلی')) return 'کارگاه مرکزی';
@@ -547,10 +645,23 @@ function createSeedCrmData() {
 class CrmRepository {
   #data;
   #listeners = new Set();
+  #usedCustCodes = null;
   version = 0;
 
   constructor() {
     this.#data = this.#load();
+  }
+
+  #getUsedCustCodes() {
+    if (!this.#usedCustCodes) {
+      this.#usedCustCodes = new Set();
+      const customers = this.#data?.codes?.customers || {};
+      for (const n of Object.values(customers)) {
+        const num = Number(n);
+        if (Number.isInteger(num) && num >= 1001) this.#usedCustCodes.add(num);
+      }
+    }
+    return this.#usedCustCodes;
   }
 
   #load() {
@@ -596,6 +707,7 @@ class CrmRepository {
 
   mutate(fn) {
     fn(this.#data);
+    this.#usedCustCodes = null;
     this.version += 1;
     this.#persistAll(this.#data);
     this.#emit();
@@ -841,7 +953,7 @@ class CrmRepository {
   setCustomerCodesBatch(pairs = []) {
     if (!Array.isArray(pairs) || !pairs.length) return 0;
     const customers = this.#data.codes.customers || {};
-    const used = new Set(Object.values(customers).map((n) => Number(n)));
+    const used = this.#getUsedCustCodes();
     let maxNext = Math.max(1001, Number(this.#data.codes.nextCustomerCode) || 1001);
     let added = 0;
     for (const [rawPhone, desiredCode] of pairs) {
@@ -863,10 +975,42 @@ class CrmRepository {
     return added;
   }
 
+  ensureCustomerCodesBatch(entries = []) {
+    if (!entries) return 0;
+    const customers = this.#data.codes.customers || (this.#data.codes.customers = {});
+    let used = null;
+    let next = Math.max(1001, Number(this.#data.codes.nextCustomerCode) || 1001);
+    let added = 0;
+    for (const entry of entries) {
+      if (!entry) continue;
+      const canonPhone = entry[0];
+      if (!canonPhone || customers[canonPhone]) continue;
+      if (!used) used = this.#getUsedCustCodes();
+      let assigned = null;
+      const pref = Number(entry[1]);
+      if (Number.isInteger(pref) && pref >= 1001 && !used.has(pref)) {
+        assigned = pref;
+      } else {
+        while (used.has(next)) next += 1;
+        assigned = next;
+      }
+      customers[canonPhone] = assigned;
+      used.add(assigned);
+      if (assigned + 1 > next) next = assigned + 1;
+      added += 1;
+    }
+    if (added > 0) {
+      this.#data.codes.nextCustomerCode = Math.max(1001, Number(this.#data.codes.nextCustomerCode) || 1001, next);
+      writeLs(CRM_KEYS.codes, this.#data.codes);
+    }
+    return added;
+  }
+
   ensureCustomerCode(canonPhone, preferredCode = null) {
     if (!canonPhone) return null;
-    if (!this.#data.codes.customers[canonPhone]) {
-      const used = new Set(Object.values(this.#data.codes.customers).map((n) => Number(n)));
+    const customers = this.#data.codes.customers;
+    if (!customers[canonPhone]) {
+      const used = this.#getUsedCustCodes();
       let assigned = null;
       const pref = Number(preferredCode);
       if (Number.isInteger(pref) && pref >= 1001 && !used.has(pref)) {
@@ -876,7 +1020,8 @@ class CrmRepository {
         while (used.has(next)) next += 1;
         assigned = next;
       }
-      this.#data.codes.customers[canonPhone] = assigned;
+      customers[canonPhone] = assigned;
+      used.add(assigned);
       this.#data.codes.nextCustomerCode = Math.max(
         1001,
         Number(this.#data.codes.nextCustomerCode) || 1001,
@@ -884,7 +1029,7 @@ class CrmRepository {
       );
       writeLs(CRM_KEYS.codes, this.#data.codes);
     }
-    return this.#data.codes.customers[canonPhone];
+    return customers[canonPhone];
   }
 
   setCustomerCode(canonPhone, desiredCode) {
@@ -894,7 +1039,12 @@ class CrmRepository {
       ([ph, c]) => Number(c) === code && ph !== canonPhone
     );
     if (conflict) return null;
+    const prev = Number(this.#data.codes.customers[canonPhone]);
     this.#data.codes.customers[canonPhone] = code;
+    if (this.#usedCustCodes) {
+      if (Number.isInteger(prev) && prev >= 1001) this.#usedCustCodes.delete(prev);
+      this.#usedCustCodes.add(code);
+    }
     if (code >= (Number(this.#data.codes.nextCustomerCode) || 1001)) {
       this.#data.codes.nextCustomerCode = code + 1;
     }
@@ -909,22 +1059,51 @@ class CrmRepository {
     return entry ? entry[0] : '';
   }
 
-  ensureOrderCodes(orders) {
-    let changed = false;
-    const sorted = [...orders].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-    for (const o of sorted) {
-      if (!o.id) continue;
-      if (!this.#data.codes.orders[o.id]) {
-        const next = Math.max(1001, Number(this.#data.codes.nextOrderCode) || 1001);
-        this.#data.codes.orders[o.id] = Number(o.code) >= 1001 ? Number(o.code) : next;
-        this.#data.codes.nextOrderCode = Math.max(next + 1, this.#data.codes.orders[o.id] + 1);
-        changed = true;
+  ensureOrderCodes(orders, { deferPersist = false } = {}) {
+    const orderCodes = this.#data.codes.orders;
+    const missing = [];
+    let needSeq = false;
+    for (let i = 0; i < orders.length; i += 1) {
+      const o = orders[i];
+      if (o?.id && !orderCodes[o.id]) {
+        missing.push(o);
+        if (!(Number(o.code) >= 1001)) needSeq = true;
       }
     }
-    if (changed) {
-      this.version += 1;
+    if (missing.length === 0) return false;
+
+    let next = Math.max(1001, Number(this.#data.codes.nextOrderCode) || 1001);
+    if (!needSeq) {
+      for (let i = 0; i < missing.length; i += 1) {
+        const o = missing[i];
+        const c = Number(o.code);
+        orderCodes[o.id] = c;
+        if (c + 1 > next) next = c + 1;
+      }
+    } else {
+      missing.sort((a, b) => {
+        const ad = a.date || '';
+        const bd = b.date || '';
+        return ad < bd ? -1 : ad > bd ? 1 : 0;
+      });
+      for (let i = 0; i < missing.length; i += 1) {
+        const o = missing[i];
+        if (orderCodes[o.id]) continue;
+        const c = Number(o.code) >= 1001 ? Number(o.code) : next;
+        orderCodes[o.id] = c;
+        next = Math.max(next + 1, c + 1);
+      }
+    }
+    this.#data.codes.nextOrderCode = next;
+    this.version += 1;
+    if (!deferPersist) {
       writeLs(CRM_KEYS.codes, this.#data.codes);
     }
+    return true;
+  }
+
+  flushCodes() {
+    writeLs(CRM_KEYS.codes, this.#data.codes);
   }
 
   getDetailsOpenState() {
@@ -1063,11 +1242,238 @@ export function buildAllCustomerProfiles(appState) {
   return value;
 }
 
-function groupByPhone(list) {
+const EMPTY_OBJ = Object.freeze({});
+const EMPTY_ARR = Object.freeze([]);
+const DEFAULT_OM_MERGED = Object.freeze({ payment: 'unset', type: 'none', orderCost: 0, cancelled: false });
+const EMPTY_TASTE = Object.freeze({
+  favProduct: '',
+  style: '',
+  color: '',
+  criteria: '',
+  reason: '',
+  budget: '',
+  excludes: '',
+  source: '',
+});
+
+const TAG_GOLD = Object.freeze({ key: 'Gold', label: 'Gold', tone: 'gold' });
+const TAG_PRO = Object.freeze({ key: 'Pro', label: 'Pro', tone: 'info' });
+const TAG_VIP = Object.freeze({ key: 'VIP', label: 'VIP', tone: 'muted' });
+const TAG_PHONE_LEAD = Object.freeze({ key: 'phone_lead', label: 'سرنخ (فقط شماره)', tone: 'muted' });
+const TAG_CONTACT = Object.freeze({ key: 'contact', label: 'مخاطب (غیرخریدار)', tone: 'info' });
+const TAG_BIG_SPENDER = Object.freeze({ key: 'big_spender', label: 'پرخرید', tone: 'gold' });
+const TAG_LOYAL = Object.freeze({ key: 'loyal', label: 'وفادار', tone: 'ok' });
+const TAG_NEW = Object.freeze({ key: 'new', label: 'جدید', tone: 'ok' });
+const TAG_CHURN = Object.freeze({ key: 'churn', label: 'در خطر ریزش', tone: 'bad' });
+const TAG_LAPSED = Object.freeze({ key: 'lapsed_buyer', label: 'خریدار قدیمی', tone: 'warn' });
+const TAG_RET_EX = Object.freeze({ key: 'ret_ex', label: 'مرجوعی / تعویض', tone: 'warn' });
+const TAG_SALES_LEAD = Object.freeze({ key: 'sales_lead', label: 'سرنخ فروش', tone: 'gold' });
+const TAG_QUEST = Object.freeze({ key: 'questionnaire', label: 'پرسشنامه', tone: 'info' });
+const TAG_REFERRED = Object.freeze({ key: 'referred', label: 'معرفی‌شده', tone: 'info' });
+
+class CustomerProfile {
+  constructor() {
+    this.phone = '';
+    this.displayPhone = '';
+    this.code = null;
+    this.name = '';
+    this.hasRealName = false;
+    this.city = '';
+    this.instagram = '';
+    this.note = '';
+    this.birthday = EMPTY_BIRTHDAY;
+    this.daysToBirthday = null;
+    this.age = null;
+    this.birthdayCalledRecently = false;
+    this.sourceMask = 0;
+    this.sources = EMPTY_ARR;
+    this.orders = EMPTY_ARR;
+    this.orderCount = 0;
+    this.lastOrderDate = '';
+    this.daysSinceLastOrder = null;
+    this.avgGapDays = null;
+    this.grossSales = 0;
+    this.totalReturns = 0;
+    this.returnCount = 0;
+    this.exchangeCount = 0;
+    this.cancelCount = 0;
+    this.netSales = 0;
+    this.orderCostsTotal = 0;
+    this.manualExpenses = EMPTY_ARR;
+    this.manualCostsTotal = 0;
+    this.totalCosts = 0;
+    this.netValue = 0;
+    this.paymentTotals = null;
+    this.totalDeposit = 0;
+    this.totalPaid = 0;
+    this.totalRemaining = 0;
+    this.openBalanceOrdersCount = 0;
+    this.successfulCount = 0;
+    this.pointsEligibleAmount = 0;
+    this.points = 0;
+    this.tier = 'VIP';
+    this.tierInfo = null;
+    this.nextTier = null;
+    this.taste = EMPTY_TASTE;
+    this.hasTaste = false;
+    this.expertNotes = EMPTY_ARR;
+    this.feedback = '';
+    this.nextCall = '';
+    this.questionnaire = null;
+    this.hasQuestionnaire = false;
+    this.referredBy = '';
+    this.referralsCount = 0;
+    this.hasReferral = false;
+    this.hasNoAnswerNote = false;
+    this.calls = EMPTY_ARR;
+    this.callsStats = null;
+    this.pbxCalls = EMPTY_ARR;
+    this.reminders = EMPTY_ARR;
+    this.openReminders = EMPTY_ARR;
+    this.tags = EMPTY_ARR;
+    this.isBuyer = false;
+    this.isPhoneOnlyLead = false;
+    this.isChurnRisk = false;
+    this.isLapsedBuyer = false;
+    this._codeStr = '';
+    this._todayRef = '';
+    this._searchHayCache = undefined;
+    this._crmCardHayCache = undefined;
+    this._smartNoteCache = undefined;
+    this._lapsedSubCache = undefined;
+    this._orderCodesSetCache = undefined;
+    this._orderInsightsCache = undefined;
+  }
+
+  _ensureOrderInsights() {
+    if (this._orderInsightsCache !== undefined) return this._orderInsightsCache;
+    const ords = this.orders;
+    const len = ords ? ords.length : 0;
+    if (len === 0) {
+      this._orderInsightsCache = { topProducts: [], topColors: [], topSizes: [], dominantPayment: 'unset' };
+      return this._orderInsightsCache;
+    }
+    const productCounts = new Map();
+    const colorCounts = new Map();
+    const sizeCounts = new Map();
+    const paymentCounts = new Map();
+    for (let i = 0; i < len; i += 1) {
+      const o = ords[i];
+      if (o.om?.cancelled || o.status === 'cancelled') continue;
+      const pName = cleanProductCached(o.product);
+      if (pName) productCounts.set(pName, (productCounts.get(pName) || 0) + 1);
+      const cs = detectColorAndSize(o.product, o.color, o.size);
+      if (cs.color) colorCounts.set(cs.color, (colorCounts.get(cs.color) || 0) + 1);
+      if (cs.size) sizeCounts.set(cs.size, (sizeCounts.get(cs.size) || 0) + 1);
+      const pm = o.om?.payment || 'unset';
+      if (pm !== 'unset') paymentCounts.set(pm, (paymentCounts.get(pm) || 0) + 1);
+    }
+    this._orderInsightsCache = {
+      topProducts: mapToSortedEntries(productCounts),
+      topColors: mapToSortedEntries(colorCounts),
+      topSizes: mapToSortedEntries(sizeCounts),
+      dominantPayment: mapDominantKey(paymentCounts),
+    };
+    return this._orderInsightsCache;
+  }
+
+  get topProducts() {
+    return this._ensureOrderInsights().topProducts;
+  }
+
+  get topColors() {
+    return this._ensureOrderInsights().topColors;
+  }
+
+  get topSizes() {
+    return this._ensureOrderInsights().topSizes;
+  }
+
+  get dominantPayment() {
+    return this._ensureOrderInsights().dominantPayment;
+  }
+
+  get _searchHay() {
+    if (this._searchHayCache !== undefined) return this._searchHayCache;
+    let prodStr = '';
+    const tp = this.topProducts;
+    for (let i = 0; i < tp.length; i += 1) {
+      if (i > 0) prodStr += ' ';
+      prodStr += tp[i][0];
+    }
+    const val = normalizePersian(
+      `${this.name} ${this.displayPhone} ${this.phone} ${this.city} ${this.instagram} ${this.lastOrderDate} ${prodStr}`
+    );
+    this._searchHayCache = val;
+    return val;
+  }
+
+  get _crmCardHay() {
+    if (this._crmCardHayCache !== undefined) return this._crmCardHayCache;
+    let noteStr = '';
+    for (let i = 0; i < this.expertNotes.length; i += 1) {
+      if (i > 0) noteStr += ' ';
+      noteStr += this.expertNotes[i].text || '';
+    }
+    const t = this.taste;
+    const val = normalizePersian(
+      `${this.name} ${this.displayPhone} ${this.city} ${t.favProduct} ${t.style} ${t.color} ${t.criteria} ${t.reason} ${t.budget} ${t.excludes} ${t.source} ${this.note} ${this.feedback} ${noteStr}`
+    );
+    this._crmCardHayCache = val;
+    return val;
+  }
+
+  get _orderCodesSet() {
+    if (this._orderCodesSetCache !== undefined) return this._orderCodesSetCache;
+    if (!this.orders || this.orders.length === 0) {
+      this._orderCodesSetCache = null;
+      return null;
+    }
+    const s = new Set();
+    for (let i = 0; i < this.orders.length; i += 1) {
+      s.add(String(this.orders[i].stableCode));
+    }
+    this._orderCodesSetCache = s;
+    return s;
+  }
+
+  get smartNote() {
+    if (this._smartNoteCache !== undefined) return this._smartNoteCache;
+    const val = buildSmartNote(this, this._todayRef);
+    this._smartNoteCache = val;
+    return val;
+  }
+
+  get lapsedSubtitle() {
+    if (!this.isLapsedBuyer) return '';
+    if (this._lapsedSubCache !== undefined) return this._lapsedSubCache;
+    const val = `${faNumber(this.orderCount)} بار خرید کرده، ${faNumber(this.daysSinceLastOrder)} روز است نیامده`;
+    this._lapsedSubCache = val;
+    return val;
+  }
+}
+
+const ZERO_PAYMENT_TOTALS = Object.freeze({
+  totalPayable: 0,
+  totalDeposit: 0,
+  totalPaid: 0,
+  totalRemaining: 0,
+  openBalanceOrdersCount: 0,
+  openBalanceOrders: EMPTY_ARR,
+  settlementStatus: 'none',
+  settlementLabel: 'بدون سفارش',
+  settlementTone: 'muted',
+});
+const ZERO_TIER_INFO = calculateCustomerTier({ orderCount: 0, totalAmount: 0 });
+const ZERO_CALLS_STATS = Object.freeze({ total: 0, answered: 0, missed: 0, lastCall: null });
+
+function groupByPhoneAndCollect(list, phoneSet) {
   const m = new Map();
-  for (const x of list) {
+  for (let i = 0; i < list.length; i += 1) {
+    const x = list[i];
     const p = toCanonicalPhone(x.phone);
     if (!p) continue;
+    phoneSet.add(p);
     const a = m.get(p);
     if (a) a.push(x);
     else m.set(p, [x]);
@@ -1075,99 +1481,182 @@ function groupByPhone(list) {
   return m;
 }
 
+const CLEAN_PROD_CACHE = new Map();
+function cleanProductCached(raw) {
+  if (!raw) return '';
+  if (typeof raw !== 'string') return cleanText(raw, 90);
+  const hit = CLEAN_PROD_CACHE.get(raw);
+  if (hit !== undefined) return hit;
+  const val = cleanText(raw, 90);
+  if (CLEAN_PROD_CACHE.size > 4000) CLEAN_PROD_CACHE.clear();
+  CLEAN_PROD_CACHE.set(raw, val);
+  return val;
+}
+
+function mapToSortedEntries(map) {
+  const sz = map.size;
+  if (sz === 0) return [];
+  if (sz === 1) {
+    return [map.entries().next().value];
+  }
+  if (sz === 2) {
+    const it = map.entries();
+    const a = it.next().value;
+    const b = it.next().value;
+    return b[1] > a[1] ? [b, a] : [a, b];
+  }
+  return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+}
+
+function mapDominantKey(map) {
+  if (map.size === 0) return 'unset';
+  let bestKey = 'unset';
+  let bestVal = -1;
+  for (const [k, v] of map) {
+    if (v > bestVal) {
+      bestVal = v;
+      bestKey = k;
+    }
+  }
+  return bestKey;
+}
+
 function buildAllCustomerProfilesUncached(appState) {
   const data = crmRepo.getData();
-  const orders = (appState.orders || []).filter((o) => !o.archived);
-  const baseDir = (appState.customers || []).filter((c) => !c.archived);
-  const appCalls = appState.calls || [];
-  crmRepo.ensureOrderCodes(orders);
+  const rawOrders = appState.orders || EMPTY_ARR;
+  const orders = [];
+  for (let i = 0; i < rawOrders.length; i += 1) {
+    if (!rawOrders[i].archived) orders.push(rawOrders[i]);
+  }
+  const rawCustomers = appState.customers || EMPTY_ARR;
+  const appCalls = appState.calls || EMPTY_ARR;
+  const orderCodesChanged = crmRepo.ensureOrderCodes(orders, { deferPersist: true });
 
-  // جمع‌آوری کل شماره‌های یکتای نرمال‌شده از همه منابع
+  // جمع‌آوری کل شماره‌های یکتای نرمال‌شده و گروه‌بندی در یک عبور به ازای هر منبع
   const phoneSet = new Set();
-  for (const o of orders) {
-    const p = toCanonicalPhone(o.phone);
-    if (p) phoneSet.add(p);
-  }
-  for (const c of baseDir) {
+  const ordersByPhone = groupByPhoneAndCollect(orders, phoneSet);
+  const dirByPhone = new Map();
+  for (let i = 0; i < rawCustomers.length; i += 1) {
+    const c = rawCustomers[i];
+    if (c.archived) continue;
     const p = toCanonicalPhone(c.phone);
-    if (p) phoneSet.add(p);
+    if (p) {
+      phoneSet.add(p);
+      if (!dirByPhone.has(p)) dirByPhone.set(p, c);
+    }
   }
-  Object.keys(data.cx || {}).forEach((p) => {
-    const c = toCanonicalPhone(p);
-    if (c) phoneSet.add(c);
-  });
-  Object.keys(data.crm || {}).forEach((p) => {
-    const c = toCanonicalPhone(p);
-    if (c) phoneSet.add(c);
-  });
-  Object.keys(data.cd || {}).forEach((p) => {
-    const c = toCanonicalPhone(p);
-    if (c) phoneSet.add(c);
-  });
-  for (const r of data.rem || []) {
-    const c = toCanonicalPhone(r.phone);
+  const callsByPhone = groupByPhoneAndCollect(appCalls, phoneSet);
+  const pbxByPhone = groupByPhoneAndCollect(data.pbxCalls || EMPTY_ARR, phoneSet);
+  const remByPhone = groupByPhoneAndCollect(data.rem || EMPTY_ARR, phoneSet);
+
+  const cxKeys = Object.keys(data.cx || EMPTY_OBJ);
+  for (let i = 0; i < cxKeys.length; i += 1) {
+    const c = toCanonicalPhone(cxKeys[i]);
     if (c) phoneSet.add(c);
   }
-  for (const cl of appCalls) {
-    const c = toCanonicalPhone(cl.phone);
+  const crmKeys = Object.keys(data.crm || EMPTY_OBJ);
+  for (let i = 0; i < crmKeys.length; i += 1) {
+    const c = toCanonicalPhone(crmKeys[i]);
     if (c) phoneSet.add(c);
   }
-  for (const cl of data.pbxCalls || []) {
-    const c = toCanonicalPhone(cl.phone);
+  const cdKeys = Object.keys(data.cd || EMPTY_OBJ);
+  for (let i = 0; i < cdKeys.length; i += 1) {
+    const c = toCanonicalPhone(cdKeys[i]);
     if (c) phoneSet.add(c);
   }
 
   const today = toJalaliISO();
   const curJalaliYear = Number(today.slice(0, 4)) || 1405;
+  const todayM = Number(today.slice(5, 7)) || 1;
+  const todayD = Number(today.slice(8, 10)) || 1;
+  const todayDoy = todayM <= 6 ? (todayM - 1) * 31 + todayD : 186 + (todayM - 7) * 30 + todayD;
   const lapsedDays = Math.max(1, Number(appState?.settings?.lapsedBuyerDays) || 60);
   const profiles = [];
-  const dirByPhone = new Map();
-  for (const c of baseDir) {
-    const p = toCanonicalPhone(c.phone);
-    if (p && !dirByPhone.has(p)) dirByPhone.set(p, c);
-  }
-  const ordersByPhone = groupByPhone(orders);
-  const callsByPhone = groupByPhone(appCalls);
-  const pbxByPhone = groupByPhone(data.pbxCalls || []);
-  const remByPhone = groupByPhone(data.rem || []);
+  const codeRequests = [];
+  const omMap = data.om || EMPTY_OBJ;
+  const orderCodesMap = data.codes.orders;
+  const custCodesMap = data.codes.customers;
 
   for (const phone of phoneSet) {
-    const cx = data.cx[phone] || {};
-    const cr = data.crm[phone] || {};
-    const cd = data.cd[phone] || {};
+    const cx = data.cx[phone] || EMPTY_OBJ;
+    const cr = data.crm[phone] || EMPTY_OBJ;
+    const cd = data.cd[phone] || EMPTY_OBJ;
     const dirRec = dirByPhone.get(phone) || null;
 
     // سفارش‌های این شماره (مرتب جدیدترین اول)
-    const myOrders = [...(ordersByPhone.get(phone) || [])]
-      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const rawMyOrders = ordersByPhone.get(phone);
+    const myOrders = rawMyOrders ? (rawMyOrders.length > 1 ? rawMyOrders.slice() : rawMyOrders) : EMPTY_ARR;
+    if (myOrders.length > 1) {
+      myOrders.sort((a, b) => {
+        const ad = a.date || '';
+        const bd = b.date || '';
+        return bd > ad ? 1 : bd < ad ? -1 : 0;
+      });
+    }
 
     // حذف نرم مشتری فقط اگر سفارش نداشته باشد
     if (cx.del && myOrders.length === 0) continue;
 
-    const myCalls = [...(callsByPhone.get(phone) || [])]
-      .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`));
+    const rawMyCalls = callsByPhone.get(phone);
+    const myCalls = rawMyCalls ? (rawMyCalls.length > 1 ? rawMyCalls.slice() : rawMyCalls) : EMPTY_ARR;
+    if (myCalls.length > 1) {
+      myCalls.sort((a, b) => {
+        const ak = `${a.date || ''} ${a.time || ''}`;
+        const bk = `${b.date || ''} ${b.time || ''}`;
+        return bk > ak ? 1 : bk < ak ? -1 : 0;
+      });
+    }
 
-    const myPbx = [
-      ...(pbxByPhone.get(phone) || []),
-      ...myCalls
-        .filter((c) => c.topic === 'تماس خط تلفن (PBX)' || c.direction === 'inbound')
-        .map((c) => ({
-          id: c.id,
-          phone,
-          date: c.date,
-          time: c.time || '',
-          direction: c.direction || 'inbound',
-          durationSec: Number(c.durationSec) || 0,
-          missed: Boolean(c.missed),
-          extName: c.operator || 'خط فروش',
-        })),
-    ]
-      .filter((v, idx, arr) => arr.findIndex((x) => x.id === v.id) === idx)
-      .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`))
-      .slice(0, 25);
+    const pbxSrc = pbxByPhone.get(phone);
+    let myPbx = EMPTY_ARR;
+    if (pbxSrc || myCalls.length > 0) {
+      const pbxArr = [];
+      const seenPbxIds = new Set();
+      if (pbxSrc) {
+        for (let j = 0; j < pbxSrc.length; j += 1) {
+          const x = pbxSrc[j];
+          if (!seenPbxIds.has(x.id)) {
+            seenPbxIds.add(x.id);
+            pbxArr.push(x);
+          }
+        }
+      }
+      for (let j = 0; j < myCalls.length; j += 1) {
+        const c = myCalls[j];
+        if ((c.topic === 'تماس خط تلفن (PBX)' || c.direction === 'inbound') && !seenPbxIds.has(c.id)) {
+          seenPbxIds.add(c.id);
+          pbxArr.push({
+            id: c.id,
+            phone,
+            date: c.date,
+            time: c.time || '',
+            direction: c.direction || 'inbound',
+            durationSec: Number(c.durationSec) || 0,
+            missed: Boolean(c.missed),
+            extName: c.operator || 'خط فروش',
+          });
+        }
+      }
+      if (pbxArr.length > 1) {
+        pbxArr.sort((a, b) => {
+          const ak = `${a.date || ''} ${a.time || ''}`;
+          const bk = `${b.date || ''} ${b.time || ''}`;
+          return bk > ak ? 1 : bk < ak ? -1 : 0;
+        });
+        if (pbxArr.length > 25) pbxArr.length = 25;
+      }
+      if (pbxArr.length > 0) myPbx = pbxArr;
+    }
 
-    const myReminders = [...(remByPhone.get(phone) || [])]
-      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    const rawMyRems = remByPhone.get(phone);
+    const myReminders = rawMyRems ? (rawMyRems.length > 1 ? rawMyRems.slice() : rawMyRems) : EMPTY_ARR;
+    if (myReminders.length > 1) {
+      myReminders.sort((a, b) => {
+        const ad = a.date || '';
+        const bd = b.date || '';
+        return ad < bd ? -1 : ad > bd ? 1 : 0;
+      });
+    }
 
     // اولویت نام: دستی CX > دفترچه پایه > آخرین سفارش
     const latestOrder = myOrders[0] || null;
@@ -1175,11 +1664,19 @@ function buildAllCustomerProfilesUncached(appState) {
     const name = rawName || 'بدون نام';
     const hasRealName = Boolean(rawName);
     const city = cleanText(cx.city, 50) || cleanText(dirRec?.city, 50) || cleanText(latestOrder?.city, 50) || '';
-    const instagram = cleanText(cx.instagram, 50).replace(/^@+/, '');
+    const instagram = cx.instagram ? cleanText(cx.instagram, 50).replace(/^@+/, '') : '';
 
     // تولد و سن
-    const bParsed = parseBirthdayInput(cr.full || cr.mmdd || dirRec?.birthday || '');
-    const daysToBirthday = bParsed.mmdd ? daysUntilJalaliBirthday(bParsed.mmdd) : null;
+    const rawBday = cr.full || cr.mmdd || dirRec?.birthday || '';
+    const bParsed = rawBday ? parseBirthdayInput(rawBday) : EMPTY_BIRTHDAY;
+    let daysToBirthday = null;
+    if (bParsed.mmdd) {
+      const bm = (bParsed.mmdd.charCodeAt(0) - 48) * 10 + (bParsed.mmdd.charCodeAt(1) - 48);
+      const bd = (bParsed.mmdd.charCodeAt(3) - 48) * 10 + (bParsed.mmdd.charCodeAt(4) - 48);
+      const bDoy = bm <= 6 ? (bm - 1) * 31 + bd : 186 + (bm - 7) * 30 + bd;
+      const diff = bDoy - todayDoy;
+      daysToBirthday = diff >= 0 ? diff : diff + 365;
+    }
     const age = bParsed.birthYear ? Math.max(1, curJalaliYear - bParsed.birthYear) : null;
 
     // محاسبات مالی و سابقه خرید
@@ -1191,15 +1688,22 @@ function buildAllCustomerProfilesUncached(appState) {
     let orderCostsTotal = 0;
     let successfulCount = 0;
     let pointsEligibleAmount = 0;
+    let tierOrderCount = 0;
+    let tierTotalAmount = 0;
 
-    const productCounts = new Map();
-    const colorCounts = new Map();
-    const sizeCounts = new Map();
-    const paymentCounts = new Map();
-    const orderSummaries = [];
+    const myOrderLen = myOrders.length;
+    const orderSummaries = myOrderLen > 0 ? new Array(myOrderLen) : EMPTY_ARR;
+    const nonCancelOrders = myOrderLen > 0 ? [] : EMPTY_ARR;
+    let totalPayable = 0;
+    let totalDeposit = 0;
+    let totalPaid = 0;
+    let totalRemaining = 0;
+    let openBalanceOrdersCount = 0;
+    let openBalanceOrders = EMPTY_ARR;
 
-    for (const o of myOrders) {
-      const om = data.om[o.id] || {};
+    for (let oi = 0; oi < myOrderLen; oi += 1) {
+      const o = myOrders[oi];
+      const om = omMap[o.id] || EMPTY_OBJ;
       const amount = orderAmountToman(o);
       const isCancelled = Boolean(om.cancelled) || o.status === 'cancelled';
       const payMethod = om.payment && om.payment !== 'unset'
@@ -1208,9 +1712,11 @@ function buildAllCustomerProfilesUncached(appState) {
       const ordCost =
         om.orderCost !== undefined && om.orderCost !== ''
           ? Number(om.orderCost) || 0
-          : (Number(o.accounting?.shipCost) || 0) +
-            (Number(o.accounting?.packCost) || 0) +
-            (Number(o.accounting?.otherCost) || 0);
+          : o.accounting
+            ? (Number(o.accounting.shipCost) || 0) +
+              (Number(o.accounting.packCost) || 0) +
+              (Number(o.accounting.otherCost) || 0)
+            : 0;
       const type = om.type || (o.status === 'exchange' ? 'exchange' : 'none');
       let returned = 0;
       let exchangeSummary = '';
@@ -1220,6 +1726,10 @@ function buildAllCustomerProfilesUncached(appState) {
       } else {
         grossSales += amount;
         orderCostsTotal += ordCost;
+        if (om.ws !== 'cancelled') {
+          tierOrderCount += 1;
+          tierTotalAmount += Math.max(0, Math.round(amount));
+        }
 
         if (type === 'return') {
           returnCount += 1;
@@ -1246,42 +1756,123 @@ function buildAllCustomerProfilesUncached(appState) {
           successfulCount += 1;
           pointsEligibleAmount += Math.max(0, amount - Math.max(0, returned));
         }
-
-        const pName = cleanText(o.product, 90);
-        if (pName) productCounts.set(pName, (productCounts.get(pName) || 0) + 1);
-        const cs = detectColorAndSize(o.product, o.color, o.size);
-        if (cs.color) colorCounts.set(cs.color, (colorCounts.get(cs.color) || 0) + 1);
-        if (cs.size) sizeCounts.set(cs.size, (sizeCounts.get(cs.size) || 0) + 1);
-        if (payMethod !== 'unset') paymentCounts.set(payMethod, (paymentCounts.get(payMethod) || 0) + 1);
       }
 
-      const omMerged = { ...om, payment: payMethod, type, orderCost: ordCost, cancelled: isCancelled };
-      const payment = calculateOrderPaymentStatus(o, omMerged);
-
-      orderSummaries.push({
+      const omMerged = om === EMPTY_OBJ
+        ? (payMethod === 'unset' && type === 'none' && ordCost === 0 && !isCancelled
+            ? DEFAULT_OM_MERGED
+            : { payment: payMethod, type, orderCost: ordCost, cancelled: isCancelled })
+        : { ...om, payment: payMethod, type, orderCost: ordCost, cancelled: isCancelled };
+      const stableCode = orderCodesMap[o.id] || o.code || 1001;
+      const payment =
+        om === EMPTY_OBJ &&
+        !isCancelled &&
+        o.status !== 'canceled' &&
+        type === 'none' &&
+        !(o.returns && o.returns.length) &&
+        !(o.depositRial > 0) &&
+        !(o.depositToman > 0) &&
+        !(Number(o.deposit) > 0)
+          ? {
+              gross: amount,
+              payable: amount,
+              deposit: 0,
+              paid: amount,
+              remaining: 0,
+              returnAmount: 0,
+              depositOnly: false,
+              cancelled: false,
+              hasDeposit: false,
+              hasRemaining: false,
+              status: 'settled',
+              label: 'تسویه‌شده',
+              tone: 'ok',
+            }
+          : null;
+      const summaryOrd = {
         ...o,
-        stableCode: data.codes.orders[o.id] || o.code || 1001,
+        stableCode,
         amountToman: amount,
         om: omMerged,
         payment,
         returned,
         exchangeSummary,
         unshipped: !isCancelled && (o.status === 'pending' || o.status === 'packing'),
-      });
+      };
+      const resolvedPay = payment || calculateOrderPaymentStatus(summaryOrd, omMerged);
+      if (!payment) summaryOrd.payment = resolvedPay;
+      orderSummaries[oi] = summaryOrd;
+      if (!isCancelled) nonCancelOrders.push(summaryOrd);
+      if (!resolvedPay.cancelled) {
+        totalPayable += resolvedPay.payable;
+        totalDeposit += resolvedPay.deposit;
+        totalPaid += resolvedPay.paid;
+        totalRemaining += resolvedPay.remaining;
+        if (resolvedPay.hasRemaining) {
+          openBalanceOrdersCount += 1;
+          if (openBalanceOrders === EMPTY_ARR) openBalanceOrders = [];
+          openBalanceOrders.push({
+            orderId: o.id,
+            code: stableCode || '',
+            product: o.product || '',
+            ...resolvedPay,
+          });
+        }
+      }
     }
 
-    const paymentTotals = calculateCustomerPaymentTotals(orderSummaries, data.om);
+    const paymentTotals = myOrderLen === 0
+      ? ZERO_PAYMENT_TOTALS
+      : (() => {
+          const settlementStatus =
+            totalRemaining > 0
+              ? totalPaid > 0
+                ? 'partial'
+                : 'unpaid'
+              : totalPayable > 0
+                ? 'settled'
+                : 'none';
+          return {
+            totalPayable,
+            totalDeposit,
+            totalPaid,
+            totalRemaining,
+            openBalanceOrdersCount,
+            openBalanceOrders,
+            settlementStatus,
+            settlementLabel:
+              settlementStatus === 'partial'
+                ? 'دارای مانده بیعانه'
+                : settlementStatus === 'unpaid'
+                  ? 'در انتظار تسویه'
+                  : settlementStatus === 'settled'
+                    ? 'تسویه‌شده'
+                    : 'بدون سفارش',
+            settlementTone:
+              settlementStatus === 'partial'
+                ? 'warn'
+                : settlementStatus === 'unpaid'
+                  ? 'bad'
+                  : settlementStatus === 'settled'
+                    ? 'ok'
+                    : 'muted',
+          };
+        })();
 
-    const manualExpenses = Array.isArray(cx.expenses) ? cx.expenses : [];
-    const manualCostsTotal = manualExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const manualExpenses = Array.isArray(cx.expenses) && cx.expenses.length > 0 ? cx.expenses : EMPTY_ARR;
+    let manualCostsTotal = 0;
+    for (let i = 0; i < manualExpenses.length; i += 1) {
+      manualCostsTotal += Number(manualExpenses[i].amount) || 0;
+    }
     const netSales = Math.max(0, grossSales - totalReturns);
     const totalCosts = orderCostsTotal + manualCostsTotal;
     const netValue = netSales - totalCosts;
 
     // امتیاز و سطح باشگاه مشتریان از طریق تابع مشترک و یکتای tiers.js
     // هر سفارش ثبت‌شده و غیرلغوشده = ۵ امتیاز + هر ۱ میلیون تومان = ۱ امتیاز (floor)
-    const nonCancelOrders = orderSummaries.filter((o) => !o.om.cancelled);
-    const tierInfo = calculateCustomerTier(nonCancelOrders);
+    const tierInfo = tierOrderCount === 0
+      ? ZERO_TIER_INFO
+      : calculateCustomerTier({ orderCount: tierOrderCount, totalAmount: tierTotalAmount });
     const points = tierInfo.points;
     const tier = tierInfo.tier;
     const nextTier = tierInfo.nextTier;
@@ -1294,15 +1885,18 @@ function buildAllCustomerProfilesUncached(appState) {
     const daysSinceLastOrder = lastOrderDate ? daysBetweenJalali(lastOrderDate, today) : null;
 
     let avgGapDays = null;
-    if (nonCancelOrders.length >= 2) {
-      const asc = [...nonCancelOrders].reverse();
-      const gaps = [];
-      for (let i = 1; i < asc.length; i += 1) {
-        const g = daysBetweenJalali(asc[i - 1].date, asc[i].date);
-        if (g !== null && g >= 0) gaps.push(g);
+    if (orderCount >= 2) {
+      let gapSum = 0;
+      let gapCnt = 0;
+      for (let i = orderCount - 2; i >= 0; i -= 1) {
+        const g = daysBetweenJalali(nonCancelOrders[i + 1].date, nonCancelOrders[i].date);
+        if (g !== null && g >= 0) {
+          gapSum += g;
+          gapCnt += 1;
+        }
       }
-      if (gaps.length) {
-        avgGapDays = Math.max(1, Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length));
+      if (gapCnt > 0) {
+        avgGapDays = Math.max(1, Math.round(gapSum / gapCnt));
       }
     }
 
@@ -1310,185 +1904,238 @@ function buildAllCustomerProfilesUncached(appState) {
     let sourceMask = Number(cd.sourceMask) || 0;
     if (dirRec) sourceMask |= 1;
     if (bParsed.mmdd) sourceMask |= 2;
-    const sources = SOURCE_FLAGS.filter((f) => (sourceMask & f.bit) !== 0).map((f) => f.label);
-    if (orderCount > 0) sources.push('سفارش‌ها');
+    let sources = EMPTY_ARR;
+    if (sourceMask !== 0 || orderCount > 0) {
+      sources = [];
+      if (sourceMask !== 0) {
+        for (let i = 0; i < SOURCE_FLAGS.length; i += 1) {
+          if ((sourceMask & SOURCE_FLAGS[i].bit) !== 0) sources.push(SOURCE_FLAGS[i].label);
+        }
+      }
+      if (orderCount > 0) sources.push('سفارش‌ها');
+    }
 
     // سلیقه‌ها
-    const taste = {
-      favProduct: cleanText(cd.taste?.favProduct, 120),
-      style: cleanText(cd.taste?.style || dirRec?.favoriteStyle, 100),
-      color: cleanText(cd.taste?.color || dirRec?.favoriteColor, 100),
-      criteria: cleanText(cd.taste?.criteria, 120),
-      reason: cleanText(cd.taste?.reason, 120),
-      budget: cleanText(cd.taste?.budget, 80),
-      excludes: cleanText(cd.taste?.excludes, 150),
-      source: cleanText(cd.taste?.source, 80),
-    };
-    const hasTaste = Object.values(taste).some((v) => Boolean(v));
+    let taste;
+    let hasTaste;
+    if (!cd.taste && !dirRec?.favoriteStyle && !dirRec?.favoriteColor) {
+      taste = EMPTY_TASTE;
+      hasTaste = false;
+    } else {
+      taste = {
+        favProduct: cleanText(cd.taste?.favProduct, 120),
+        style: cleanText(cd.taste?.style || dirRec?.favoriteStyle, 100),
+        color: cleanText(cd.taste?.color || dirRec?.favoriteColor, 100),
+        criteria: cleanText(cd.taste?.criteria, 120),
+        reason: cleanText(cd.taste?.reason, 120),
+        budget: cleanText(cd.taste?.budget, 80),
+        excludes: cleanText(cd.taste?.excludes, 150),
+        source: cleanText(cd.taste?.source, 80),
+      };
+      hasTaste = Boolean(
+        taste.favProduct || taste.style || taste.color || taste.criteria || taste.reason || taste.budget || taste.excludes || taste.source
+      );
+    }
 
-    // تماس تبریک تولد در ۳۰ روز اخیر
-    const birthdayCalledRecently = myCalls.some((c) => {
-      if (c.topic !== 'تماس تولد و آشنایی') return false;
-      const d = daysBetweenJalali(c.date, today);
-      return d !== null && d >= 0 && d <= 30;
-    });
-
-    // آمار تماس‌ها
-    const callsStats = {
-      total: myCalls.length,
-      answered: myCalls.filter((c) => c.result === 'پاسخ داده شد' || c.result === 'سفارش ثبت شد').length,
-      missed: myCalls.filter((c) => c.result === 'بی‌پاسخ' || c.missed).length,
-      lastCall: myCalls[0] || null,
-    };
+    // آمار تماس‌ها + بررسی تماس تولد در ۳۰ روز اخیر + بی‌پاسخ در یک عبور
+    let birthdayCalledRecently = false;
+    let callsAnswered = 0;
+    let callsMissed = 0;
+    let hasMissedCallResult = false;
+    for (let i = 0; i < myCalls.length; i += 1) {
+      const c = myCalls[i];
+      if (!birthdayCalledRecently && c.topic === 'تماس تولد و آشنایی') {
+        const d = daysBetweenJalali(c.date, today);
+        if (d !== null && d >= 0 && d <= 30) birthdayCalledRecently = true;
+      }
+      if (c.result === 'پاسخ داده شد' || c.result === 'سفارش ثبت شد') callsAnswered += 1;
+      if (c.result === 'بی‌پاسخ' || c.missed) callsMissed += 1;
+      if (c.result === 'بی‌پاسخ') hasMissedCallResult = true;
+    }
+    const callsStats = myCalls.length === 0
+      ? ZERO_CALLS_STATS
+      : {
+          total: myCalls.length,
+          answered: callsAnswered,
+          missed: callsMissed,
+          lastCall: myCalls[0] || null,
+        };
 
     const expertNotes = Array.isArray(cd.notes) ? cd.notes : [];
-    const allNoteText = [cx.note || '', ...expertNotes.map((n) => n.text || '')].join(' ');
-    const hasNoAnswerNote = NO_ANSWER_REGEX.test(allNoteText) || myCalls.some((c) => c.result === 'بی‌پاسخ');
+    let hasNoAnswerNote = hasMissedCallResult;
+    if (!hasNoAnswerNote && (cx.note || expertNotes.length > 0)) {
+      if (cx.note && NO_ANSWER_REGEX.test(cx.note)) {
+        hasNoAnswerNote = true;
+      } else {
+        for (let i = 0; i < expertNotes.length; i += 1) {
+          if (expertNotes[i].text && NO_ANSWER_REGEX.test(expertNotes[i].text)) {
+            hasNoAnswerNote = true;
+            break;
+          }
+        }
+      }
+    }
 
-    const preferredCode =
-      Number(dirRec?.code) >= 1001
-        ? Number(dirRec.code)
-        : Number(myOrders.find((o) => Number(o.customerCode) >= 1001)?.customerCode) || null;
-    const code = crmRepo.ensureCustomerCode(phone, preferredCode);
+    let preferredCode = Number(dirRec?.code) >= 1001 ? Number(dirRec.code) : null;
+    if (!preferredCode) {
+      for (let i = 0; i < myOrders.length; i += 1) {
+        const ccNum = Number(myOrders[i].customerCode);
+        if (ccNum >= 1001) {
+          preferredCode = ccNum;
+          break;
+        }
+      }
+    }
+    const code = custCodesMap[phone] || null;
+    if (!code) codeRequests.push([phone, preferredCode]);
     const hasQuestionnaire = Boolean(cd.questionnaire && Object.values(cd.questionnaire).some(Boolean));
     const hasReferral = Boolean(cd.referredBy || (sourceMask & 16));
+    const displayPhone = `0${phone.slice(2)}`;
+    const noteText = cx.note || dirRec?.notes ? cleanText(cx.note || dirRec?.notes || '', 500) : '';
+    const feedbackText = cd.feedback ? cleanText(cd.feedback, 300) : '';
+    const openReminders = myReminders.length > 0 ? myReminders.filter((r) => !r.done) : EMPTY_ARR;
 
-    profiles.push({
-      phone,
-      displayPhone: formatDisplayPhone(phone),
-      code,
-      name,
-      hasRealName,
-      city,
-      instagram,
-      note: cleanText(cx.note || dirRec?.notes || '', 500),
-      birthday: bParsed,
-      daysToBirthday,
-      age,
-      birthdayCalledRecently,
-      sourceMask,
-      sources,
-      orders: orderSummaries,
-      orderCount,
-      lastOrderDate,
-      daysSinceLastOrder,
-      avgGapDays,
-      grossSales,
-      totalReturns,
-      returnCount,
-      exchangeCount,
-      cancelCount,
-      netSales,
-      orderCostsTotal,
-      manualExpenses,
-      manualCostsTotal,
-      totalCosts,
-      netValue,
-      paymentTotals,
-      totalDeposit: paymentTotals.totalDeposit,
-      totalPaid: paymentTotals.totalPaid,
-      totalRemaining: paymentTotals.totalRemaining,
-      openBalanceOrdersCount: paymentTotals.openBalanceOrdersCount,
-      successfulCount,
-      pointsEligibleAmount,
-      points,
-      tier,
-      tierInfo,
-      nextTier,
-      topProducts: Array.from(productCounts.entries()).sort((a, b) => b[1] - a[1]),
-      topColors: Array.from(colorCounts.entries()).sort((a, b) => b[1] - a[1]),
-      topSizes: Array.from(sizeCounts.entries()).sort((a, b) => b[1] - a[1]),
-      dominantPayment: Array.from(paymentCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || 'unset',
-      taste,
-      hasTaste,
-      expertNotes,
-      feedback: cleanText(cd.feedback, 300),
-      nextCall: cleanText(cd.nextCall, 20),
-      questionnaire: cd.questionnaire || null,
-      hasQuestionnaire,
-      referredBy: cleanText(cd.referredBy, 80),
-      referralsCount: Number(cd.referralsCount) || 0,
-      hasReferral,
-      hasNoAnswerNote,
-      calls: myCalls,
-      callsStats,
-      pbxCalls: myPbx,
-      reminders: myReminders,
-      openReminders: myReminders.filter((r) => !r.done),
-      tags: [],
-      smartNote: '',
-      isBuyer: orderCount > 0,
-      isPhoneOnlyLead: false,
-      isChurnRisk: false,
-      isLapsedBuyer: false,
-      lapsedSubtitle: '',
-    });
+    const profileObj = new CustomerProfile();
+    profileObj.phone = phone;
+    profileObj.displayPhone = displayPhone;
+    profileObj.code = code;
+    profileObj.name = name;
+    profileObj.hasRealName = hasRealName;
+    if (city) profileObj.city = city;
+    if (instagram) profileObj.instagram = instagram;
+    if (noteText) profileObj.note = noteText;
+    profileObj.birthday = bParsed;
+    profileObj.daysToBirthday = daysToBirthday;
+    profileObj.age = age;
+    profileObj.birthdayCalledRecently = birthdayCalledRecently;
+    profileObj.sourceMask = sourceMask;
+    profileObj.sources = sources;
+    profileObj.orders = orderSummaries;
+    profileObj.orderCount = orderCount;
+    profileObj.lastOrderDate = lastOrderDate;
+    profileObj.daysSinceLastOrder = daysSinceLastOrder;
+    profileObj.avgGapDays = avgGapDays;
+    profileObj.grossSales = grossSales;
+    profileObj.totalReturns = totalReturns;
+    profileObj.returnCount = returnCount;
+    profileObj.exchangeCount = exchangeCount;
+    profileObj.cancelCount = cancelCount;
+    profileObj.netSales = netSales;
+    profileObj.orderCostsTotal = orderCostsTotal;
+    profileObj.manualExpenses = manualExpenses.length ? manualExpenses : EMPTY_ARR;
+    profileObj.manualCostsTotal = manualCostsTotal;
+    profileObj.totalCosts = totalCosts;
+    profileObj.netValue = netValue;
+    profileObj.paymentTotals = paymentTotals;
+    profileObj.totalDeposit = paymentTotals.totalDeposit;
+    profileObj.totalPaid = paymentTotals.totalPaid;
+    profileObj.totalRemaining = paymentTotals.totalRemaining;
+    profileObj.openBalanceOrdersCount = paymentTotals.openBalanceOrdersCount;
+    profileObj.successfulCount = successfulCount;
+    profileObj.pointsEligibleAmount = pointsEligibleAmount;
+    profileObj.points = points;
+    profileObj.tier = tier;
+    profileObj.tierInfo = tierInfo;
+    profileObj.nextTier = nextTier;
+    profileObj.taste = taste;
+    profileObj.hasTaste = hasTaste;
+    profileObj.expertNotes = expertNotes.length ? expertNotes : EMPTY_ARR;
+    if (feedbackText) profileObj.feedback = feedbackText;
+    if (cd.nextCall) profileObj.nextCall = cleanText(cd.nextCall, 20);
+    if (cd.questionnaire) profileObj.questionnaire = cd.questionnaire;
+    profileObj.hasQuestionnaire = hasQuestionnaire;
+    if (cd.referredBy) profileObj.referredBy = cleanText(cd.referredBy, 80);
+    profileObj.referralsCount = Number(cd.referralsCount) || 0;
+    profileObj.hasReferral = hasReferral;
+    profileObj.hasNoAnswerNote = hasNoAnswerNote;
+    profileObj.calls = myCalls.length ? myCalls : EMPTY_ARR;
+    profileObj.callsStats = callsStats;
+    profileObj.pbxCalls = myPbx.length ? myPbx : EMPTY_ARR;
+    profileObj.reminders = myReminders.length ? myReminders : EMPTY_ARR;
+    profileObj.openReminders = openReminders;
+    profileObj.isBuyer = orderCount > 0;
+    profileObj._codeStr = code ? String(code) : '';
+    profileObj._todayRef = today;
+    profiles.push(profileObj);
+  }
+
+  if (codeRequests.length > 0) {
+    crmRepo.ensureCustomerCodesBatch(codeRequests);
+    for (let i = 0; i < profiles.length; i += 1) {
+      const p = profiles[i];
+      if (!p.code) {
+        p.code = custCodesMap[p.phone] || null;
+        p._codeStr = p.code ? String(p.code) : '';
+      }
+    }
+  } else if (orderCodesChanged) {
+    crmRepo.flushCodes();
   }
 
   // محاسبه آستانه ۲۰٪ بالای مشتریان چندسفارشه (برچسب «پرخرید»)
-  const multiOrderSales = profiles
-    .filter((p) => p.orderCount > 1)
-    .map((p) => p.netSales)
-    .sort((a, b) => b - a);
+  const multiOrderSales = [];
+  for (let i = 0; i < profiles.length; i += 1) {
+    if (profiles[i].orderCount > 1) multiOrderSales.push(profiles[i].netSales);
+  }
+  multiOrderSales.sort((a, b) => b - a);
   const bigSpenderThreshold =
     multiOrderSales.length >= 5
       ? multiOrderSales[Math.max(0, Math.floor(multiOrderSales.length * 0.2) - 1)]
       : Infinity;
 
-  // محاسبه برچسب‌های خودکار و یادداشت هوشمند
-  for (const p of profiles) {
+  // محاسبه برچسب‌های خودکار
+  for (let i = 0; i < profiles.length; i += 1) {
+    const p = profiles[i];
     const tags = [];
     if (p.isBuyer) {
-      tags.push({ key: p.tier, label: p.tier, tone: p.tier === 'Gold' ? 'gold' : p.tier === 'Pro' ? 'info' : 'muted' });
+      tags.push(p.tier === 'Gold' ? TAG_GOLD : p.tier === 'Pro' ? TAG_PRO : TAG_VIP);
     }
 
     const isPhoneOnly = !p.isBuyer && !p.hasRealName && !p.birthday.mmdd && !p.city && !p.hasQuestionnaire && !p.hasReferral;
     p.isPhoneOnlyLead = isPhoneOnly;
 
     if (isPhoneOnly) {
-      tags.push({ key: 'phone_lead', label: 'سرنخ (فقط شماره)', tone: 'muted' });
+      tags.push(TAG_PHONE_LEAD);
     } else if (!p.isBuyer) {
-      tags.push({ key: 'contact', label: 'مخاطب (غیرخریدار)', tone: 'info' });
+      tags.push(TAG_CONTACT);
     }
 
     if (p.orderCount > 1 && p.netSales >= bigSpenderThreshold) {
-      tags.push({ key: 'big_spender', label: 'پرخرید', tone: 'gold' });
+      tags.push(TAG_BIG_SPENDER);
     }
     if (p.orderCount >= 3) {
-      tags.push({ key: 'loyal', label: 'وفادار', tone: 'ok' });
+      tags.push(TAG_LOYAL);
     }
     if (p.orderCount === 1 && p.daysSinceLastOrder !== null && p.daysSinceLastOrder <= 30) {
-      tags.push({ key: 'new', label: 'جدید', tone: 'ok' });
+      tags.push(TAG_NEW);
     }
 
     const churnLimit = Math.max(60, Math.round((p.avgGapDays || 40) * 1.5));
     if (p.orderCount > 1 && p.daysSinceLastOrder !== null && p.daysSinceLastOrder > churnLimit) {
       p.isChurnRisk = true;
-      tags.push({ key: 'churn', label: 'در خطر ریزش', tone: 'bad' });
+      tags.push(TAG_CHURN);
     }
 
     // «خریدار قدیمی»: دقیقاً حداقل ۲ خرید غیرکنسلی و بیش از lapsedBuyerDays روز از آخرین خرید گذشته
     if (p.orderCount >= 2 && p.daysSinceLastOrder !== null && p.daysSinceLastOrder > lapsedDays) {
       p.isLapsedBuyer = true;
-      p.lapsedSubtitle = `${faNumber(p.orderCount)} بار خرید کرده، ${faNumber(p.daysSinceLastOrder)} روز است نیامده`;
-      tags.push({ key: 'lapsed_buyer', label: 'خریدار قدیمی', tone: 'warn' });
+      tags.push(TAG_LAPSED);
     }
 
     if (p.returnCount > 0 || p.exchangeCount > 0) {
-      tags.push({ key: 'ret_ex', label: 'مرجوعی / تعویض', tone: 'warn' });
+      tags.push(TAG_RET_EX);
     }
     if (!p.isBuyer && (p.hasQuestionnaire || p.hasReferral)) {
-      tags.push({ key: 'sales_lead', label: 'سرنخ فروش', tone: 'gold' });
+      tags.push(TAG_SALES_LEAD);
     }
     if (p.hasQuestionnaire) {
-      tags.push({ key: 'questionnaire', label: 'پرسشنامه', tone: 'info' });
+      tags.push(TAG_QUEST);
     }
     if (p.hasReferral) {
-      tags.push({ key: 'referred', label: 'معرفی‌شده', tone: 'info' });
+      tags.push(TAG_REFERRED);
     }
 
     p.tags = tags;
-    p.smartNote = buildSmartNote(p, today);
   }
 
   return profiles;
@@ -1556,8 +2203,37 @@ function buildSmartNote(p, today) {
 
 /* ---------- ساخت صف تماس روزانه اپراتور (۸ قانون دقیق بخش ۸) ---------- */
 
+const PROFILE_SEARCH_INDEX_CACHE = new WeakMap();
+
+export function getProfileSearchIndex(profiles) {
+  if (!Array.isArray(profiles)) {
+    return { byPhone: new Map(), byCode: new Map() };
+  }
+  const cached = PROFILE_SEARCH_INDEX_CACHE.get(profiles);
+  if (cached) return cached;
+  const byPhone = new Map();
+  const byCode = new Map();
+  for (let i = 0; i < profiles.length; i += 1) {
+    const p = profiles[i];
+    if (p.phone) byPhone.set(p.phone, p);
+    if (p._codeStr) byCode.set(p._codeStr, p);
+    else if (p.code) byCode.set(String(p.code), p);
+  }
+  const idx = { byPhone, byCode };
+  PROFILE_SEARCH_INDEX_CACHE.set(profiles, idx);
+  return idx;
+}
+
+const CALL_QUEUE_CACHE = new WeakMap();
+
 export function buildDailyCallQueue(profiles) {
   const today = toJalaliISO();
+  if (Array.isArray(profiles)) {
+    const hit = CALL_QUEUE_CACHE.get(profiles);
+    if (hit && hit.today === today && hit.ver === crmRepo.version) {
+      return hit.value;
+    }
+  }
   const buckets = {
     birthday: [],
     reminder: [],
@@ -1721,6 +2397,9 @@ export function buildDailyCallQueue(profiles) {
 
   buckets.churn.sort((a, b) => (b.netSales || 0) - (a.netSales || 0));
   buckets.lapsed.sort((a, b) => (b.netSales || 0) - (a.netSales || 0));
+  if (Array.isArray(profiles)) {
+    CALL_QUEUE_CACHE.set(profiles, { today, ver: crmRepo.version, value: buckets });
+  }
   return buckets;
 }
 

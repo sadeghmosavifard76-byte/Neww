@@ -3,40 +3,123 @@
  */
 
 import { esc } from '../core/security.js';
-import { faNumber, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali } from '../core/jalali.js';
-import { buildAllCustomerProfiles } from '../core/crmEngine.js';
-import { renderPhoneLookupResults } from './phoneLookup.js';
+import { faNumber, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali, toJalaliISO } from '../core/jalali.js';
+
+let TODAY_STATS_CACHE = { key: '', value: null };
+
+export function computeTodayStats(state, metaCounts = null) {
+  const orders = state.orders || [];
+  const calls = state.calls || [];
+  const linkOrders = state.linkOrders || [];
+  const customers = state.customers || [];
+  const ordersHistoryLoaded = !metaCounts || metaCounts.ordersHistoryLoaded !== false;
+  const callsLoaded = !metaCounts || metaCounts.callsLoaded !== false;
+  const customersLoaded = !metaCounts || metaCounts.customersLoaded !== false;
+  const todayIso = toJalaliISO();
+  const key = `${state.rev}|${state.updatedAt}|${orders.length}|${calls.length}|${linkOrders.length}|${customers.length}|${ordersHistoryLoaded ? 1 : 0}|${callsLoaded ? 1 : 0}|${customersLoaded ? 1 : 0}|${todayIso}`;
+  if (TODAY_STATS_CACHE.value && TODAY_STATS_CACHE.key === key) {
+    return TODAY_STATS_CACHE.value;
+  }
+
+  let activeCount = ordersHistoryLoaded ? 0 : metaCounts?.historyActiveCount || 0;
+  let unshippedCount = 0;
+  let unshippedTotal = 0;
+  let unnotifiedBarcodesCount = 0;
+  let totalSales = ordersHistoryLoaded ? 0 : metaCounts?.historySales || 0;
+  const topUnshipped = [];
+
+  for (let i = 0; i < orders.length; i += 1) {
+    const o = orders[i];
+    if (o.archived) continue;
+    activeCount += 1;
+    const amt = Number(o.amount) || 0;
+    if (o.status !== 'cancelled') totalSales += amt;
+    if (o.status === 'pending' || o.status === 'packing') {
+      unshippedCount += 1;
+      unshippedTotal += amt;
+      if (topUnshipped.length < 2) topUnshipped.push(o);
+    }
+    if (o.barcode && !o.barcodeNotified) unnotifiedBarcodesCount += 1;
+  }
+
+  let openFollowUpsCount = 0;
+  let topFollowUps = [];
+  if (callsLoaded) {
+    for (let i = 0; i < calls.length; i += 1) {
+      const c = calls[i];
+      if (!c.followUpDone && (c.followUpDate || c.missed)) {
+        openFollowUpsCount += 1;
+        if (topFollowUps.length < 2) topFollowUps.push(c);
+      }
+    }
+  } else {
+    openFollowUpsCount = metaCounts?.openFollowUpsCount || 0;
+    topFollowUps = Array.isArray(metaCounts?.topFollowUps) ? metaCounts.topFollowUps : [];
+  }
+
+  let newLinkOrdersCount = 0;
+  for (let i = 0; i < linkOrders.length; i += 1) {
+    if (linkOrders[i].status === 'new') newLinkOrdersCount += 1;
+  }
+
+  let upcomingBirthdays = [];
+  if (customersLoaded) {
+    for (let i = 0; i < customers.length; i += 1) {
+      const c = customers[i];
+      if (c.archived || !c.birthday) continue;
+      const daysLeft = daysUntilJalaliBirthday(c.birthday);
+      if (daysLeft !== null && daysLeft <= 7) {
+        upcomingBirthdays.push({ ...c, daysLeft });
+      }
+    }
+    upcomingBirthdays.sort((a, b) => a.daysLeft - b.daysLeft);
+  } else if (metaCounts?.bdaysDate === todayIso && Array.isArray(metaCounts.upcomingBirthdays)) {
+    upcomingBirthdays = metaCounts.upcomingBirthdays;
+  }
+
+  const value = {
+    activeCount,
+    unshippedCount,
+    unshippedTotal,
+    unnotifiedBarcodesCount,
+    totalSales,
+    topUnshipped,
+    openFollowUpsCount,
+    topFollowUps,
+    newLinkOrdersCount,
+    upcomingBirthdays,
+    topBirthdays: upcomingBirthdays.slice(0, 2),
+  };
+  TODAY_STATS_CACHE = { key, value };
+  return value;
+}
 
 export function renderTodayView(root, ctx) {
   const state = ctx.store.getState();
-  const activeOrders = state.orders.filter((o) => !o.archived);
-  const unshipped = activeOrders.filter((o) => o.status === 'pending' || o.status === 'packing');
-  const unnotifiedBarcodes = activeOrders.filter((o) => o.barcode && !o.barcodeNotified);
-  const openFollowUps = state.calls.filter((c) => !c.followUpDone && (c.followUpDate || c.missed));
-  const newLinkOrders = state.linkOrders.filter((l) => l.status === 'new');
-  const upcomingBirthdays = state.customers
-    .filter((c) => !c.archived && c.birthday)
-    .map((c) => ({ ...c, daysLeft: daysUntilJalaliBirthday(c.birthday) }))
-    .filter((c) => c.daysLeft !== null && c.daysLeft <= 7)
-    .sort((a, b) => a.daysLeft - b.daysLeft);
-
-  const totalSales = activeOrders
-    .filter((o) => o.status !== 'cancelled')
-    .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
-
-  const topUnshipped = unshipped.slice(0, 2);
-  const topBirthdays = upcomingBirthdays.slice(0, 2);
-  const topFollowUps = openFollowUps.slice(0, 2);
+  const metaCounts = ctx.store.getMetaCounts?.() || null;
+  const {
+    activeCount,
+    unshippedCount,
+    unshippedTotal,
+    unnotifiedBarcodesCount,
+    totalSales,
+    topUnshipped,
+    openFollowUpsCount,
+    topFollowUps,
+    newLinkOrdersCount,
+    upcomingBirthdays,
+    topBirthdays,
+  } = computeTodayStats(state, metaCounts);
 
   root.innerHTML = `
     <section class="hero-banner today-hero today-hero-compact">
       <div class="today-hero-copy">
         <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} 👑</h2>
-        <p>${esc(todayLongPersian())} · ${faNumber(unshipped.length)} ارسال‌نشده</p>
+        <p>${esc(todayLongPersian())} · ${faNumber(unshippedCount)} ارسال‌نشده</p>
       </div>
       ${
-        newLinkOrders.length
-          ? `<button type="button" class="btn btn-gold btn-sm" data-today-act="open-links">🔗 ${faNumber(newLinkOrders.length)} لینک جدید</button>`
+        newLinkOrdersCount
+          ? `<button type="button" class="btn btn-gold btn-sm" data-today-act="open-links">🔗 ${faNumber(newLinkOrdersCount)} لینک جدید</button>`
           : ''
       }
     </section>
@@ -59,24 +142,24 @@ export function renderTodayView(root, ctx) {
       <button type="button" class="kpi-card hero-kpi" data-today-act="go-analytics">
         <span class="kpi-label">فروش فعال</span>
         <strong class="kpi-value">${formatToman(totalSales)}</strong>
-        <span class="kpi-sub">${faNumber(activeOrders.length)} سفارش</span>
+        <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
       </button>
 
       <button type="button" class="kpi-card warn" data-today-act="go-packing">
         <span class="kpi-label">ارسال‌نشده</span>
-        <strong class="kpi-value">${faNumber(unshipped.length)}</strong>
-        <span class="kpi-sub">${formatToman(unshipped.reduce((s, o) => s + (o.amount || 0), 0))}</span>
+        <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
+        <span class="kpi-sub">${formatToman(unshippedTotal)}</span>
       </button>
 
       <button type="button" class="kpi-card info" data-today-act="notify-barcodes">
         <span class="kpi-label">بارکد منتظر پیام</span>
-        <strong class="kpi-value">${faNumber(unnotifiedBarcodes.length)}</strong>
+        <strong class="kpi-value">${faNumber(unnotifiedBarcodesCount)}</strong>
         <span class="kpi-sub">صف پیامک بارکد</span>
       </button>
 
       <button type="button" class="kpi-card bad" data-today-act="go-crm">
         <span class="kpi-label">پیگیری و تماس</span>
-        <strong class="kpi-value">${faNumber(openFollowUps.length)}</strong>
+        <strong class="kpi-value">${faNumber(openFollowUpsCount)}</strong>
         <span class="kpi-sub">صف تماس امروز</span>
       </button>
     </section>
@@ -88,7 +171,7 @@ export function renderTodayView(root, ctx) {
       </button>
       <button type="button" class="quick-tile" data-today-act="go-packing">
         <span class="quick-tile-ic">📦</span>
-        <span>ارسال (${faNumber(unshipped.length)})</span>
+        <span>ارسال (${faNumber(unshippedCount)})</span>
       </button>
       <button type="button" class="quick-tile" data-today-act="import-excel">
         <span class="quick-tile-ic">📥</span>
@@ -110,7 +193,7 @@ export function renderTodayView(root, ctx) {
     <div class="two-col today-lists">
       <details class="panel today-list-panel od-acc" ${topUnshipped.length ? 'open' : ''}>
         <summary class="panel-header">
-          <h3>📦 سفارش‌های فوری (${faNumber(unshipped.length)})</h3>
+          <h3>📦 سفارش‌های فوری (${faNumber(unshippedCount)})</h3>
           <button type="button" class="btn btn-sm btn-soft" data-today-act="go-orders">همه سفارش‌ها</button>
         </summary>
         <div class="mt-2">
@@ -139,7 +222,7 @@ export function renderTodayView(root, ctx) {
 
       <details class="panel today-list-panel od-acc" ${topBirthdays.length || topFollowUps.length ? 'open' : ''}>
         <summary class="panel-header">
-          <h3>🎂 تولدها و پیگیری‌های امروز (${faNumber(upcomingBirthdays.length + openFollowUps.length)})</h3>
+          <h3>🎂 تولدها و پیگیری‌های امروز (${faNumber(upcomingBirthdays.length + openFollowUpsCount)})</h3>
           <button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">ارتباط با مشتری</button>
         </summary>
         <div class="stack gap-xs mt-2">
@@ -215,25 +298,48 @@ export function renderTodayView(root, ctx) {
   const lookupClear = root.querySelector('#today-phone-lookup-clear');
   if (lookupInput && lookupResults) {
     let cachedProfiles = null;
-    const runLookup = () => {
+    let cachedProfilesRev = -1;
+    let lookupModsPromise = null;
+    let lookupTimer = null;
+    const runLookup = async () => {
       const val = lookupInput.value;
       if (lookupClear) lookupClear.hidden = !val.trim();
       if (!val.trim()) {
         lookupResults.innerHTML = '';
         return;
       }
-      if (!cachedProfiles) cachedProfiles = buildAllCustomerProfiles(ctx.store.getState());
-      renderPhoneLookupResults(lookupResults, val, cachedProfiles, ctx);
+      if (!lookupModsPromise) {
+        lookupModsPromise = Promise.all([
+          import('../core/crmEngine.js'),
+          import('./phoneLookup.js'),
+          ctx.store.ensureSectionsLoaded?.(['orders', 'customers', 'calls']),
+        ]);
+      }
+      const [crmMod, lookupMod] = await lookupModsPromise;
+      const curState = ctx.store.getState();
+      if (!cachedProfiles || cachedProfilesRev !== curState.rev) {
+        cachedProfiles = crmMod.buildAllCustomerProfiles(curState);
+        cachedProfilesRev = curState.rev;
+      }
+      if (lookupInput.value !== val) return;
+      lookupMod.renderPhoneLookupResults(lookupResults, val, cachedProfiles, ctx);
     };
-    lookupInput.addEventListener('input', runLookup);
+    lookupInput.addEventListener('input', () => {
+      if (lookupClear) lookupClear.hidden = !lookupInput.value.trim();
+      clearTimeout(lookupTimer);
+      lookupTimer = setTimeout(runLookup, 200);
+    });
     lookupInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
+        clearTimeout(lookupTimer);
+        runLookup();
         const firstOpen = lookupResults.querySelector('[data-lookup-open]');
         if (firstOpen) firstOpen.click();
       }
     });
     lookupClear?.addEventListener('click', () => {
+      clearTimeout(lookupTimer);
       lookupInput.value = '';
       runLookup();
       lookupInput.focus();
@@ -246,18 +352,21 @@ export function renderTodayView(root, ctx) {
 
   root.querySelectorAll('[data-today-bday]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const cus = state.customers.find((c) => c.id === btn.dataset.todayBday);
+      const cus =
+        state.customers.find((c) => c.id === btn.dataset.todayBday) ||
+        topBirthdays.find((c) => c.id === btn.dataset.todayBday);
       if (cus) ctx.actions.openMessageCenter({ phone: cus.phone, name: cus.name, templateId: 'tpl_birthday' });
     });
   });
 
   root.querySelectorAll('[data-today-done-call]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const id = btn.dataset.todayDoneCall;
+      await ctx.store.ensureSectionsLoaded?.(['calls']);
       ctx.store.update((s) => {
         const item = s.calls.find((c) => c.id === id);
         if (item) item.followUpDone = true;
-      }, 'تکمیل پیگیری تماس از صفحه امروز');
+      }, 'تکمیل پیگیری تماس از صفحه امروز', ['calls']);
       ctx.toast('پیگیری تماس انجام‌شده ثبت شد.', 'ok');
     });
   });

@@ -82,8 +82,16 @@ export function sanitizeCsvCell(value) {
  * @returns {T}
  */
 export function safeJsonParse(raw, fallback) {
-  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  if (typeof raw !== 'string' || !raw.length) return fallback;
   try {
+    if (
+      !raw.includes('__proto__') &&
+      !raw.includes('constructor') &&
+      !raw.includes('prototype') &&
+      !raw.includes('\\u00')
+    ) {
+      return JSON.parse(raw);
+    }
     return JSON.parse(raw, (key, val) => {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
         return undefined;
@@ -101,8 +109,16 @@ export function safeJsonParse(raw, fallback) {
  * @param {number} maxLen
  * @returns {string}
  */
+const CLEAN_TEXT_DIRTY_RE = /[\u0000-\u001F\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]| {2}/;
+
 export function cleanText(value, maxLen = 200) {
-  return String(value ?? '')
+  if (value === null || value === undefined || value === '') return '';
+  const s = typeof value === 'string' ? value : String(value);
+  if (!CLEAN_TEXT_DIRTY_RE.test(s)) {
+    const t = s.trim();
+    return t.length > maxLen ? t.slice(0, maxLen) : t;
+  }
+  return s
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .replace(/\s+/g, ' ')
     .trim()

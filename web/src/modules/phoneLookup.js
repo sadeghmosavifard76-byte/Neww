@@ -15,6 +15,7 @@ import {
 } from '../core/jalali.js';
 import {
   buildAllCustomerProfiles,
+  getProfileSearchIndex,
   toCanonicalPhone,
   formatDisplayPhone,
 } from '../core/crmEngine.js';
@@ -33,18 +34,23 @@ export function findProfilesByPhoneOrQuery(allProfiles, rawInput, maxResults = 6
   const latin = toLatinDigits(trimmed);
   const digitsOnly = latin.replace(/\D/g, '');
   const exactCanon = toCanonicalPhone(trimmed);
+  const idx = getProfileSearchIndex(allProfiles);
 
-  // ۱) تطابق دقیق شماره کامل
+  // ۱) تطابق دقیق شماره کامل (O(1) از روی اندیس)
   if (exactCanon) {
-    const exact = allProfiles.find((p) => p.phone === exactCanon);
+    const exact = idx.byPhone.get(exactCanon);
     if (exact) return [exact];
   }
 
   // ۲) تطابق با بخشی از شماره (حداقل ۳ رقم)
   if (digitsOnly.length >= 3) {
-    const byDigits = allProfiles.filter(
-      (p) => p.displayPhone.includes(digitsOnly) || p.phone.includes(digitsOnly)
-    );
+    const byDigits = [];
+    for (let i = 0; i < allProfiles.length; i += 1) {
+      const p = allProfiles[i];
+      if ((p.displayPhone && p.displayPhone.includes(digitsOnly)) || (p.phone && p.phone.includes(digitsOnly))) {
+        byDigits.push(p);
+      }
+    }
     if (byDigits.length) {
       return byDigits
         .sort((a, b) => b.netSales - a.netSales || b.orderCount - a.orderCount)
@@ -55,11 +61,21 @@ export function findProfilesByPhoneOrQuery(allProfiles, rawInput, maxResults = 6
   // ۳) تطابق با نام یا کد مشتری
   const q = normalizePersian(trimmed);
   if (q.length < 2) return [];
-  return allProfiles
-    .filter((p) => {
-      if (String(p.code) === latin) return true;
-      return normalizePersian(`${p.name} ${p.city} ${p.instagram}`).includes(q);
-    })
+  const exactByCode = idx.byCode.get(latin);
+  const matched = [];
+  for (let i = 0; i < allProfiles.length; i += 1) {
+    const p = allProfiles[i];
+    if (p === exactByCode || String(p.code) === latin) {
+      matched.push(p);
+      continue;
+    }
+    const hay =
+      p._nameCityIgHay !== undefined
+        ? p._nameCityIgHay
+        : (p._nameCityIgHay = normalizePersian(`${p.name || ''} ${p.city || ''} ${p.instagram || ''}`));
+    if (hay.includes(q)) matched.push(p);
+  }
+  return matched
     .sort((a, b) => b.netSales - a.netSales || b.orderCount - a.orderCount)
     .slice(0, maxResults);
 }
@@ -279,12 +295,18 @@ export function openQuickPhoneLookupModal(ctx, initialQuery = '') {
     onMount(body, close) {
       const inp = body.querySelector('#qpl-input');
       const resEl = body.querySelector('#qpl-results');
+      let qplTimer = null;
       const run = () => renderPhoneLookupResults(resEl, inp.value, allProfiles, ctx, close);
 
-      inp.addEventListener('input', run);
+      inp.addEventListener('input', () => {
+        clearTimeout(qplTimer);
+        qplTimer = setTimeout(run, 200);
+      });
       inp.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
+          clearTimeout(qplTimer);
+          run();
           const firstOpen = resEl.querySelector('[data-lookup-open]');
           if (firstOpen) firstOpen.click();
         }

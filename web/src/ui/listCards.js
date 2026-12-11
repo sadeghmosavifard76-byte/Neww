@@ -122,32 +122,19 @@ export function renderEntityCard({
   bodyHtml = '',
   actionsHtml = '',
 } = {}) {
-  const safeTone = ['ok', 'warn', 'bad', 'info', 'gold', 'muted'].includes(tone) ? tone : 'muted';
-  const metaClean = (metaItems || []).filter(Boolean);
+  const safeTone = tone === 'ok' || tone === 'warn' || tone === 'bad' || tone === 'info' || tone === 'gold' ? tone : 'muted';
+  let metaHtml = '';
+  if (metaItems && metaItems.length) {
+    let first = true;
+    for (let i = 0; i < metaItems.length; i += 1) {
+      const m = metaItems[i];
+      if (!m) continue;
+      if (!first) metaHtml += '<span class="u-meta-dot" aria-hidden="true">·</span>';
+      metaHtml += `<span class="u-meta-item">${m}</span>`;
+      first = false;
+    }
+    if (metaHtml) metaHtml = `<div class="u-card-meta">${metaHtml}</div>`;
+  }
 
-  return `
-    <article class="u-card tone-${safeTone} ${classes}" ${attrs}>
-      <div class="u-card-head">
-        <div class="u-card-head-main">
-          ${leadingHtml}
-          ${codeHtml}
-          <div class="u-card-title-wrap">
-            <span class="u-card-title">${titleHtml}</span>
-            ${badgeHtml}
-          </div>
-        </div>
-        ${statusHtml ? `<div class="u-card-status">${statusHtml}</div>` : ''}
-      </div>
-      ${
-        metaClean.length
-          ? `<div class="u-card-meta">${metaClean.map((m) => `<span class="u-meta-item">${m}</span>`).join('<span class="u-meta-dot" aria-hidden="true">·</span>')}</div>`
-          : ''
-      }
-      ${highlightHtml ? `<div class="u-card-highlight">${highlightHtml}</div>` : ''}
-      ${financeHtml ? `<div class="u-card-fin">${financeHtml}</div>` : ''}
-      ${stripHtml ? `<div class="u-card-strip">${stripHtml}</div>` : ''}
-      ${bodyHtml}
-      ${actionsHtml ? `<div class="u-card-actions">${actionsHtml}</div>` : ''}
-    </article>
-  `;
+  return `<article class="u-card tone-${safeTone} ${classes}" ${attrs}><div class="u-card-head"><div class="u-card-head-main">${leadingHtml}${codeHtml}<div class="u-card-title-wrap"><span class="u-card-title">${titleHtml}</span>${badgeHtml}</div></div>${statusHtml ? `<div class="u-card-status">${statusHtml}</div>` : ''}</div>${metaHtml}${highlightHtml ? `<div class="u-card-highlight">${highlightHtml}</div>` : ''}${financeHtml ? `<div class="u-card-fin">${financeHtml}</div>` : ''}${stripHtml ? `<div class="u-card-strip">${stripHtml}</div>` : ''}${bodyHtml}${actionsHtml ? `<div class="u-card-actions">${actionsHtml}</div>` : ''}</article>`;
 }

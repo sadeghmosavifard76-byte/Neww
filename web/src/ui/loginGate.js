@@ -61,9 +61,21 @@ export function requireLogin() {
       resolve();
     };
     const doLogin = async (email, pass) => {
-      await getActiveAdapter().login(email, pass);
-      btn.textContent = 'در حال دریافت اطلاعات…';
-      try { await getActiveAdapter().pull(); } catch { /* اگر خالی بود مشکلی نیست */ }
+      const adapter = getActiveAdapter();
+      await adapter.login(email, pass);
+      const st = store.getState();
+      const hasLocal = (st.orders?.length || 0) > 4 || (st.rev || 1) > 1;
+      if (hasLocal) {
+        // نمایش فوری داده‌های محلی و دریافت دلتا در پس‌زمینه بدون مسدود کردن شروع
+        adapter.pullSection?.('today').catch(() => {});
+      } else {
+        btn.textContent = 'در حال دریافت اطلاعات…';
+        try {
+          await (adapter.pullSection ? adapter.pullSection('today') : adapter.pull());
+        } catch {
+          /* اگر خالی بود مشکلی نیست */
+        }
+      }
     };
     if (A && A.biometricEnabled()) {
       bioBtn.hidden = false;

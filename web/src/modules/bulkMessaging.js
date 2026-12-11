@@ -145,9 +145,13 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
   let queueIdx = 0;
   let sentSet = new Set();
 
+  const BULK_POOL_PAGE_SIZE = 50;
+  let poolLimit = BULK_POOL_PAGE_SIZE;
+
   const syncPool = () => {
     const nextPool = buildRecipientPool(segment);
     selectedPhones = new Set(nextPool.map((r) => r.canonPhone));
+    poolLimit = BULK_POOL_PAGE_SIZE;
     return nextPool;
   };
 
@@ -428,6 +432,7 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
             ${
               pool.length
                 ? pool
+                    .slice(0, poolLimit)
                     .map(
                       (r) => `
                   <label class="toolbar justify-between item-check-row">
@@ -441,6 +446,13 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
                   </label>`
                     )
                     .join('')
+                  + (
+                    pool.length > poolLimit
+                      ? `<div class="toolbar justify-center mt-2">
+                           <button type="button" class="btn btn-sm" id="bulk-pool-more">نمایش بیشتر (${faNumber(pool.length - poolLimit)} مخاطب دیگر)</button>
+                         </div>`
+                      : ''
+                  )
                 : '<p class="muted small">مخاطبی در این دسته‌بندی یافت نشد.</p>'
             }
           </div>
@@ -542,6 +554,11 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
         promoPhotos = await listPromoPhotos();
         renderModal(bodyEl, closeDialog);
       });
+    });
+
+    bodyEl.querySelector('#bulk-pool-more')?.addEventListener('click', () => {
+      poolLimit += BULK_POOL_PAGE_SIZE;
+      renderModal(bodyEl, closeDialog);
     });
 
     bodyEl.querySelector('#bulk-sel-all')?.addEventListener('click', () => {

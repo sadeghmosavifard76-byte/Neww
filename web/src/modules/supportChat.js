@@ -44,10 +44,13 @@ function formatMsgTime(ts) {
 }
 
 export function openSupportChatModal(ctx = null) {
+  const SUP_PAGE_SIZE = 50;
   const initialThreads = store.getState().supportChat?.threads || [];
   let activeThreadId = initialThreads[0]?.id || '';
   let mobileView = initialThreads.length ? 'list' : 'chat'; // 'list' | 'chat' | 'new'
   let filterStatus = 'all'; // 'all' | 'open' | 'resolved'
+  let threadsLimit = SUP_PAGE_SIZE;
+  let msgLimit = SUP_PAGE_SIZE;
 
   const renderModal = (bodyEl, close) => {
     const state = store.getState();
@@ -87,6 +90,7 @@ export function openSupportChatModal(ctx = null) {
           ${
             visibleThreads.length
               ? visibleThreads
+                  .slice(0, threadsLimit)
                   .map((t) => {
                     const lastMsg = t.messages?.[t.messages.length - 1] || null;
                     const tInit = (t.customerName || 'م').trim().charAt(0) || 'م';
@@ -114,6 +118,13 @@ export function openSupportChatModal(ctx = null) {
                     `;
                   })
                   .join('')
+                + (
+                  visibleThreads.length > threadsLimit
+                    ? `<div class="toolbar justify-center mt-2">
+                         <button type="button" class="btn btn-sm" id="sup-threads-more">نمایش بیشتر (${faNumber(visibleThreads.length - threadsLimit)} گفتگو)</button>
+                       </div>`
+                    : ''
+                )
               : '<div class="fs-empty-pane"><strong>گفتگویی یافت نشد</strong><span>با دکمه «＋ جدید» گفتگوی جدید بسازید.</span></div>'
           }
         </div>
@@ -192,11 +203,23 @@ export function openSupportChatModal(ctx = null) {
           }
 
           <div class="fs-chat-feed" id="sup-feed">
-            ${
-              (current.messages || []).length
-                ? current.messages
-                    .map(
-                      (m) => `
+            ${(() => {
+              const msgs = current.messages || [];
+              if (!msgs.length) {
+                return '<div class="fs-empty-pane"><strong>هنوز پیامی ثبت نشده است</strong><span>پاسخ خود را در نوار پایین بنویسید یا از پاسخ‌های آماده انتخاب کنید.</span></div>';
+              }
+              const visibleMsgs = msgs.length > msgLimit ? msgs.slice(-msgLimit) : msgs;
+              const moreBtn =
+                msgs.length > visibleMsgs.length
+                  ? `<div class="toolbar justify-center mb-2">
+                       <button type="button" class="btn btn-sm" id="sup-msg-more">نمایش پیام‌های قدیمی‌تر (${faNumber(msgs.length - visibleMsgs.length)} پیام دیگر)</button>
+                     </div>`
+                  : '';
+              return (
+                moreBtn +
+                visibleMsgs
+                  .map(
+                    (m) => `
                   <div class="fs-bubble ${m.from === 'agent' ? 'is-self' : 'is-peer'}">
                     <div class="fs-bubble-meta">
                       <strong>${m.from === 'agent' ? esc(m.sender || state.settings.operatorName || 'کارشناس') : esc(current.customerName)}</strong>
@@ -204,10 +227,10 @@ export function openSupportChatModal(ctx = null) {
                     </div>
                     <div class="fs-bubble-text">${esc(m.text)}</div>
                   </div>`
-                    )
-                    .join('')
-                : '<div class="fs-empty-pane"><strong>هنوز پیامی ثبت نشده است</strong><span>پاسخ خود را در نوار پایین بنویسید یا از پاسخ‌های آماده انتخاب کنید.</span></div>'
-            }
+                  )
+                  .join('')
+              );
+            })()}
           </div>
 
           <div class="fs-quick-strip" aria-label="پاسخ‌های آماده کارشناس">
@@ -277,9 +300,20 @@ export function openSupportChatModal(ctx = null) {
 
     bodyEl.querySelector('#sup-close-fs')?.addEventListener('click', close);
 
+    bodyEl.querySelector('#sup-threads-more')?.addEventListener('click', () => {
+      threadsLimit += SUP_PAGE_SIZE;
+      renderModal(bodyEl, close);
+    });
+
+    bodyEl.querySelector('#sup-msg-more')?.addEventListener('click', () => {
+      msgLimit += SUP_PAGE_SIZE;
+      renderModal(bodyEl, close);
+    });
+
     bodyEl.querySelectorAll('[data-sup-flt]').forEach((btn) => {
       btn.addEventListener('click', () => {
         filterStatus = btn.dataset.supFlt;
+        threadsLimit = SUP_PAGE_SIZE;
         renderModal(bodyEl, close);
       });
     });
@@ -288,6 +322,7 @@ export function openSupportChatModal(ctx = null) {
       btn.addEventListener('click', () => {
         activeThreadId = btn.dataset.supThread;
         mobileView = 'chat';
+        msgLimit = SUP_PAGE_SIZE;
         renderModal(bodyEl, close);
       });
     });

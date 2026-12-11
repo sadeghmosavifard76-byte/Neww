@@ -5,84 +5,179 @@
 import { esc } from '../core/security.js';
 import { faNumber, formatToman, normalizePhone, displayJalali } from '../core/jalali.js';
 import { ordersMetaRepo, WORK_STATUSES, SHIP_STATUSES } from '../core/ordersEngine.js';
+import { crmRepo } from '../core/crmEngine.js';
 import { renderBarList } from '../ui/feedback.js';
 
 let rangeFrom = '';
 let rangeTo = '';
 
-function countBy(items, keyFn) {
-  const map = new Map();
-  for (const item of items) {
-    const k = keyFn(item) || 'نامشخص';
-    map.set(k, (map.get(k) || 0) + 1);
-  }
-  return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+let ANALYTICS_CACHE = { key: '', value: null };
+
+export function clearAnalyticsCache() {
+  ANALYTICS_CACHE = { key: '', value: null };
 }
 
-export function renderAnalyticsView(root, ctx) {
-  const state = ctx.store.getState();
-  ordersMetaRepo.ensureOrderCodes(state.orders);
-  const orders = state.orders
-    .map((o) => ordersMetaRepo.enrichOrder(o))
-    .filter((o) => !o.archived)
-    .filter((o) => (!rangeFrom ? true : (o.date || '') >= rangeFrom))
-    .filter((o) => (!rangeTo ? true : (o.date || '') <= rangeTo));
+/**
+ * محاسبه تک‌عبوری کل شاخص‌ها و نمودارهای صفحه گزارش‌ها روی سفارش‌های غنی‌شده
+ */
+export function computeAnalyticsSummary(enrichedOrders, calls = [], from = '', to = '') {
+  const calledPhones = new Set();
+  for (let i = 0; i < calls.length; i += 1) {
+    const p = normalizePhone(calls[i].phone);
+    if (p) calledPhones.add(p);
+  }
 
-  const validOrders = orders.filter((o) => o.ws !== 'cancelled');
-  const shippedOrders = orders.filter((o) => o.shipStatus === 'shipped' || o.ws === 'sent');
-  const unshippedOrders = validOrders.filter((o) => o.shipStatus === 'unshipped');
-  const suspiciousOrders = validOrders.filter((o) => o.shipStatus === 'suspicious');
-  const shipRate = validOrders.length ? Math.round((shippedOrders.length / validOrders.length) * 100) : 0;
-  const grossSales = validOrders.reduce((s, o) => s + (o.amountToman || 0), 0);
+  let validCount = 0;
+  let shippedCount = 0;
+  let unshippedCount = 0;
+  let suspiciousCount = 0;
+  let grossSales = 0;
+  let attributedCount = 0;
+  let attributedRevenue = 0;
 
-  // اثر تماس‌ها بر فروش
-  const calledPhones = new Set(state.calls.map((c) => normalizePhone(c.phone)).filter(Boolean));
-  const attributedOrders = validOrders.filter((o) => calledPhones.has(normalizePhone(o.phone)));
-  const attributedRevenue = attributedOrders.reduce((s, o) => s + (o.amountToman || 0), 0);
+  const wsCounts = {};
+  for (const key of Object.keys(WORK_STATUSES)) wsCounts[key] = 0;
+  const shipCounts = {};
+  for (const key of Object.keys(SHIP_STATUSES)) shipCounts[key] = 0;
 
-  // سهم وضعیت کاری (قابل کلیک -> data-go)
+  const sellerMap = new Map();
+  const unshippedByDate = new Map();
+  const dailyMap = new Map();
+  const colorMap = new Map();
+  const sizeMap = new Map();
+
+  for (let i = 0; i < enrichedOrders.length; i += 1) {
+    const o = enrichedOrders[i];
+    if (o.archived) continue;
+    const d = o.date || '';
+    if (from && d < from) continue;
+    if (to && d > to) continue;
+
+    if (wsCounts[o.ws] !== undefined) wsCounts[o.ws] += 1;
+    if (shipCounts[o.shipStatus] !== undefined) shipCounts[o.shipStatus] += 1;
+    if (o.shipStatus === 'shipped' || o.ws === 'sent') shippedCount += 1;
+
+    if (o.ws !== 'cancelled') {
+      validCount += 1;
+      const amt = o.amountToman || 0;
+      grossSales += amt;
+
+      if (o.shipStatus === 'unshipped') {
+        unshippedCount += 1;
+        const dk = d || 'نامشخص';
+        unshippedByDate.set(dk, (unshippedByDate.get(dk) || 0) + 1);
+      } else if (o.shipStatus === 'suspicious') {
+        suspiciousCount += 1;
+      }
+
+      const normPhone = o.displayPhone || normalizePhone(o.phone);
+      if (calledPhones.size > 0 && calledPhones.has(normPhone)) {
+        attributedCount += 1;
+        attributedRevenue += amt;
+      }
+
+      const sellerKey = o.seller || 'نامشخص';
+      sellerMap.set(sellerKey, (sellerMap.get(sellerKey) || 0) + amt);
+
+      const dayKey = d || 'نامشخص';
+      dailyMap.set(dayKey, (dailyMap.get(dayKey) || 0) + 1);
+
+      const colorKey = o.color || 'نامشخص';
+      colorMap.set(colorKey, (colorMap.get(colorKey) || 0) + 1);
+
+      const sizeKey = o.size || 'نامشخص';
+      sizeMap.set(sizeKey, (sizeMap.get(sizeKey) || 0) + 1);
+    }
+  }
+
+  const shipRate = validCount ? Math.round((shippedCount / validCount) * 100) : 0;
+
   const wsSummary = Object.entries(WORK_STATUSES).map(([key, meta]) => ({
     key,
     label: meta.label,
     tone: meta.tone,
-    count: orders.filter((o) => o.ws === key).length,
+    count: wsCounts[key] || 0,
   }));
 
-  // فروشندگان (قابل کلیک -> data-go)
-  const sellerMap = new Map();
-  for (const o of validOrders) {
-    const key = o.seller || 'نامشخص';
-    sellerMap.set(key, (sellerMap.get(key) || 0) + (o.amountToman || 0));
-  }
   const sellerList = Array.from(sellerMap.entries()).sort((a, b) => b[1] - a[1]);
   const maxSeller = sellerList[0]?.[1] || 1;
-
-  // روزهای دارای سفارش ارسال‌نشده (قابل کلیک به همان تاریخ)
-  const unshippedByDate = new Map();
-  for (const o of unshippedOrders) {
-    const d = o.date || 'نامشخص';
-    unshippedByDate.set(d, (unshippedByDate.get(d) || 0) + 1);
-  }
   const unshippedDays = Array.from(unshippedByDate.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-
-  // روند روزانه (۱۰ روز اخیر)
-  const dailyMap = new Map();
-  for (const o of validOrders) {
-    const d = o.date || 'نامشخص';
-    dailyMap.set(d, (dailyMap.get(d) || 0) + 1);
-  }
   const dailyRows = Array.from(dailyMap.entries())
     .sort((a, b) => b[0].localeCompare(a[0]))
     .slice(0, 10);
   const maxDaily = Math.max(1, ...dailyRows.map(([, c]) => c));
 
-  const colorBars = countBy(validOrders, (o) => o.color)
+  const colorBars = Array.from(colorMap.entries())
+    .sort((a, b) => b[1] - a[1])
     .slice(0, 6)
     .map(([label, value]) => ({ label, value, display: `${faNumber(value)} عدد` }));
 
-  const sizeBars = countBy(validOrders, (o) => o.size)
+  const sizeBars = Array.from(sizeMap.entries())
+    .sort((a, b) => b[1] - a[1])
     .slice(0, 8)
     .map(([label, value]) => ({ label: `سایز ${label}`, value, display: `${faNumber(value)} عدد` }));
+
+  return {
+    validCount,
+    shippedCount,
+    unshippedCount,
+    suspiciousCount,
+    shipRate,
+    grossSales,
+    attributedCount,
+    attributedRevenue,
+    wsSummary,
+    shipCounts,
+    sellerList,
+    maxSeller,
+    unshippedDays,
+    dailyRows,
+    maxDaily,
+    colorBars,
+    sizeBars,
+  };
+}
+
+export function renderAnalyticsView(root, ctx) {
+  const state = ctx.store.getState();
+  const { enriched } = ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev);
+  const cacheKey = [
+    state.rev,
+    ordersMetaRepo.version,
+    crmRepo.version,
+    state.orders.length,
+    state.calls.length,
+    rangeFrom,
+    rangeTo,
+  ].join('|');
+
+  let stats;
+  if (ANALYTICS_CACHE.key === cacheKey && ANALYTICS_CACHE.value) {
+    stats = ANALYTICS_CACHE.value;
+  } else {
+    stats = computeAnalyticsSummary(enriched, state.calls, rangeFrom, rangeTo);
+    ANALYTICS_CACHE = { key: cacheKey, value: stats };
+  }
+
+  const {
+    validCount,
+    shippedCount,
+    unshippedCount,
+    suspiciousCount,
+    shipRate,
+    grossSales,
+    attributedCount,
+    attributedRevenue,
+    wsSummary,
+    shipCounts,
+    sellerList,
+    maxSeller,
+    unshippedDays,
+    dailyRows,
+    maxDaily,
+    colorBars,
+    sizeBars,
+  } = stats;
 
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط با گزارش‌ها و حسابداری">
@@ -106,22 +201,22 @@ export function renderAnalyticsView(root, ctx) {
       <button type="button" class="kpi-card hero-kpi" data-go="all">
         <span class="kpi-label">فروش بازه</span>
         <strong class="kpi-value">${formatToman(grossSales)}</strong>
-        <span class="kpi-sub">${faNumber(validOrders.length)} سفارش مؤثر</span>
+        <span class="kpi-sub">${faNumber(validCount)} سفارش مؤثر</span>
       </button>
       <button type="button" class="kpi-card ok" data-go="ship:shipped">
         <span class="kpi-label">نرخ ارسال</span>
         <strong class="kpi-value">${faNumber(shipRate)}٪</strong>
-        <span class="kpi-sub">${faNumber(shippedOrders.length)} مرسوله ارسال‌شده</span>
+        <span class="kpi-sub">${faNumber(shippedCount)} مرسوله ارسال‌شده</span>
       </button>
       <button type="button" class="kpi-card warn" data-go="ship:unshipped">
         <span class="kpi-label">ارسال‌نشده / مشکوک</span>
-        <strong class="kpi-value">${faNumber(unshippedOrders.length)} / ${faNumber(suspiciousOrders.length)}</strong>
+        <strong class="kpi-value">${faNumber(unshippedCount)} / ${faNumber(suspiciousCount)}</strong>
         <span class="kpi-sub">مشاهده صف ارسال</span>
       </button>
       <div class="kpi-card">
         <span class="kpi-label">فروش با سابقه تماس</span>
         <strong class="kpi-value">${formatToman(attributedRevenue)}</strong>
-        <span class="kpi-sub">${faNumber(attributedOrders.length)} سفارش مرتبط</span>
+        <span class="kpi-sub">${faNumber(attributedCount)} سفارش مرتبط</span>
       </div>
     </section>
 
@@ -143,7 +238,7 @@ export function renderAnalyticsView(root, ctx) {
       <div class="chip-bar">
         ${Object.entries(SHIP_STATUSES)
           .map(([k, meta]) => {
-            const cnt = orders.filter((o) => o.shipStatus === k).length;
+            const cnt = shipCounts[k] || 0;
             return `<button type="button" class="chip" data-go="ship:${esc(k)}">${esc(meta.label)} (${faNumber(cnt)})</button>`;
           })
           .join('')}

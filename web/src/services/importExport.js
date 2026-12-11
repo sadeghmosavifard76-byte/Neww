@@ -5,6 +5,7 @@
 import { sanitizeCsvCell, safeJsonParse, cleanText, uid } from '../core/security.js';
 import { toLatinDigits, normalizePersian, validateIranPostBarcode, toJalaliISO } from '../core/jalali.js';
 import { ORDER_STATUSES, PAYMENT_METHODS } from '../core/store.js';
+import { classifyReceiptRow } from './receiptQuality.js';
 
 /**
  * دانلود ایمن فایل در مرورگر بدون هیچ لینک ناامن
@@ -173,13 +174,15 @@ export function parsePostalReceiptText(rawText, orders = []) {
 
     const cols = line.split('|').map((x) => x.trim());
     const structured = cols.length === 3 && toLatinDigits(cols[2]) === barcode;
-    const rest = cleanText(line.replace(barcodeMatch[0], '').replace(/[|,;\t]+/g, ' ').replace(/^\s*\d{1,4}[.)\-]?\s+/, ''), 120);
+    const lineWithoutBarcode = line.replace(/[0-9\u06F0-\u06F9\u0660-\u0669]{24}/, '');
+    const rest = cleanText(lineWithoutBarcode.replace(/[|,;\t]+/g, ' ').replace(/^\s*\d{1,4}[.)\-]?\s+/, ''), 120);
     const tokens = rest.split(' ').filter(Boolean);
     const guessCity = structured ? cols[1] : tokens.length > 1 ? tokens[tokens.length - 1] : '';
-    const guessName = structured ? cols[0] : tokens.length > 1 ? tokens.slice(0, -1).join(' ') : rest;
+    const rawGuessName = structured ? cols[0] : tokens.length > 1 ? tokens.slice(0, -1).join(' ') : rest;
+    const quality = classifyReceiptRow({ name: rawGuessName, city: guessCity, barcode });
 
-    // جستجوی هوشمند بهترین سفارش کاندیدا بر اساس نام و شهر
-    const normLine = normalizePersian(rest);
+    // جستجوی هوشمند بهترین سفارش کاندیدا بر اساس نام تمیزشده و شهر
+    const normLine = normalizePersian(`${quality.cleanName || quality.originalName} ${guessCity}`);
     let bestOrder = null;
     let bestScore = 0;
 
@@ -210,11 +213,15 @@ export function parsePostalReceiptText(rawText, orders = []) {
       id: uid('rcp'),
       barcode,
       valid: check.valid,
-      name: guessName || bestOrder?.customerName || 'نامشخص',
+      originalName: quality.originalName,
+      cleanName: quality.cleanName,
+      name: quality.cleanName || quality.originalName || bestOrder?.customerName || 'نامشخص',
       city: guessCity || bestOrder?.city || '—',
+      readStatus: quality.status,
+      readReasons: quality.reasons,
       matchedOrderId: bestScore >= 35 ? bestOrder?.id || '' : '',
       confidence: bestScore,
-      approved: bestScore >= 60,
+      approved: quality.status === 'مطمئن' && bestScore >= 60,
     });
   }
 

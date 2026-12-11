@@ -70,6 +70,39 @@ function isOrderCancelledForTier(order, omEntry = null) {
   return false;
 }
 
+const TIER_LEVEL_VIP = TIER_CONFIG.levels[0];
+const TIER_LEVEL_PRO = TIER_CONFIG.levels[1];
+const TIER_LEVEL_GOLD = TIER_CONFIG.levels[2];
+const NEXT_TIER_PRO = Object.freeze({ id: TIER_LEVEL_PRO.id, name: TIER_LEVEL_PRO.label, min: TIER_LEVEL_PRO.min });
+const NEXT_TIER_GOLD = Object.freeze({ id: TIER_LEVEL_GOLD.id, name: TIER_LEVEL_GOLD.label, min: TIER_LEVEL_GOLD.min });
+const MAX_NEXT_TIER = Object.freeze({ id: 'Gold', name: 'Gold', min: TIER_LEVEL_GOLD.min, remaining: 0 });
+
+class CustomerTierResult {
+  constructor(level, nextLevel, orderCount, totalAmount, orderPoints, amountPoints, points, remaining, progressPct) {
+    this.tier = level.id;
+    this.label = level.label;
+    this.faLabel = level.faLabel;
+    this.rank = level.rank;
+    this.tone = level.tone;
+    this.orderCount = orderCount;
+    this.totalAmount = totalAmount;
+    this.orderPoints = orderPoints;
+    this.amountPoints = amountPoints;
+    this.points = points;
+    this.minPoints = level.min;
+    this.maxPoints = Number.isFinite(level.max) ? level.max : null;
+    this.nextTier = nextLevel
+      ? { id: nextLevel.id, name: nextLevel.name, min: nextLevel.min, remaining }
+      : MAX_NEXT_TIER;
+    this.progressPct = progressPct;
+    this.isMaxTier = !nextLevel;
+  }
+
+  get breakdownText() {
+    return `(${faNumber(this.orderCount)} خرید × ${faNumber(TIER_CONFIG.pointsPerOrder)}) + ${faNumber(this.amountPoints)} امتیاز مبلغ = ${faNumber(this.points)} امتیاز`;
+  }
+}
+
 /**
  * تابع مشترک و یکتای محاسبه امتیاز و سطح مشتری
  * ورودی می‌تواند آرایه سفارش‌های مشتری یا آبجکت { orderCount, totalAmount } باشد.
@@ -79,7 +112,8 @@ export function calculateCustomerTier(input, { omMap = null } = {}) {
   let totalAmount = 0;
 
   if (Array.isArray(input)) {
-    for (const o of input) {
+    for (let i = 0; i < input.length; i += 1) {
+      const o = input[i];
       const om = omMap ? omMap[o?.id] : o?.om || null;
       if (isOrderCancelledForTier(o, om)) continue;
       orderCount += 1;
@@ -100,11 +134,19 @@ export function calculateCustomerTier(input, { omMap = null } = {}) {
   const amountPoints = Math.floor(totalAmount / TIER_CONFIG.tomanPerPoint);
   const points = orderPoints + amountPoints;
 
-  const level =
-    TIER_CONFIG.levels.find((l) => points >= l.min && points <= l.max) ||
-    TIER_CONFIG.levels[TIER_CONFIG.levels.length - 1];
+  let level;
+  let nextLevel;
+  if (points >= TIER_LEVEL_GOLD.min) {
+    level = TIER_LEVEL_GOLD;
+    nextLevel = null;
+  } else if (points >= TIER_LEVEL_PRO.min) {
+    level = TIER_LEVEL_PRO;
+    nextLevel = NEXT_TIER_GOLD;
+  } else {
+    level = TIER_LEVEL_VIP;
+    nextLevel = NEXT_TIER_PRO;
+  }
 
-  const nextLevel = TIER_CONFIG.levels.find((l) => l.rank === level.rank + 1) || null;
   const remaining = nextLevel ? Math.max(0, nextLevel.min - points) : 0;
 
   let progressPct = 100;
@@ -113,36 +155,17 @@ export function calculateCustomerTier(input, { omMap = null } = {}) {
     progressPct = Math.max(0, Math.min(100, Math.round(((points - level.min) / span) * 100)));
   }
 
-  return {
-    tier: level.id,
-    label: level.label,
-    faLabel: level.faLabel,
-    rank: level.rank,
-    tone: level.tone,
+  return new CustomerTierResult(
+    level,
+    nextLevel,
     orderCount,
     totalAmount,
     orderPoints,
     amountPoints,
     points,
-    minPoints: level.min,
-    maxPoints: Number.isFinite(level.max) ? level.max : null,
-    nextTier: nextLevel
-      ? {
-          id: nextLevel.id,
-          name: nextLevel.label,
-          min: nextLevel.min,
-          remaining,
-        }
-      : {
-          id: 'Gold',
-          name: 'Gold',
-          min: TIER_CONFIG.levels[TIER_CONFIG.levels.length - 1].min,
-          remaining: 0,
-        },
-    progressPct,
-    isMaxTier: !nextLevel,
-    breakdownText: `(${faNumber(orderCount)} خرید × ${faNumber(TIER_CONFIG.pointsPerOrder)}) + ${faNumber(amountPoints)} امتیاز مبلغ = ${faNumber(points)} امتیاز`,
-  };
+    remaining,
+    progressPct
+  );
 }
 
 let svgUidSeq = 0;
@@ -159,61 +182,15 @@ export function renderTierSvg(tierId, sizePx = 18) {
   const sz = Math.max(14, Math.min(40, Number(sizePx) || 18));
 
   if (tierId === 'Gold') {
-    return `<svg class="tier-svg tier-svg-gold" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true">
-      <defs>
-        <linearGradient id="tg_${uidSuffix}" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="#FFF5B8"/>
-          <stop offset="45%" stop-color="#F2C14E"/>
-          <stop offset="80%" stop-color="#C98A1C"/>
-          <stop offset="100%" stop-color="#FFE680"/>
-        </linearGradient>
-        <linearGradient id="tg2_${uidSuffix}" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stop-color="#FFFDF0" stop-opacity="0.95"/>
-          <stop offset="100%" stop-color="#F6B93B" stop-opacity="0.25"/>
-        </linearGradient>
-      </defs>
-      <path d="M3.5 20.5L5.2 9.2L10.4 13.8L14 6.2L17.6 13.8L22.8 9.2L24.5 20.5H3.5Z" fill="url(#tg_${uidSuffix})" stroke="#8C5B08" stroke-width="1.2" stroke-linejoin="round"/>
-      <rect x="4.5" y="21.5" width="19" height="2.6" rx="1.3" fill="url(#tg_${uidSuffix})" stroke="#8C5B08" stroke-width="0.9"/>
-      <circle cx="14" cy="4.6" r="1.7" fill="#FFF4B0" stroke="#A16B0B" stroke-width="0.8"/>
-      <circle cx="4.8" cy="8.2" r="1.4" fill="#FFE68A" stroke="#A16B0B" stroke-width="0.7"/>
-      <circle cx="23.2" cy="8.2" r="1.4" fill="#FFE68A" stroke="#A16B0B" stroke-width="0.7"/>
-      <path d="M10.8 17.5L14 11.5L17.2 17.5Z" fill="url(#tg2_${uidSuffix})"/>
-    </svg>`;
+    return `<svg class="tier-svg tier-svg-gold" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true"><defs><linearGradient id="tg_${uidSuffix}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFF5B8"/><stop offset="45%" stop-color="#F2C14E"/><stop offset="80%" stop-color="#C98A1C"/><stop offset="100%" stop-color="#FFE680"/></linearGradient><linearGradient id="tg2_${uidSuffix}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#FFFDF0" stop-opacity="0.95"/><stop offset="100%" stop-color="#F6B93B" stop-opacity="0.25"/></linearGradient></defs><path d="M3.5 20.5L5.2 9.2L10.4 13.8L14 6.2L17.6 13.8L22.8 9.2L24.5 20.5H3.5Z" fill="url(#tg_${uidSuffix})" stroke="#8C5B08" stroke-width="1.2" stroke-linejoin="round"/><rect x="4.5" y="21.5" width="19" height="2.6" rx="1.3" fill="url(#tg_${uidSuffix})" stroke="#8C5B08" stroke-width="0.9"/><circle cx="14" cy="4.6" r="1.7" fill="#FFF4B0" stroke="#A16B0B" stroke-width="0.8"/><circle cx="4.8" cy="8.2" r="1.4" fill="#FFE68A" stroke="#A16B0B" stroke-width="0.7"/><circle cx="23.2" cy="8.2" r="1.4" fill="#FFE68A" stroke="#A16B0B" stroke-width="0.7"/><path d="M10.8 17.5L14 11.5L17.2 17.5Z" fill="url(#tg2_${uidSuffix})"/></svg>`;
   }
 
   if (tierId === 'Pro') {
-    return `<svg class="tier-svg tier-svg-pro" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true">
-      <defs>
-        <linearGradient id="tp_${uidSuffix}" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="#BAE6FD"/>
-          <stop offset="48%" stop-color="#38BDF8"/>
-          <stop offset="100%" stop-color="#1D4ED8"/>
-        </linearGradient>
-        <linearGradient id="tp2_${uidSuffix}" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.75"/>
-          <stop offset="100%" stop-color="#0284C7" stop-opacity="0.15"/>
-        </linearGradient>
-      </defs>
-      <polygon points="8.5,5 19.5,5 25,11.5 14,24 3,11.5" fill="url(#tp_${uidSuffix})" stroke="#1E3A8A" stroke-width="1.2" stroke-linejoin="round"/>
-      <polygon points="8.5,5 19.5,5 17.2,11.5 10.8,11.5" fill="url(#tp2_${uidSuffix})"/>
-      <polyline points="3,11.5 25,11.5" fill="none" stroke="#E0F2FE" stroke-width="1" stroke-opacity="0.85"/>
-      <polyline points="10.8,11.5 14,24 17.2,11.5" fill="none" stroke="#E0F2FE" stroke-width="0.9" stroke-opacity="0.75"/>
-    </svg>`;
+    return `<svg class="tier-svg tier-svg-pro" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true"><defs><linearGradient id="tp_${uidSuffix}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#BAE6FD"/><stop offset="48%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient><linearGradient id="tp2_${uidSuffix}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.75"/><stop offset="100%" stop-color="#0284C7" stop-opacity="0.15"/></linearGradient></defs><polygon points="8.5,5 19.5,5 25,11.5 14,24 3,11.5" fill="url(#tp_${uidSuffix})" stroke="#1E3A8A" stroke-width="1.2" stroke-linejoin="round"/><polygon points="8.5,5 19.5,5 17.2,11.5 10.8,11.5" fill="url(#tp2_${uidSuffix})"/><polyline points="3,11.5 25,11.5" fill="none" stroke="#E0F2FE" stroke-width="1" stroke-opacity="0.85"/><polyline points="10.8,11.5 14,24 17.2,11.5" fill="none" stroke="#E0F2FE" stroke-width="0.9" stroke-opacity="0.75"/></svg>`;
   }
 
   // VIP: ستاره نقره‌ای با گرادیانت
-  return `<svg class="tier-svg tier-svg-vip" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true">
-    <defs>
-      <linearGradient id="tv_${uidSuffix}" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#FFFFFF"/>
-        <stop offset="45%" stop-color="#D1D5DB"/>
-        <stop offset="85%" stop-color="#9CA3AF"/>
-        <stop offset="100%" stop-color="#F3F4F6"/>
-      </linearGradient>
-    </defs>
-    <polygon points="14,3.2 17.1,9.7 24.3,10.7 19.1,15.7 20.4,22.8 14,19.4 7.6,22.8 8.9,15.7 3.7,10.7 10.9,9.7" fill="url(#tv_${uidSuffix})" stroke="#4B5563" stroke-width="1.2" stroke-linejoin="round"/>
-    <polygon points="14,6.4 15.8,10.3 20.1,10.9 14,14.2" fill="#FFFFFF" fill-opacity="0.55"/>
-  </svg>`;
+  return `<svg class="tier-svg tier-svg-vip" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true"><defs><linearGradient id="tv_${uidSuffix}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="45%" stop-color="#D1D5DB"/><stop offset="85%" stop-color="#9CA3AF"/><stop offset="100%" stop-color="#F3F4F6"/></linearGradient></defs><polygon points="14,3.2 17.1,9.7 24.3,10.7 19.1,15.7 20.4,22.8 14,19.4 7.6,22.8 8.9,15.7 3.7,10.7 10.9,9.7" fill="url(#tv_${uidSuffix})" stroke="#4B5563" stroke-width="1.2" stroke-linejoin="round"/><polygon points="14,6.4 15.8,10.3 20.1,10.9 14,14.2" fill="#FFFFFF" fill-opacity="0.55"/></svg>`;
 }
 
 /**
@@ -222,27 +199,7 @@ export function renderTierSvg(tierId, sizePx = 18) {
 export function renderTierBadgeButton(tierInfo, { compact = false, showPoints = false, customerName = '' } = {}) {
   const info = tierInfo?.tier ? tierInfo : calculateCustomerTier(tierInfo || {});
   const cls = `tier-badge-btn tier-${info.tier.toLowerCase()} ${compact ? 'is-compact' : ''}`;
-  return `<button
-    type="button"
-    class="${cls}"
-    data-tier-breakdown="1"
-    data-tb-tier="${esc(info.tier)}"
-    data-tb-orders="${esc(String(info.orderCount))}"
-    data-tb-amount="${esc(String(info.totalAmount))}"
-    data-tb-op="${esc(String(info.orderPoints))}"
-    data-tb-ap="${esc(String(info.amountPoints))}"
-    data-tb-pts="${esc(String(info.points))}"
-    data-tb-next="${esc(info.isMaxTier ? '' : info.nextTier.name)}"
-    data-tb-rem="${esc(String(info.nextTier?.remaining || 0))}"
-    data-tb-pct="${esc(String(info.progressPct))}"
-    data-tb-name="${esc(customerName)}"
-    title="مشاهده جزئیات امتیاز و سطح ${esc(info.tier)}"
-    aria-label="سطح ${esc(info.tier)} با ${faNumber(info.points)} امتیاز — کلیک برای جزئیات"
-  >
-    ${renderTierSvg(info.tier, compact ? 15 : 18)}
-    <span class="tier-badge-txt">${esc(info.tier)}</span>
-    ${showPoints ? `<span class="tier-badge-pts">${faNumber(info.points)}</span>` : ''}
-  </button>`;
+  return `<button type="button" class="${cls}" data-tier-breakdown="1" data-tb-tier="${esc(info.tier)}" data-tb-orders="${esc(String(info.orderCount))}" data-tb-amount="${esc(String(info.totalAmount))}" data-tb-op="${esc(String(info.orderPoints))}" data-tb-ap="${esc(String(info.amountPoints))}" data-tb-pts="${esc(String(info.points))}" data-tb-next="${esc(info.isMaxTier ? '' : info.nextTier.name)}" data-tb-rem="${esc(String(info.nextTier?.remaining || 0))}" data-tb-pct="${esc(String(info.progressPct))}" data-tb-name="${esc(customerName)}" title="مشاهده جزئیات امتیاز و سطح ${esc(info.tier)}" aria-label="سطح ${esc(info.tier)} با ${faNumber(info.points)} امتیاز — کلیک برای جزئیات">${renderTierSvg(info.tier, compact ? 15 : 18)}<span class="tier-badge-txt">${esc(info.tier)}</span>${showPoints ? `<span class="tier-badge-pts">${faNumber(info.points)}</span>` : ''}</button>`;
 }
 
 /**

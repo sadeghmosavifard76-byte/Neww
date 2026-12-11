@@ -1,7 +1,8 @@
 /**
  * سرویس استخراج کد رهگیری ۲۴ رقمی از فایل PDF / CSV / TXT رسید پستی + چاپ لیبل فارسی
  *
- * - بدون هیچ کتابخانه خارجی سنگین (استخراج مستقیم استریم‌های خام و فشرده FlateDecode مرورگر)
+ * - خواندن رسید انبوه با PDFX و رسید تکی/متنی با pdf.js
+ * - تمیزسازی نام گیرنده و تشخیص وضعیت خوانش («مطمئن» / «مشکوک»)
  * - پشتیبانی از چاپ تمیز برچسب و رسید پستی فارسی با @media print
  */
 
@@ -9,84 +10,39 @@ import { esc, cleanText } from '../core/security.js';
 import { toLatinDigits, faNumber, toJalaliISO } from '../core/jalali.js';
 import { parsePostalReceiptText } from './importExport.js';
 import { PDFX } from './pdfxReceiptReader.js';
+import {
+  RECEIPT_NAME_STOP_WORDS,
+  RECEIPT_ROW_STATUS,
+  normalizeReceiptText,
+  cleanReceiptName,
+  classifyReceiptRow,
+} from './receiptQuality.js';
 import { openDialog } from '../ui/feedback.js';
 
-function decodePdfLiteralString(str) {
-  return str
-    .replace(/\\n/g, '\n')
-    .replace(/\\r/g, '\r')
-    .replace(/\\t/g, '\t')
-    .replace(/\\\(/g, '(')
-    .replace(/\\\)/g, ')')
-    .replace(/\\\\/g, '\\');
-}
-
-function decodeHexToText(hex) {
-  const clean = hex.replace(/\s+/g, '');
-  if (clean.length < 4 || clean.length % 2 !== 0) return '';
-  const bytes = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < bytes.length; i += 1) {
-    bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-  }
-  try {
-    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
-      return new TextDecoder('utf-16be').decode(bytes.subarray(2));
-    }
-    if (bytes.length % 2 === 0 && bytes[0] === 0x06) {
-      return new TextDecoder('utf-16be').decode(bytes);
-    }
-    return new TextDecoder('utf-8').decode(bytes);
-  } catch {
-    return '';
-  }
-}
-
-async function tryInflateStream(bytes) {
-  if (typeof DecompressionStream === 'undefined') return '';
-  for (const format of ['deflate', 'deflate-raw']) {
-    try {
-      const ds = new DecompressionStream(format);
-      const stream = new Blob([bytes]).stream().pipeThrough(ds);
-      const buf = await new Response(stream).arrayBuffer();
-      return new TextDecoder('latin1').decode(buf);
-    } catch {
-      // try next format
-    }
-  }
-  return '';
-}
-
-function extractReadableTokens(pdfText) {
-  const chunks = [];
-  // رشته‌های داخل پرانتز PDF
-  const parenRegex = /\(([^()]{3,200})\)/g;
-  let m;
-  while ((m = parenRegex.exec(pdfText)) !== null) {
-    chunks.push(decodePdfLiteralString(m[1]));
-  }
-  // رشته‌های هگز UTF-16BE / ASCII
-  const hexRegex = /<([0-9A-Fa-f\s]{8,400})>/g;
-  while ((m = hexRegex.exec(pdfText)) !== null) {
-    const decoded = decodeHexToText(m[1]);
-    if (decoded) chunks.push(decoded);
-  }
-  // اسکن مستقیم کدهای ۲۴ رقمی خام
-  const directBarcodes = toLatinDigits(pdfText).match(/\b\d{24}\b/g) || [];
-  if (directBarcodes.length) chunks.push(directBarcodes.join('\n'));
-  return chunks.join('\n');
-}
+export {
+  RECEIPT_NAME_STOP_WORDS,
+  RECEIPT_ROW_STATUS,
+  normalizeReceiptText,
+  cleanReceiptName,
+  classifyReceiptRow,
+};
 
 /**
  * استخراج فهرست بارکدها و گیرندگان از فایل رسید پستی (.pdf / .csv / .txt)
  * @param {File} file
- * @returns {Promise<{ entries: Array<{barcode: string, name: string, city: string}>, rawText: string }>}
+ * @returns {Promise<{ entries: Array<object>, rawText: string, unknown?: number, lost?: number }>}
  */
 const MAX_RECEIPT_FILE_BYTES = 15 * 1024 * 1024; // 15MB
 
-/** خواندن درست متن PDF با pdf.js (فونت‌های فارسی، ترتیب راست‌به‌چپ، ردیف‌ها) */
-export async function extractTextWithPdfJs(buffer) {
+async function loadPdfjs() {
   const pdfjs = await import('../../vendor/pdfjs/pdf.min.js');
   pdfjs.GlobalWorkerOptions.workerSrc = new URL('../../vendor/pdfjs/pdf.worker.min.js', import.meta.url).href;
+  return pdfjs;
+}
+
+/** خواندن درست متن PDF با pdf.js (فونت‌های فارسی، ترتیب راست‌به‌چپ، ردیف‌ها) */
+export async function extractTextWithPdfJs(buffer) {
+  const pdfjs = await loadPdfjs();
   const doc = await pdfjs.getDocument({
     data: new Uint8Array(buffer.slice(0)),
     isEvalSupported: false,
@@ -161,12 +117,6 @@ export async function extractTextWithPdfJs(buffer) {
   return toLatinDigits(lines.join('\n'));
 }
 
-async function loadPdfjs() {
-  const pdfjs = await import('../../vendor/pdfjs/pdf.min.js');
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL('../../vendor/pdfjs/pdf.worker.min.js', import.meta.url).href;
-  return pdfjs;
-}
-
 /** رسید تکی پست (چاپ‌شده از سایت post.ir): نام، شهر و بارکد را از متن خطی درمی‌آورد */
 export function parseSingleReceiptText(text) {
   const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -187,7 +137,7 @@ export function parseSingleReceiptText(text) {
   return { barcode, name, city };
 }
 
-/** خواندن رسید پستی با روش اپ قدیمی (رسید انبوه) و رسید تکی؛ خروجی: خط‌های «نام | شهر | بارکد» */
+/** خواندن رسید پستی با PDFX (رسید انبوه) و pdf.js (رسید تکی و متنی)؛ خروجی: خط‌های «نام | شهر | بارکد» */
 async function readPostReceiptPdf(buffer) {
   const lines = [];
   let unknown = 0;
@@ -202,14 +152,19 @@ async function readPostReceiptPdf(buffer) {
       return { rawText: lines.join('\n'), unknown, lost };
     }
   } catch {
-    // اگر خواندن با روش قدیمی نشد، روش بعدی امتحان می‌شود
+    // اگر خواندن با PDFX نشد، خواندن متنی pdf.js امتحان می‌شود
   }
   try {
     const text = await extractTextWithPdfJs(buffer);
     const one = parseSingleReceiptText(text);
-    if (one && one.name) return { rawText: `${one.name} | ${one.city} | ${one.barcode}`, unknown: 0, lost: 0 };
+    if (one && one.name) {
+      return { rawText: `${one.name} | ${one.city} | ${one.barcode}`, unknown: 0, lost: 0 };
+    }
+    if (text) {
+      return { rawText: text, unknown: 0, lost: 0 };
+    }
   } catch {
-    // ادامه با روش ساده
+    // خطای خواندن pdf.js
   }
   return null;
 }
@@ -228,45 +183,14 @@ export async function extractReceiptFromFile(file) {
   const buffer = await file.arrayBuffer();
   const post = await readPostReceiptPdf(buffer);
   if (post) {
-    return { entries: parsePostalReceiptText(post.rawText), rawText: post.rawText, unknown: post.unknown, lost: post.lost };
+    return {
+      entries: parsePostalReceiptText(post.rawText),
+      rawText: post.rawText,
+      unknown: post.unknown,
+      lost: post.lost,
+    };
   }
-  try {
-    const text = await extractTextWithPdfJs(buffer);
-    const entries = parsePostalReceiptText(text);
-    if (entries.length) return { entries, rawText: text };
-  } catch {
-    // اگر pdf.js اجرا نشد، روش قدیمی زیر امتحان می‌شود
-  }
-  const bytes = new Uint8Array(buffer);
-  const latin = new TextDecoder('latin1').decode(bytes);
-  const collected = [extractReadableTokens(latin)];
-
-  // استخراج استریم‌های فشرده داخل PDF (stream ... endstream)
-  let searchPos = 0;
-  let streamsChecked = 0;
-  while (streamsChecked < 120) {
-    const startIdx = latin.indexOf('stream', searchPos);
-    if (startIdx < 0) break;
-    let dataStart = startIdx + 6;
-    if (latin[dataStart] === '\r' && latin[dataStart + 1] === '\n') dataStart += 2;
-    else if (latin[dataStart] === '\n' || latin[dataStart] === '\r') dataStart += 1;
-
-    const endIdx = latin.indexOf('endstream', dataStart);
-    if (endIdx < 0) break;
-    searchPos = endIdx + 9;
-    streamsChecked += 1;
-
-    const len = endIdx - dataStart;
-    if (len <= 8 || len > 1500000) continue;
-    const inflated = await tryInflateStream(bytes.subarray(dataStart, endIdx));
-    if (inflated) {
-      collected.push(extractReadableTokens(inflated));
-    }
-  }
-
-  const combinedText = collected.join('\n');
-  const entries = parsePostalReceiptText(combinedText);
-  return { entries, rawText: combinedText };
+  return { entries: [], rawText: '', unknown: 0, lost: 0 };
 }
 
 /**
