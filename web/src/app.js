@@ -529,7 +529,8 @@ function renderCurrentView() {
   const seq = ++renderSeq;
   renderLoadingPlaceholder(root, def.title);
 
-  Promise.all([def.load(), ensureRepoSubscriptions(def.repos)])
+  const loadTimeout = new Promise((_, rej) => setTimeout(() => rej(new Error('بارگذاری طولانی شد؛ اتصال را بررسی کنید.')), 20000));
+  Promise.race([Promise.all([def.load(), ensureRepoSubscriptions(def.repos)]), loadTimeout])
     .then(([mod]) => {
       if (seq !== renderSeq || currentRoute !== routeKey) return;
       if (typeof mod?.[def.exportName] === 'function') {
