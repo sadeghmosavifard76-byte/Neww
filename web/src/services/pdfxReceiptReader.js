@@ -207,6 +207,7 @@ const PDFX_IMPL = (() => {
     const raw = [],
       unk = new Map();
     let PUA = false;
+    let cols = null; // ستون‌های جدول؛ صفحه‌های بعدی سرستون ندارند و همان را به ارث می‌برند
     let date = '';
     const digits = new Set(),
       dpos = new Map();
@@ -302,13 +303,23 @@ const PDFX_IMPL = (() => {
           }
           if ((u >= 0xe000 && u <= 0xf8ff) || /[A-Za-z]/.test(c) || u >= 0x7f) {
             const k = sg || 'c' + u;
-            if (!unk.has(k)) unk.set(k, { sig: k, page: pn, box: [i.x, i.y, i.w, i.h], row });
-            unk.get(k).n = (unk.get(k).n || 0) + 1;
+            if (row >= 0) {
+              if (!unk.has(k)) unk.set(k, { sig: k, page: pn, box: [i.x, i.y, i.w, i.h], row });
+              unk.get(k).n = (unk.get(k).n || 0) + 1;
+            }
             o += '\uFFFD';
           } else o += c;
         }
         return o;
       };
+      // جدولی که ستون «فرستنده» و «گیرنده» دارد: فقط ستون گیرنده نام مشتری است
+      {
+        const hs = it.filter((i) => /Nazanin/i.test(i.fn) && i.s.trim() && i.s.length <= 8);
+        const hd = hs.map((i) => ({ i, t: dec(i, -1) }));
+        const a = hd.find((h) => h.t === 'فرستنده');
+        const b = hd.find((h) => h.t === 'گیرنده' && a && Math.abs(h.i.y - a.i.y) < 2);
+        if (a && b) cols = { split: (a.i.x + b.i.x) / 2 };
+      }
       const bi = it.filter((i) => /CODE128/i.test(i.fn) && i.s.trim());
       const ys = [];
       bi.forEach((i) => {
@@ -328,7 +339,7 @@ const PDFX_IMPL = (() => {
               i.y - y < 14,
           )
           .sort((a, b) => b.x - a.x);
-        raw.push({ ps: ps.map((p) => p.s.trim()), fa, page: pn, y, bx, dec });
+        raw.push({ ps: ps.map((p) => p.s.trim()), fa, page: pn, y, bx, dec, cols });
       }
     }
     const rows = [];
@@ -337,7 +348,10 @@ const PDFX_IMPL = (() => {
         row = rows.length;
       const city = [],
         name = [];
-      r.fa.forEach((i) => (i.x + i.w > 530 ? name : city).push(i));
+      r.fa.forEach((i) => {
+        if (r.cols && i.x >= r.cols.split) return; // ستون فرستنده نادیده گرفته می‌شود
+        (i.x + i.w > 530 ? name : city).push(i);
+      });
       const ct = city
           .map((i) => r.dec(i, row))
           .join(' ')
