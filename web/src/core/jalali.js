@@ -11,7 +11,9 @@ const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
  * @returns {string}
  */
 export function toLatinDigits(input) {
-  return String(input ?? '')
+  const t = String(input ?? '');
+  if (!/[۰-۹٠-٩]/.test(t)) return t;
+  return t
     .replace(/[۰-۹]/g, (d) => String(FA_DIGITS.indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
 }
@@ -21,10 +23,11 @@ export function toLatinDigits(input) {
  * @param {number|string} num
  * @returns {string}
  */
+const FA_FMT = new Intl.NumberFormat('fa-IR');
 export function faNumber(num) {
   const n = Number(toLatinDigits(num).replace(/[^\d.-]/g, ''));
   if (!Number.isFinite(n)) return '۰';
-  return n.toLocaleString('fa-IR');
+  return FA_FMT.format(n);
 }
 
 /**

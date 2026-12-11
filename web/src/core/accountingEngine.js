@@ -191,6 +191,7 @@ export const Money = Object.freeze({
  * ۳. ماژول خالص تاریخ شمسی (Dates)
  * ============================================================================ */
 
+const PARSE_CACHE = new Map();
 export const Dates = Object.freeze({
   isJalaliLeap(jy) {
     const r = ((Number(jy) % 33) + 33) % 33;
@@ -206,6 +207,17 @@ export const Dates = Object.freeze({
 
   /** اعتبارسنجی دقیق تاریخ شمسی YYYY/MM/DD */
   parseJalali(raw) {
+    const key = typeof raw === 'string' ? raw : null;
+    if (key !== null && PARSE_CACHE.has(key)) return PARSE_CACHE.get(key);
+    const out = Dates.parseJalaliRaw(raw);
+    if (key !== null) {
+      if (PARSE_CACHE.size > 30000) PARSE_CACHE.clear();
+      PARSE_CACHE.set(key, out);
+    }
+    return out;
+  },
+
+  parseJalaliRaw(raw) {
     const s = toLatinDigits(String(raw || '')).trim().replace(/-/g, '/');
     const m = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
     if (!m) return null;
