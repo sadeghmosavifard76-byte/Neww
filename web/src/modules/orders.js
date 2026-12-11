@@ -314,10 +314,9 @@ export function renderOrdersView(root, ctx) {
               ${canCopy ? '<button type="button" class="ord-more-tile" id="ord-copy-excel-btn"><span>📋</span><span>کپی اکسل</span></button>' : ''}
               ${canExport ? '<button type="button" class="ord-more-tile" id="ord-share-btn"><span>📤</span><span>اشتراک گزارش</span></button>' : ''}
               ${canPrint ? '<button type="button" class="ord-more-tile" id="ord-print-btn"><span>🖨️</span><span>چاپ / PDF</span></button>' : ''}
-              ${canImport ? '<button type="button" class="ord-more-tile" id="ord-load-file-btn"><span>📂</span><span>بارگذاری فایل</span></button>' : ''}
               <button type="button" class="ord-more-tile ${filters.onlyFlagged ? 'is-active-gold' : ''}" id="ord-flag-btn"><span>★</span><span>نشان‌شده‌ها</span></button>
               <button type="button" class="ord-more-tile ${filters.showArchived ? 'is-active' : ''}" id="ord-arch-btn"><span>🗄️</span><span>بایگانی‌شده‌ها</span></button>
-              ${canSms ? '<button type="button" class="ord-more-tile" id="ord-bulk-msg-btn"><span>💬</span><span>ارسال انبوه</span></button>' : ''}
+              ${canSms ? '<button type="button" class="ord-more-tile" id="ord-bulk-msg-btn"><span>📨</span><span>پیام انبوه</span></button>' : ''}
             </div>`
           : ''
       }
@@ -509,7 +508,6 @@ export function renderOrdersView(root, ctx) {
   // Toolbar bindings
   root.querySelector('#manualb')?.addEventListener('click', () => openOrderFormModal(ctx));
   root.querySelector('#ord-import-xlsx-btn')?.addEventListener('click', () => openExcelImportModal(ctx));
-  root.querySelector('#ord-load-file-btn')?.addEventListener('click', () => openExcelImportModal(ctx));
   root.querySelector('#ord-bulk-msg-btn')?.addEventListener('click', () => ctx.actions.openBulkMessaging?.());
   root.querySelector('#ord-barcode-queue-btn')?.addEventListener('click', () => openBarcodeQueueModal(ctx));
   root.querySelector('#ord-more-btn')?.addEventListener('click', () => {

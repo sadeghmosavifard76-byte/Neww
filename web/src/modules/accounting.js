@@ -454,8 +454,8 @@ export function renderAccountingView(root, ctx) {
 
   root.innerHTML = `
     <div class="view-container acc-root">
-      <div class="ws-link-strip no-print" aria-label="بخش‌های مرتبط با گزارش و مالی">
-        <button type="button" class="ws-link-pill" data-ws-nav="analytics">📊 نمای کلی و تحلیل</button>
+      <div class="ws-link-strip no-print" aria-label="بخش‌های مرتبط با گزارش‌ها و حسابداری">
+        <button type="button" class="ws-link-pill" data-ws-nav="analytics">📊 گزارش‌ها و آمار</button>
         <button type="button" class="ws-link-pill active" data-ws-nav="accounting">🧮 حسابداری</button>
         <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
       </div>
@@ -1456,7 +1456,7 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
  * زیرتب ۹: تنظیمات حسابداری (بیس‌پوینت) + پشتیبان امضادار/رمزدار
  * ============================================================================ */
 
-function renderSettingsTab(container, { accData, summary, role, actor }) {
+function renderSettingsTab(container, { ctx, accData, summary, role, actor }) {
   const s = accData.settings;
   const canSet = hasPermission(role, 'acc.set');
   const canBackup = hasPermission(role, 'acc.backup');
@@ -1517,11 +1517,11 @@ function renderSettingsTab(container, { accData, summary, role, actor }) {
         <div class="panel-header"><h3>💾 پشتیبان‌گیری و بازیابی حسابداری</h3></div>
         <div class="view-container gap-sm">
           <p class="small muted">
-            پشتیبان‌گیری امضادار و رمزگذاری‌شده حسابداری همراه با سایر پشتیبان‌ها در صفحه یکپارچه <strong>«داده و پشتیبان»</strong> قرار دارد.
+            پشتیبان‌گیری امضادار و رمزگذاری‌شده حسابداری همراه با سایر پشتیبان‌ها در بخش <strong>«پشتیبان و سرور»</strong> قرار دارد.
           </p>
           ${
             canBackup
-              ? '<div class="toolbar"><button type="button" class="btn btn-primary btn-sm" id="acc-go-data-backup">رفتن به داده و پشتیبان ←</button></div>'
+              ? '<div class="toolbar"><button type="button" class="btn btn-primary btn-sm" id="acc-go-data-backup">رفتن به پشتیبان و سرور ←</button></div>'
               : '<div class="small muted">دسترسی پشتیبان‌گیری مالی برای نقش فعلی شما فعال نیست.</div>'
           }
         </div>

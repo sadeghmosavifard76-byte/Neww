@@ -2024,6 +2024,14 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
       crmSummary.duplicateCount +
       unmappedStats.duplicateCount;
 
+    const beforeCounts = captureCategoryCounts(existingState, existingCrm);
+    const isFreshApp =
+      beforeCounts.orders === 0 &&
+      beforeCounts.ships === 0 &&
+      beforeCounts.calls === 0 &&
+      beforeCounts.customers === 0;
+    const verification = computeOrdersImportSummary(normalizedOrders);
+
     return {
       // فیلدهای سازگار با نسخه قبلی
       totalInFile: ordersStats.inFile,
@@ -2040,6 +2048,8 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
       rawCodes: root.rawCodes,
       // فیلدهای کامل نسخه جدید
       amountsInRial: root.fileIsRial,
+      isFreshApp,
+      verification,
       normalizedShips,
       normalizedCalls,
       normalizedCrmData,
@@ -2065,7 +2075,7 @@ function createMigrationAnalyzer(rawJsonOrObj, currentState, options = {}) {
       hasAnyImportable: totalNewAll > 0 || templatesStats.newCount > 0,
       rejected,
       notImported,
-      beforeCounts: captureCategoryCounts(existingState, existingCrm),
+      beforeCounts,
     };
   };
 
@@ -2645,6 +2655,8 @@ export async function commitLegacyBackupMigration(
     },
   ];
 
+  const verification = computeOrdersImportSummary(ctx.store.getState().orders);
+
   return {
     importedOrders: ordersToAdd.length,
     importedShips: shipsToAdd.length,
@@ -2658,6 +2670,8 @@ export async function commitLegacyBackupMigration(
     rejected: preview.rejected || [],
     notImported: preview.notImported || preview.rejected || [],
     amountsInRial: Boolean(preview.amountsInRial),
+    isFreshApp: Boolean(preview.isFreshApp),
+    verification,
     fileName: fileName || '',
     completedAt: Date.now(),
     before,
@@ -2665,6 +2679,47 @@ export async function commitLegacyBackupMigration(
     rows: rows.map((r) => ({ ...r, skippedTotal: (r.duplicates || 0) + (r.rejected || 0) })),
     unmappedBuckets: cats.unmapped?.buckets || [],
     pushStatus,
+  };
+}
+
+/**
+ * محاسبه خلاصه بررسی پس از بارگذاری:
+ * تعداد سفارش، جمع فروش به تومان (و میلیارد تومان)، و تعداد ارسال‌نشده + مشکوک
+ */
+export function computeOrdersImportSummary(orders = []) {
+  let totalOrders = 0;
+  let totalSalesToman = 0;
+  let unshippedCount = 0;
+  let suspiciousCount = 0;
+  let cancelledCount = 0;
+  let archivedCount = 0;
+
+  for (const o of Array.isArray(orders) ? orders : []) {
+    if (!o || typeof o !== 'object') continue;
+    if (o.archived) {
+      archivedCount += 1;
+      continue;
+    }
+    totalOrders += 1;
+    if (o.status === 'cancelled') {
+      cancelledCount += 1;
+      continue;
+    }
+    const amt = Math.round(Number(o.amount) || 0);
+    if (Number.isFinite(amt) && amt > 0) totalSalesToman += amt;
+    if (o.shipStatus === 'unshipped') unshippedCount += 1;
+    else if (o.shipStatus === 'suspicious') suspiciousCount += 1;
+  }
+
+  return {
+    totalOrders,
+    totalSalesToman,
+    totalSalesBillionToman: Number((totalSalesToman / 1e9).toFixed(2)),
+    unshippedCount,
+    suspiciousCount,
+    waitingShipmentCount: unshippedCount + suspiciousCount,
+    cancelledCount,
+    archivedCount,
   };
 }
 

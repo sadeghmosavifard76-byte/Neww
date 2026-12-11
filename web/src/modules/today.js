@@ -102,10 +102,9 @@ export function renderTodayView(root, ctx) {
 
     <section class="ws-link-strip" aria-label="بخش‌های مرتبط">
       <button type="button" class="ws-link-pill" data-today-act="go-orders">🛍️ سفارش‌ها</button>
-      <button type="button" class="ws-link-pill" data-today-act="go-parcels">📮 رهگیری پست</button>
-      <button type="button" class="ws-link-pill" data-today-act="go-customers">👥 مشتریان و باشگاه</button>
+      <button type="button" class="ws-link-pill" data-today-act="go-parcels">📮 ارسال و پست</button>
+      <button type="button" class="ws-link-pill" data-today-act="go-customers">👥 مشتری‌ها</button>
       <button type="button" class="ws-link-pill" data-today-act="go-accounting">🧮 حسابداری</button>
-      <button type="button" class="ws-link-pill" data-today-act="open-supabase">☁️ Supabase</button>
     </section>
 
     <div class="two-col today-lists">
@@ -141,7 +140,7 @@ export function renderTodayView(root, ctx) {
       <details class="panel today-list-panel od-acc" ${topBirthdays.length || topFollowUps.length ? 'open' : ''}>
         <summary class="panel-header">
           <h3>🎂 تولدها و پیگیری‌های امروز (${faNumber(upcomingBirthdays.length + openFollowUps.length)})</h3>
-          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">بخش CRM</button>
+          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">ارتباط با مشتری</button>
         </summary>
         <div class="stack gap-xs mt-2">
           ${
@@ -203,7 +202,6 @@ export function renderTodayView(root, ctx) {
       else if (act === 'go-parcels') ctx.navigate('parcels');
       else if (act === 'go-customers') ctx.navigate('customers');
       else if (act === 'go-accounting') ctx.navigate('accounting');
-      else if (act === 'open-supabase') ctx.actions.openSupabaseSync?.();
       else if (act === 'go-crm') ctx.navigate('crm');
       else if (act === 'go-analytics') ctx.navigate('analytics');
       else if (act === 'open-links') ctx.actions.openLinkOrdersModal();

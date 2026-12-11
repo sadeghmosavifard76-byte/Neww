@@ -758,8 +758,8 @@ export async function renderToolsView(root, ctx) {
 
   root.innerHTML = `
     <div class="ws-link-strip" role="navigation" aria-label="بخش‌های سیستم">
-      <button type="button" class="ws-link-pill" id="tools-nav-data">💾 داده و پشتیبان</button>
-      <span class="ws-link-pill is-active">🔐 حساب و دسترسی‌ها</span>
+      <button type="button" class="ws-link-pill" id="tools-nav-data">💾 پشتیبان و سرور</button>
+      <span class="ws-link-pill is-active">⚙️ تیم و تنظیمات</span>
     </div>
 
     <div class="tools-stack">
@@ -1075,23 +1075,23 @@ export async function renderToolsView(root, ctx) {
         </div>
       </details>
 
-      <!-- لینک ساده به صفحه یکپارچه داده و پشتیبان -->
+      <!-- لینک ساده به صفحه واحد پشتیبان و سرور -->
       <div class="panel">
         <div class="order-card-top">
           <div>
-            <strong>💾 پشتیبان‌گیری، همگام‌سازی و انتقال داده</strong>
-            <div class="small muted">تمام تنظیمات سرور، پشتیبان‌ها و انتقال از نسخه قدیمی در یک صفحه جمع شده است.</div>
+            <strong>💾 پشتیبان و سرور</strong>
+            <div class="small muted">وضعیت اتصال، همگام‌سازی، پشتیبان‌گیری، وارد/صادر کردن داده، تنظیمات سرور، Supabase، پاک‌سازی کامل و اثر انگشت در این صفحه است.</div>
           </div>
-          <button type="button" class="btn btn-primary btn-sm" id="tools-go-data-backup">رفتن به داده و پشتیبان ←</button>
+          <button type="button" class="btn btn-primary btn-sm" id="tools-go-data-backup">رفتن به پشتیبان و سرور ←</button>
         </div>
       </div>
     </div>
   `;
 
-  // جابه‌جایی سریع به صفحه «داده و پشتیبان»
+  // جابه‌جایی سریع به صفحه «پشتیبان و سرور»
   root.querySelector('#tools-nav-data')?.addEventListener('click', () => ctx.navigate('data'));
-  root.querySelector('#tools-go-server-cfg')?.addEventListener('click', () => ctx.actions.openDataBackupSection('server'));
-  root.querySelector('#tools-go-data-backup')?.addEventListener('click', () => ctx.actions.openDataBackupSection('sync'));
+  root.querySelector('#tools-go-server-cfg')?.addEventListener('click', () => ctx.actions.openDataBackupSection('advanced'));
+  root.querySelector('#tools-go-data-backup')?.addEventListener('click', () => ctx.actions.openDataBackupSection('status'));
 
   // حفظ وضعیت باز/بسته کارت‌ها حین کار کاربر
   root.querySelectorAll('details[data-tool-card]').forEach((det) => {
@@ -1320,7 +1320,7 @@ export async function renderToolsView(root, ctx) {
     showToast('فهرست‌ها ذخیره شدند.', 'ok');
   });
 
-  // باز کردن تنظیمات ویجت من از بخش حساب و تنظیمات
+  // باز کردن تنظیمات ویجت من از بخش تیم و تنظیمات
   root.querySelector('#open-widget-settings-btn')?.addEventListener('click', () => {
     ctx.actions.openWidgetSettings?.();
   });

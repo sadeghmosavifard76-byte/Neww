@@ -53,10 +53,10 @@ export function renderParcelsView(root, ctx) {
   const viewMode = getSavedViewMode('parcels', 'c');
 
   root.innerHTML = `
-    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با فروش و ارسال">
+    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با سفارش و ارسال">
       <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
-      <button type="button" class="ws-link-pill" data-ws-nav="packing">📦 بسته‌بندی و ارسال</button>
-      <button type="button" class="ws-link-pill active" data-ws-nav="parcels">📮 کد رهگیری پست</button>
+      <button type="button" class="ws-link-pill" data-ws-nav="packing">📦 صف ارسال</button>
+      <button type="button" class="ws-link-pill active" data-ws-nav="parcels">📮 ارسال و پست</button>
     </div>
 
     <section class="kpi-grid">
@@ -76,9 +76,10 @@ export function renderParcelsView(root, ctx) {
 
     <section class="panel">
       <div class="panel-header">
-        <h3>📮 جستجو، ورود رسید و تطبیق هوشمند پستی</h3>
+        <h3>📮 ارسال و پست (رسید پستی، بارکد و پیگیری)</h3>
         <div class="toolbar">
           ${renderViewToggleHtml('parcels', viewMode)}
+          <button type="button" class="btn btn-sm" id="prc-barcode-queue-btn">📣 اطلاع‌رسانی بارکدها</button>
           ${canSmart ? '<button type="button" class="btn btn-sm btn-gold" id="prc-rematch-btn">🧠 تطبیق مجدد ارسال‌نشده‌ها</button>' : ''}
           <button type="button" class="btn btn-sm" id="prc-print-btn">🖨️ چاپ برچسب پستی</button>
           ${canImport ? '<button type="button" class="btn btn-primary btn-sm" id="prc-import-btn">📄 ورود رسید پست (PDF / متن / CSV)</button>' : ''}
@@ -198,6 +199,7 @@ export function renderParcelsView(root, ctx) {
     );
   });
 
+  root.querySelector('#prc-barcode-queue-btn')?.addEventListener('click', () => ctx.actions.openBarcodeQueue?.());
   root.querySelector('#prc-import-btn')?.addEventListener('click', () => openReceiptImportModal(ctx));
   root.querySelector('#prc-print-btn')?.addEventListener('click', () => {
     const printable = state.orders.filter((o) => !o.archived && o.status !== 'cancelled');

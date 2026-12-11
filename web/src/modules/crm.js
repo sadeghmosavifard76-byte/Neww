@@ -153,24 +153,29 @@ export function renderCrmView(root, ctx) {
   }
 
   root.innerHTML = `
-    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با مشتریان و CRM">
-      <button type="button" class="ws-link-pill" data-ws-nav="customers">👥 مشتریان و باشگاه</button>
-      <button type="button" class="ws-link-pill active" data-ws-nav="crm">☎️ صف تماس و CRM</button>
+    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با مشتری‌ها و ارتباط">
+      <button type="button" class="ws-link-pill" data-ws-nav="customers">👥 مشتری‌ها</button>
+      <button type="button" class="ws-link-pill active" data-ws-nav="crm">💬 ارتباط با مشتری</button>
       <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
     </div>
 
     <section class="panel">
       <div class="panel-header">
-        <h3>☎️ میز کار عملیات CRM امپراطور چرم</h3>
-        <button type="button" class="btn btn-primary btn-sm" id="crm-new-call-btn">＋ ثبت گزارش تماس</button>
+        <h3>💬 ارتباط با مشتری (تماس‌ها، یادآورها و پیام‌ها)</h3>
+        <div class="toolbar">
+          <button type="button" class="btn btn-primary btn-sm" id="crm-new-call-btn">＋ ثبت تماس / یادآور</button>
+          <button type="button" class="btn btn-sm" id="crm-single-msg-btn">✉️ پیام تکی</button>
+          <button type="button" class="btn btn-gold btn-sm" id="crm-bulk-msg-btn">📨 پیام انبوه</button>
+          <button type="button" class="btn btn-sm" id="crm-support-btn">🎧 پشتیبانی</button>
+        </div>
       </div>
       <div class="chip-bar">
-        <button type="button" class="chip ${crmUi.subTab === 'calls' ? 'active' : ''}" data-ksub="calls">📞 تماس‌ها و صف روزانه</button>
+        <button type="button" class="chip ${crmUi.subTab === 'calls' ? 'active' : ''}" data-ksub="calls">📞 تماس‌ها و یادآورها</button>
         <button type="button" class="chip ${crmUi.subTab === 'tastes' ? 'active' : ''}" data-ksub="tastes">🎨 سلیقه‌ها</button>
-        <button type="button" class="chip ${crmUi.subTab === 'cards' ? 'active' : ''}" data-ksub="cards">📇 مشتریان CRM</button>
+        <button type="button" class="chip ${crmUi.subTab === 'cards' ? 'active' : ''}" data-ksub="cards">📇 مخاطبان CRM</button>
         <button type="button" class="chip ${crmUi.subTab === 'stats' ? 'active' : ''}" data-ksub="stats">📊 آمار تولد و تماس</button>
         <button type="button" class="chip ${crmUi.subTab === 'sales_impact' ? 'active' : ''}" data-ksub="sales_impact">💰 اثر تماس‌ها بر فروش</button>
-        <button type="button" class="chip ${crmUi.subTab === 'import' ? 'active' : ''}" data-ksub="import">⬆️ ایمپورت</button>
+        <button type="button" class="chip ${crmUi.subTab === 'import' ? 'active' : ''}" data-ksub="import">📥 ورود فایل CRM / تماس</button>
       </div>
     </section>
 
@@ -184,6 +189,9 @@ export function renderCrmView(root, ctx) {
     });
   });
   root.querySelector('#crm-new-call-btn')?.addEventListener('click', () => openCallFormModal(ctx));
+  root.querySelector('#crm-single-msg-btn')?.addEventListener('click', () => ctx.actions.openMessageCenter?.({}));
+  root.querySelector('#crm-bulk-msg-btn')?.addEventListener('click', () => ctx.actions.openBulkMessaging?.());
+  root.querySelector('#crm-support-btn')?.addEventListener('click', () => ctx.actions.openSupportChat?.());
   root.querySelectorAll('[data-ksub]').forEach((btn) => {
     btn.addEventListener('click', () => {
       crmUi.subTab = btn.dataset.ksub;

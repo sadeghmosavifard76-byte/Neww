@@ -43,14 +43,14 @@ async function loadModule(key, loader) {
 const ROUTES = Object.freeze({
   today: { permission: 'today.view', title: 'امروز', exportName: 'renderTodayView', repos: ['crm'], load: () => loadModule('mod:today', () => import('./modules/today.js')) },
   orders: { permission: 'orders.view', title: 'سفارش‌ها', exportName: 'renderOrdersView', repos: ['orders', 'crm', 'acc'], load: () => loadModule('mod:orders', () => import('./modules/orders.js')) },
-  packing: { permission: 'packing.view', title: 'بسته‌بندی و ارسال', exportName: 'renderPackingView', repos: ['orders'], load: () => loadModule('mod:packing', () => import('./modules/packing.js')) },
-  parcels: { permission: 'parcels.view', title: 'کد رهگیری', exportName: 'renderParcelsView', repos: ['orders'], load: () => loadModule('mod:parcels', () => import('./modules/parcels.js')) },
-  customers: { permission: 'customers.view', title: 'مشتریان و باشگاه', exportName: 'renderCustomersView', repos: ['crm'], load: () => loadModule('mod:customers', () => import('./modules/customers.js')) },
-  crm: { permission: 'crm.view', title: 'CRM و تماس‌ها', exportName: 'renderCrmView', repos: ['crm'], load: () => loadModule('mod:crm', () => import('./modules/crm.js')) },
-  analytics: { permission: 'analytics.view', title: 'نمای کلی و تحلیل', exportName: 'renderAnalyticsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:analytics', () => import('./modules/analytics.js')) },
+  packing: { permission: 'packing.view', title: 'صف ارسال', exportName: 'renderPackingView', repos: ['orders'], load: () => loadModule('mod:packing', () => import('./modules/packing.js')) },
+  parcels: { permission: 'parcels.view', title: 'ارسال و پست', exportName: 'renderParcelsView', repos: ['orders'], load: () => loadModule('mod:parcels', () => import('./modules/parcels.js')) },
+  customers: { permission: 'customers.view', title: 'مشتری‌ها', exportName: 'renderCustomersView', repos: ['crm'], load: () => loadModule('mod:customers', () => import('./modules/customers.js')) },
+  crm: { permission: 'crm.view', title: 'ارتباط با مشتری', exportName: 'renderCrmView', repos: ['crm'], load: () => loadModule('mod:crm', () => import('./modules/crm.js')) },
+  analytics: { permission: 'analytics.view', title: 'گزارش‌ها و آمار', exportName: 'renderAnalyticsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:analytics', () => import('./modules/analytics.js')) },
   accounting: { permission: 'accounting.view', title: 'حسابداری', exportName: 'renderAccountingView', repos: ['acc'], load: () => loadModule('mod:accounting', () => import('./modules/accounting.js')) },
-  data: { permission: 'today.view', title: 'داده و پشتیبان', exportName: 'renderDataBackupView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:data', () => import('./modules/dataBackup.js')) },
-  tools: { permission: 'today.view', title: 'حساب و دسترسی‌ها', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
+  data: { permission: 'today.view', title: 'پشتیبان و سرور', exportName: 'renderDataBackupView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:data', () => import('./modules/dataBackup.js')) },
+  tools: { permission: 'today.view', title: 'تیم و تنظیمات', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
 });
 
 const loadOrdersMod = () => ROUTES.orders.load();
@@ -168,13 +168,13 @@ const ctx = {
         m.setCustomersSubTab('notes');
         navigate('customers');
       }),
-    openDataBackupSection: (cardKey) =>
+    openDataBackupSection: (cardKey, opts) =>
       runLazyAction(loadDataBackupMod, (m) => {
-        m.openDataBackupCard(cardKey || 'sync');
+        m.openDataBackupCard(cardKey || 'sync', opts);
         navigate('data');
       }),
     openToolsSection: (cardKey) => {
-      if (['sync', 'backup', 'migration', 'archive', 'server'].includes(cardKey)) {
+      if (['status', 'sync', 'backup', 'migration', 'archive', 'server', 'advanced', 'account', 'hygiene'].includes(cardKey)) {
         return ctx.actions.openDataBackupSection(cardKey);
       }
       return runLazyAction(loadToolsMod, (m) => {
@@ -435,8 +435,8 @@ function renderUserMenuPopover() {
       </div>
     </div>
     <div class="um-list">
-      <button type="button" class="um-item" id="um-data-backup" role="menuitem"><span>💾</span><span>داده، همگام‌سازی و پشتیبان</span></button>
-      <button type="button" class="um-item" id="um-account" role="menuitem"><span>🔐</span><span>حساب و دسترسی‌ها</span></button>
+      <button type="button" class="um-item" id="um-data-backup" role="menuitem"><span>💾</span><span>پشتیبان و سرور</span></button>
+      <button type="button" class="um-item" id="um-account" role="menuitem"><span>⚙️</span><span>تیم و تنظیمات</span></button>
       ${
         isAdmin
           ? `<button type="button" class="um-item" id="um-members" role="menuitem"><span>👥</span><span>اعضا و دسترسی‌ها</span></button>
@@ -452,7 +452,7 @@ function renderUserMenuPopover() {
 
   pop.querySelector('#um-data-backup')?.addEventListener('click', () => {
     closeUserMenu();
-    ctx.actions.openDataBackupSection('sync');
+    ctx.actions.openDataBackupSection('status');
   });
   pop.querySelector('#um-account')?.addEventListener('click', () => {
     closeUserMenu();
@@ -571,38 +571,38 @@ function openMobileMoreSheet() {
   `;
 
   openDialog({
-    title: '☰ منوی کامل و کارهای سریع',
+    title: '☰ بیشتر — همه بخش‌ها به تفکیک موضوع',
     html: `
       <div class="old-menu-sheet">
-        ${catHead('📦', 'کار روزانه، سفارش و ارسال')}
+        ${catHead('📮', 'سفارش‌ها و ارسال و پست')}
         <div class="old-menu-grid">
           ${tileBtn({ icon: '➕', title: 'ثبت سفارش جدید', attr: 'data-more-dial="new-order"' })}
           ${tileBtn({ icon: '📥', title: 'ورود سفارش از اکسل', attr: 'data-more-dial="import-excel"' })}
           ${tileBtn({ icon: '🔗', title: 'سفارش‌های لینکی', id: 'more-link-orders' })}
-          ${hasRoute('parcels') ? tileBtn({ icon: '📮', title: 'کد رهگیری پست', attr: 'data-more-go="parcels"' }) : ''}
-          ${tileBtn({ icon: '📎', title: 'ورود رسید پستی', attr: 'data-more-dial="import-receipt"' })}
+          ${hasRoute('parcels') ? tileBtn({ icon: '📮', title: 'ارسال و پست', attr: 'data-more-go="parcels"' }) : ''}
+          ${tileBtn({ icon: '📄', title: 'ورود رسید پستی', attr: 'data-more-dial="import-receipt"' })}
         </div>
 
-        ${catHead('👥', 'مشتریان و ارتباطات')}
+        ${catHead('👥', 'مشتری‌ها و ارتباط با مشتری')}
         <div class="old-menu-grid">
-          ${hasRoute('customers') ? tileBtn({ icon: '👤', title: 'مشتریان و باشگاه', attr: 'data-more-go="customers"' }) : ''}
-          ${tileBtn({ icon: '🔍', title: 'استعلام شماره', attr: 'data-more-dial="phone-lookup"' })}
-          ${tileBtn({ icon: '☎️', title: 'ثبت تماس جدید', attr: 'data-more-dial="new-call"' })}
-          ${tileBtn({ icon: '📨', title: 'ارسال پیام انبوه', attr: 'data-more-dial="bulk-msg"' })}
+          ${hasRoute('customers') ? tileBtn({ icon: '👥', title: 'مشتری‌ها', attr: 'data-more-go="customers"' }) : ''}
+          ${tileBtn({ icon: '🔍', title: 'جستجو با تلفن', attr: 'data-more-dial="phone-lookup"' })}
+          ${tileBtn({ icon: '☎️', title: 'ثبت تماس و یادآور', attr: 'data-more-dial="new-call"' })}
+          ${tileBtn({ icon: '📨', title: 'پیام انبوه', attr: 'data-more-dial="bulk-msg"' })}
           ${tileBtn({ icon: '🎧', title: 'میز پشتیبانی', attr: 'data-more-dial="support-chat"' })}
-          ${tileBtn({ icon: '💬', title: 'چت تیم و وظایف', attr: 'data-more-dial="team-chat"' })}
+          ${tileBtn({ icon: '💬', title: 'چت تیمی و وظایف', attr: 'data-more-dial="team-chat"' })}
         </div>
 
-        ${catHead('💰', 'مالی و گزارش‌ها')}
+        ${catHead('📊', 'گزارش‌ها و حسابداری')}
         <div class="old-menu-grid">
-          ${hasRoute('accounting') ? tileBtn({ icon: '🧮', title: 'حسابداری', attr: 'data-more-go="accounting"' }) : ''}
-          ${hasRoute('analytics') ? tileBtn({ icon: '📊', title: 'نمای کلی و تحلیل', attr: 'data-more-go="analytics"' }) : ''}
+          ${hasRoute('analytics') ? tileBtn({ icon: '📊', title: 'گزارش‌ها و آمار', attr: 'data-more-go="analytics"' }) : ''}
+          ${hasRoute('accounting') ? tileBtn({ icon: '🧮', title: 'حسابداری و کمیسیون', attr: 'data-more-go="accounting"' }) : ''}
         </div>
 
-        ${catHead('⚙️', 'سیستم و ظاهر')}
+        ${catHead('💾', 'پشتیبان، سرور و تنظیمات')}
         <div class="old-menu-grid">
-          ${hasRoute('data') ? tileBtn({ icon: '💾', title: 'داده و پشتیبان', attr: 'data-more-go="data"' }) : ''}
-          ${hasRoute('tools') ? tileBtn({ icon: '🔐', title: 'حساب و دسترسی‌ها', attr: 'data-more-go="tools"' }) : ''}
+          ${hasRoute('data') ? tileBtn({ icon: '💾', title: 'پشتیبان و سرور', attr: 'data-more-go="data"' }) : ''}
+          ${hasRoute('tools') ? tileBtn({ icon: '⚙️', title: 'تیم و تنظیمات', attr: 'data-more-go="tools"' }) : ''}
           ${tileBtn({ icon: '✨', title: 'ویجت من', id: 'more-widget-cfg' })}
           ${tileBtn({ icon: isDark ? '☀️' : '🌙', title: isDark ? 'حالت روشن' : 'حالت تاریک', id: 'more-theme-toggle' })}
         </div>
@@ -669,7 +669,7 @@ function bindGlobalEvents() {
   document.getElementById('btn-support-chat')?.addEventListener('click', () => ctx.actions.openSupportChat());
   document.getElementById('btn-link-orders')?.addEventListener('click', () => ctx.actions.openLinkOrdersModal());
   document.getElementById('conn-status-btn')?.addEventListener('click', () => {
-    ctx.actions.openDataBackupSection('sync');
+    ctx.actions.openDataBackupSection('status');
   });
 
   // ناحیه کاربری (User Account Menu)

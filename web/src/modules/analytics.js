@@ -85,15 +85,15 @@ export function renderAnalyticsView(root, ctx) {
     .map(([label, value]) => ({ label: `سایز ${label}`, value, display: `${faNumber(value)} عدد` }));
 
   root.innerHTML = `
-    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با گزارش و مالی">
-      <button type="button" class="ws-link-pill active" data-ws-nav="analytics">📊 نمای کلی و تحلیل</button>
+    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با گزارش‌ها و حسابداری">
+      <button type="button" class="ws-link-pill active" data-ws-nav="analytics">📊 گزارش‌ها و آمار</button>
       <button type="button" class="ws-link-pill" data-ws-nav="accounting">🧮 حسابداری</button>
       <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
     </div>
 
     <section class="panel pad-sm">
       <div class="panel-header">
-        <h3>📊 نمای کلی و تحلیل</h3>
+        <h3>📊 گزارش‌ها و آمار</h3>
         <div class="toolbar">
           <input class="input ltr w-date" id="an-from" placeholder="از 1405/01/01" value="${esc(rangeFrom)}" />
           <input class="input ltr w-date" id="an-to" placeholder="تا 1405/12/29" value="${esc(rangeTo)}" />

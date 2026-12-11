@@ -143,10 +143,10 @@ export function renderPackingView(root, ctx) {
   const accFinMap = accRepo.getData().orderFin || {};
 
   root.innerHTML = `
-    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با فروش و ارسال">
+    <div class="ws-link-strip" aria-label="بخش‌های مرتبط با سفارش و ارسال">
       <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
-      <button type="button" class="ws-link-pill active" data-ws-nav="packing">📦 بسته‌بندی و ارسال</button>
-      <button type="button" class="ws-link-pill" data-ws-nav="parcels">📮 کد رهگیری پست</button>
+      <button type="button" class="ws-link-pill active" data-ws-nav="packing">📦 صف ارسال</button>
+      <button type="button" class="ws-link-pill" data-ws-nav="parcels">📮 ارسال و پست</button>
     </div>
 
     <section class="panel stack">

@@ -1,13 +1,16 @@
 /**
- * ماژول یکپارچه «💾 داده و پشتیبان»
+ * ماژول واحد «💾 پشتیبان و سرور»
  *
- * تمام امکانات مربوط به اتصال، همگام‌سازی، پشتیبان‌گیری، بازیابی، بایگانی،
- * انتقال از نسخه قدیمی و تنظیمات پیشرفته سرور فقط در این صفحه متمرکز است:
+ * همه امکانات پشتیبان‌گیری، همگام‌سازی، ورود/خروج داده، تنظیمات سرور،
+ * ابزار Supabase، پاک‌سازی کامل و بارگذاری تازه، اثر انگشت و خروج از حساب
+ * فقط در همین صفحه و به این ۶ بخش منظم جمع شده‌اند:
  *
- * (الف) وضعیت اتصال و همگام‌سازی
- * (ب) پشتیبان‌گیری، بازیابی و بایگانی (پشتیبان کامل، پشتیبان امضادار مالی، پشتیبان‌های ذخیره‌شده، بایگانی)
- * (ج) انتقال از نسخه قدیمی
- * (د) تنظیمات پیشرفته سرور
+ * ۱. وضعیت: متصل / محلی، زمان آخرین همگام‌سازی، تعداد سفارش‌ها و مشتری‌ها
+ * ۲. همگام‌سازی: دو دکمه بزرگ «ارسال به سرور» و «گرفتن از سرور»
+ * ۳. پشتیبان‌گیری: دانلود، پشتیبان خودکار/ذخیره‌شده، بازگردانی، بایگانی، بک‌آپ‌های سرور (فقط مدیر)
+ * ۴. وارد/صادر کردن داده: اکسل/CSV، فایل پشتیبان قدیمی (full-transfer.json)، پاک‌سازی امن
+ * ۵. پیشرفته (به‌صورت پیش‌فرض بسته — فقط مدیر): آدرس سرور، Supabase، پاک‌سازی کامل با هشدار قرمز
+ * ۶. حساب کاربری: اثر انگشت و ورود/خروج از حساب
  */
 
 import { esc, cleanText, hasPermission, sessionStore } from '../core/security.js';
@@ -18,10 +21,16 @@ import {
   commitLegacyBackupMigration,
   rollbackLegacyBackupMigration,
 } from '../core/ordersEngine.js';
-import { crmRepo } from '../core/crmEngine.js';
+import { crmRepo, buildAllCustomerProfiles, exportCrm18Csv } from '../core/crmEngine.js';
 import { accRepo, BackupCrypto } from '../core/accountingEngine.js';
-import { downloadBlob, exportFullBackupJson, parseBackupJson } from '../services/importExport.js';
+import {
+  downloadBlob,
+  exportFullBackupJson,
+  exportOrdersToCsv,
+  parseBackupJson,
+} from '../services/importExport.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
+import { logoutAndReload } from '../ui/loginGate.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import {
   previewSafeDataCleanup,
@@ -42,14 +51,46 @@ let lastHygieneReport = null;
 let hygieneBusy = false;
 let serverBackupsMeta = null;
 
-const openDataCards = new Set(['sync']);
+const openDataCards = new Set(['status', 'sync']);
 let pendingScrollCard = '';
+let freshStartNotice = false;
 
-export function openDataBackupCard(cardKey) {
+export function openDataBackupCard(cardKey, opts = {}) {
   if (!cardKey) return;
+  const mapped = cardKey === 'server' ? 'advanced' : cardKey;
   openDataCards.clear();
-  openDataCards.add(cardKey);
-  pendingScrollCard = cardKey;
+  openDataCards.add('status');
+  openDataCards.add(mapped);
+  pendingScrollCard = mapped;
+  if (opts && opts.freshStart) {
+    freshStartNotice = true;
+    pendingMigrationPreview = null;
+    pendingMigrationFileName = '';
+    pendingMigrationFileSize = 0;
+    lastMigrationReport = null;
+  }
+}
+
+function getLastSyncTimestamp(baseUrl) {
+  try {
+    const clean = String(baseUrl || '/api/v1').replace(/\/+$/, '');
+    const raw = globalThis.localStorage?.getItem(`emperor_sync_ts:${clean}`);
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function formatBillionTomanFa(toman) {
+  const n = Math.round(Number(toman) || 0);
+  if (n >= 1_000_000_000) {
+    return `${faNumber((n / 1_000_000_000).toFixed(2).replace('.', '٫'))} میلیارد تومان`;
+  }
+  if (n >= 1_000_000) {
+    return `${faNumber((n / 1_000_000).toFixed(1).replace('.', '٫'))} میلیون تومان`;
+  }
+  return formatToman(n);
 }
 
 function formatFileSizeFa(bytes) {
@@ -81,7 +122,7 @@ function openRestoreConfirmDialog({ title, message, confirmLabel, onConfirm }) {
   });
 }
 
-function buildMigrationPreviewRowsHtml(preview) {
+function buildMigrationPreviewRowsHtml(preview, { hideDuplicateCol = false } = {}) {
   const cats = preview?.categories || {};
   const crmParts = cats.crmData?.parts || {};
   const bucketNames = (cats.unmapped?.buckets || []).map((b) => b.key).join('، ');
@@ -89,12 +130,12 @@ function buildMigrationPreviewRowsHtml(preview) {
     { label: 'سفارش‌ها', s: cats.orders },
     { label: 'مرسوله‌های پستی', s: cats.ships },
     { label: 'تماس‌های پیگیری', s: cats.calls },
-    { label: 'تولد مشتریان (CRM)', s: crmParts.crm },
-    { label: 'پروفایل دستی مشتریان', s: crmParts.cx },
-    { label: 'سلیقه و پرسشنامه مشتریان', s: crmParts.cd },
-    { label: 'یادآوری‌های تماس', s: crmParts.rem },
+    { label: 'تولد مشتری‌ها (CRM)', s: crmParts.crm },
+    { label: 'پروفایل دستی مشتری‌ها', s: crmParts.cx },
+    { label: 'سلیقه و پرسشنامه مشتری‌ها', s: crmParts.cd },
+    { label: 'یادآورهای تماس', s: crmParts.rem },
     { label: 'یادداشت و برچسب سفارش‌ها', s: crmParts.om },
-    { label: 'کدهای ثابت مشتریان', s: crmParts.codes },
+    { label: 'کدهای ثابت مشتری‌ها', s: crmParts.codes },
     { label: 'تماس‌های خط تلفن', s: crmParts.pbxCalls },
   ];
   if ((cats.templates?.inFile || 0) > 0) {
@@ -116,7 +157,7 @@ function buildMigrationPreviewRowsHtml(preview) {
           <td>${esc(label)}</td>
           <td>${faNumber(inFile)}</td>
           <td><strong>${faNumber(newCount)}</strong></td>
-          <td>${faNumber(dupCount)}</td>
+          ${hideDuplicateCol ? '' : `<td>${faNumber(dupCount)}</td>`}
           <td>${rejCount > 0 ? `<span class="pill pill-danger">${faNumber(rejCount)}</span>` : faNumber(0)}</td>
         </tr>`;
     })
@@ -126,7 +167,7 @@ function buildMigrationPreviewRowsHtml(preview) {
 function buildNotImportedListHtml(notImported, downloadBtnId = '', openByDefault = true) {
   const items = Array.isArray(notImported) ? notImported : [];
   if (!items.length) {
-    return '<p class="small ok mt-2">✓ همه اطلاعات فایل آماده انتقال هستند و هیچ موردی حذف نمی‌شود.</p>';
+    return '<p class="small ok mt-2">✓ همه اطلاعات فایل آماده ورود هستند و هیچ موردی حذف نمی‌شود.</p>';
   }
   return `
     <details class="mt-2" ${openByDefault ? 'open' : ''}>
@@ -184,6 +225,12 @@ export async function renderDataBackupView(root, ctx) {
   const isAuthed = sessionStore.isAuthenticated();
   const sessUser = sessionStore.getUser();
   const userEmail = sessUser?.email || '';
+  const isAdmin = isAuthed
+    ? sessUser?.role === 'admin'
+    : role.role === 'admin' || Boolean(role.isAdmin);
+
+  const activeOrders = state.orders.filter((o) => !o.archived);
+  const activeCustomers = state.customers.filter((c) => !c.archived);
   const archivedOrders = state.orders.filter((o) => o.archived);
   const archivedCustomers = state.customers.filter((c) => c.archived);
   const totalArchived = archivedOrders.length + archivedCustomers.length;
@@ -191,15 +238,30 @@ export async function renderDataBackupView(root, ctx) {
   const preCleanupSnap = snapshots.find((s) => s.key === PRE_CLEANUP_SNAPSHOT_KEY);
 
   const isLocalMode = state.settings.backendMode !== 'rest';
+  const baseUrl = state.settings.domesticBaseUrl || '/api/v1';
+  const lastSyncTs = getLastSyncTimestamp(baseUrl);
+  const lastSyncLabel = lastSyncTs
+    ? new Date(lastSyncTs).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' })
+    : 'هنوز انجام نشده';
+
   const connStatusTone = isLocalMode || isAuthed ? 'ok' : 'warn';
-  const connStatusLabel = isLocalMode ? 'ذخیره روی دستگاه' : isAuthed ? 'متصل به سرور' : 'نیاز به ورود';
+  const connStatusLabel = isLocalMode ? 'محلی' : isAuthed ? 'متصل' : 'نیاز به ورود';
+
+  const androidBio =
+    typeof window !== 'undefined' &&
+    window.EmperorAndroid &&
+    typeof window.EmperorAndroid.biometricAvailable === 'function' &&
+    window.EmperorAndroid.biometricAvailable()
+      ? window.EmperorAndroid
+      : null;
+  const bioEnabled = Boolean(androidBio?.biometricEnabled?.());
 
   const isOpen = (key) => openDataCards.has(key);
 
-  const secHead = (badge, icon, title) => `
+  const secHead = (num, icon, title) => `
     <div class="tools-sec-head">
       <span class="old-cat-gem" aria-hidden="true">◆</span>
-      <span class="pill pill-muted">${esc(badge)}</span>
+      <span class="pill pill-muted">${esc(num)}</span>
       <span aria-hidden="true">${icon}</span>
       <span>${esc(title)}</span>
       <span class="old-cat-line" aria-hidden="true"></span>
@@ -208,111 +270,115 @@ export async function renderDataBackupView(root, ctx) {
 
   root.innerHTML = `
     <div class="ws-link-strip" role="navigation" aria-label="بخش‌های سیستم">
-      <span class="ws-link-pill is-active">💾 داده و پشتیبان</span>
-      <button type="button" class="ws-link-pill" id="db-nav-account">🔐 حساب و دسترسی‌ها</button>
+      <span class="ws-link-pill is-active">💾 پشتیبان و سرور</span>
+      <button type="button" class="ws-link-pill" id="db-nav-account">⚙️ تیم و تنظیمات</button>
     </div>
 
     <div class="tools-stack">
-      <!-- (الف) وضعیت اتصال و همگام‌سازی -->
-      ${secHead('الف', '🔄', 'وضعیت اتصال و همگام‌سازی')}
+      <!-- ۱. وضعیت -->
+      ${secHead('۱', '📡', 'وضعیت')}
+
+      <section class="panel" data-tool-card="status">
+        <div class="order-card-top">
+          <div>
+            <strong>${isLocalMode ? 'حالت محلی (روی همین دستگاه)' : isAuthed ? 'متصل به سرور فروشگاه' : 'نیاز به ورود به حساب سرور'}</strong>
+            <div class="small muted mt-1">
+              ${
+                isLocalMode
+                  ? 'اطلاعات به‌صورت خودکار روی همین دستگاه ذخیره می‌شوند.'
+                  : isAuthed
+                    ? `واردشده با حساب: ${esc(userEmail)}`
+                    : 'برای همگام‌سازی با سرور، از بخش «حساب کاربری» در پایین وارد شوید.'
+              }
+            </div>
+          </div>
+          <span class="tool-status ${esc(connStatusTone)}">
+            <span class="tool-dot" aria-hidden="true"></span>
+            ${esc(connStatusLabel)}
+          </span>
+        </div>
+
+        <div class="kpi-grid mt-2" id="db-status-kpis">
+          <div class="kpi-card ${isLocalMode || isAuthed ? 'ok' : 'warn'}">
+            <span class="kpi-label">وضعیت اتصال</span>
+            <strong class="kpi-value">${esc(connStatusLabel)}</strong>
+          </div>
+          <div class="kpi-card info">
+            <span class="kpi-label">آخرین همگام‌سازی</span>
+            <strong class="kpi-value small">${esc(lastSyncLabel)}</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">تعداد سفارش‌ها</span>
+            <strong class="kpi-value">${faNumber(activeOrders.length)}</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">تعداد مشتری‌ها</span>
+            <strong class="kpi-value">${faNumber(activeCustomers.length)}</strong>
+          </div>
+        </div>
+        ${
+          !isLocalMode && !isAuthed
+            ? '<div class="mt-2"><button type="button" class="btn btn-gold btn-sm" id="db-go-login">ورود به حساب سرور ↓</button></div>'
+            : ''
+        }
+      </section>
+
+      <!-- ۲. همگام‌سازی -->
+      ${secHead('۲', '🔄', 'همگام‌سازی')}
 
       <details class="tool-acc" data-tool-card="sync" ${isOpen('sync') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">☁️</span>
-            <span>همگام‌سازی دستگاه‌ها و Supabase</span>
+            <span class="tool-acc-icon" aria-hidden="true">🔄</span>
+            <span>ارسال به سرور و گرفتن از سرور</span>
           </span>
           <span class="tool-acc-end">
-            <span class="tool-status ${esc(connStatusTone)}">
-              <span class="tool-dot" aria-hidden="true"></span>
-              ${esc(connStatusLabel)}
-            </span>
+            <span class="tool-status ${esc(connStatusTone)}">${esc(connStatusLabel)}</span>
             <span class="tool-acc-chev" aria-hidden="true">▾</span>
           </span>
         </summary>
         <div class="tool-acc-body">
-          <div class="order-card">
-            <div class="order-card-top">
-              <div>
-                <strong>${isLocalMode ? 'حالت ذخیره روی همین دستگاه' : 'متصل به سرور فروشگاه (چند دستگاه)'}</strong>
-                <div class="small muted mt-1">
-                  ${
-                    isLocalMode
-                      ? 'اطلاعات روی همین دستگاه نگهداری می‌شود. برای اتصال به سرور از بخش «تنظیمات پیشرفته سرور» در پایین استفاده کنید.'
-                      : isAuthed
-                        ? `واردشده با حساب: ${esc(userEmail)} · تغییرات دستگاه‌ها به‌صورت ایمن با هم ادغام می‌شود.`
-                        : 'برای ارسال و دریافت اطلاعات با سرور، ابتدا وارد حساب خود شوید.'
-                  }
-                </div>
-              </div>
-              ${
-                !isLocalMode && !isAuthed
-                  ? '<button type="button" class="btn btn-gold btn-sm" id="db-go-login">ورود به حساب ←</button>'
-                  : ''
-              }
-            </div>
-          </div>
-
+          <p class="small muted">برای به‌روز ماندن همه دستگاه‌ها، تغییرات جدید را به سرور بفرستید یا آخرین اطلاعات را از سرور بگیرید.</p>
           <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-primary btn-lg-eq" id="bk-sync-now-btn">🔄 همگام‌سازی الان</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-test-btn">بررسی اتصال</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-pull-btn">دریافت از سرور</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-push-btn">ارسال به سرور</button>
+            <button type="button" class="btn btn-primary btn-lg-eq" id="bk-push-btn">⬆️ ارسال به سرور</button>
+            <button type="button" class="btn btn-gold btn-lg-eq" id="bk-pull-btn">⬇️ گرفتن از سرور</button>
           </div>
-
-          <button type="button" class="btn btn-gold btn-lg-eq" id="bk-supabase-btn">
-            ☁️ استخراج دقیق مشتریان و خریدها از Supabase
-          </button>
+          <div class="tool-btn-grid-2 mt-2">
+            <button type="button" class="btn btn-lg-eq" id="bk-sync-now-btn">🔄 همگام‌سازی دوطرفه</button>
+            <button type="button" class="btn btn-lg-eq" id="bk-test-btn">بررسی اتصال</button>
+          </div>
         </div>
       </details>
 
-      <!-- (ب) پشتیبان‌گیری، بازیابی و بایگانی -->
-      ${secHead('ب', '💾', 'پشتیبان‌گیری، بازیابی و بایگانی')}
+      <!-- ۳. پشتیبان‌گیری -->
+      ${secHead('۳', '💾', 'پشتیبان‌گیری')}
 
       <details class="tool-acc" data-tool-card="backup" ${isOpen('backup') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
             <span class="tool-acc-icon" aria-hidden="true">💾</span>
-            <span>پشتیبان کامل، پشتیبان امضادار مالی و نسخه‌های ذخیره‌شده</span>
+            <span>دانلود پشتیبان، بازگردانی و بک‌آپ‌های سرور</span>
           </span>
           <span class="tool-acc-end">
-            <span class="tool-status">${faNumber(snapshots.length)} پشتیبان ذخیره</span>
+            <span class="tool-status">${faNumber(snapshots.length)} نسخه ذخیره</span>
             <span class="tool-acc-chev" aria-hidden="true">▾</span>
           </span>
         </summary>
         <div class="tool-acc-body">
-          <div class="small fw-bold">۱) پشتیبان کامل فروشگاه (سفارش‌ها، مشتریان، ارسال و تماس‌ها)</div>
-          <p class="small muted">می‌توانید همین الان یک نسخه روی دستگاه ذخیره کنید، فایل پشتیبان دانلود کنید یا فایل قبلی را برگردانید.</p>
+          <div class="small fw-bold">۱) پشتیبان کامل (دانلود، پشتیبان خودکار و بازگردانی)</div>
+          <p class="small muted">پشتیبان خودکار روزانه روی دستگاه ذخیره می‌شود. هر زمان بخواهید می‌توانید فایل JSON دانلود یا بازیابی کنید.</p>
           <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-primary btn-lg-eq" id="bk-snap-now">ذخیره پشتیبان روی دستگاه</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-dl-json">دانلود فایل پشتیبان</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-up-json">بازیابی از فایل پشتیبان</button>
+            <button type="button" class="btn btn-primary btn-lg-eq" id="bk-dl-json">⬇️ دانلود پشتیبان کامل</button>
+            <button type="button" class="btn btn-lg-eq" id="bk-snap-now">💾 ذخیره پشتیبان روی دستگاه</button>
+            <button type="button" class="btn btn-lg-eq" id="bk-up-json">♻️ بازگردانی از فایل پشتیبان</button>
           </div>
 
           <hr class="divider" />
 
-          <div class="small fw-bold">۲) پشتیبان امضادار و رمزگذاری‌شده حسابداری</div>
-          ${
-            canAccBackup
-              ? `<p class="small muted">فایل پشتیبان مالی با امضای امنیتی ساخته می‌شود تا در صورت دستکاری یا خرابی خودکار شناسایی شود. اگر گذرواژه وارد کنید، فایل با رمز قفل می‌شود.</p>
-                 <div class="field">
-                   <label for="bk-pass">گذرواژه قفل فایل (اختیاری)</label>
-                   <input class="input ltr" id="bk-pass" type="password" placeholder="خالی = بدون رمز (فقط امضای امنیتی)" />
-                 </div>
-                 <div class="tool-btn-grid-2">
-                   <button type="button" class="btn btn-primary btn-lg-eq" id="acc-export-bk">⬇️ دانلود پشتیبان امضادار مالی</button>
-                   <label class="btn btn-lg-eq file-btn-label" for="acc-import-file">📂 انتخاب فایل پشتیبان مالی</label>
-                 </div>
-                 <input type="file" id="acc-import-file" accept=".json,application/json" hidden />`
-              : '<p class="small muted">دسترسی پشتیبان‌گیری مالی برای نقش فعلی شما فعال نیست.</p>'
-          }
-
-          <hr class="divider" />
-
-          <div class="small fw-bold">۳) پشتیبان‌های ذخیره‌شده روی این دستگاه (${faNumber(snapshots.length)} از ۱۰ نسخه)</div>
+          <div class="small fw-bold">۲) پشتیبان‌های ذخیره‌شده روی این دستگاه (${faNumber(snapshots.length)} از ۱۰ نسخه)</div>
           ${
             snapshots.length
-              ? `<div class="stack">
+              ? `<div class="stack mt-1">
                   ${snapshots
                     .slice(0, 10)
                     .map(
@@ -326,10 +392,65 @@ export async function renderDataBackupView(root, ctx) {
                 </div>`
               : '<p class="small muted">هنوز پشتیبـانی روی این دستگاه ذخیره نشده است.</p>'
           }
+
+          ${
+            canAccBackup
+              ? `<hr class="divider" />
+                 <div class="small fw-bold">۳) پشتیبان امضادار و رمزگذاری‌شده حسابداری</div>
+                 <p class="small muted">فایل مالی با امضای امنیتی ساخته می‌شود؛ در صورت وارد کردن گذرواژه، فایل قفل می‌شود.</p>
+                 <div class="field">
+                   <label for="bk-pass">گذرواژه قفل فایل (اختیاری)</label>
+                   <input class="input ltr" id="bk-pass" type="password" placeholder="خالی = بدون رمز (فقط امضای امنیتی)" />
+                 </div>
+                 <div class="tool-btn-grid-2">
+                   <button type="button" class="btn btn-primary btn-lg-eq" id="acc-export-bk">⬇️ دانلود پشتیبان مالی</button>
+                   <label class="btn btn-lg-eq file-btn-label" for="acc-import-file">📂 بازگردانی پشتیبان مالی</label>
+                 </div>
+                 <input type="file" id="acc-import-file" accept=".json,application/json" hidden />`
+              : ''
+          }
+
+          ${
+            isAdmin && !isLocalMode && isAuthed
+              ? `<hr class="divider" />
+                 <div class="small fw-bold" id="db-server-backups-box">🔒 بک‌آپ‌های سرور (فقط مدیر)</div>
+                 <p class="small muted">پشتیبان‌های سرور به‌صورت امن نگهداری می‌شوند و نسخه‌های قدیمی‌تر از ۳۰ روز خودکار پاک‌سازی می‌شوند.</p>
+                 <div class="field">
+                   <label for="bk-srv-pass">گذرواژه رمزنگاری بک‌آپ سرور (اختیاری — حداقل ۸ کاراکتر)</label>
+                   <input class="input ltr" id="bk-srv-pass" type="password" autocomplete="new-password" placeholder="خالی = تنظیم پیش‌فرض سرور" />
+                 </div>
+                 <div class="tool-btn-grid-2">
+                   <button type="button" class="btn btn-primary btn-lg-eq" id="bk-server-backup">💾 ساخت بک‌آپ روی سرور</button>
+                   <button type="button" class="btn btn-lg-eq" id="bk-srv-list-btn">📂 مشاهده بک‌آپ‌های سرور</button>
+                   <button type="button" class="btn btn-lg-eq" id="bk-srv-cleanup-btn">🧹 پاک‌سازی بک‌آپ‌های قدیمی</button>
+                 </div>
+                 ${
+                   serverBackupsMeta
+                     ? `<div class="stack mt-2">
+                          <div class="small muted">نگهداری: ${faNumber(serverBackupsMeta.retentionDays || 30)} روز · رمزنگاری خودکار سرور: ${serverBackupsMeta.encryptionEnabled ? 'فعال 🔒' : 'اختیاری'}</div>
+                          ${
+                            (serverBackupsMeta.backups || []).length
+                              ? serverBackupsMeta.backups
+                                  .slice(0, 15)
+                                  .map(
+                                    (f) => `
+                                  <div class="tool-member-row">
+                                    <span class="small mono ltr">${f.endsWith('.enc') ? '🔒 ' : ''}${esc(f)}</span>
+                                    <button type="button" class="btn btn-sm" data-srv-bk-dl="${esc(f)}">⬇️ دانلود</button>
+                                  </div>`
+                                  )
+                                  .join('')
+                              : '<p class="small muted">بک‌آپی روی سرور یافت نشد.</p>'
+                          }
+                        </div>`
+                     : ''
+                 }`
+              : ''
+          }
         </div>
       </details>
 
-      <!-- بایگانی موارد حذف‌شده (زیرمجموعه بازیابی) -->
+      <!-- بایگانی موارد حذف‌شده -->
       <details class="tool-acc" data-tool-card="archive" ${isOpen('archive') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
@@ -361,7 +482,7 @@ export async function renderDataBackupView(root, ctx) {
           }
 
           <hr class="divider" />
-          <div class="small fw-bold">مشتریان بایگانی‌شده (${faNumber(archivedCustomers.length)})</div>
+          <div class="small fw-bold">مشتری‌های بایگانی‌شده (${faNumber(archivedCustomers.length)})</div>
           ${
             archivedCustomers.length
               ? archivedCustomers
@@ -381,186 +502,57 @@ export async function renderDataBackupView(root, ctx) {
         </div>
       </details>
 
-      <!-- پاک‌سازی امن داده‌های اضافی (قبل و بعد + پشتیبان اجباری) -->
-      <details class="tool-acc" data-tool-card="hygiene" ${isOpen('hygiene') || hygienePreview || lastHygieneReport ? 'open' : ''}>
+      <!-- ۴. وارد/صادر کردن داده -->
+      ${secHead('۴', '📥', 'وارد/صادر کردن داده')}
+
+      <details class="tool-acc" data-tool-card="migration" ${isOpen('migration') || pendingMigrationPreview || lastMigrationReport || migrationBusy || freshStartNotice ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">🧹</span>
-            <span>پاک‌سازی امن داده‌های اضافی و آزادسازی حافظه</span>
+            <span class="tool-acc-icon" aria-hidden="true">📥</span>
+            <span>ورود فایل پشتیبان (JSON / فایل قدیمی) و اکسل</span>
           </span>
           <span class="tool-acc-end">
-            <span class="tool-status ${hygienePreview?.hasCleanableItems ? 'warn' : 'ok'}">
-              ${
-                hygienePreview
-                  ? hygienePreview.hasCleanableItems
-                    ? `${faNumber(hygienePreview.totalRemovableCount)} مورد کم‌ریسک`
-                    : 'حافظه بهینه است'
-                  : 'بررسی بدون حذف'
-              }
-            </span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <p class="small muted">
-            ابتدا فقط گزارش «قبل و بعد» نمایش داده می‌شود. هیچ سفارش، مشتری، تماس یا بایگانی هرگز خودکار حذف نمی‌شود و پیش از هر پاک‌سازی کم‌ریسک یک پشتیبان کامل با امکان بازگشت ذخیره می‌گردد.
-          </p>
-          <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-primary btn-lg-eq" id="hygiene-scan-btn" ${hygieneBusy ? 'disabled' : ''}>🔍 بررسی و پیش‌نمایش قبل و بعد</button>
-            ${
-              preCleanupSnap
-                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="hygiene-rollback-btn" ${hygieneBusy ? 'disabled' : ''}>↩ بازگشت به قبل از پاک‌سازی</button>`
-                : ''
-            }
-          </div>
-
-          ${
-            hygienePreview
-              ? `<div class="order-card mt-2">
-                  <div class="order-card-top">
-                    <strong>گزارش پیش‌نمایش «قبل و بعد» (بدون تغییر تا تأیید شما)</strong>
-                    <span class="pill pill-info">سفارش/مشتری/تماس: ۱۰۰٪ دست‌نخورده</span>
-                  </div>
-                  <div class="kpi-grid mt-2">
-                    <div class="kpi-card"><span class="kpi-label">حجم فعلی (قبل)</span><strong class="kpi-value">${esc(formatFileSizeFa(hygienePreview.before.totalBytes))}</strong></div>
-                    <div class="kpi-card ok"><span class="kpi-label">حجم پس از پاک‌سازی (بعد)</span><strong class="kpi-value">${esc(formatFileSizeFa(hygienePreview.after.totalBytes))}</strong></div>
-                    <div class="kpi-card info"><span class="kpi-label">فضای آزادشده تخمینی</span><strong class="kpi-value">${esc(formatFileSizeFa(hygienePreview.estimatedFreedBytes))}</strong></div>
-                    <div class="kpi-card"><span class="kpi-label">سفارش / مشتری / تماس</span><strong class="kpi-value">${faNumber(hygienePreview.before.ordersCount)} / ${faNumber(hygienePreview.before.customersCount)} / ${faNumber(hygienePreview.before.callsCount)}</strong></div>
-                  </div>
-
-                  <div class="small fw-bold mt-2">۱) موارد با ریسک کم (قابل پاک‌سازی امن پس از پشتیبان‌گیری کامل)</div>
-                  <div class="table-wrap mt-1">
-                    <table class="data-table">
-                      <thead>
-                        <tr>
-                          <th>مورد</th>
-                          <th>قبل</th>
-                          <th>بعد</th>
-                          <th>آزادسازی</th>
-                          <th>ریسک</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${hygienePreview.lowRiskItems
-                          .map(
-                            (it) => `
-                          <tr>
-                            <td class="small">
-                              <strong>${esc(it.label)}</strong>
-                              <div class="muted">${esc(it.consumer)}</div>
-                            </td>
-                            <td class="small">${faNumber(it.beforeCount)}</td>
-                            <td class="small"><strong>${faNumber(it.afterCount)}</strong></td>
-                            <td class="small">${it.freedBytes > 0 ? esc(formatFileSizeFa(it.freedBytes)) : '—'}</td>
-                            <td><span class="pill pill-ok">${esc(it.risk)}</span></td>
-                          </tr>`
-                          )
-                          .join('')}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div class="small fw-bold mt-2">۲) موارد با ریسک متوسط یا زیاد (فقط گزارش — بدون حذف خودکار)</div>
-                  <div class="table-wrap mt-1">
-                    <table class="data-table">
-                      <thead>
-                        <tr>
-                          <th>مورد</th>
-                          <th>تعداد</th>
-                          <th>حجم</th>
-                          <th>ریسک</th>
-                          <th>اقدام</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${hygienePreview.reportOnlyItems
-                          .map(
-                            (it) => `
-                          <tr>
-                            <td class="small">
-                              <strong>${esc(it.label)}</strong>
-                              <div class="muted">${esc(it.note)}</div>
-                            </td>
-                            <td class="small">${faNumber(it.count)}</td>
-                            <td class="small">${it.bytes > 0 ? esc(formatFileSizeFa(it.bytes)) : '—'}</td>
-                            <td><span class="pill ${it.risk === 'زیاد' ? 'pill-danger' : 'pill-warn'}">${esc(it.risk)}</span></td>
-                            <td class="small muted">فقط گزارش</td>
-                          </tr>`
-                          )
-                          .join('')}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <label class="small mt-2 db-check-row">
-                    <input type="checkbox" id="hygiene-dl-backup" checked />
-                    <span>همزمان یک فایل JSON پشتیبان کامل هم روی دستگاه دانلود شود</span>
-                  </label>
-
-                  <div class="tool-btn-grid-2 mt-2">
-                    <button type="button" class="btn btn-primary btn-lg-eq" id="hygiene-commit-btn" ${!hygienePreview.hasCleanableItems || hygieneBusy ? 'disabled' : ''}>✅ تأیید: پشتیبان‌گیری و پاک‌سازی کم‌ریسک</button>
-                    <button type="button" class="btn btn-lg-eq" id="hygiene-cancel-btn" ${hygieneBusy ? 'disabled' : ''}>بستن پیش‌نمایش</button>
-                  </div>
-                </div>`
-              : ''
-          }
-
-          ${
-            lastHygieneReport && !hygienePreview
-              ? `<div class="order-card mt-2">
-                  <div class="order-card-top">
-                    <strong>✓ پاک‌سازی امن انجام شد</strong>
-                    <span class="pill pill-ok">پشتیبان برگشت ذخیره شد</span>
-                  </div>
-                  <div class="kpi-grid mt-2">
-                    <div class="kpi-card"><span class="kpi-label">قبل</span><strong class="kpi-value">${esc(formatFileSizeFa(lastHygieneReport.before.totalBytes))}</strong></div>
-                    <div class="kpi-card ok"><span class="kpi-label">بعد</span><strong class="kpi-value">${esc(formatFileSizeFa(lastHygieneReport.after.totalBytes))}</strong></div>
-                    <div class="kpi-card info"><span class="kpi-label">آزادشده</span><strong class="kpi-value">${esc(formatFileSizeFa(lastHygieneReport.totalFreedBytes))}</strong></div>
-                    <div class="kpi-card"><span class="kpi-label">موارد پاک‌شده</span><strong class="kpi-value">${faNumber(lastHygieneReport.totalRemoved)}</strong></div>
-                  </div>
-                  <div class="mt-2">
-                    <button type="button" class="btn btn-sm" id="hygiene-clear-report">بستن گزارش</button>
-                  </div>
-                </div>`
-              : ''
-          }
-        </div>
-      </details>
-
-      <!-- (ج) انتقال از نسخه قدیمی -->
-      ${secHead('ج', '🚚', 'انتقال از نسخه قدیمی')}
-
-      <details class="tool-acc" data-tool-card="migration" ${isOpen('migration') || pendingMigrationPreview || lastMigrationReport || migrationBusy ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">🚚</span>
-            <span>انتقال اطلاعات از نسخه قدیمی</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status ${pendingMigrationPreview || lastMigrationReport ? 'ok' : migrationBusy ? 'warn' : ''}">
+            <span class="tool-status ${pendingMigrationPreview || lastMigrationReport ? 'ok' : migrationBusy || freshStartNotice ? 'warn' : ''}">
               ${
                 migrationBusy
                   ? 'در حال پردازش...'
                   : pendingMigrationPreview
                     ? 'آماده تأیید'
                     : lastMigrationReport
-                      ? 'انتقال انجام شد'
-                      : 'انتقال کامل'
+                      ? 'بارگذاری انجام شد'
+                      : freshStartNotice
+                        ? 'آماده بارگذاری تازه'
+                        : 'JSON و اکسل'
               }
             </span>
             <span class="tool-acc-chev" aria-hidden="true">▾</span>
           </span>
         </summary>
         <div class="tool-acc-body">
+          ${
+            freshStartNotice && !pendingMigrationPreview && !lastMigrationReport && !migrationBusy
+              ? `<div class="order-card">
+                  <div class="order-card-top">
+                    <strong>✅ پاک‌سازی کامل انجام شد!</strong>
+                    <span class="pill pill-ok">آماده بارگذاری تازه</span>
+                  </div>
+                  <p class="small mt-1">
+                    حالا روی دکمهٔ <strong>«انتخاب فایل پشتیبان»</strong> بزنید و فایل <code>full-transfer.json</code> را انتخاب کنید تا اطلاعات به‌صورت تکه‌تکه و بدون هنگ کردن وارد شوند.
+                  </p>
+                </div>`
+              : ''
+          }
+
+          <div class="small fw-bold">۱) وارد کردن فایل پشتیبان (JSON یا نسخه قدیمی)</div>
           <p class="small muted">
-            سفارش‌ها، مرسوله‌ها، تماس‌ها، اطلاعات مشتریان (تولد، یادآوری، سلیقه، کدها) و اطلاعات جانبی را بدون تکراری، با تبدیل خودکار ریال به تومان و ذخیره نسخه برگشت منتقل می‌کند.
+            سفارش‌ها، ارسال‌ها، تماس‌ها، مشتری‌ها، یادآورها و کدها را به‌صورت تکه‌تکه با تبدیل خودکار ریال به تومان وارد و به سرور ارسال می‌کند.
           </p>
           <input type="file" id="legacy-mig-file" accept=".json,application/json" hidden />
           <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-gold btn-lg-eq" id="legacy-mig-pick" ${migrationBusy ? 'disabled' : ''}>انتخاب فایل پشتیبان نسخه قدیمی</button>
+            <button type="button" class="btn btn-gold btn-lg-eq" id="legacy-mig-pick" ${migrationBusy ? 'disabled' : ''}>📂 انتخاب فایل پشتیبان</button>
             ${
               preMigrationSnap
-                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="legacy-mig-rollback" ${migrationBusy ? 'disabled' : ''}>↩ برگشت به قبل از انتقال</button>`
+                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="legacy-mig-rollback" ${migrationBusy ? 'disabled' : ''}>↩ برگشت به قبل از ورود</button>`
                 : ''
             }
           </div>
@@ -575,7 +567,19 @@ export async function renderDataBackupView(root, ctx) {
 
           ${
             pendingMigrationPreview && !migrationBusy
-              ? `<div class="order-card mt-2">
+              ? (() => {
+                  const hideDupUi = Boolean(
+                    pendingMigrationPreview.isFreshApp &&
+                      (pendingMigrationPreview.totals?.duplicateCount || 0) === 0
+                  );
+                  const pv = pendingMigrationPreview.verification || {
+                    totalOrders: pendingMigrationPreview.newCount || 0,
+                    totalSalesToman: 0,
+                    unshippedCount: 0,
+                    suspiciousCount: 0,
+                    waitingShipmentCount: 0,
+                  };
+                  return `<div class="order-card mt-2">
                   <div class="order-card-top">
                     <div>
                       <strong>فایل: ${esc(pendingMigrationFileName)}</strong>
@@ -587,20 +591,25 @@ export async function renderDataBackupView(root, ctx) {
                           ? '<span class="pill pill-warn">تبدیل ریال به تومان (÷۱۰)</span>'
                           : '<span class="pill">مبالغ به تومان</span>'
                       }
-                      <span class="pill pill-info">پیش‌نمایش بدون تغییر</span>
+                      ${
+                        hideDupUi
+                          ? '<span class="pill pill-ok">✨ بارگذاری تازه</span>'
+                          : '<span class="pill pill-info">پیش‌نمایش بدون تغییر</span>'
+                      }
                     </div>
                   </div>
                   <div class="kpi-grid mt-2">
-                    <div class="kpi-card"><span class="kpi-label">کل موارد فایل</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.inFile ?? pendingMigrationPreview.totalInFile)}</strong></div>
-                    <div class="kpi-card ok"><span class="kpi-label">آماده ورود (جدید)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.newCount ?? pendingMigrationPreview.newCount)}</strong></div>
-                    <div class="kpi-card warn"><span class="kpi-label">تکراری (شناسه یکسان)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.duplicateCount ?? pendingMigrationPreview.duplicateCount)}</strong></div>
-                    <div class="kpi-card ${(pendingMigrationPreview.totals?.rejectedCount || 0) > 0 ? 'bad' : 'info'}">
-                      <span class="kpi-label">ردشده / کد حفظ‌شده</span>
-                      <strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.rejectedCount || 0)} / ${faNumber(pendingMigrationPreview.preservedCodesCount || 0)}</strong>
-                    </div>
+                    <div class="kpi-card ok"><span class="kpi-label">تعداد سفارش آماده ورود</span><strong class="kpi-value">${faNumber(pv.totalOrders)}</strong></div>
+                    <div class="kpi-card info"><span class="kpi-label">جمع فروش (تومان)</span><strong class="kpi-value">${esc(formatBillionTomanFa(pv.totalSalesToman))}</strong></div>
+                    <div class="kpi-card"><span class="kpi-label">ارسال‌نشده + مشکوک</span><strong class="kpi-value">${faNumber(pv.unshippedCount)} + ${faNumber(pv.suspiciousCount)}</strong></div>
+                    ${
+                      hideDupUi
+                        ? `<div class="kpi-card ok"><span class="kpi-label">وضعیت ورود</span><strong class="kpi-value">بارگذاری تازه ✓</strong></div>`
+                        : `<div class="kpi-card warn"><span class="kpi-label">تکراری (شناسه یکسان)</span><strong class="kpi-value">${faNumber(pendingMigrationPreview.totals?.duplicateCount ?? pendingMigrationPreview.duplicateCount)}</strong></div>`
+                    }
                   </div>
                   ${
-                    (pendingMigrationPreview.suspectDuplicateOrdersCount || 0) > 0
+                    !hideDupUi && (pendingMigrationPreview.suspectDuplicateOrdersCount || 0) > 0
                       ? `<p class="small mt-2">
                           <span class="pill pill-warn">احتمال تکراری: ${faNumber(pendingMigrationPreview.suspectDuplicateOrdersCount)} سفارش</span>
                           این سفارش‌ها شناسه متفاوت اما محتوای مشابه دارند؛ <strong>هیچ‌کدام حذف نمی‌شوند</strong> و با برچسب «احتمال تکراری» وارد می‌شوند.
@@ -614,45 +623,77 @@ export async function renderDataBackupView(root, ctx) {
                           <th>بخش</th>
                           <th>در فایل</th>
                           <th>وارد می‌شود</th>
-                          <th>تکراری</th>
+                          ${hideDupUi ? '' : '<th>تکراری</th>'}
                           <th>ردشده</th>
                         </tr>
                       </thead>
                       <tbody>
-                        ${buildMigrationPreviewRowsHtml(pendingMigrationPreview)}
+                        ${buildMigrationPreviewRowsHtml(pendingMigrationPreview, { hideDuplicateCol: hideDupUi })}
                       </tbody>
                     </table>
                   </div>
                   ${buildNotImportedListHtml(pendingMigrationPreview.notImported || pendingMigrationPreview.rejected, 'legacy-mig-dl-rejected', true)}
                   <div class="tool-btn-grid-2 mt-2">
-                    <button type="button" class="btn btn-primary btn-lg-eq" id="legacy-mig-commit" ${!pendingMigrationPreview.hasAnyImportable || migrationBusy ? 'disabled' : ''}>تأیید و انتقال کامل</button>
+                    <button type="button" class="btn btn-primary btn-lg-eq" id="legacy-mig-commit" ${!pendingMigrationPreview.hasAnyImportable || migrationBusy ? 'disabled' : ''}>✅ تأیید و وارد کردن اطلاعات</button>
                     <button type="button" class="btn btn-lg-eq" id="legacy-mig-cancel" ${migrationBusy ? 'disabled' : ''}>انصراف</button>
                   </div>
-                </div>`
+                </div>`;
+                })()
               : ''
           }
 
           ${
             lastMigrationReport && !pendingMigrationPreview && !migrationBusy
-              ? `<div class="order-card mt-2">
+              ? (() => {
+                  const rv = lastMigrationReport.verification || {
+                    totalOrders: lastMigrationReport.after?.orders ?? lastMigrationReport.importedOrders ?? 0,
+                    totalSalesToman: 0,
+                    unshippedCount: 0,
+                    suspiciousCount: 0,
+                    waitingShipmentCount: 0,
+                  };
+                  const ps = lastMigrationReport.pushStatus || { attempted: false, ok: false, message: '' };
+                  const pushCardClass = ps.attempted ? (ps.ok ? 'ok' : 'bad') : 'info';
+                  const pushHeadline = ps.attempted ? (ps.ok ? '✅ ارسال شد' : '❌ خطا در ارسال') : 'ذخیره محلی';
+                  return `<div class="order-card mt-2">
                   <div class="order-card-top">
                     <div>
-                      <strong>گزارش انتقال: ${esc(lastMigrationReport.fileName || 'پشتیبان قدیمی')}</strong>
+                      <strong>✅ بررسی نتیجه بارگذاری: ${esc(lastMigrationReport.fileName || 'فایل پشتیبان')}</strong>
                       <div class="small muted">${esc(new Date(lastMigrationReport.completedAt || Date.now()).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</div>
                     </div>
                     <div class="toolbar">
                       ${lastMigrationReport.amountsInRial ? '<span class="pill pill-warn">ریال ← تومان</span>' : ''}
-                      <span class="pill ${lastMigrationReport.pushStatus?.attempted ? (lastMigrationReport.pushStatus.ok ? 'pill-ok' : 'pill-warn') : 'pill-info'}">
-                        ${esc(lastMigrationReport.pushStatus?.message || 'ذخیره روی دستگاه انجام شد.')}
+                      <span class="pill ${ps.attempted ? (ps.ok ? 'pill-ok' : 'pill-danger') : 'pill-info'}">
+                        ${esc(pushHeadline)}
                       </span>
                     </div>
                   </div>
+                  <div class="kpi-grid mt-2" id="legacy-mig-verify-grid">
+                    <div class="kpi-card ok">
+                      <span class="kpi-label">تعداد سفارش</span>
+                      <strong class="kpi-value">${faNumber(rv.totalOrders)}</strong>
+                    </div>
+                    <div class="kpi-card info">
+                      <span class="kpi-label">جمع فروش به تومان</span>
+                      <strong class="kpi-value">${esc(formatBillionTomanFa(rv.totalSalesToman))}</strong>
+                      <span class="small muted">${esc(formatToman(rv.totalSalesToman))}</span>
+                    </div>
+                    <div class="kpi-card warn">
+                      <span class="kpi-label">تعداد ارسال‌نشده</span>
+                      <strong class="kpi-value">${faNumber(rv.unshippedCount)} + ${faNumber(rv.suspiciousCount)} مشکوک</strong>
+                      <span class="small muted">مجموع در انتظار: ${faNumber(rv.waitingShipmentCount)}</span>
+                    </div>
+                    <div class="kpi-card ${pushCardClass}">
+                      <span class="kpi-label">وضعیت سرور</span>
+                      <strong class="kpi-value">${esc(pushHeadline)}</strong>
+                      <span class="small muted">${esc(ps.message || 'ذخیره روی دستگاه انجام شد.')}</span>
+                    </div>
+                  </div>
                   ${
-                    (lastMigrationReport.suspectDuplicateOrdersCount || 0) > 0
-                      ? `<p class="small mt-2">
-                          <span class="pill pill-warn">برچسب «احتمال تکراری»: ${faNumber(lastMigrationReport.suspectDuplicateOrdersCount)} سفارش</span>
-                          بدون حذف وارد شدند تا در صورت نیاز بررسی کنید.
-                        </p>`
+                    ps.attempted && !ps.ok
+                      ? `<div class="mt-2">
+                          <button type="button" class="btn btn-primary btn-lg-eq" id="legacy-mig-retry-push">🔄 تلاش مجدد ارسال به سرور</button>
+                        </div>`
                       : ''
                   }
                   <div class="table-wrap mt-2">
@@ -685,17 +726,95 @@ export async function renderDataBackupView(root, ctx) {
                       </tbody>
                     </table>
                   </div>
-                  ${
-                    (lastMigrationReport.unmappedBuckets || []).length
-                      ? `<p class="small muted mt-2">
-                          بخش‌های ذخیره‌شده در بایگانی: ${esc(lastMigrationReport.unmappedBuckets.map((b) => `${b.key} (${faNumber(b.inFile)})`).join(' · '))}
-                        </p>`
-                      : ''
-                  }
                   ${buildNotImportedListHtml(lastMigrationReport.notImported || lastMigrationReport.rejected, 'legacy-mig-dl-rejected', false)}
                   <div class="tool-btn-grid-2 mt-2">
-                    <button type="button" class="btn btn-sm btn-lg-eq" id="legacy-mig-dl-report">دانلود گزارش کامل انتقال</button>
+                    <button type="button" class="btn btn-sm btn-lg-eq" id="legacy-mig-dl-report">دانلود گزارش کامل</button>
                     <button type="button" class="btn btn-sm btn-lg-eq" id="legacy-mig-clear-report">بستن گزارش</button>
+                  </div>
+                </div>`;
+                })()
+              : ''
+          }
+
+          <hr class="divider" />
+
+          <div class="small fw-bold">۲) ورود و خروجی اکسل (CSV)</div>
+          <div class="tool-btn-grid-2 mt-1">
+            <button type="button" class="btn btn-lg-eq" id="db-import-excel">📥 ورود سفارش از اکسل</button>
+            <button type="button" class="btn btn-lg-eq" id="db-export-orders-csv">📤 خروجی اکسل سفارش‌ها</button>
+            <button type="button" class="btn btn-lg-eq" id="db-export-customers-csv">📤 خروجی اکسل مشتری‌ها</button>
+            <button type="button" class="btn btn-lg-eq" id="db-import-crm-btn">⬆️ ورود فایل مخاطبان CRM</button>
+          </div>
+        </div>
+      </details>
+
+      <!-- پاک‌سازی امن داده‌های اضافی -->
+      <details class="tool-acc" data-tool-card="hygiene" ${isOpen('hygiene') || hygienePreview || lastHygieneReport ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">✨</span>
+            <span>آزادسازی حافظه (پاک‌سازی امن داده‌های اضافی)</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status ${hygienePreview?.hasCleanableItems ? 'warn' : 'ok'}">
+              ${
+                hygienePreview
+                  ? hygienePreview.hasCleanableItems
+                    ? `${faNumber(hygienePreview.totalRemovableCount)} مورد کم‌ریسک`
+                    : 'حافظه بهینه است'
+                  : 'بررسی بدون حذف'
+              }
+            </span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <p class="small muted">
+            ابتدا گزارش «قبل و بعد» را نشان می‌دهد. هیچ سفارش، مشتری یا تماسی هرگز خودکار حذف نمی‌شود.
+          </p>
+          <div class="tool-btn-grid-2">
+            <button type="button" class="btn btn-primary btn-lg-eq" id="hygiene-scan-btn" ${hygieneBusy ? 'disabled' : ''}>🔍 بررسی حافظه</button>
+            ${
+              preCleanupSnap
+                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="hygiene-rollback-btn" ${hygieneBusy ? 'disabled' : ''}>↩ بازگشت به قبل از پاک‌سازی</button>`
+                : ''
+            }
+          </div>
+
+          ${
+            hygienePreview
+              ? `<div class="order-card mt-2">
+                  <div class="order-card-top">
+                    <strong>گزارش پیش‌نمایش «قبل و بعد»</strong>
+                    <span class="pill pill-info">سفارش/مشتری/تماس: ۱۰۰٪ دست‌نخورده</span>
+                  </div>
+                  <div class="kpi-grid mt-2">
+                    <div class="kpi-card"><span class="kpi-label">قبل</span><strong class="kpi-value">${esc(formatFileSizeFa(hygienePreview.before.totalBytes))}</strong></div>
+                    <div class="kpi-card ok"><span class="kpi-label">بعد</span><strong class="kpi-value">${esc(formatFileSizeFa(hygienePreview.after.totalBytes))}</strong></div>
+                    <div class="kpi-card info"><span class="kpi-label">آزادسازی</span><strong class="kpi-value">${esc(formatFileSizeFa(hygienePreview.estimatedFreedBytes))}</strong></div>
+                    <div class="kpi-card"><span class="kpi-label">موارد کم‌ریسک</span><strong class="kpi-value">${faNumber(hygienePreview.totalRemovableCount)}</strong></div>
+                  </div>
+                  <label class="small mt-2 db-check-row">
+                    <input type="checkbox" id="hygiene-dl-backup" checked />
+                    <span>همزمان فایل JSON پشتیبان کامل هم دانلود شود</span>
+                  </label>
+                  <div class="tool-btn-grid-2 mt-2">
+                    <button type="button" class="btn btn-primary btn-lg-eq" id="hygiene-commit-btn" ${!hygienePreview.hasCleanableItems || hygieneBusy ? 'disabled' : ''}>✅ تأیید پاک‌سازی کم‌ریسک</button>
+                    <button type="button" class="btn btn-lg-eq" id="hygiene-cancel-btn" ${hygieneBusy ? 'disabled' : ''}>بستن</button>
+                  </div>
+                </div>`
+              : ''
+          }
+
+          ${
+            lastHygieneReport && !hygienePreview
+              ? `<div class="order-card mt-2">
+                  <div class="order-card-top">
+                    <strong>✓ پاک‌سازی امن انجام شد</strong>
+                    <span class="pill pill-ok">${esc(formatFileSizeFa(lastHygieneReport.totalFreedBytes))} آزاد شد</span>
+                  </div>
+                  <div class="mt-2">
+                    <button type="button" class="btn btn-sm" id="hygiene-clear-report">بستن گزارش</button>
                   </div>
                 </div>`
               : ''
@@ -703,92 +822,144 @@ export async function renderDataBackupView(root, ctx) {
         </div>
       </details>
 
-      <!-- (د) تنظیمات پیشرفته سرور -->
-      ${secHead('د', '🛠️', 'تنظیمات پیشرفته سرور')}
+      ${
+        isAdmin
+          ? `
+      <!-- ۵. پیشرفته (به‌صورت پیش‌فرض بسته — فقط برای مدیر) -->
+      ${secHead('۵', '🛠️', 'پیشرفته')}
 
-      <details class="tool-acc" data-tool-card="server" ${isOpen('server') ? 'open' : ''}>
+      <details class="tool-acc" data-tool-card="advanced" ${isOpen('advanced') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
             <span class="tool-acc-icon" aria-hidden="true">🛠️</span>
-            <span>تنظیمات اتصال و آدرس سرور</span>
+            <span>تنظیمات سرور، Supabase و پاک‌سازی کامل (فقط مدیر)</span>
           </span>
           <span class="tool-acc-end">
-            <span class="tool-status">${isLocalMode ? 'روی دستگاه' : 'سرور فروشگاه'}</span>
+            <span class="tool-status">${isLocalMode ? 'محلی' : 'سرور فروشگاه'}</span>
             <span class="tool-acc-chev" aria-hidden="true">▾</span>
           </span>
         </summary>
         <div class="tool-acc-body">
-          <p class="small muted">این بخش فقط وقتی لازم است که بخواهید روش ذخیره اطلاعات یا آدرس سرور فروشگاه را تغییر دهید.</p>
-
-          <form id="backend-form" class="stack">
+          <div class="small fw-bold">۱) آدرس و روش اتصال به سرور</div>
+          <form id="backend-form" class="stack mt-1">
             <div class="field">
               <label for="bk-mode">محل ذخیره اطلاعات</label>
               <select class="select" id="bk-mode">
-                <option value="local" ${isLocalMode ? 'selected' : ''}>ذخیره روی همین دستگاه (آفلاین)</option>
-                <option value="rest" ${!isLocalMode ? 'selected' : ''}>اتصال به سرور فروشگاه (چند دستگاه)</option>
+                <option value="local" ${isLocalMode ? 'selected' : ''}>محلی (روی همین دستگاه)</option>
+                <option value="rest" ${!isLocalMode ? 'selected' : ''}>سرور فروشگاه (چند دستگاه)</option>
               </select>
             </div>
 
             <div class="field" id="grp-rest-url" ${isLocalMode ? 'hidden' : ''}>
               <label for="bk-rest-url">آدرس سرور فروشگاه</label>
               <div class="toolbar">
-                <input class="input ltr flex-1" id="bk-rest-url" placeholder="/api/v1 یا آدرس سایت شما" value="${esc(state.settings.domesticBaseUrl || '/api/v1')}" />
+                <input class="input ltr flex-1" id="bk-rest-url" placeholder="/api/v1 یا آدرس سایت شما" value="${esc(baseUrl)}" />
                 <button type="button" class="btn btn-sm" id="bk-fill-self">همین سرور</button>
               </div>
             </div>
 
-            <div class="tool-btn-grid-2">
-              <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره تنظیمات سرور</button>
-              <button type="button" class="btn btn-lg-eq" id="db-go-account-footer">ورود و مدیریت حساب ←</button>
-            </div>
+            <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره تنظیمات سرور</button>
           </form>
 
+          <hr class="divider" />
+
+          <div class="small fw-bold">۲) ابزار Supabase (فقط مدیر)</div>
+          <p class="small muted">استخراج و ادغام مشتری‌ها و خریدها از پایگاه داده Supabase.</p>
+          <button type="button" class="btn btn-gold btn-lg-eq" id="bk-supabase-btn">☁️ باز کردن ابزار Supabase</button>
+
+          <hr class="divider" />
+
+          <div class="order-card" id="db-danger-wipe-box">
+            <div class="order-card-top">
+              <strong>⚠️ پاک‌سازی کامل و بارگذاری تازه</strong>
+              <span class="pill pill-danger">هشدار قرمز</span>
+            </div>
+            <p class="small muted mt-1">
+              ابتدا فایل پشتیبان فعلی را خودکار دانلود می‌کند، بعد از تأیید دو مرحله‌ای (نوشتن کلمهٔ «پاک») همهٔ سفارش‌ها، ارسال‌ها، مشتری‌ها، تماس‌ها، یادآورها و کدها را پاک می‌کند و مستقیم صفحهٔ «وارد کردن فایل پشتیبان» را باز می‌کند.
+            </p>
+            <button type="button" class="btn btn-danger btn-lg-eq mt-2" id="tools-full-reset-btn">🧹 پاک‌سازی کامل و بارگذاری تازه</button>
+          </div>
+        </div>
+      </details>
+      `
+          : ''
+      }
+
+      <!-- ۶. حساب کاربری -->
+      ${secHead(isAdmin ? '۶' : '۵', '🔐', 'حساب کاربری')}
+
+      <details class="tool-acc" data-tool-card="account" ${isOpen('account') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🔐</span>
+            <span>اثر انگشت، ورود و خروج از حساب</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status ${isAuthed ? 'ok' : ''}">${isAuthed ? esc(userEmail) : esc(role.label)}</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <div class="order-card">
+            <div class="order-card-top">
+              <div>
+                <strong>${esc(actor)}</strong>
+                <div class="small muted">${userEmail ? esc(userEmail) : 'کاربر محلی'} · ${esc(role.label)}</div>
+              </div>
+              <span class="pill ${isAdmin ? 'pill-gold' : 'pill-muted'}">${esc(role.label)}</span>
+            </div>
+          </div>
+
+          <div class="order-card mt-2">
+            <div class="order-card-top">
+              <div>
+                <strong>👆 ورود با اثر انگشت</strong>
+                <div class="small muted">
+                  ${
+                    androidBio
+                      ? bioEnabled
+                        ? 'اثر انگشت برای ورود سریع فعال است.'
+                        : 'اثر انگشت هنوز فعال نشده است.'
+                      : 'در اپلیکیشن اندروید (گوشی‌های دارای اثر انگشت) قابل فعال‌سازی است.'
+                  }
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm ${bioEnabled ? 'btn-danger' : 'btn-primary'}" id="db-bio-btn">
+                ${androidBio ? (bioEnabled ? 'غیرفعال کردن' : 'فعال کردن') : 'وضعیت اثر انگشت'}
+              </button>
+            </div>
+          </div>
+
           ${
-            !isLocalMode && isAuthed && sessUser?.role === 'admin'
-              ? `<hr class="divider" />
-                 <div class="small fw-bold">🔒 مدیریت پشتیبان‌های سرور (فقط مدیر)</div>
-                 <p class="small muted">در صورت وارد کردن گذرواژه، فایل پشتیبان سرور با رمزنگاری AES-256-GCM ذخیره می‌شود. پشتیبان‌های قدیمی‌تر از ۳۰ روز نیز به‌صورت ایمن پاک‌سازی می‌شوند.</p>
-                 <div class="field">
-                   <label for="bk-srv-pass">گذرواژه رمزنگاری پشتیبان سرور (اختیاری — حداقل ۸ کاراکتر)</label>
-                   <input class="input ltr" id="bk-srv-pass" type="password" autocomplete="new-password" placeholder="خالی = تنظیم پیش‌فرض سرور" />
-                 </div>
-                 <div class="tool-btn-grid-2">
-                   <button type="button" class="btn btn-primary btn-lg-eq" id="bk-server-backup">💾 ذخیره پشتیبان روی سرور</button>
-                   <button type="button" class="btn btn-lg-eq" id="bk-srv-list-btn">📂 مشاهده پشتیبان‌های سرور</button>
-                   <button type="button" class="btn btn-lg-eq" id="bk-srv-cleanup-btn">🧹 پاک‌سازی پشتیبان‌های قدیمی</button>
-                 </div>
-                 ${
-                   serverBackupsMeta
-                     ? `<div class="stack mt-2">
-                          <div class="small muted">نگهداری: ${faNumber(serverBackupsMeta.retentionDays || 30)} روز · رمزنگاری خودکار سرور: ${serverBackupsMeta.encryptionEnabled ? 'فعال 🔒' : 'اختیاری'}</div>
-                          ${
-                            (serverBackupsMeta.backups || []).length
-                              ? serverBackupsMeta.backups
-                                  .slice(0, 15)
-                                  .map(
-                                    (f) => `
-                                  <div class="tool-member-row">
-                                    <span class="small mono ltr">${f.endsWith('.enc') ? '🔒 ' : ''}${esc(f)}</span>
-                                    <button type="button" class="btn btn-sm" data-srv-bk-dl="${esc(f)}">⬇️ دانلود</button>
-                                  </div>`
-                                  )
-                                  .join('')
-                              : '<p class="small muted">پشتیبان ذخیره‌شده‌ای روی سرور یافت نشد.</p>'
-                          }
-                        </div>`
-                     : ''
-                 }`
-              : ''
+            !isLocalMode && !isAuthed
+              ? `<form id="db-login-form" class="stack mt-2">
+                   <div class="form-grid-2">
+                     <input class="input ltr" id="db-login-email" type="email" required placeholder="ایمیل حساب سرور" />
+                     <input class="input ltr" id="db-login-pass" type="password" required placeholder="رمز عبور" />
+                   </div>
+                   <button type="submit" class="btn btn-gold btn-lg-eq">🔐 ورود به حساب سرور</button>
+                 </form>`
+              : `<div class="tool-btn-grid-2 mt-2">
+                   <button type="button" class="btn btn-danger btn-lg-eq" id="db-logout-btn">🚪 خروج از حساب</button>
+                   <button type="button" class="btn btn-lg-eq" id="db-go-account-footer">⚙️ تیم و تنظیمات ←</button>
+                 </div>`
           }
         </div>
       </details>
     </div>
   `;
 
-  // جابه‌جایی سریع به صفحه «حساب و دسترسی‌ها»
+  // جابه‌جایی سریع به صفحه «تیم و تنظیمات»
   root.querySelector('#db-nav-account')?.addEventListener('click', () => ctx.navigate('tools'));
-  root.querySelector('#db-go-login')?.addEventListener('click', () => ctx.actions.openToolsSection('auth'));
-  root.querySelector('#db-go-account-footer')?.addEventListener('click', () => ctx.actions.openToolsSection('auth'));
+  root.querySelector('#db-go-account-footer')?.addEventListener('click', () => ctx.navigate('tools'));
+  root.querySelector('#db-go-login')?.addEventListener('click', () => {
+    openDataCards.add('account');
+    const accCard = root.querySelector('details[data-tool-card="account"]');
+    if (accCard) {
+      accCard.open = true;
+      accCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
 
   // حفظ وضعیت باز/بسته کارت‌ها
   root.querySelectorAll('details[data-tool-card]').forEach((det) => {
@@ -798,22 +969,45 @@ export async function renderDataBackupView(root, ctx) {
     });
   });
   if (pendingScrollCard) {
-    const targetCard = root.querySelector(`details[data-tool-card="${pendingScrollCard}"]`);
+    const targetCard = root.querySelector(`[data-tool-card="${pendingScrollCard}"]`);
     pendingScrollCard = '';
     if (targetCard) {
-      targetCard.open = true;
+      if (targetCard.tagName === 'DETAILS') targetCard.open = true;
       requestAnimationFrame(() => targetCard.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
   }
 
-  // (الف) همگام‌سازی کامل، بررسی اتصال، دریافت و ارسال
+  // ۲. همگام‌سازی
+  root.querySelector('#bk-push-btn')?.addEventListener('click', async () => {
+    try {
+      const res = await getActiveAdapter().push();
+      showToast(res.message || 'به سرور ارسال شد.', 'ok');
+      ctx.actions.refreshConnectionBadge();
+      renderDataBackupView(root, ctx);
+    } catch (err) {
+      showToast(`خطا در ارسال به سرور: ${err.message}`, 'bad');
+    }
+  });
+
+  root.querySelector('#bk-pull-btn')?.addEventListener('click', async () => {
+    try {
+      const res = await getActiveAdapter().pull();
+      showToast(res.message || 'اطلاعات از سرور دریافت شد.', 'ok');
+      ctx.actions.refreshConnectionBadge();
+      renderDataBackupView(root, ctx);
+    } catch (err) {
+      showToast(`خطا در گرفتن از سرور: ${err.message}`, 'bad');
+    }
+  });
+
   root.querySelector('#bk-sync-now-btn')?.addEventListener('click', async () => {
     try {
       const adapter = getActiveAdapter();
       if (ctx.store.getState().settings.backendMode === 'rest') {
         if (!sessionStore.isAuthenticated()) {
-          showToast('ابتدا وارد حساب سرور شوید.', 'warn');
-          ctx.actions.openToolsSection('auth');
+          showToast('ابتدا از بخش «حساب کاربری» وارد حساب سرور شوید.', 'warn');
+          openDataBackupCard('account');
+          renderDataBackupView(root, ctx);
           return;
         }
         await adapter.pull();
@@ -824,6 +1018,7 @@ export async function renderDataBackupView(root, ctx) {
         showToast(res.message || 'پشتیبان روی همین دستگاه ذخیره شد.', 'ok');
       }
       ctx.actions.refreshConnectionBadge();
+      renderDataBackupView(root, ctx);
     } catch (err) {
       showToast(`خطا در همگام‌سازی: ${err.message}`, 'bad');
     }
@@ -835,29 +1030,7 @@ export async function renderDataBackupView(root, ctx) {
     ctx.actions.refreshConnectionBadge();
   });
 
-  root.querySelector('#bk-pull-btn')?.addEventListener('click', async () => {
-    try {
-      const res = await getActiveAdapter().pull();
-      showToast(res.message, 'ok');
-    } catch (err) {
-      showToast(`خطا در دریافت: ${err.message}`, 'bad');
-    }
-  });
-
-  root.querySelector('#bk-push-btn')?.addEventListener('click', async () => {
-    try {
-      const res = await getActiveAdapter().push();
-      showToast(res.message, 'ok');
-    } catch (err) {
-      showToast(`خطا در ارسال: ${err.message}`, 'bad');
-    }
-  });
-
-  root.querySelector('#bk-supabase-btn')?.addEventListener('click', () => {
-    ctx.actions.openSupabaseSync?.();
-  });
-
-  // (ب) پشتیبان کامل، پشتیبان امضادار مالی و نسخه‌های ذخیره‌شده
+  // ۳. پشتیبان‌گیری
   root.querySelector('#bk-snap-now')?.addEventListener('click', async () => {
     const ok = await ctx.store.saveSnapshot();
     showToast(ok ? 'پشتیبان روی همین دستگاه ذخیره شد.' : 'ذخیره پشتیبان روی دستگاه ممکن نشد.', ok ? 'ok' : 'warn');
@@ -887,7 +1060,7 @@ export async function renderDataBackupView(root, ctx) {
           const parsed = parseBackupJson(text);
           await ctx.store.saveSnapshot('pre-restore');
           ctx.store.replaceAll(parsed, `بازیابی پشتیبان از فایل ${file.name}`);
-          showToast('پشتیبان با موفقیت بازیابی شد.', 'ok');
+          showToast('پشتیبان با موفقیت بازگردانی شد.', 'ok');
         } catch (err) {
           showToast(err.message, 'bad');
         }
@@ -922,12 +1095,12 @@ export async function renderDataBackupView(root, ctx) {
       const verified = await BackupCrypto.verifyAndParseBackup(raw, pass);
       const p = verified.preview;
       openRestoreConfirmDialog({
-        title: 'تأیید بازیابی پشتیبان امضادار مالی',
-        message: `صحت و امضای فایل تأیید شد. محتوای فایل: ${faNumber(p.orderFinCount)} سفارش مالی، ${faNumber(p.expensesCount)} هزینه، ${faNumber(p.suppliersCount)} تأمین‌کننده، ${faNumber(p.chequesCount)} چک، ${faNumber(p.journalCount)} سند دستی و ${faNumber(p.periodsCount)} دوره مالی. بازیابی انجام شود؟`,
-        confirmLabel: '♻️ بازیابی قطعی',
+        title: 'تأیید بازگردانی پشتیبان مالی',
+        message: `صحت و امضای فایل تأیید شد. محتوای فایل: ${faNumber(p.orderFinCount)} سفارش مالی، ${faNumber(p.expensesCount)} هزینه، ${faNumber(p.suppliersCount)} تأمین‌کننده، ${faNumber(p.chequesCount)} چک. بازگردانی انجام شود؟`,
+        confirmLabel: '♻️ بازگردانی قطعی',
         onConfirm() {
           accRepo.replaceFromVerifiedBackup(verified.data, actor);
-          showToast('پشتیبان مالی با موفقیت بازیابی شد.', 'ok');
+          showToast('پشتیبان مالی با موفقیت بازگردانی شد.', 'ok');
         },
       });
     } catch (err) {
@@ -971,86 +1144,92 @@ export async function renderDataBackupView(root, ctx) {
     });
   });
 
-  // پاک‌سازی امن داده‌های اضافی (قبل و بعد + پشتیبان اجباری)
-  root.querySelector('#hygiene-scan-btn')?.addEventListener('click', async () => {
-    if (hygieneBusy) return;
-    hygieneBusy = true;
-    openDataCards.add('hygiene');
+  // بک‌آپ‌های سرور (فقط مدیر)
+  root.querySelector('#bk-server-backup')?.addEventListener('click', async () => {
     try {
-      hygienePreview = await previewSafeDataCleanup({
-        store: ctx.store,
-        ordersMetaRepo,
-        crmRepo,
-      });
-      lastHygieneReport = null;
-      showToast(
-        hygienePreview.hasCleanableItems
-          ? `بررسی کامل شد: ${faNumber(hygienePreview.totalRemovableCount)} مورد کم‌ریسک قابل پاک‌سازی است.`
-          : 'بررسی کامل شد: حافظه تمیز است و مورد اضافه کم‌ریسکی یافت نشد.',
-        'ok'
-      );
-    } catch (err) {
-      showToast(err.message || 'خطا در بررسی حافظه.', 'bad');
-    } finally {
-      hygieneBusy = false;
-      renderDataBackupView(root, ctx);
-    }
-  });
-
-  root.querySelector('#hygiene-cancel-btn')?.addEventListener('click', () => {
-    hygienePreview = null;
-    renderDataBackupView(root, ctx);
-  });
-
-  root.querySelector('#hygiene-commit-btn')?.addEventListener('click', async () => {
-    if (hygieneBusy || !hygienePreview?.hasCleanableItems) return;
-    hygieneBusy = true;
-    const shouldDownload = Boolean(root.querySelector('#hygiene-dl-backup')?.checked);
-    openDataCards.add('hygiene');
-    try {
-      const report = await commitSafeDataCleanup(
-        { store: ctx.store, ordersMetaRepo, crmRepo },
-        { downloadBackup: shouldDownload, exportBackupFn: exportFullBackupJson }
-      );
-      hygienePreview = null;
-      lastHygieneReport = report;
-      showToast(
-        `پشتیبان کامل ذخیره شد و ${faNumber(report.totalRemoved)} مورد کم‌ریسک (${formatFileSizeFa(report.totalFreedBytes)}) پاک‌سازی شد.`,
-        'ok'
-      );
-    } catch (err) {
-      showToast(err.message || 'خطا در پاک‌سازی امن.', 'bad');
-    } finally {
-      hygieneBusy = false;
-      renderDataBackupView(root, ctx);
-    }
-  });
-
-  root.querySelector('#hygiene-rollback-btn')?.addEventListener('click', async () => {
-    if (hygieneBusy) return;
-    hygieneBusy = true;
-    try {
-      const ok = await rollbackSafeDataCleanup({ store: ctx.store, crmRepo, ordersMetaRepo });
-      if (ok) {
-        hygienePreview = null;
-        lastHygieneReport = null;
+      const adapter = getActiveAdapter();
+      if (!adapter.createServerBackup) {
+        showToast('بک‌آپ سرور فقط در حالت متصل به سرور در دسترس است.', 'warn');
+        return;
       }
-      showToast(
-        ok ? 'تمام اطلاعات به نسخه پیش از پاک‌سازی بازگردانی شد.' : 'نسخه برگشت یافت نشد.',
-        ok ? 'ok' : 'warn'
-      );
-    } finally {
-      hygieneBusy = false;
-      renderDataBackupView(root, ctx);
+      const pass = (root.querySelector('#bk-srv-pass')?.value || '').trim();
+      const res = await adapter.createServerBackup({ encrypt: Boolean(pass), passphrase: pass });
+      const passInput = root.querySelector('#bk-srv-pass');
+      if (passInput) passInput.value = '';
+      showToast(res.message || 'بک‌آپ روی سرور ذخیره شد.', 'ok');
+      if (adapter.listServerBackups) {
+        serverBackupsMeta = await adapter.listServerBackups();
+        renderDataBackupView(root, ctx);
+      }
+    } catch (err) {
+      showToast(`خطا در بک‌آپ سرور: ${err.message}`, 'bad');
     }
   });
 
-  root.querySelector('#hygiene-clear-report')?.addEventListener('click', () => {
-    lastHygieneReport = null;
-    renderDataBackupView(root, ctx);
+  root.querySelector('#bk-srv-list-btn')?.addEventListener('click', async () => {
+    try {
+      const adapter = getActiveAdapter();
+      if (!adapter.listServerBackups) return;
+      serverBackupsMeta = await adapter.listServerBackups();
+      showToast(`${faNumber((serverBackupsMeta.backups || []).length)} فایل بک‌آپ روی سرور یافت شد.`, 'ok');
+      renderDataBackupView(root, ctx);
+    } catch (err) {
+      showToast(`خطا در دریافت فهرست بک‌آپ‌های سرور: ${err.message}`, 'bad');
+    }
   });
 
-  // (ج) انتقال از نسخه قدیمی
+  root.querySelector('#bk-srv-cleanup-btn')?.addEventListener('click', async () => {
+    try {
+      const adapter = getActiveAdapter();
+      if (!adapter.cleanupServerBackups) return;
+      const res = await adapter.cleanupServerBackups();
+      showToast(
+        res.removedCount > 0
+          ? `${faNumber(res.removedCount)} بک‌آپ قدیمی سرور پاک‌سازی شد (${formatFileSizeFa(res.freedBytes)} آزاد شد).`
+          : 'بک‌آپ قدیمی بیش از ۳۰ روز روی سرور یافت نشد.',
+        'ok'
+      );
+      if (adapter.listServerBackups) {
+        serverBackupsMeta = await adapter.listServerBackups();
+        renderDataBackupView(root, ctx);
+      }
+    } catch (err) {
+      showToast(`خطا در پاک‌سازی سرور: ${err.message}`, 'bad');
+    }
+  });
+
+  root.querySelectorAll('[data-srv-bk-dl]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const fileName = btn.dataset.srvBkDl;
+      if (!fileName) return;
+      try {
+        const adapter = getActiveAdapter();
+        const content = await adapter.downloadServerBackup(fileName);
+        downloadBlob(fileName, content, 'application/json;charset=utf-8');
+        showToast(`فایل ${fileName} دانلود شد.`, 'ok');
+      } catch (err) {
+        showToast(`خطا در دانلود بک‌آپ سرور: ${err.message}`, 'bad');
+      }
+    });
+  });
+
+  // ۴. وارد/صادر کردن داده (JSON / اکسل / CRM / پاک‌سازی امن)
+  root.querySelector('#db-import-excel')?.addEventListener('click', () => {
+    ctx.actions.openExcelImport?.();
+  });
+  root.querySelector('#db-export-orders-csv')?.addEventListener('click', () => {
+    exportOrdersToCsv(ctx.store.getState().orders.filter((o) => !o.archived));
+    showToast('فایل اکسل سفارش‌ها دانلود شد.', 'ok');
+  });
+  root.querySelector('#db-export-customers-csv')?.addEventListener('click', () => {
+    const profiles = buildAllCustomerProfiles(ctx.store.getState());
+    exportCrm18Csv(profiles);
+    showToast('فایل اکسل مشتری‌ها دانلود شد.', 'ok');
+  });
+  root.querySelector('#db-import-crm-btn')?.addEventListener('click', () => {
+    ctx.actions.openCrmImportTab?.();
+  });
+
   const updateMigrationProgressUi = (info) => {
     migrationProgress = info;
     const box = root.querySelector('#legacy-mig-progress');
@@ -1116,8 +1295,11 @@ export async function renderDataBackupView(root, ctx) {
     if (!pendingMigrationPreview || migrationBusy) return;
     const previewToCommit = pendingMigrationPreview;
     const fileNameToCommit = pendingMigrationFileName;
+    pendingMigrationPreview = null;
+    pendingMigrationFileName = '';
+    pendingMigrationFileSize = 0;
     migrationBusy = true;
-    migrationProgress = { label: 'در حال آماده‌سازی انتقال...', pct: 3 };
+    migrationProgress = { label: 'در حال آماده‌سازی ورود اطلاعات...', pct: 3 };
     openDataCards.add('migration');
     renderDataBackupView(root, ctx);
 
@@ -1128,18 +1310,56 @@ export async function renderDataBackupView(root, ctx) {
         onProgress: updateMigrationProgressUi,
         fileName: fileNameToCommit,
         autoPush: canAutoPush,
-        pushFn: canAutoPush ? () => getActiveAdapter().push() : null,
+        pushFn: canAutoPush ? () => getActiveAdapter().push(3, { forceFull: true }) : null,
       });
-      pendingMigrationPreview = null;
-      pendingMigrationFileName = '';
-      pendingMigrationFileSize = 0;
+      freshStartNotice = false;
       lastMigrationReport = res;
+      const pushNote = res.pushStatus?.attempted
+        ? res.pushStatus.ok
+          ? ' · ✅ ارسال شد.'
+          : ` · ⚠️ خطا در ارسال به سرور: ${res.pushStatus.message}`
+        : '';
       showToast(
-        `انتقال کامل شد: ${faNumber(res.importedOrders)} سفارش، ${faNumber(res.importedShips)} مرسوله، ${faNumber(res.importedCalls)} تماس و اطلاعات مشتریان وارد شد.`,
-        'ok'
+        `بارگذاری کامل شد: ${faNumber(res.verification?.totalOrders ?? res.importedOrders)} سفارش${pushNote}`,
+        res.pushStatus?.attempted && !res.pushStatus.ok ? 'warn' : 'ok'
       );
     } catch (err) {
-      showToast(err.message || 'خطا در انتقال اطلاعات.', 'bad');
+      showToast(err.message || 'خطا در وارد کردن اطلاعات.', 'bad');
+    } finally {
+      migrationBusy = false;
+      migrationProgress = null;
+      renderDataBackupView(root, ctx);
+    }
+  });
+
+  root.querySelector('#legacy-mig-retry-push')?.addEventListener('click', async () => {
+    if (!lastMigrationReport || migrationBusy) return;
+    migrationBusy = true;
+    migrationProgress = { label: 'در حال ارسال فشرده به سرور...', pct: 70 };
+    renderDataBackupView(root, ctx);
+    try {
+      const pRes = await getActiveAdapter().push(3, { forceFull: true });
+      lastMigrationReport = {
+        ...lastMigrationReport,
+        pushStatus: {
+          attempted: true,
+          ok: Boolean(pRes?.ok !== false),
+          skipped: false,
+          message: pRes?.message || 'داده‌ها با موفقیت به سرور ارسال شد.',
+        },
+      };
+      showToast('✅ ارسال شد.', 'ok');
+    } catch (err) {
+      lastMigrationReport = {
+        ...lastMigrationReport,
+        pushStatus: {
+          attempted: true,
+          ok: false,
+          skipped: false,
+          message: err?.message || 'خطا در ارسال به سرور',
+        },
+      };
+      showToast(`خطا در ارسال به سرور: ${err.message}`, 'bad');
     } finally {
       migrationBusy = false;
       migrationProgress = null;
@@ -1157,7 +1377,7 @@ export async function renderDataBackupView(root, ctx) {
       lastMigrationReport = null;
     }
     showToast(
-      ok ? 'تمام اطلاعات به وضعیت قبل از انتقال برگشت داده شد.' : 'نسخه برگشت یافت نشد.',
+      ok ? 'تمام اطلاعات به وضعیت قبل از ورود برگشت داده شد.' : 'نسخه برگشت یافت نشد.',
       ok ? 'ok' : 'warn'
     );
     renderDataBackupView(root, ctx);
@@ -1186,7 +1406,7 @@ export async function renderDataBackupView(root, ctx) {
       JSON.stringify(lastMigrationReport, null, 2),
       'application/json;charset=utf-8'
     );
-    showToast('گزارش کامل انتقال دانلود شد.', 'ok');
+    showToast('گزارش کامل دانلود شد.', 'ok');
   });
 
   root.querySelector('#legacy-mig-clear-report')?.addEventListener('click', () => {
@@ -1194,7 +1414,76 @@ export async function renderDataBackupView(root, ctx) {
     renderDataBackupView(root, ctx);
   });
 
-  // (د) تنظیمات پیشرفته سرور
+  // پاک‌سازی امن داده‌های اضافی
+  root.querySelector('#hygiene-scan-btn')?.addEventListener('click', async () => {
+    if (hygieneBusy) return;
+    hygieneBusy = true;
+    openDataCards.add('hygiene');
+    try {
+      hygienePreview = await previewSafeDataCleanup({ store: ctx.store, ordersMetaRepo, crmRepo });
+      lastHygieneReport = null;
+      showToast(
+        hygienePreview.hasCleanableItems
+          ? `بررسی کامل شد: ${faNumber(hygienePreview.totalRemovableCount)} مورد کم‌ریسک قابل پاک‌سازی است.`
+          : 'حافظه تمیز است و مورد اضافه کم‌ریسکی یافت نشد.',
+        'ok'
+      );
+    } catch (err) {
+      showToast(err.message || 'خطا در بررسی حافظه.', 'bad');
+    } finally {
+      hygieneBusy = false;
+      renderDataBackupView(root, ctx);
+    }
+  });
+
+  root.querySelector('#hygiene-cancel-btn')?.addEventListener('click', () => {
+    hygienePreview = null;
+    renderDataBackupView(root, ctx);
+  });
+
+  root.querySelector('#hygiene-commit-btn')?.addEventListener('click', async () => {
+    if (hygieneBusy || !hygienePreview?.hasCleanableItems) return;
+    hygieneBusy = true;
+    const shouldDownload = Boolean(root.querySelector('#hygiene-dl-backup')?.checked);
+    openDataCards.add('hygiene');
+    try {
+      const report = await commitSafeDataCleanup(
+        { store: ctx.store, ordersMetaRepo, crmRepo },
+        { downloadBackup: shouldDownload, exportBackupFn: exportFullBackupJson }
+      );
+      hygienePreview = null;
+      lastHygieneReport = report;
+      showToast(`پشتیبان ذخیره شد و ${formatFileSizeFa(report.totalFreedBytes)} آزاد شد.`, 'ok');
+    } catch (err) {
+      showToast(err.message || 'خطا در پاک‌سازی امن.', 'bad');
+    } finally {
+      hygieneBusy = false;
+      renderDataBackupView(root, ctx);
+    }
+  });
+
+  root.querySelector('#hygiene-rollback-btn')?.addEventListener('click', async () => {
+    if (hygieneBusy) return;
+    hygieneBusy = true;
+    try {
+      const ok = await rollbackSafeDataCleanup({ store: ctx.store, crmRepo, ordersMetaRepo });
+      if (ok) {
+        hygienePreview = null;
+        lastHygieneReport = null;
+      }
+      showToast(ok ? 'اطلاعات به قبل از پاک‌سازی برگشت.' : 'نسخه برگشت یافت نشد.', ok ? 'ok' : 'warn');
+    } finally {
+      hygieneBusy = false;
+      renderDataBackupView(root, ctx);
+    }
+  });
+
+  root.querySelector('#hygiene-clear-report')?.addEventListener('click', () => {
+    lastHygieneReport = null;
+    renderDataBackupView(root, ctx);
+  });
+
+  // ۵. پیشرفته (فقط مدیر): آدرس سرور، Supabase، پاک‌سازی کامل و بارگذاری تازه
   const modeSel = root.querySelector('#bk-mode');
   modeSel?.addEventListener('change', () => {
     const val = modeSel.value;
@@ -1212,77 +1501,159 @@ export async function renderDataBackupView(root, ctx) {
     ctx.store.update((s) => {
       s.settings.backendMode = modeSel.value === 'rest' ? 'rest' : 'local';
       s.settings.domesticBaseUrl = cleanText(root.querySelector('#bk-rest-url')?.value || '', 200) || '/api/v1';
-    }, `تغییر محل ذخیره اطلاعات به ${modeSel.value === 'rest' ? 'سرور فروشگاه' : 'دستگاه'}`);
+    }, `تغییر محل ذخیره به ${modeSel.value === 'rest' ? 'سرور فروشگاه' : 'محلی'}`);
     showToast('تنظیمات سرور ذخیره شد.', 'ok');
     ctx.actions.refreshConnectionBadge();
     renderDataBackupView(root, ctx);
   });
 
-  root.querySelector('#bk-server-backup')?.addEventListener('click', async () => {
+  root.querySelector('#bk-supabase-btn')?.addEventListener('click', () => {
+    ctx.actions.openSupabaseSync?.();
+  });
+
+  root.querySelector('#tools-full-reset-btn')?.addEventListener('click', async () => {
+    if (!isAdmin) return;
     try {
-      const adapter = getActiveAdapter();
-      if (!adapter.createServerBackup) {
-        showToast('پشتیبان سرور فقط در حالت متصل به سرور در دسترس است.', 'warn');
-        return;
-      }
-      const pass = (root.querySelector('#bk-srv-pass')?.value || '').trim();
-      const res = await adapter.createServerBackup({ encrypt: Boolean(pass), passphrase: pass });
-      const passInput = root.querySelector('#bk-srv-pass');
-      if (passInput) passInput.value = '';
-      showToast(res.message || 'پشتیبان روی سرور ذخیره شد.', 'ok');
-      if (adapter.listServerBackups) {
-        serverBackupsMeta = await adapter.listServerBackups();
-        renderDataBackupView(root, ctx);
-      }
+      const { downloadPreResetBackup, isValidWipeConfirmation, executeFullWipe } = await import(
+        '../core/fullReset.js'
+      );
+
+      // مرحله ۱: دانلود خودکار فایل پشتیبان JSON از همه داده‌های فعلی
+      const bk = await downloadPreResetBackup(ctx.store);
+      showToast(`فایل پشتیبان فعلی دانلود شد (${bk.fileName}).`, 'ok');
+
+      const curSettings = ctx.store.getState().settings || {};
+      const willWipeServer =
+        curSettings.backendMode === 'rest' &&
+        sessionStore.isAuthenticated() &&
+        sessionStore.getUser()?.role === 'admin';
+
+      // مرحله ۲: پیام تأیید دو مرحله‌ای با تایپ کلمه «پاک»
+      openDialog({
+        title: 'پاک‌سازی کامل و بارگذاری تازه',
+        html: `
+          <div id="wipe-step-1" class="view-container gap-sm">
+            <div class="order-card">
+              <span class="pill pill-ok">✓ مرحله ۱ انجام شد: فایل پشتیبان دانلود شد</span>
+              <p class="small mt-2">
+                همهٔ داده‌های این دستگاه شامل <strong>سفارش‌ها، ارسال‌ها، مشتری‌ها، تماس‌ها، یادآورها و کدها</strong> پاک می‌شوند.
+              </p>
+              <p class="small muted mt-1">
+                ${
+                  willWipeServer
+                    ? 'چون با نقش مدیر به سرور متصل هستید، داده‌های سرور هم خالی می‌شوند.'
+                    : 'داده‌های همین دستگاه پاک می‌شوند و بلافاصله بخش «وارد کردن فایل پشتیبان» باز می‌شود.'
+                }
+              </p>
+            </div>
+            <div class="tool-btn-grid-2">
+              <button type="button" class="btn btn-lg-eq" id="wipe-cancel-1">انصراف</button>
+              <button type="button" class="btn btn-danger btn-lg-eq" id="wipe-next-btn">ادامه به مرحله ۲ ←</button>
+            </div>
+          </div>
+
+          <div id="wipe-step-2" class="view-container gap-sm" hidden>
+            <p class="small">
+              <strong>تأیید نهایی (مرحله ۲ از ۲):</strong> برای پاک شدن همهٔ اطلاعات و رفتن به صفحهٔ «وارد کردن فایل پشتیبان»، کلمهٔ <strong>پاک</strong> را دقیقاً در کادر زیر بنویسید:
+            </p>
+            <div class="field">
+              <label for="wipe-confirm-input">کلمهٔ تأیید</label>
+              <input type="text" class="input" id="wipe-confirm-input" placeholder="پاک" autocomplete="off" />
+            </div>
+            <div class="tool-btn-grid-2">
+              <button type="button" class="btn btn-lg-eq" id="wipe-back-btn">بازگشت</button>
+              <button type="button" class="btn btn-danger btn-lg-eq" id="wipe-exec-btn" disabled>تأیید و پاک‌سازی کامل</button>
+            </div>
+          </div>
+        `,
+        onMount(body, close) {
+          const step1 = body.querySelector('#wipe-step-1');
+          const step2 = body.querySelector('#wipe-step-2');
+          const input = body.querySelector('#wipe-confirm-input');
+          const execBtn = body.querySelector('#wipe-exec-btn');
+
+          body.querySelector('#wipe-cancel-1')?.addEventListener('click', close);
+          body.querySelector('#wipe-next-btn')?.addEventListener('click', () => {
+            if (step1) step1.hidden = true;
+            if (step2) step2.hidden = false;
+            input?.focus();
+          });
+          body.querySelector('#wipe-back-btn')?.addEventListener('click', () => {
+            if (step2) step2.hidden = true;
+            if (step1) step1.hidden = false;
+          });
+          input?.addEventListener('input', () => {
+            if (execBtn) execBtn.disabled = !isValidWipeConfirmation(input.value);
+          });
+          execBtn?.addEventListener('click', async () => {
+            if (!isValidWipeConfirmation(input?.value || '')) return;
+            execBtn.disabled = true;
+            execBtn.textContent = 'در حال پاک‌سازی...';
+            try {
+              const res = await executeFullWipe({
+                storeInstance: ctx.store,
+                adapter: getActiveAdapter(),
+              });
+              close();
+              ctx.actions.refreshConnectionBadge?.();
+              if (res.serverWipe.attempted && res.serverWipe.ok) {
+                showToast('همهٔ داده‌های دستگاه و سرور پاک شد. حالا فایل پشتیبان را انتخاب کنید.', 'ok');
+              } else if (res.serverWipe.attempted && !res.serverWipe.ok) {
+                showToast(`داده‌های دستگاه پاک شد، اما خطا در پاک‌سازی سرور: ${res.serverWipe.message}`, 'warn');
+              } else {
+                showToast('همهٔ داده‌های محلی پاک شد. حالا فایل پشتیبان را انتخاب کنید.', 'ok');
+              }
+              openDataBackupCard('migration', { freshStart: true });
+              renderDataBackupView(root, ctx);
+            } catch (err) {
+              execBtn.disabled = false;
+              execBtn.textContent = 'تأیید و پاک‌سازی کامل';
+              showToast(`خطا در پاک‌سازی کامل: ${err.message}`, 'bad');
+            }
+          });
+        },
+      });
     } catch (err) {
-      showToast(`خطا در پشتیبان سرور: ${err.message}`, 'bad');
+      showToast(`خطا در شروع پاک‌سازی کامل: ${err.message}`, 'bad');
     }
   });
 
-  root.querySelector('#bk-srv-list-btn')?.addEventListener('click', async () => {
+  // ۶. حساب کاربری: اثر انگشت، ورود و خروج
+  root.querySelector('#db-bio-btn')?.addEventListener('click', () => {
+    if (!androidBio) {
+      showToast('اثر انگشت روی گوشی‌های اندروید هنگام ورود به برنامه فعال می‌شود.', 'ok');
+      return;
+    }
+    if (bioEnabled) {
+      androidBio.biometricDisable?.();
+      showToast('ورود با اثر انگشت غیرفعال شد.', 'ok');
+      renderDataBackupView(root, ctx);
+    } else {
+      showToast('برای فعال‌سازی اثر انگشت، یک بار خارج شده و با رمز وارد شوید تا گزینهٔ اثر انگشت نمایش داده شود.', 'ok');
+    }
+  });
+
+  root.querySelector('#db-login-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = root.querySelector('#db-login-email')?.value.trim();
+    const pass = root.querySelector('#db-login-pass')?.value;
+    if (!email || !pass) return;
     try {
-      const adapter = getActiveAdapter();
-      if (!adapter.listServerBackups) return;
-      serverBackupsMeta = await adapter.listServerBackups();
-      showToast(`${faNumber((serverBackupsMeta.backups || []).length)} فایل پشتیبان روی سرور یافت شد.`, 'ok');
+      await getActiveAdapter().login(email, pass);
+      showToast('ورود به حساب سرور انجام شد.', 'ok');
+      ctx.actions.refreshConnectionBadge();
       renderDataBackupView(root, ctx);
     } catch (err) {
-      showToast(`خطا در دریافت فهرست پشتیبان‌های سرور: ${err.message}`, 'bad');
+      showToast(`ورود ناموفق: ${err.message}`, 'bad');
     }
   });
 
-  root.querySelector('#bk-srv-cleanup-btn')?.addEventListener('click', async () => {
-    try {
-      const adapter = getActiveAdapter();
-      if (!adapter.cleanupServerBackups) return;
-      const res = await adapter.cleanupServerBackups();
-      showToast(
-        res.removedCount > 0
-          ? `${faNumber(res.removedCount)} پشتیبان قدیمی سرور پاک‌سازی شد (${formatFileSizeFa(res.freedBytes)} آزاد شد).`
-          : 'پشتیبان قدیمی بیش از سقف ۳۰ روز روی سرور یافت نشد.',
-        'ok'
-      );
-      if (adapter.listServerBackups) {
-        serverBackupsMeta = await adapter.listServerBackups();
-        renderDataBackupView(root, ctx);
-      }
-    } catch (err) {
-      showToast(`خطا در پاک‌سازی سرور: ${err.message}`, 'bad');
+  root.querySelector('#db-logout-btn')?.addEventListener('click', () => {
+    if (sessionStore.isAuthenticated() || ctx.store.getState().settings.backendMode === 'rest') {
+      logoutAndReload();
+    } else {
+      ctx.actions.openToolsSection('role');
+      showToast('در حالت محلی، نام و نقش شما از «تیم و تنظیمات» تغییر می‌کند.', 'ok');
     }
-  });
-
-  root.querySelectorAll('[data-srv-bk-dl]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const fileName = btn.dataset.srvBkDl;
-      if (!fileName) return;
-      try {
-        const adapter = getActiveAdapter();
-        const content = await adapter.downloadServerBackup(fileName);
-        downloadBlob(fileName, content, 'application/json;charset=utf-8');
-        showToast(`فایل ${fileName} دانلود شد.`, 'ok');
-      } catch (err) {
-        showToast(`خطا در دانلود پشتیبان سرور: ${err.message}`, 'bad');
-      }
-    });
   });
 }

@@ -1357,6 +1357,11 @@ async function handleApi(req, res, pathname) {
     const prev = readDb();
     const currentRev = prev.rev || 1;
     const isDelta = body?.delta === true;
+    const isReset = body?.reset === true;
+
+    if (isReset && user.role !== 'admin') {
+      return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به پاک‌سازی کامل داده‌های سرور است.' });
+    }
 
     // Optimistic concurrency check: reject stale client writes with 409 Conflict
     if (currentRev > 1 || (body.expectedRev !== undefined && body.expectedRev !== null)) {
@@ -1370,15 +1375,62 @@ async function handleApi(req, res, pathname) {
       }
     }
 
-    const nextPublic =
-      body.publicPart && typeof body.publicPart === 'object'
-        ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart, user, { delta: isDelta })
-        : prev.publicPart || {};
+    let nextPublic;
+    let nextPrivate;
+    if (isReset) {
+      const incPub = isPlainObject(body.publicPart) ? body.publicPart : {};
+      const incPriv = isPlainObject(body.privatePart) ? body.privatePart : {};
+      const prevPub = prev.publicPart || {};
+      const prevPriv = prev.privatePart || {};
+      nextPublic = {
+        ...prevPub,
+        ...incPub,
+        orders: Array.isArray(incPub.orders) ? incPub.orders : [],
+        parcels: Array.isArray(incPub.parcels) ? incPub.parcels : [],
+        linkOrders: Array.isArray(incPub.linkOrders) ? incPub.linkOrders : [],
+        ordersMeta: isPlainObject(incPub.ordersMeta)
+          ? incPub.ordersMeta
+          : { notes: {}, flags: {}, edits: {}, om: {}, pk: {}, codes: { orderCodes: {}, nextOc: 1001 } },
+      };
+      const prevLog = Array.isArray(prevPriv.auditLog) ? prevPriv.auditLog : [];
+      const resetLogEntry = {
+        id: `aud_reset_${Date.now()}`,
+        at: Date.now(),
+        actor: user.email,
+        action: 'پاک‌سازی کامل داده‌های سرور توسط مدیر برای بارگذاری تازه',
+      };
+      nextPrivate = {
+        ...prevPriv,
+        ...incPriv,
+        customers: Array.isArray(incPriv.customers) ? incPriv.customers : [],
+        calls: Array.isArray(incPriv.calls) ? incPriv.calls : [],
+        legacyArchive: isPlainObject(incPriv.legacyArchive)
+          ? incPriv.legacyArchive
+          : { importedAt: 0, sources: [], buckets: {} },
+        crmData: isPlainObject(incPriv.crmData)
+          ? incPriv.crmData
+          : {
+              crm: {},
+              rem: [],
+              cx: {},
+              om: {},
+              cd: {},
+              codes: { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 },
+              pbxCalls: [],
+            },
+        auditLog: [resetLogEntry, ...prevLog].slice(0, 1000),
+      };
+    } else {
+      nextPublic =
+        body.publicPart && typeof body.publicPart === 'object'
+          ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart, user, { delta: isDelta })
+          : prev.publicPart || {};
 
-    const nextPrivate =
-      canAccessPrivate(user) && body.privatePart && typeof body.privatePart === 'object'
-        ? mergePrivatePartSecurely(prev.privatePart || {}, body.privatePart, user, { delta: isDelta })
-        : prev.privatePart || {};
+      nextPrivate =
+        canAccessPrivate(user) && body.privatePart && typeof body.privatePart === 'object'
+          ? mergePrivatePartSecurely(prev.privatePart || {}, body.privatePart, user, { delta: isDelta })
+          : prev.privatePart || {};
+    }
 
     const next = {
       publicPart: nextPublic,
@@ -1388,7 +1440,7 @@ async function handleApi(req, res, pathname) {
       updatedBy: user.email,
     };
     writeDbAtomic(next);
-    return sendJson(req, res, 200, { ok: true, rev: next.rev, updatedAt: next.updatedAt, delta: isDelta });
+    return sendJson(req, res, 200, { ok: true, rev: next.rev, updatedAt: next.updatedAt, delta: isDelta, reset: isReset });
   }
 
   // وضعیت اتصال Supabase (فقط مدیر و حسابدار — بدون افشای کلیدها)
