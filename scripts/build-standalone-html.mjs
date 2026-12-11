@@ -214,12 +214,12 @@ html = html.replace(
 
 html = html.replace(
   /\s*<link rel="stylesheet" href="\.\/styles\/tokens\.css(?:\?[^"]*)?" \/>\s*<link rel="stylesheet" href="\.\/styles\/base\.css(?:\?[^"]*)?" \/>\s*<link rel="stylesheet" href="\.\/styles\/layout\.css(?:\?[^"]*)?" \/>\s*<link rel="stylesheet" href="\.\/styles\/components\.css(?:\?[^"]*)?" \/>/,
-  `\n  <style>${finalBundledCss}</style>`
+  () => `\n  <style>${finalBundledCss}</style>`
 );
 
 html = html.replace(
   /<script type="module" src="\.\/src\/app\.js(?:\?[^"]*)?"><\/script>/,
-  `<script>${finalRuntimeScript}</script>`
+  () => `<script>${finalRuntimeScript}</script>`
 );
 
 fs.writeFileSync(OUT_FILE, html, 'utf8');
