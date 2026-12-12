@@ -911,22 +911,29 @@ async function bootstrap() {
 
   await todayPreload.catch(() => {});
   renderCurrentView();
-  dismissBrandSplash();
 
-  // بررسی سرور و همگام‌سازی دلتا به‌صورت غیرمسدودکننده در پس‌زمینه تا صفحه «امروز» بلافاصله آماده باشد
+  // صفحه ورودی با نوار پیشرفت واقعی می‌ماند تا همه بخش‌ها و تغییرات سرور کامل بالا بیایند
+  window.setTimeout(dismissBrandSplash, 35000);
   serverIsReachable()
     .then(async (reachable) => {
       if (reachable && !sessionStore.isAuthenticated()) {
+        dismissBrandSplash();
         await requireLogin();
         refreshConnectionBadge();
         renderCurrentView();
-      } else if (reachable) {
-        syncRouteSectionInBackground(currentRoute);
+        return;
       }
+      const adapter = getActiveAdapter();
+      const syncFn = reachable && adapter.pull ? () => adapter.pull() : null;
+      const { runBootProgress } = await import('./ui/bootProgress.js');
+      await runBootProgress({ store, syncFn });
+      renderCurrentView();
+      dismissBrandSplash();
       refreshConnectionBadge();
       autoDetectDockerServer();
     })
     .catch(() => {
+      dismissBrandSplash();
       refreshConnectionBadge();
     });
 
