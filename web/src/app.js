@@ -532,14 +532,36 @@ function renderLoadingPlaceholder(root, title, subtitle = 'لطفاً چند ل�
   `;
 }
 
+// جلوگیری از درخواست هم‌زمان و تکراری یک بخش هنگام ورود و جابه‌جایی بین صفحات
+const routeSyncInFlight = new Map();
+const routeSyncLastSuccess = new Map();
+
 function syncRouteSectionInBackground(routeKey) {
   const state = store.getState();
   if (state.settings.backendMode !== 'rest' || !sessionStore.isAuthenticated()) return;
   const adapter = getActiveAdapter();
   if (typeof adapter.pullSection !== 'function') return;
-  adapter.pullSection(routeKey).catch(() => {
-    // خطای شبکه در همگام‌سازی پس‌زمینه مانع نمایش داده محلی نمی‌شود
-  });
+
+  const syncKey = `${adapter.baseUrl || 'server'}:${routeKey || 'today'}`;
+  if (routeSyncInFlight.has(syncKey)) return routeSyncInFlight.get(syncKey);
+  // جلوگیری از تکرار همان درخواست در فاصله کوتاه ورود و اولین رندر صفحه
+  const lastSuccess = routeSyncLastSuccess.get(syncKey) || 0;
+  if (Date.now() - lastSuccess < 5000) return;
+
+  const task = Promise.resolve()
+    .then(() => adapter.pullSection(routeKey))
+    .then((result) => {
+      routeSyncLastSuccess.set(syncKey, Date.now());
+      return result;
+    })
+    .catch(() => {
+      // خطای شبکه در همگام‌سازی پس‌زمینه مانع نمایش داده محلی نمی‌شود
+    })
+    .finally(() => {
+      if (routeSyncInFlight.get(syncKey) === task) routeSyncInFlight.delete(syncKey);
+    });
+  routeSyncInFlight.set(syncKey, task);
+  return task;
 }
 
 function navigate(routeKey) {
@@ -575,7 +597,10 @@ function renderCurrentView() {
   const seq = ++renderSeq;
   renderLoadingPlaceholder(root, def.title);
 
-  const loadTimeout = new Promise((_, rej) => setTimeout(() => rej(new Error('بارگذاری طولانی شد؛ اتصال را بررسی کنید.')), 20000));
+  let loadTimeoutId = 0;
+  const loadTimeout = new Promise((_, rej) => {
+    loadTimeoutId = window.setTimeout(() => rej(new Error('بارگذاری طولانی شد؛ اتصال را بررسی کنید.')), 20000);
+  });
   Promise.race([
     Promise.all([
       def.load(),
@@ -601,6 +626,9 @@ function renderCurrentView() {
         </section>
       `;
       root.querySelector('#retry-route-load')?.addEventListener('click', () => renderCurrentView());
+    })
+    .finally(() => {
+      if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
     });
 }
 

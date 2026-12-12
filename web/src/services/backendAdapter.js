@@ -29,6 +29,8 @@ const SYNC_TS_KEY = 'emperor_sync_ts:';
 const revMemory = new Map();
 const syncTsMemory = new Map();
 const sectionRevMemory = new Map();
+const sectionPullInFlight = new Map();
+const SECTION_REV_KEY = 'emperor_sync_section_rev:';
 const repoVersionWatermarks = new Map();
 
 export const ROUTE_SYNC_SECTIONS = Object.freeze({
@@ -434,34 +436,63 @@ export class DockerRestAdapter {
     if (!uniqueSections.length) return { ok: true, unchanged: true };
 
     const secKey = `${this.baseUrl}:${uniqueSections.join(',')}`;
-    const lastSecRev = force ? null : sectionRevMemory.get(secKey) || null;
-    const params = new URLSearchParams();
-    params.set('sections', uniqueSections.join(','));
-    if (lastSecRev) params.set('sinceRev', String(lastSecRev));
+    const storageKey = SECTION_REV_KEY + secKey;
+    if (!force && sectionPullInFlight.has(secKey)) return sectionPullInFlight.get(secKey);
 
-    const data = await this.#request(`/sync/snapshot?${params.toString()}`);
-    if (data?.unchanged) {
-      return { ok: true, unchanged: true, rev: data.rev || lastSecRev };
+    let lastSecRev = null;
+    if (!force) {
+      lastSecRev = sectionRevMemory.get(secKey) || null;
+      if (!lastSecRev) {
+        try {
+          const stored = Number(globalThis.localStorage?.getItem(storageKey));
+          if (Number.isInteger(stored) && stored > 0) lastSecRev = stored;
+        } catch { /* storage may be unavailable in private/WebView contexts */ }
+      }
     }
 
-    const syncedBefore = readRev(this.baseUrl) !== null;
-    await applyIncomingSyncData(data, {
-      syncedBefore,
-      auditLabel: '',
-    });
+    const task = (async () => {
+      const params = new URLSearchParams();
+      params.set('sections', uniqueSections.join(','));
+      if (lastSecRev) params.set('sinceRev', String(lastSecRev));
 
-    if (Number.isInteger(data?.rev)) {
-      sectionRevMemory.set(secKey, data.rev);
-      writeRev(this.baseUrl, data.rev);
-      writeSyncTs(this.baseUrl, Number(data.updatedAt) || Date.now());
+      const data = await this.#request(`/sync/snapshot?${params.toString()}`);
+      const receivedRev = Number.isInteger(data?.rev) ? data.rev : lastSecRev;
+      if (data?.unchanged) {
+        if (Number.isInteger(receivedRev) && receivedRev > 0) {
+          sectionRevMemory.set(secKey, receivedRev);
+          try { globalThis.localStorage?.setItem(storageKey, String(receivedRev)); } catch { /* ignore */ }
+        }
+        return { ok: true, unchanged: true, rev: receivedRev };
+      }
+
+      const syncedBefore = readRev(this.baseUrl) !== null;
+      await applyIncomingSyncData(data, {
+        syncedBefore,
+        auditLabel: '',
+      });
+
+      if (Number.isInteger(data?.rev)) {
+        sectionRevMemory.set(secKey, data.rev);
+        try { globalThis.localStorage?.setItem(storageKey, String(data.rev)); } catch { /* ignore */ }
+        writeRev(this.baseUrl, data.rev);
+        writeSyncTs(this.baseUrl, Number(data.updatedAt) || Date.now());
+      }
+      return {
+        ok: true,
+        unchanged: false,
+        partial: Boolean(data?.partial),
+        rev: data?.rev || readRev(this.baseUrl),
+        sections: data?.sections || uniqueSections,
+      };
+    })();
+
+    sectionPullInFlight.set(secKey, task);
+    try {
+      return await task;
+    } finally {
+      if (sectionPullInFlight.get(secKey) === task) sectionPullInFlight.delete(secKey);
     }
-    return {
-      ok: true,
-      unchanged: false,
-      partial: Boolean(data?.partial),
-      rev: data?.rev || readRev(this.baseUrl),
-      sections: data?.sections || uniqueSections,
-    };
+
   }
 
   async pull({ forceFull = false } = {}) {

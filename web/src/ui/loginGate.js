@@ -7,15 +7,22 @@ import { getActiveAdapter } from '../services/backendAdapter.js';
 import { sessionStore } from '../core/security.js';
 
 export async function serverIsReachable() {
+  const host = window.location.hostname || '';
+  if (!host || host === 'appassets.androidplatform.net' || host.endsWith('.github.io')) return false;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), 4500) : 0;
   try {
-    const host = window.location.hostname || '';
-    if (!host || host === 'appassets.androidplatform.net' || host.endsWith('.github.io')) return false;
-    const res = await fetch('/api/v1/health', { cache: 'no-store' });
+    const res = await fetch('/api/v1/health', {
+      cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {}),
+    });
     if (!res.ok) return false;
     const j = await res.json();
     return !!(j && j.ok);
   } catch {
     return false;
+  } finally {
+    if (timer) window.clearTimeout(timer);
   }
 }
 
@@ -62,19 +69,18 @@ export function requireLogin() {
     };
     const doLogin = async (email, pass) => {
       const adapter = getActiveAdapter();
+      // ورود فقط پس از تأیید نام کاربری و رمز انجام می‌شود؛
+      // دریافت اطلاعات نباید کاربر را پشت صفحه ورود نگه دارد.
       await adapter.login(email, pass);
-      const st = store.getState();
-      const hasLocal = (st.orders?.length || 0) > 4 || (st.rev || 1) > 1;
-      if (hasLocal) {
-        // نمایش فوری داده‌های محلی و دریافت دلتا در پس‌زمینه بدون مسدود کردن شروع
-        adapter.pullSection?.('today').catch(() => {});
-      } else {
-        btn.textContent = 'در حال دریافت اطلاعات…';
-        try {
-          await (adapter.pullSection ? adapter.pullSection('today') : adapter.pull());
-        } catch {
-          /* اگر خالی بود مشکلی نیست */
-        }
+      // اطلاعات ذخیره‌شده روی دستگاه بلافاصله قابل نمایش می‌ماند.
+      // اطلاعات سرور در پس‌زمینه دریافت می‌شود و خطای شبکه ورود را مسدود نمی‌کند.
+      try {
+        const syncTask = adapter.pullSection
+          ? adapter.pullSection('today')
+          : adapter.pull?.();
+        Promise.resolve(syncTask).catch(() => {});
+      } catch {
+        // در صورت قطع بودن سرور، کاربر همچنان وارد برنامه می‌شود.
       }
     };
     if (A && A.biometricEnabled()) {

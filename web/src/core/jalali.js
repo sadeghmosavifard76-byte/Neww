@@ -25,7 +25,8 @@ export function formatToman(amount) {
 export function parseAmount(val) {
   const cleaned = toLatinDigits(val).replace(/[^\d.-]/g, '');
   const n = Number(cleaned);
-  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+  if (!Number.isFinite(n) || n > 10000000000000) return 0;
+  return Math.max(0, Math.round(n));
 }
 
 export function normalizePhone(raw) {
