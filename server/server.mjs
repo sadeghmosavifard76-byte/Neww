@@ -1637,6 +1637,26 @@ async function handleApi(req, res, pathname) {
   return sendJson(req, res, 404, { error: 'مسیر API یافت نشد.' });
 }
 
+const STATIC_COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt', '.webmanifest']);
+const STATIC_ENTRY_CACHE = new Map();
+
+function getStaticEntry(filePath) {
+  try {
+    const st = fs.statSync(filePath);
+    const cached = STATIC_ENTRY_CACHE.get(filePath);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached;
+    if (st.size > 8 * 1024 * 1024) return null;
+    const raw = fs.readFileSync(filePath);
+    const gz = raw.length > 800 ? zlib.gzipSync(raw, { level: 9 }) : null;
+    const etag = `"${crypto.createHash('sha1').update(raw).digest('hex').slice(0, 20)}"`;
+    const entry = { mtimeMs: st.mtimeMs, size: st.size, raw, gz, etag };
+    STATIC_ENTRY_CACHE.set(filePath, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
 function serveStatic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     setCommonHeaders(req, res);
@@ -1688,6 +1708,33 @@ function serveStatic(req, res, pathname) {
   );
   const isCodeAsset = ext === '.html' || ext === '.js' || ext === '.mjs' || ext === '.css';
   res.setHeader('Cache-Control', isCodeAsset ? 'no-cache' : 'public, max-age=86400');
+
+  // فایل‌های متنی: فشرده‌سازی (gzip) و ETag تا بارگذاری روی اینترنت موبایل سریع باشد
+  // و بار دوم به‌جای دانلود دوباره فقط «۳۰۴ تغییر نکرده» برگردد.
+  if (STATIC_COMPRESSIBLE.has(ext)) {
+    const entry = getStaticEntry(filePath);
+    if (entry) {
+      res.setHeader('ETag', entry.etag);
+      res.setHeader('Vary', 'Accept-Encoding');
+      if (req.headers['if-none-match'] === entry.etag) {
+        res.writeHead(304);
+        res.end();
+        return;
+      }
+      const acceptsGzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+      const body = acceptsGzip && entry.gz ? entry.gz : entry.raw;
+      if (acceptsGzip && entry.gz) res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', body.length);
+      res.writeHead(200, { 'Content-Type': contentType });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      res.end(body);
+      return;
+    }
+  }
+
   res.writeHead(200, { 'Content-Type': contentType });
 
   if (req.method === 'HEAD') {
