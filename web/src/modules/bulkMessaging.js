@@ -10,8 +10,8 @@
  */
 
 import { store } from '../core/store.js';
-import { esc, safeUrl, safeImageDataUrl, uid, safeJsonParse } from '../core/security.js';
-import { faNumber, daysUntilJalaliBirthday, toJalaliISO } from '../core/jalali.js';
+import { esc, safeUrl, safeImageDataUrl, safeJsonParse } from '../core/security.js';
+import { faNumber, daysUntilJalaliBirthday } from '../core/jalali.js';
 import { buildAllCustomerProfiles, toCanonicalPhone, formatDisplayPhone } from '../core/crmEngine.js';
 import { calculateCustomerTier } from '../core/tiers.js';
 import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard, logOutgoingMessage } from '../services/messaging.js';

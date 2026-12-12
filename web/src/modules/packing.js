@@ -11,7 +11,7 @@
 
 import { esc, can } from '../core/security.js';
 import { faNumber, displayJalali, normalizePersian, toJalaliISO } from '../core/jalali.js';
-import { ordersMetaRepo, detectCityFromAddress, computeOrderDelayDays } from '../core/ordersEngine.js';
+import { ordersMetaRepo, computeOrderDelayDays } from '../core/ordersEngine.js';
 import { crmRepo } from '../core/crmEngine.js';
 import { accRepo } from '../core/accountingEngine.js';
 import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';

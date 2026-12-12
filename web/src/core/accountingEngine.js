@@ -13,7 +13,7 @@
  */
 
 import { cleanText, safeJsonParse, sanitizeCsvCell, sha256Hex, hasPermission } from './security.js';
-import { toLatinDigits, faNumber, toJalaliISO, normalizePersian, jalaliToGregorian } from './jalali.js';
+import { toLatinDigits, faNumber, faOrderCode, toJalaliISO, normalizePersian, jalaliToGregorian } from './jalali.js';
 import { crmRepo, orderAmountToman, detectPaymentMethod, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone } from './crmEngine.js';
 import { calculateOrderPaymentStatus } from './paymentStatus.js';
 
@@ -1865,7 +1865,7 @@ export const Reports = Object.freeze({
       insights.push(`بهترین حاشیه سود: «${best.label}» (${Money.formatPctFromBp(best.marginBp)}) · ضعیف‌ترین: «${worst.label}» (${Money.formatPctFromBp(worst.marginBp)}).`);
     }
     if (lossOrders.length > 0) {
-      insights.push(`سفارش‌های زیان‌ده: ${lossOrders.slice(0, 3).map((x) => `#${faNumber(x.order.code || x.orderId)}`).join('، ')} نیاز به بررسی قیمت‌گذاری یا هزینه ارسال دارند.`);
+      insights.push(`سفارش‌های زیان‌ده: ${lossOrders.slice(0, 3).map((x) => `#${faOrderCode(x.order.code, x.orderId)}`).join('، ')} نیاز به بررسی قیمت‌گذاری یا هزینه ارسال دارند.`);
     }
     const costHeavyCustomers = (ltvList || []).filter((c) => c.cxCosts > c.ordersProfit && c.cxCosts > 0);
     if (costHeavyCustomers.length > 0) {

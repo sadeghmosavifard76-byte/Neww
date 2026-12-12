@@ -22,8 +22,26 @@ export function formatToman(amount) {
   return `${faNumber(Math.round(Number(amount) || 0))} تومان`;
 }
 
+/**
+ * نمایش کد سفارش: کد عددی مثل قبل با faNumber؛ اگر کد نبود و به شناسه‌ی داخلی برگشتیم،
+ * ارقام تصادفی شناسه نباید به‌صورت یک «شماره‌ی سفارش» ساختگی نشان داده شود. خروجی همیشه HTML-امن است.
+ */
+export function faOrderCode(code, id) {
+  const hasCode = code !== undefined && code !== null && String(code).trim() !== '';
+  if (hasCode) return faNumber(code);
+  const raw = String(id ?? '').trim();
+  if (!raw) return '—';
+  const m = /^[A-Za-z]+_(\d{1,9})$/.exec(raw);
+  if (m) return faNumber(m[1]);
+  if (/^\d{1,9}$/.test(raw)) return faNumber(raw);
+  const short = raw.length > 8 ? `…${raw.slice(-6)}` : raw;
+  return short.replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
 export function parseAmount(val) {
-  const cleaned = toLatinDigits(val).replace(/[^\d.-]/g, '');
+  let cleaned = toLatinDigits(val).replace(/[^\d.-]/g, '');
+  // «۱.۲۵۰.۰۰۰» (نقطه به‌جای جداکننده‌ی هزارگان) باید ۱۲۵۰۰۰۰ شود، نه ۰
+  if (/^\d{1,3}(\.\d{3}){2,}$/.test(cleaned)) cleaned = cleaned.replace(/\./g, '');
   const n = Number(cleaned);
   if (!Number.isFinite(n) || n > 10000000000000) return 0;
   return Math.max(0, Math.round(n));

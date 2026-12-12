@@ -10,7 +10,7 @@
  */
 
 import { esc, hasPermission } from '../core/security.js';
-import { faNumber, toJalaliISO } from '../core/jalali.js';
+import { faNumber, faOrderCode, toJalaliISO } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { renderEntityCard } from '../ui/listCards.js';
@@ -98,7 +98,7 @@ export function renderReceivablesTab(container, shared) {
                       leadingHtml: canSettle
                         ? `<input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" />`
                         : '',
-                      codeHtml: `<span class="u-code-pill">#${faNumber(r.code || r.orderId)}</span>`,
+                      codeHtml: `<span class="u-code-pill">#${faOrderCode(r.code, r.orderId)}</span>`,
                       titleHtml: esc(r.customerName),
                       statusHtml: `<span class="pill ${r.ageDays > 30 ? 'pill-bad' : r.ageDays > 7 ? 'pill-warn' : 'pill-ok'}">${faNumber(r.ageDays)} روز</span>`,
                       metaItems: [
@@ -130,7 +130,7 @@ export function renderReceivablesTab(container, shared) {
                       .map(
                         (r) => `<tr>
                           ${canSettle ? `<td><input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" /></td>` : ''}
-                          <td>#${faNumber(r.code || r.orderId)}</td>
+                          <td>#${faOrderCode(r.code, r.orderId)}</td>
                           <td class="small">${esc(r.date)}</td>
                           <td>${esc(r.customerName)}</td>
                           <td><span class="pill pill-info">${esc(PAY_LABEL[r.payKey] || r.payKey)}</span></td>
@@ -169,7 +169,7 @@ export function renderReceivablesTab(container, shared) {
                     .map((d) =>
                       renderEntityCard({
                         tone: d.remaining > 0 ? 'bad' : 'ok',
-                        codeHtml: `<span class="u-code-pill">#${faNumber(d.code || d.orderId)}</span>`,
+                        codeHtml: `<span class="u-code-pill">#${faOrderCode(d.code, d.orderId)}</span>`,
                         titleHtml: esc(d.customerName),
                         statusHtml: `<span class="pill ${d.remaining > 0 ? 'pill-bad' : 'pill-ok'}">${d.remaining > 0 ? 'مانده‌دار' : 'تسویه'}</span>`,
                         metaItems: [
@@ -195,7 +195,7 @@ export function renderReceivablesTab(container, shared) {
                       ${visibleDeposits
                         .map(
                           (d) => `<tr>
-                            <td>#${faNumber(d.code || d.orderId)}</td>
+                            <td>#${faOrderCode(d.code, d.orderId)}</td>
                             <td>${esc(d.customerName)}</td>
                             <td>${esc(fmt(d.gross, masked))}</td>
                             <td class="ok-text">${esc(fmt(d.deposit, masked))}</td>
@@ -232,7 +232,7 @@ export function renderReceivablesTab(container, shared) {
                     .map((s) =>
                       renderEntityCard({
                         tone: 'ok',
-                        codeHtml: `<span class="u-code-pill">#${faNumber(s.code || s.orderId)}</span>`,
+                        codeHtml: `<span class="u-code-pill">#${faOrderCode(s.code, s.orderId)}</span>`,
                         titleHtml: esc(PAY_LABEL[s.payKey] || s.payKey),
                         statusHtml: `<span class="pill pill-ok">${esc(s.settledAt || 'تسویه')}</span>`,
                         financeHtml: `
@@ -254,7 +254,7 @@ export function renderReceivablesTab(container, shared) {
                         .slice(0, 20)
                         .map(
                           (s) => `<tr>
-                            <td>#${faNumber(s.code || s.orderId)}</td>
+                            <td>#${faOrderCode(s.code, s.orderId)}</td>
                             <td>${esc(PAY_LABEL[s.payKey] || s.payKey)}</td>
                             <td class="small">${esc(s.settledAt)}</td>
                             <td>${esc(fmt(s.settledAmount, masked))}</td>
@@ -537,7 +537,7 @@ export function renderSuppliersTab(container, { state, accData, omMap, role, act
           allocEl.innerHTML = s.unpaidOrders
             .map(
               (o) => `<label class="item-check-row toolbar justify-between">
-                <span><input type="checkbox" class="sp-al-chk" value="${esc(o.orderId)}" data-buy="${o.buy}" /> #${faNumber(o.code || o.orderId)} · ${esc(o.product)} (${esc(o.date)})</span>
+                <span><input type="checkbox" class="sp-al-chk" value="${esc(o.orderId)}" data-buy="${o.buy}" /> #${faOrderCode(o.code, o.orderId)} · ${esc(o.product)} (${esc(o.date)})</span>
                 <strong>${esc(fmt(o.buy, masked))}</strong>
               </label>`
             )

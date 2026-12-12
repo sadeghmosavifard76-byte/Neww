@@ -16,12 +16,11 @@ import {
   formatToman,
   normalizePersian,
   toJalaliISO,
-  daysUntilJalaliBirthday,
 } from './jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { calculateCustomerTier } from './tiers.js';
 import { APP_CONFIG } from '../../config/app.config.js';
-import { calculateOrderPaymentStatus, calculateCustomerPaymentTotals } from './paymentStatus.js';
+import { calculateOrderPaymentStatus } from './paymentStatus.js';
 
 const CRM_KEYS = Object.freeze({
   crm: 'emperor_crm_v4',

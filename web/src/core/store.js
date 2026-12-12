@@ -771,6 +771,16 @@ function mergeHydratedState(parsed) {
   });
 }
 
+// ادغام داده‌ی دیسک با تغییرات درون‌حافظه‌ای پیش از پایان بارگذاری تنبل (بر پایه‌ی id؛ موارد درون‌حافظه جلو می‌مانند)
+function unionById(mem, disk) {
+  if (!Array.isArray(disk) || !disk.length) return { list: Array.isArray(mem) ? mem : [], merged: false };
+  if (!Array.isArray(mem) || !mem.length) return { list: disk, merged: false };
+  const ids = new Set();
+  for (const x of mem) if (x && x.id !== undefined) ids.add(x.id);
+  const extra = disk.filter((x) => !(x && x.id !== undefined && ids.has(x.id)));
+  return { list: extra.length ? [...mem, ...extra] : mem, merged: true };
+}
+
 function sectionFingerprint(val) {
   if (Array.isArray(val)) {
     const first = val[0];
@@ -937,22 +947,62 @@ export class AppStore {
             }
           }
         } else if (name === 'customers' && Array.isArray(val)) {
-          if (!this.#state.customers.length) this.#state.customers = val;
+          const u = unionById(this.#state.customers, val);
+          this.#state.customers = u.list;
+          if (u.merged) {
+            this.#dirtySections.add('customers');
+            this.#pendingIdbSections.add('customers');
+          }
           changed = true;
         } else if (name === 'calls' && Array.isArray(val)) {
-          if (!this.#state.calls.length) this.#state.calls = val;
+          const u = unionById(this.#state.calls, val);
+          this.#state.calls = u.list;
+          if (u.merged) {
+            this.#dirtySections.add('calls');
+            this.#pendingIdbSections.add('calls');
+          }
           changed = true;
         } else if (name === 'parcels' && Array.isArray(val)) {
-          if (!this.#state.parcels.length) this.#state.parcels = val;
+          const u = unionById(this.#state.parcels, val);
+          this.#state.parcels = u.list;
+          if (u.merged) {
+            this.#dirtySections.add('parcels');
+            this.#pendingIdbSections.add('parcels');
+          }
           changed = true;
         } else if (name === 'expenses' && Array.isArray(val)) {
-          if (!this.#state.expenses.length) this.#state.expenses = val;
+          const u = unionById(this.#state.expenses, val);
+          this.#state.expenses = u.list;
+          if (u.merged) {
+            this.#dirtySections.add('expenses');
+            this.#pendingIdbSections.add('expenses');
+          }
           changed = true;
         } else if (name === 'teamChat' && val && typeof val === 'object') {
-          this.#state.teamChat = { ...this.#state.teamChat, ...val };
+          const memTc = this.#state.teamChat || {};
+          const mergedTc = { ...memTc, ...val };
+          let tcMerged = false;
+          for (const k of ['messages', 'dms', 'tasks']) {
+            const u = unionById(memTc[k], val[k]);
+            mergedTc[k] = u.list;
+            if (u.merged) tcMerged = true;
+          }
+          this.#state.teamChat = mergedTc;
+          if (tcMerged) {
+            this.#dirtySections.add('teamChat');
+            this.#pendingIdbSections.add('teamChat');
+          }
           changed = true;
         } else if (name === 'supportChat' && val && typeof val === 'object') {
-          this.#state.supportChat = { ...this.#state.supportChat, ...val };
+          const memSc = this.#state.supportChat || {};
+          const mergedSc = { ...memSc, ...val };
+          const us = unionById(memSc.threads, val.threads);
+          mergedSc.threads = us.list;
+          this.#state.supportChat = mergedSc;
+          if (us.merged) {
+            this.#dirtySections.add('supportChat');
+            this.#pendingIdbSections.add('supportChat');
+          }
           changed = true;
         } else if (name === 'legacyArchive' && val && typeof val === 'object') {
           this.#state.legacyArchive = val;
@@ -1456,6 +1506,9 @@ export class AppStore {
       this.#pendingIdbSections.add('auditLog');
     }
 
+    const hasSectionHints =
+      (Array.isArray(sectionHints) && sectionHints.length > 0) ||
+      (typeof sectionHints === 'string' && sectionHints.length > 0);
     if (Array.isArray(sectionHints) && sectionHints.length) {
       this.markDirtySections(sectionHints);
       for (const s of sectionHints) if (s) this.#pendingIdbSections.add(s);
@@ -1472,7 +1525,9 @@ export class AppStore {
         detectedAny = true;
       }
     }
-    if (!detectedAny && !sectionHints) {
+    // اثر انگشت فقط طول و اولین/آخرین عنصر را می‌بیند؛ ویرایش وسط لیست را نمی‌بیند.
+    // پس بدون راهنمای بخش، هر تغییری (حتی اگر بخش دیگری تشخیص داده شد یا auditLog عوض شد) همه‌ی تکه‌ها را می‌نویسد.
+    if (!hasSectionHints) {
       this.#dirtySections.add('*');
       this.#pendingIdbSections.add('*');
     }

@@ -6,7 +6,7 @@
  */
 
 import { esc, safeImageDataUrl, cleanText, hasPermission } from '../core/security.js';
-import { faNumber, toJalaliISO } from '../core/jalali.js';
+import { faNumber, faOrderCode, toJalaliISO } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import {
@@ -16,7 +16,7 @@ import {
   renderEntityCard,
 } from '../ui/listCards.js';
 import { renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
-import { crmRepo, normalizeSupplierName } from '../core/crmEngine.js';
+import { crmRepo } from '../core/crmEngine.js';
 import {
   accRepo,
   getAccountingContextHelpers,
@@ -205,7 +205,7 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
   const expectedVersion = fin.version ?? null;
 
   openDialog({
-    title: `اعداد حسابداری سفارش #${faNumber(order.code || order.id)} · ${order.customerName}`,
+    title: `اعداد حسابداری سفارش #${faOrderCode(order.code, order.id)} · ${order.customerName}`,
     html: `
       <form id="of-form" class="view-container gap-sm">
         <div class="small muted">محصول: <strong>${esc(order.product)}</strong> · تاریخ: ${esc(order.date)} · مبلغ فروش: <strong>${esc(fmt(order.amount, false))}</strong></div>
@@ -323,7 +323,7 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
       html: `
         <form id="bmb-form" class="view-container gap-sm">
           <div class="card">
-            <strong>#${faNumber(r.order.code || r.orderId)} · ${esc(r.order.customerName)}</strong>
+            <strong>#${faOrderCode(r.order.code, r.orderId)} · ${esc(r.order.customerName)}</strong>
             <div class="small muted">${esc(r.order.product)} · تاریخ: ${esc(r.order.date)}</div>
             <div class="small">مبلغ فروش: <strong>${esc(fmt(r.gross, false))}</strong></div>
           </div>
@@ -999,7 +999,7 @@ function renderSummaryTab(container, shared) {
               <article class="order-card">
                 <div class="order-card-top">
                   <div>
-                    <strong>#${faNumber(r.order.code || r.orderId)} · ${esc(r.order.customerName)}</strong>
+                    <strong>#${faOrderCode(r.order.code, r.orderId)} · ${esc(r.order.customerName)}</strong>
                     <div class="small muted">${esc(r.order.product)} · ${esc(r.order.date)}</div>
                   </div>
                   <div class="small">
@@ -1096,7 +1096,7 @@ function renderOrdersTab(container, { ctx, summary, role, actor, masked, viewMod
                       tone,
                       classes: canEdit ? 'clickable-card' : '',
                       attrs: `data-of-id="${esc(r.orderId)}"`,
-                      codeHtml: `<span class="u-code-pill">#${faNumber(r.order.code || r.orderId)}</span>`,
+                      codeHtml: `<span class="u-code-pill">#${faOrderCode(r.order.code, r.orderId)}</span>`,
                       titleHtml: esc(r.order.customerName),
                       statusHtml: statusPill,
                       metaItems: [
@@ -1136,7 +1136,7 @@ function renderOrdersTab(container, { ctx, summary, role, actor, masked, viewMod
                               ? '<span class="pill pill-warn">⚠ ناقص · ≈ تخمینی</span>'
                               : '<span class="pill pill-ok">قطعی</span>';
                         return `<tr class="${canEdit ? 'acc-clickable-row' : ''}" data-of-id="${esc(r.orderId)}">
-                          <td><strong>#${faNumber(r.order.code || r.orderId)}</strong><div class="small muted">${esc(r.order.date)}</div></td>
+                          <td><strong>#${faOrderCode(r.order.code, r.orderId)}</strong><div class="small muted">${esc(r.order.date)}</div></td>
                           <td>
                             <strong>${esc(r.order.customerName)}</strong>
                             <div class="small muted">${esc(r.order.product)}</div>

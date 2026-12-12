@@ -1355,6 +1355,12 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         const actor = state.settings.operatorName || 'کاربر';
         const normPhone = normalizePhone(body.querySelector('#of-phone').value);
         const canonPhone = toCanonicalPhone(normPhone);
+        // اعتبارسنجی شماره: خالی مجاز است؛ اگر پر است (و در ویرایش تغییر کرده) باید موبایل معتبر ایران باشد
+        if (normPhone && !canonPhone && normPhone !== normalizePhone(o.phone || '')) {
+          showToast('شماره موبایل معتبر نیست (مثال: 09123456789).', 'bad');
+          phoneInp?.focus();
+          return;
+        }
 
         // ثبت سطح مشتری پیش از ذخیره سفارش برای تشخیص خودکار ارتقای سطح
         const beforeState = ctx.store.getState();
