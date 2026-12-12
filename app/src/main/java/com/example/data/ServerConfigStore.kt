@@ -25,7 +25,7 @@ enum class ConnectionMode(val id: String) {
 
 data class ServerConfig(
     val mode: ConnectionMode = ConnectionMode.LOCAL_BUNDLED,
-    val serverUrl: String = DEFAULT_GITHUB_PAGES_URL,
+    val serverUrl: String = DEFAULT_WEBLINES_URL,
 ) {
     val activeUrl: String
         get() = if (mode == ConnectionMode.REMOTE_SERVER && isValidHttpUrl(serverUrl)) {
@@ -36,6 +36,7 @@ data class ServerConfig(
 
     companion object {
         const val LOCAL_ASSET_URL = "https://appassets.androidplatform.net/assets/web/index.html"
+        const val DEFAULT_WEBLINES_URL = "https://emperor-leather.weblines.ir"
         const val DEFAULT_GITHUB_PAGES_URL = "https://sadeghmosavifard76-byte.github.io/neww/"
 
         fun normalizeUrl(raw: String): String {
@@ -64,7 +65,7 @@ class ServerConfigStore(private val context: Context) {
     val configFlow: Flow<ServerConfig> = context.emperorDataStore.data.map { prefs ->
         ServerConfig(
             mode = ConnectionMode.fromId(prefs[keyMode]),
-            serverUrl = prefs[keyUrl] ?: ServerConfig.DEFAULT_GITHUB_PAGES_URL,
+            serverUrl = prefs[keyUrl] ?: ServerConfig.DEFAULT_WEBLINES_URL,
         )
     }
 
@@ -104,9 +105,13 @@ class ServerConfigStore(private val context: Context) {
                 connectTimeout = 6000
                 readTimeout = 6000
                 instanceFollowRedirects = true
+                // برخی سرورها درخواست با User-Agent پیش‌فرض اندروید را رد می‌کنند
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
+                setRequestProperty("Accept", "application/json,text/html,*/*")
             }
             val code = conn.responseCode
-            code in 200..399
+            // هر پاسخ HTTP (حتی ۴۰۳) یعنی سرور در دسترس است؛ فقط خطای سرور (۵xx) و قطعی شبکه شکست است
+            code in 200..499
         } catch (_: Exception) {
             false
         } finally {

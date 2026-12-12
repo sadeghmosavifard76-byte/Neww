@@ -31,7 +31,9 @@ const bio = () => (window.EmperorAndroid && window.EmperorAndroid.biometricAvail
 export function requireLogin() {
   store.update((s) => {
     s.settings.backendMode = 'rest';
-    s.settings.domesticBaseUrl = '/api/v1';
+    if (!s.settings.domesticBaseUrl || !/^https?:\/\//i.test(s.settings.domesticBaseUrl)) {
+      s.settings.domesticBaseUrl = '/api/v1';
+    }
   });
   document.body.classList.add('gate-locked');
   return new Promise((resolve) => {

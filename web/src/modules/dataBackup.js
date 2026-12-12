@@ -1,18 +1,18 @@
 /**
  * ماژول واحد «💾 پشتیبان و سرور»
  *
- * همه امکانات پشتیبان‌گیری، همگام‌سازی، ورود/خروج داده، تنظیمات سرور،
- * ابزار Supabase، پاک‌سازی کامل و بارگذاری تازه، اثر انگشت و خروج از حساب
- * فقط در همین صفحه و به این ۶ بخش منظم جمع شده‌اند:
+ * همه امکانات سرور، ورود/خروج حساب، همگام‌سازی، پشتیبان‌گیری، ورود/خروج داده،
+ * ابزار Supabase، پاک‌سازی کامل و اثر انگشت در همین صفحه و در ۶ بخش منظم جمع شده‌اند:
  *
- * ۱. وضعیت: متصل / محلی، زمان آخرین همگام‌سازی، تعداد سفارش‌ها و مشتری‌ها
- * ۲. همگام‌سازی: دو دکمه بزرگ «ارسال به سرور» و «گرفتن از سرور»
- * ۳. پشتیبان‌گیری: دانلود، پشتیبان خودکار/ذخیره‌شده، بازگردانی، بایگانی، بک‌آپ‌های سرور (فقط مدیر)
+ * ۱. وضعیت و حساب سرور: متصل/محلی، آدرس سرور فعال، ورود/خروج حساب سرور، آخرین همگام‌سازی
+ * ۲. مرکز سرور و همگام‌سازی: ارسال/دریافت سریع (دلتا) و دریافت کامل، تنظیم آدرس/روش سرور و بک‌آپ‌های سرور (فقط مدیر)
+ * ۳. پشتیبان‌گیری روی دستگاه: دانلود، پشتیبان‌های ذخیره‌شده، پشتیبان مالی و بایگانی
  * ۴. وارد/صادر کردن داده: اکسل/CSV، فایل پشتیبان قدیمی (full-transfer.json)، پاک‌سازی امن
- * ۵. پیشرفته (به‌صورت پیش‌فرض بسته — فقط مدیر): آدرس سرور، Supabase، پاک‌سازی کامل با هشدار قرمز
- * ۶. حساب کاربری: اثر انگشت و ورود/خروج از حساب
+ * ۵. پیشرفته (به‌صورت پیش‌فرض بسته — فقط مدیر): Supabase و پاک‌سازی کامل با هشدار قرمز
+ * ۶. امنیت دستگاه: اثر انگشت و اطلاعات کاربر فعلی
  */
 
+import { APP_CONFIG } from '../../config/app.config.js';
 import { esc, cleanText, hasPermission, sessionStore } from '../core/security.js';
 import { faNumber, formatToman, displayJalali, toJalaliISO } from '../core/jalali.js';
 import {
@@ -57,7 +57,7 @@ let freshStartNotice = false;
 
 export function openDataBackupCard(cardKey, opts = {}) {
   if (!cardKey) return;
-  const mapped = cardKey === 'server' ? 'advanced' : cardKey;
+  const mapped = cardKey === 'server' ? 'sync' : cardKey === 'auth' ? 'status' : cardKey;
   openDataCards.clear();
   openDataCards.add('status');
   openDataCards.add(mapped);
@@ -275,8 +275,8 @@ export async function renderDataBackupView(root, ctx) {
     </div>
 
     <div class="tools-stack">
-      <!-- ۱. وضعیت -->
-      ${secHead('۱', '📡', 'وضعیت')}
+      <!-- ۱. وضعیت و حساب سرور -->
+      ${secHead('۱', '📡', 'وضعیت و حساب سرور')}
 
       <section class="panel" data-tool-card="status">
         <div class="order-card-top">
@@ -287,8 +287,8 @@ export async function renderDataBackupView(root, ctx) {
                 isLocalMode
                   ? 'اطلاعات به‌صورت خودکار روی همین دستگاه ذخیره می‌شوند.'
                   : isAuthed
-                    ? `واردشده با حساب: ${esc(userEmail)}`
-                    : 'برای همگام‌سازی با سرور، از بخش «حساب کاربری» در پایین وارد شوید.'
+                    ? `حساب فعال: ${esc(userEmail)} · آدرس سرور: <span class="mono ltr">${esc(baseUrl)}</span>`
+                    : `آدرس سرور: <span class="mono ltr">${esc(baseUrl)}</span> — برای همگام‌سازی وارد شوید.`
               }
             </div>
           </div>
@@ -318,19 +318,37 @@ export async function renderDataBackupView(root, ctx) {
         </div>
         ${
           !isLocalMode && !isAuthed
-            ? '<div class="mt-2"><button type="button" class="btn btn-gold btn-sm" id="db-go-login">ورود به حساب سرور ↓</button></div>'
-            : ''
+            ? `<form id="db-login-form" class="stack auth-login-card mt-2">
+                 <div class="auth-brand-head">
+                   <img src="./assets/emperor-logo.webp" alt="لوگوی امپراطور چرم" class="auth-brand-logo" width="44" height="44" />
+                   <div>
+                     <strong class="auth-brand-title">ورود به حساب سرور امپراطور چرم</strong>
+                     <div class="small muted">ورود امن برای همگام‌سازی خودکار بین دستگاه‌ها</div>
+                   </div>
+                 </div>
+                 <div class="form-grid-2">
+                   <input class="input ltr" id="db-login-email" type="email" required placeholder="ایمیل حساب سرور" />
+                   <input class="input ltr" id="db-login-pass" type="password" required placeholder="رمز عبور" />
+                 </div>
+                 <button type="submit" class="btn btn-gold btn-lg-eq">🔐 ورود به حساب سرور</button>
+               </form>`
+            : !isLocalMode && isAuthed
+              ? `<div class="toolbar justify-between mt-2">
+                   <span class="small muted">ورود امن به سرور برقرار است (${esc(userEmail)} · ${esc(role.label)})</span>
+                   <button type="button" class="btn btn-sm btn-danger" id="db-logout-btn">🚪 خروج از حساب</button>
+                 </div>`
+              : ''
         }
       </section>
 
-      <!-- ۲. همگام‌سازی -->
-      ${secHead('۲', '🔄', 'همگام‌سازی')}
+      <!-- ۲. مرکز تنظیمات و همگام‌سازی سرور -->
+      ${secHead('۲', '🔄', 'مرکز تنظیمات و همگام‌سازی سرور')}
 
       <details class="tool-acc" data-tool-card="sync" ${isOpen('sync') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
             <span class="tool-acc-icon" aria-hidden="true">🔄</span>
-            <span>ارسال به سرور و گرفتن از سرور</span>
+            <span>همگام‌سازی، آدرس سرور و بک‌آپ‌های سرور</span>
           </span>
           <span class="tool-acc-end">
             <span class="tool-status ${esc(connStatusTone)}">${esc(connStatusLabel)}</span>
@@ -338,26 +356,99 @@ export async function renderDataBackupView(root, ctx) {
           </span>
         </summary>
         <div class="tool-acc-body">
-          <p class="small muted">برای به‌روز ماندن همه دستگاه‌ها، تغییرات جدید را به سرور بفرستید یا آخرین اطلاعات را از سرور بگیرید.</p>
+          <div class="small fw-bold">۱) همگام‌سازی با سرور</div>
+          <p class="small muted">به‌صورت پیش‌فرض فقط تغییرات جدید دریافت می‌شوند تا همگام‌سازی سریع و کم‌حجم باشد.</p>
           <div class="tool-btn-grid-2">
             <button type="button" class="btn btn-primary btn-lg-eq" id="bk-push-btn">⬆️ ارسال به سرور</button>
-            <button type="button" class="btn btn-gold btn-lg-eq" id="bk-pull-btn">⬇️ گرفتن از سرور</button>
+            <button type="button" class="btn btn-gold btn-lg-eq" id="bk-pull-btn">⬇️ گرفتن تغییرات جدید</button>
           </div>
           <div class="tool-btn-grid-2 mt-2">
             <button type="button" class="btn btn-lg-eq" id="bk-sync-now-btn">🔄 همگام‌سازی دوطرفه</button>
             <button type="button" class="btn btn-lg-eq" id="bk-test-btn">بررسی اتصال</button>
           </div>
+          ${
+            !isLocalMode
+              ? `<div class="mt-2">
+                   <button type="button" class="btn btn-sm" id="bk-pull-full-btn">📥 دریافت کامل همه اطلاعات از سرور (بدون دلتا)</button>
+                 </div>`
+              : ''
+          }
+
+          ${
+            isAdmin
+              ? `<hr class="divider" />
+                 <div class="small fw-bold">۲) آدرس و روش اتصال به سرور (فقط مدیر)</div>
+                 <form id="backend-form" class="stack mt-1">
+                   <div class="field">
+                     <label for="bk-mode">محل ذخیره اطلاعات</label>
+                     <select class="select" id="bk-mode">
+                       <option value="local" ${isLocalMode ? 'selected' : ''}>محلی (روی همین دستگاه)</option>
+                       <option value="rest" ${!isLocalMode ? 'selected' : ''}>سرور فروشگاه (چند دستگاه)</option>
+                     </select>
+                   </div>
+
+                   <div class="field" id="grp-rest-url" ${isLocalMode ? 'hidden' : ''}>
+                     <label for="bk-rest-url">آدرس سرور فروشگاه</label>
+                     <div class="toolbar">
+                       <input class="input ltr flex-1" id="bk-rest-url" placeholder="https://emperor-leather.weblines.ir/api/v1" value="${esc(baseUrl)}" />
+                       <button type="button" class="btn btn-sm" id="bk-fill-weblines">☁️ سرور وب‌لاینز</button>
+                       <button type="button" class="btn btn-sm" id="bk-fill-self">همین سرور</button>
+                     </div>
+                   </div>
+
+                   <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره تنظیمات سرور</button>
+                 </form>`
+              : ''
+          }
+
+          ${
+            isAdmin && !isLocalMode && isAuthed
+              ? `<hr class="divider" />
+                 <div class="small fw-bold" id="db-server-backups-box">۳) 🔒 بک‌آپ‌های روی سرور (فقط مدیر)</div>
+                 <p class="small muted">پشتیبان‌های سرور به‌صورت امن نگهداری می‌شوند و نسخه‌های قدیمی‌تر از ۳۰ روز خودکار پاک‌سازی می‌شوند.</p>
+                 <div class="field">
+                   <label for="bk-srv-pass">گذرواژه رمزنگاری بک‌آپ سرور (اختیاری — حداقل ۸ کاراکتر)</label>
+                   <input class="input ltr" id="bk-srv-pass" type="password" autocomplete="new-password" placeholder="خالی = تنظیم پیش‌فرض سرور" />
+                 </div>
+                 <div class="tool-btn-grid-2">
+                   <button type="button" class="btn btn-primary btn-lg-eq" id="bk-server-backup">💾 ساخت بک‌آپ روی سرور</button>
+                   <button type="button" class="btn btn-lg-eq" id="bk-srv-list-btn">📂 مشاهده بک‌آپ‌های سرور</button>
+                   <button type="button" class="btn btn-lg-eq" id="bk-srv-cleanup-btn">🧹 پاک‌سازی بک‌آپ‌های قدیمی</button>
+                 </div>
+                 ${
+                   serverBackupsMeta
+                     ? `<div class="stack mt-2">
+                          <div class="small muted">نگهداری: ${faNumber(serverBackupsMeta.retentionDays || 30)} روز · رمزنگاری خودکار سرور: ${serverBackupsMeta.encryptionEnabled ? 'فعال 🔒' : 'اختیاری'}</div>
+                          ${
+                            (serverBackupsMeta.backups || []).length
+                              ? serverBackupsMeta.backups
+                                  .slice(0, 15)
+                                  .map(
+                                    (f) => `
+                                  <div class="tool-member-row">
+                                    <span class="small mono ltr">${f.endsWith('.enc') ? '🔒 ' : ''}${esc(f)}</span>
+                                    <button type="button" class="btn btn-sm" data-srv-bk-dl="${esc(f)}">⬇️ دانلود</button>
+                                  </div>`
+                                  )
+                                  .join('')
+                              : '<p class="small muted">بک‌آپی روی سرور یافت نشد.</p>'
+                          }
+                        </div>`
+                     : ''
+                 }`
+              : ''
+          }
         </div>
       </details>
 
-      <!-- ۳. پشتیبان‌گیری -->
-      ${secHead('۳', '💾', 'پشتیبان‌گیری')}
+      <!-- ۳. پشتیبان‌گیری روی دستگاه -->
+      ${secHead('۳', '💾', 'پشتیبان‌گیری روی دستگاه')}
 
       <details class="tool-acc" data-tool-card="backup" ${isOpen('backup') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
             <span class="tool-acc-icon" aria-hidden="true">💾</span>
-            <span>دانلود پشتیبان، بازگردانی و بک‌آپ‌های سرور</span>
+            <span>دانلود پشتیبان، پشتیبان‌های ذخیره‌شده و مالی</span>
           </span>
           <span class="tool-acc-end">
             <span class="tool-status">${faNumber(snapshots.length)} نسخه ذخیره</span>
@@ -407,44 +498,6 @@ export async function renderDataBackupView(root, ctx) {
                    <label class="btn btn-lg-eq file-btn-label" for="acc-import-file">📂 بازگردانی پشتیبان مالی</label>
                  </div>
                  <input type="file" id="acc-import-file" accept=".json,application/json" hidden />`
-              : ''
-          }
-
-          ${
-            isAdmin && !isLocalMode && isAuthed
-              ? `<hr class="divider" />
-                 <div class="small fw-bold" id="db-server-backups-box">🔒 بک‌آپ‌های سرور (فقط مدیر)</div>
-                 <p class="small muted">پشتیبان‌های سرور به‌صورت امن نگهداری می‌شوند و نسخه‌های قدیمی‌تر از ۳۰ روز خودکار پاک‌سازی می‌شوند.</p>
-                 <div class="field">
-                   <label for="bk-srv-pass">گذرواژه رمزنگاری بک‌آپ سرور (اختیاری — حداقل ۸ کاراکتر)</label>
-                   <input class="input ltr" id="bk-srv-pass" type="password" autocomplete="new-password" placeholder="خالی = تنظیم پیش‌فرض سرور" />
-                 </div>
-                 <div class="tool-btn-grid-2">
-                   <button type="button" class="btn btn-primary btn-lg-eq" id="bk-server-backup">💾 ساخت بک‌آپ روی سرور</button>
-                   <button type="button" class="btn btn-lg-eq" id="bk-srv-list-btn">📂 مشاهده بک‌آپ‌های سرور</button>
-                   <button type="button" class="btn btn-lg-eq" id="bk-srv-cleanup-btn">🧹 پاک‌سازی بک‌آپ‌های قدیمی</button>
-                 </div>
-                 ${
-                   serverBackupsMeta
-                     ? `<div class="stack mt-2">
-                          <div class="small muted">نگهداری: ${faNumber(serverBackupsMeta.retentionDays || 30)} روز · رمزنگاری خودکار سرور: ${serverBackupsMeta.encryptionEnabled ? 'فعال 🔒' : 'اختیاری'}</div>
-                          ${
-                            (serverBackupsMeta.backups || []).length
-                              ? serverBackupsMeta.backups
-                                  .slice(0, 15)
-                                  .map(
-                                    (f) => `
-                                  <div class="tool-member-row">
-                                    <span class="small mono ltr">${f.endsWith('.enc') ? '🔒 ' : ''}${esc(f)}</span>
-                                    <button type="button" class="btn btn-sm" data-srv-bk-dl="${esc(f)}">⬇️ دانلود</button>
-                                  </div>`
-                                  )
-                                  .join('')
-                              : '<p class="small muted">بک‌آپی روی سرور یافت نشد.</p>'
-                          }
-                        </div>`
-                     : ''
-                 }`
               : ''
           }
         </div>
@@ -832,38 +885,15 @@ export async function renderDataBackupView(root, ctx) {
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
             <span class="tool-acc-icon" aria-hidden="true">🛠️</span>
-            <span>تنظیمات سرور، Supabase و پاک‌سازی کامل (فقط مدیر)</span>
+            <span>Supabase و پاک‌سازی کامل (فقط مدیر)</span>
           </span>
           <span class="tool-acc-end">
-            <span class="tool-status">${isLocalMode ? 'محلی' : 'سرور فروشگاه'}</span>
+            <span class="tool-status">ابزارهای مدیر</span>
             <span class="tool-acc-chev" aria-hidden="true">▾</span>
           </span>
         </summary>
         <div class="tool-acc-body">
-          <div class="small fw-bold">۱) آدرس و روش اتصال به سرور</div>
-          <form id="backend-form" class="stack mt-1">
-            <div class="field">
-              <label for="bk-mode">محل ذخیره اطلاعات</label>
-              <select class="select" id="bk-mode">
-                <option value="local" ${isLocalMode ? 'selected' : ''}>محلی (روی همین دستگاه)</option>
-                <option value="rest" ${!isLocalMode ? 'selected' : ''}>سرور فروشگاه (چند دستگاه)</option>
-              </select>
-            </div>
-
-            <div class="field" id="grp-rest-url" ${isLocalMode ? 'hidden' : ''}>
-              <label for="bk-rest-url">آدرس سرور فروشگاه</label>
-              <div class="toolbar">
-                <input class="input ltr flex-1" id="bk-rest-url" placeholder="/api/v1 یا آدرس سایت شما" value="${esc(baseUrl)}" />
-                <button type="button" class="btn btn-sm" id="bk-fill-self">همین سرور</button>
-              </div>
-            </div>
-
-            <button type="submit" class="btn btn-primary btn-lg-eq">ذخیره تنظیمات سرور</button>
-          </form>
-
-          <hr class="divider" />
-
-          <div class="small fw-bold">۲) ابزار Supabase (فقط مدیر)</div>
+          <div class="small fw-bold">۱) ابزار Supabase (فقط مدیر)</div>
           <p class="small muted">استخراج و ادغام مشتری‌ها و خریدها از پایگاه داده Supabase.</p>
           <button type="button" class="btn btn-gold btn-lg-eq" id="bk-supabase-btn">☁️ باز کردن ابزار Supabase</button>
 
@@ -885,14 +915,14 @@ export async function renderDataBackupView(root, ctx) {
           : ''
       }
 
-      <!-- ۶. حساب کاربری -->
-      ${secHead(isAdmin ? '۶' : '۵', '🔐', 'حساب کاربری')}
+      <!-- ۶. امنیت دستگاه -->
+      ${secHead(isAdmin ? '۶' : '۵', '🔐', 'امنیت دستگاه')}
 
       <details class="tool-acc" data-tool-card="account" ${isOpen('account') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
             <span class="tool-acc-icon" aria-hidden="true">🔐</span>
-            <span>اثر انگشت، ورود و خروج از حساب</span>
+            <span>اثر انگشت و اطلاعات کاربر فعلی</span>
           </span>
           <span class="tool-acc-end">
             <span class="tool-status ${isAuthed ? 'ok' : ''}">${isAuthed ? esc(userEmail) : esc(role.label)}</span>
@@ -930,20 +960,14 @@ export async function renderDataBackupView(root, ctx) {
             </div>
           </div>
 
-          ${
-            !isLocalMode && !isAuthed
-              ? `<form id="db-login-form" class="stack mt-2">
-                   <div class="form-grid-2">
-                     <input class="input ltr" id="db-login-email" type="email" required placeholder="ایمیل حساب سرور" />
-                     <input class="input ltr" id="db-login-pass" type="password" required placeholder="رمز عبور" />
-                   </div>
-                   <button type="submit" class="btn btn-gold btn-lg-eq">🔐 ورود به حساب سرور</button>
-                 </form>`
-              : `<div class="tool-btn-grid-2 mt-2">
-                   <button type="button" class="btn btn-danger btn-lg-eq" id="db-logout-btn">🚪 خروج از حساب</button>
-                   <button type="button" class="btn btn-lg-eq" id="db-go-account-footer">⚙️ تیم و تنظیمات ←</button>
-                 </div>`
-          }
+          <div class="tool-btn-grid-2 mt-2">
+            ${
+              isLocalMode
+                ? '<button type="button" class="btn btn-danger btn-lg-eq" id="db-logout-btn">🚪 تغییر کاربر محلی</button>'
+                : ''
+            }
+            <button type="button" class="btn btn-lg-eq" id="db-go-account-footer">⚙️ تیم و تنظیمات ←</button>
+          </div>
         </div>
       </details>
     </div>
@@ -952,14 +976,6 @@ export async function renderDataBackupView(root, ctx) {
   // جابه‌جایی سریع به صفحه «تیم و تنظیمات»
   root.querySelector('#db-nav-account')?.addEventListener('click', () => ctx.navigate('tools'));
   root.querySelector('#db-go-account-footer')?.addEventListener('click', () => ctx.navigate('tools'));
-  root.querySelector('#db-go-login')?.addEventListener('click', () => {
-    openDataCards.add('account');
-    const accCard = root.querySelector('details[data-tool-card="account"]');
-    if (accCard) {
-      accCard.open = true;
-      accCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  });
 
   // حفظ وضعیت باز/بسته کارت‌ها
   root.querySelectorAll('details[data-tool-card]').forEach((det) => {
@@ -1000,13 +1016,24 @@ export async function renderDataBackupView(root, ctx) {
     }
   });
 
+  root.querySelector('#bk-pull-full-btn')?.addEventListener('click', async () => {
+    try {
+      const res = await getActiveAdapter().pull({ forceFull: true });
+      showToast(res.message || 'دریافت کامل اطلاعات از سرور انجام شد.', 'ok');
+      ctx.actions.refreshConnectionBadge();
+      renderDataBackupView(root, ctx);
+    } catch (err) {
+      showToast(`خطا در دریافت کامل از سرور: ${err.message}`, 'bad');
+    }
+  });
+
   root.querySelector('#bk-sync-now-btn')?.addEventListener('click', async () => {
     try {
       const adapter = getActiveAdapter();
       if (ctx.store.getState().settings.backendMode === 'rest') {
         if (!sessionStore.isAuthenticated()) {
-          showToast('ابتدا از بخش «حساب کاربری» وارد حساب سرور شوید.', 'warn');
-          openDataBackupCard('account');
+          showToast('ابتدا از بخش «وضعیت و حساب سرور» در بالا وارد شوید.', 'warn');
+          openDataBackupCard('status');
           renderDataBackupView(root, ctx);
           return;
         }
@@ -1489,6 +1516,16 @@ export async function renderDataBackupView(root, ctx) {
     const val = modeSel.value;
     const grp = root.querySelector('#grp-rest-url');
     if (grp) grp.hidden = val !== 'rest';
+  });
+
+  root.querySelector('#bk-fill-weblines')?.addEventListener('click', () => {
+    const inp = root.querySelector('#bk-rest-url');
+    const grp = root.querySelector('#grp-rest-url');
+    if (modeSel) modeSel.value = 'rest';
+    if (grp) grp.hidden = false;
+    if (inp) {
+      inp.value = APP_CONFIG.domesticServer?.defaultApiBaseUrl || 'https://emperor-leather.weblines.ir/api/v1';
+    }
   });
 
   root.querySelector('#bk-fill-self')?.addEventListener('click', () => {

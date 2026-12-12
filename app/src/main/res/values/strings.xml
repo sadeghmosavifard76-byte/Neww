@@ -18,8 +18,8 @@
     <string name="mode_remote_title">حالت سرور داکر شما (آنلاین)</string>
     <string name="mode_remote_desc">باز کردن مستقیم سایت نصب‌شده روی سرور داکر یا گیت‌هاب پیج شما</string>
     <string name="server_url_label">آدرس سایت یا سرور داکر شما</string>
-    <string name="server_url_hint">مثلاً https://yourdomain.ir یا http://1.2.3.4:3000</string>
-    <string name="quick_github_pages_btn">آدرس گیت‌هاب پیج من</string>
+    <string name="server_url_hint">مثلاً https://emperor-leather.weblines.ir</string>
+    <string name="quick_github_pages_btn">سرور وب‌لاینز من</string>
     <string name="test_connection_btn">تست اتصال سرور</string>
     <string name="save_and_apply_btn">ذخیره و اعمال</string>
     <string name="testing_connection">در حال بررسی ارتباط با سرور…</string>

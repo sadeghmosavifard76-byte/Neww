@@ -72,6 +72,7 @@ test('Unified Backup & Server page (data route) contains all 6 sections in exact
     'bk-sync-now-btn',
     'bk-test-btn',
     'bk-pull-btn',
+    'bk-pull-full-btn',
     'bk-push-btn',
     'bk-supabase-btn',
     'bk-snap-now',
@@ -90,9 +91,24 @@ test('Unified Backup & Server page (data route) contains all 6 sections in exact
     'tools-full-reset-btn',
     'db-bio-btn',
     'db-logout-btn',
+    'db-login-form',
   ]) {
     assert.ok(dataBackupJs.includes(`id="${id}"`), `dataBackup.js missing preserved #${id}`);
   }
+
+  // All server controls (login, backend URL/mode, server backups) are unified at top in status/sync BEFORE local backup
+  const idxLoginForm = dataBackupJs.indexOf('id="db-login-form"');
+  const idxBackendForm = dataBackupJs.indexOf('id="backend-form"');
+  const idxServerBackup = dataBackupJs.indexOf('id="bk-server-backup"');
+  assert.ok(
+    idxLoginForm > idxStatus &&
+      idxLoginForm < idxSync &&
+      idxBackendForm > idxSync &&
+      idxBackendForm < idxBackup &&
+      idxServerBackup > idxSync &&
+      idxServerBackup < idxBackup,
+    'Login, server URL/mode form, and server backups must all be consolidated in the top Server & Sync Center (status/sync)'
+  );
 
   // Plain Persian copy: uses «پشتیبان‌های ذخیره‌شده» instead of technical «اسنپ‌شات»
   assert.ok(dataBackupJs.includes('پشتیبان‌های ذخیره‌شده'));
@@ -110,8 +126,9 @@ test('Zero duplicated backup, sync, Supabase, full-wipe, or file-load controls a
   assert.ok(accountingJs.includes('id="acc-go-data-backup"'));
   assert.ok(accountingJs.includes("openDataBackupSection?.('backup')"));
 
-  // tools.js focuses exclusively on Team, Permissions & Store Settings (no duplicated full-wipe or backup forms)
-  assert.ok(toolsJs.includes('data-tool-card="auth"'));
+  // tools.js focuses exclusively on Team, Permissions & Store Settings (zero duplicated server login or config forms)
+  assert.equal(toolsJs.includes('data-tool-card="auth"'), false, 'tools.js must not duplicate server login card');
+  assert.equal(toolsJs.includes('id="auth-form"'), false, 'tools.js must not duplicate server login form');
   assert.ok(toolsJs.includes('data-tool-card="perms"'));
   assert.ok(toolsJs.includes('data-tool-card="role"'));
   assert.ok(toolsJs.includes('data-tool-card="audit"'));
@@ -145,12 +162,12 @@ test('Zero duplicated backup, sync, Supabase, full-wipe, or file-load controls a
   assert.equal(appJs.includes('id="um-download-backup"'), false);
   assert.equal(appJs.includes('id="um-daily-backups"'), false);
 
-  // Backwards-compatible forwarding from openToolsSection to openDataBackupSection
+  // Backwards-compatible forwarding from openToolsSection to openDataBackupSection (including 'auth' & 'server')
   assert.ok(
-    appJs.includes("['status', 'sync', 'backup', 'migration', 'archive', 'server', 'advanced', 'account', 'hygiene'].includes(cardKey)")
+    appJs.includes("['auth', 'status', 'sync', 'backup', 'migration', 'archive', 'server', 'advanced', 'account', 'hygiene'].includes(cardKey)")
   );
 
-  // Supabase modal redirects unauthenticated user directly to Account login ('auth')
+  // Supabase modal redirects unauthenticated user directly to unified Server Center via 'auth'
   assert.ok(supabaseModalJs.includes("openToolsSection?.('auth')"));
 });
 

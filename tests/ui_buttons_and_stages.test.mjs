@@ -34,7 +34,7 @@ test('Stage 1: Brand logo assets, FAB + menu (all 8 actions), More sheet, and Fl
   assert.ok(fs.existsSync('web/assets/emperor-apple-touch-icon.png'));
   assert.ok(indexHtml.includes('./assets/emperor-logo.webp'));
   assert.ok(indexHtml.includes('./assets/emperor-favicon.png'));
-  assert.ok(fs.readFileSync('web/src/modules/tools.js', 'utf8').includes('./assets/emperor-logo.webp'));
+  assert.ok(fs.readFileSync('web/src/modules/dataBackup.js', 'utf8').includes('./assets/emperor-logo.webp'));
 
   // FAB "+" menu has all 8 actions and every one is handled in app.js
   const expectedDialActions = [

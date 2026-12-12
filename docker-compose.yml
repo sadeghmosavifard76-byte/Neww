@@ -21,7 +21,7 @@ services:
       VIEWER_PASSWORD: "${VIEWER_PASSWORD:-}"
       JWT_SECRET: "${JWT_SECRET:-}"
       TOKEN_TTL_SECONDS: "${TOKEN_TTL_SECONDS:-43200}"
-      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-https://appassets.androidplatform.net}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-https://appassets.androidplatform.net,https://sadeghmosavifard76-byte.github.io,https://emperor-leather.weblines.ir}"
       BACKUP_ENCRYPTION_KEY: "${BACKUP_ENCRYPTION_KEY:-}"
       BACKUP_RETENTION_DAYS: "${BACKUP_RETENTION_DAYS:-30}"
       STRICT_PASSWORD_EXIT: "${STRICT_PASSWORD_EXIT:-0}"

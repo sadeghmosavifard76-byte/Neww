@@ -29,12 +29,14 @@ const SYNC_TS_KEY = 'emperor_sync_ts:';
 const revMemory = new Map();
 const syncTsMemory = new Map();
 const sectionRevMemory = new Map();
+const sectionTsMemory = new Map();
 const sectionPullInFlight = new Map();
 const SECTION_REV_KEY = 'emperor_sync_section_rev:';
+const SECTION_TS_KEY = 'emperor_sync_section_ts:';
 const repoVersionWatermarks = new Map();
 
 export const ROUTE_SYNC_SECTIONS = Object.freeze({
-  today: ['orders', 'parcels', 'linkOrders', 'calls', 'customers'],
+  today: ['orders', 'linkOrders', 'calls'],
   orders: ['orders', 'parcels', 'linkOrders', 'lists', 'templates', 'ordersMeta'],
   packing: ['orders', 'parcels', 'ordersMeta'],
   parcels: ['orders', 'parcels', 'ordersMeta'],
@@ -119,25 +121,33 @@ function getRepoWatermarks(base) {
 
 // Merge records by id & updatedAt without resurrecting archived/soft-deleted items.
 export function mergeById(localArr = [], remoteArr = []) {
-  const map = new Map();
-  for (const item of remoteArr) {
-    if (item && item.id) map.set(item.id, { ...item });
+  if (!Array.isArray(remoteArr) || !remoteArr.length) {
+    return Array.isArray(localArr) ? localArr : [];
   }
-  for (const item of localArr) {
+  if (!Array.isArray(localArr) || !localArr.length) {
+    return remoteArr.filter((item) => item && item.id);
+  }
+  const map = new Map();
+  for (let i = 0; i < localArr.length; i += 1) {
+    const item = localArr[i];
+    if (item && item.id) map.set(item.id, item);
+  }
+  for (let i = 0; i < remoteArr.length; i += 1) {
+    const item = remoteArr[i];
     if (!item || !item.id) continue;
     const prev = map.get(item.id);
     if (!prev) {
-      map.set(item.id, { ...item });
+      map.set(item.id, item);
       continue;
     }
-    const localTime = Number(item.updatedAt || 0);
-    const remoteTime = Number(prev.updatedAt || 0);
-    const winner = localTime >= remoteTime ? { ...item } : { ...prev };
+    const localTime = Number(prev.updatedAt || 0);
+    const remoteTime = Number(item.updatedAt || 0);
+    const winner = localTime >= remoteTime ? { ...prev } : { ...item };
     // محافظت از بایگانی و حذف نرم (archive/del) در تداخل دو دستگاه
     if (prev.archived || item.archived) {
       const restoredExplicitly =
-        (item.restoredAt && item.restoredAt > Math.max(prev.archivedAt || 0, remoteTime)) ||
-        (prev.restoredAt && prev.restoredAt > Math.max(item.archivedAt || 0, localTime));
+        (prev.restoredAt && prev.restoredAt > Math.max(item.archivedAt || 0, remoteTime)) ||
+        (item.restoredAt && item.restoredAt > Math.max(prev.archivedAt || 0, localTime));
       if (!restoredExplicitly) {
         winner.archived = true;
       }
@@ -240,44 +250,53 @@ async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 
     ordersMetaRepo.importSnapshot(pub.ordersMeta, { merge: true });
   }
 
-  const hasStoreUpdates =
-    Array.isArray(pub.orders) ||
-    Array.isArray(pub.parcels) ||
-    Array.isArray(pub.linkOrders) ||
-    Array.isArray(priv.customers) ||
-    Array.isArray(priv.calls) ||
-    Array.isArray(priv.expenses) ||
-    Boolean(pub.lists) ||
-    Array.isArray(pub.templates) ||
-    Boolean(priv.accountingSettings) ||
-    Boolean(priv.legacyArchive);
+  const touchedSections = [];
+  if (Array.isArray(pub.orders) && pub.orders.length) touchedSections.push('orders');
+  if (Array.isArray(pub.parcels) && pub.parcels.length) touchedSections.push('parcels');
+  if (Array.isArray(pub.linkOrders) && pub.linkOrders.length) touchedSections.push('linkOrders');
+  if (Array.isArray(priv.customers) && priv.customers.length) touchedSections.push('customers');
+  if (Array.isArray(priv.calls) && priv.calls.length) touchedSections.push('calls');
+  if (Array.isArray(priv.expenses) && priv.expenses.length) touchedSections.push('expenses');
+  if (pub.lists && typeof pub.lists === 'object') touchedSections.push('lists');
+  if (Array.isArray(pub.templates) && pub.templates.length) touchedSections.push('templates');
+  if (priv.accountingSettings && typeof priv.accountingSettings === 'object') touchedSections.push('accountingSettings');
+  if (priv.legacyArchive && typeof priv.legacyArchive === 'object') touchedSections.push('legacyArchive');
 
-  if (hasStoreUpdates) {
-    store.update((s) => {
-      if (Array.isArray(pub.orders)) s.orders = mergeById(s.orders, pub.orders);
-      if (Array.isArray(pub.parcels)) s.parcels = mergeById(s.parcels, pub.parcels);
-      if (Array.isArray(pub.linkOrders)) s.linkOrders = mergeById(s.linkOrders, pub.linkOrders);
-      if (pub.lists && typeof pub.lists === 'object') s.lists = { ...s.lists, ...pub.lists };
-      if (Array.isArray(pub.templates) && pub.templates.length) s.templates = mergeById(s.templates, pub.templates);
-      if (Array.isArray(priv.customers)) s.customers = mergeById(s.customers, priv.customers);
-      if (Array.isArray(priv.calls)) s.calls = mergeById(s.calls, priv.calls);
-      if (Array.isArray(priv.expenses)) s.expenses = mergeById(s.expenses, priv.expenses);
-      if (priv.accountingSettings && typeof priv.accountingSettings === 'object') {
-        s.accountingSettings = { ...s.accountingSettings, ...priv.accountingSettings };
-      }
-      if (priv.legacyArchive && typeof priv.legacyArchive === 'object') {
-        const prevArch =
-          s.legacyArchive && typeof s.legacyArchive === 'object'
-            ? s.legacyArchive
-            : { importedAt: 0, sources: [], buckets: {} };
-        const incArch = priv.legacyArchive;
-        s.legacyArchive = {
-          importedAt: Math.max(Number(prevArch.importedAt) || 0, Number(incArch.importedAt) || 0),
-          sources: Array.from(new Set([...(prevArch.sources || []), ...(incArch.sources || [])])),
-          buckets: { ...(prevArch.buckets || {}), ...(incArch.buckets || {}) },
-        };
-      }
-    }, auditLabel);
+  if (touchedSections.length) {
+    // جلوگیری از علامت‌گذاری اشتباه داده‌های دریافت‌شده از سرور به‌عنوان تغییر محلی
+    const prevDirty = new Set(store.getDirtySections ? store.getDirtySections() : []);
+    await store.ensureSectionsLoaded?.(touchedSections);
+    store.update(
+      (s) => {
+        if (Array.isArray(pub.orders) && pub.orders.length) s.orders = mergeById(s.orders, pub.orders);
+        if (Array.isArray(pub.parcels) && pub.parcels.length) s.parcels = mergeById(s.parcels, pub.parcels);
+        if (Array.isArray(pub.linkOrders) && pub.linkOrders.length) s.linkOrders = mergeById(s.linkOrders, pub.linkOrders);
+        if (pub.lists && typeof pub.lists === 'object') s.lists = { ...s.lists, ...pub.lists };
+        if (Array.isArray(pub.templates) && pub.templates.length) s.templates = mergeById(s.templates, pub.templates);
+        if (Array.isArray(priv.customers) && priv.customers.length) s.customers = mergeById(s.customers, priv.customers);
+        if (Array.isArray(priv.calls) && priv.calls.length) s.calls = mergeById(s.calls, priv.calls);
+        if (Array.isArray(priv.expenses) && priv.expenses.length) s.expenses = mergeById(s.expenses, priv.expenses);
+        if (priv.accountingSettings && typeof priv.accountingSettings === 'object') {
+          s.accountingSettings = { ...s.accountingSettings, ...priv.accountingSettings };
+        }
+        if (priv.legacyArchive && typeof priv.legacyArchive === 'object') {
+          const prevArch =
+            s.legacyArchive && typeof s.legacyArchive === 'object'
+              ? s.legacyArchive
+              : { importedAt: 0, sources: [], buckets: {} };
+          const incArch = priv.legacyArchive;
+          s.legacyArchive = {
+            importedAt: Math.max(Number(prevArch.importedAt) || 0, Number(incArch.importedAt) || 0),
+            sources: Array.from(new Set([...(prevArch.sources || []), ...(incArch.sources || [])])),
+            buckets: { ...(prevArch.buckets || {}), ...(incArch.buckets || {}) },
+          };
+        }
+      },
+      auditLabel,
+      touchedSections
+    );
+    const newlyMarked = touchedSections.filter((sec) => !prevDirty.has(sec));
+    if (newlyMarked.length) store.clearDirtySections?.(newlyMarked);
   }
 
   if (priv.crmData) {
@@ -437,9 +456,11 @@ export class DockerRestAdapter {
 
     const secKey = `${this.baseUrl}:${uniqueSections.join(',')}`;
     const storageKey = SECTION_REV_KEY + secKey;
+    const tsStorageKey = SECTION_TS_KEY + secKey;
     if (!force && sectionPullInFlight.has(secKey)) return sectionPullInFlight.get(secKey);
 
     let lastSecRev = null;
+    let lastSecTs = 0;
     if (!force) {
       lastSecRev = sectionRevMemory.get(secKey) || null;
       if (!lastSecRev) {
@@ -448,19 +469,39 @@ export class DockerRestAdapter {
           if (Number.isInteger(stored) && stored > 0) lastSecRev = stored;
         } catch { /* storage may be unavailable in private/WebView contexts */ }
       }
+      lastSecTs = sectionTsMemory.get(secKey) || 0;
+      if (!lastSecTs) {
+        try {
+          const storedTs = Number(globalThis.localStorage?.getItem(tsStorageKey));
+          if (Number.isFinite(storedTs) && storedTs > 0) lastSecTs = storedTs;
+        } catch { /* ignore */ }
+      }
     }
 
     const task = (async () => {
       const params = new URLSearchParams();
       params.set('sections', uniqueSections.join(','));
       if (lastSecRev) params.set('sinceRev', String(lastSecRev));
+      const localState = store.getState();
+      const hasLocalBase =
+        (localState.orders?.length || 0) > 0 ||
+        (localState.customers?.length || 0) > 0 ||
+        (store.getMetaCounts?.().historyActiveCount || 0) > 0;
+      if (!force && lastSecTs > 0 && hasLocalBase) {
+        params.set('sinceUpdatedAt', String(Math.max(1, lastSecTs - 5000)));
+      }
 
       const data = await this.#request(`/sync/snapshot?${params.toString()}`);
       const receivedRev = Number.isInteger(data?.rev) ? data.rev : lastSecRev;
+      const receivedTs = Number(data?.updatedAt) || Date.now();
       if (data?.unchanged) {
         if (Number.isInteger(receivedRev) && receivedRev > 0) {
           sectionRevMemory.set(secKey, receivedRev);
-          try { globalThis.localStorage?.setItem(storageKey, String(receivedRev)); } catch { /* ignore */ }
+          sectionTsMemory.set(secKey, receivedTs);
+          try {
+            globalThis.localStorage?.setItem(storageKey, String(receivedRev));
+            globalThis.localStorage?.setItem(tsStorageKey, String(receivedTs));
+          } catch { /* ignore */ }
         }
         return { ok: true, unchanged: true, rev: receivedRev };
       }
@@ -473,14 +514,19 @@ export class DockerRestAdapter {
 
       if (Number.isInteger(data?.rev)) {
         sectionRevMemory.set(secKey, data.rev);
-        try { globalThis.localStorage?.setItem(storageKey, String(data.rev)); } catch { /* ignore */ }
+        sectionTsMemory.set(secKey, receivedTs);
+        try {
+          globalThis.localStorage?.setItem(storageKey, String(data.rev));
+          globalThis.localStorage?.setItem(tsStorageKey, String(receivedTs));
+        } catch { /* ignore */ }
         writeRev(this.baseUrl, data.rev);
-        writeSyncTs(this.baseUrl, Number(data.updatedAt) || Date.now());
+        writeSyncTs(this.baseUrl, receivedTs);
       }
       return {
         ok: true,
         unchanged: false,
         partial: Boolean(data?.partial),
+        delta: Boolean(data?.delta),
         rev: data?.rev || readRev(this.baseUrl),
         sections: data?.sections || uniqueSections,
       };
@@ -492,13 +538,23 @@ export class DockerRestAdapter {
     } finally {
       if (sectionPullInFlight.get(secKey) === task) sectionPullInFlight.delete(secKey);
     }
-
   }
 
   async pull({ forceFull = false } = {}) {
     const knownRev = forceFull ? null : readRev(this.baseUrl);
-    const query = knownRev ? `?sinceRev=${encodeURIComponent(knownRev)}` : '';
-    const data = await this.#request(`/sync/snapshot${query}`);
+    const knownTs = forceFull ? 0 : readSyncTs(this.baseUrl);
+    const params = new URLSearchParams();
+    if (knownRev) params.set('sinceRev', String(knownRev));
+    const localState = store.getState();
+    const hasLocalBase =
+      (localState.orders?.length || 0) > 0 ||
+      (localState.customers?.length || 0) > 0 ||
+      (store.getMetaCounts?.().historyActiveCount || 0) > 0;
+    if (!forceFull && knownTs > 0 && hasLocalBase) {
+      params.set('sinceUpdatedAt', String(Math.max(1, knownTs - 5000)));
+    }
+    const qs = params.toString();
+    const data = await this.#request(`/sync/snapshot${qs ? `?${qs}` : ''}`);
     if (data?.unchanged) {
       return {
         ok: true,
@@ -522,8 +578,11 @@ export class DockerRestAdapter {
     return {
       ok: true,
       merged: true,
+      delta: Boolean(data?.delta),
       rev: readRev(this.baseUrl),
-      message: 'اطلاعات از سرور دریافت و با این دستگاه ادغام شد.',
+      message: data?.delta
+        ? 'تغییرات جدید (دریافت سریع دلتا) از سرور دریافت و ادغام شد.'
+        : 'اطلاعات از سرور دریافت و با این دستگاه ادغام شد.',
     };
   }
 

@@ -18,6 +18,8 @@ export const APP_CONFIG = {
 
   domesticServer: {
     baseUrl: '/api/v1',
+    defaultServerUrl: 'https://emperor-leather.weblines.ir',
+    defaultApiBaseUrl: 'https://emperor-leather.weblines.ir/api/v1',
     timeoutMs: 12000,
     withCredentials: false,
   },

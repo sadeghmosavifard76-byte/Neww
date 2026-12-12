@@ -419,3 +419,161 @@ test('Long lists & tab analytics: debounced search, pagination, and lazy sub-tab
   assert.ok(crmSrc.includes('id="crm-cards-more"'));
   assert.ok(crmSrc.includes('clearTimeout(crmCardsSearchTimer)'));
 });
+
+test('Server response cache isolates admin vs staff roles, invalidates immediately on PUT, and supports sinceUpdatedAt delta pull', async () => {
+  const srv = await startTempServer();
+  try {
+    const adminToken = await loginAs(srv.baseUrl, 'admin@test.local', 'AdminPassword123!');
+    const staffToken = await loginAs(srv.baseUrl, 'staff@test.local', 'StaffPassword123!');
+
+    const baseTs = 1_700_000_000_000;
+    const seedRes = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        expectedRev: 1,
+        publicPart: {
+          orders: [
+            { id: 'ord_1', code: 1, customerName: 'مشتری اول', amount: 100000, updatedAt: baseTs },
+            { id: 'ord_2', code: 2, customerName: 'مشتری دوم', amount: 200000, updatedAt: baseTs + 1000 },
+          ],
+        },
+        privatePart: {
+          customers: [{ id: 'cus_secret', name: 'اطلاعات خصوصی', phone: '09120000001', updatedAt: baseTs }],
+        },
+      }),
+    });
+    assert.equal(seedRes.status, 200);
+
+    // Warm admin cache with full snapshot + gzip
+    const adminGet1 = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      headers: { Authorization: `Bearer ${adminToken}`, 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(adminGet1.status, 200);
+    const adminData1 = await adminGet1.json();
+    assert.equal(adminData1.privatePart.customers.length, 1);
+
+    // Staff requesting the exact same URL immediately after admin must NEVER receive cached admin privatePart
+    const staffGet = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      headers: { Authorization: `Bearer ${staffToken}`, 'Accept-Encoding': 'gzip' },
+    });
+    assert.equal(staffGet.status, 200);
+    const staffData = await staffGet.json();
+    assert.equal(staffData.publicPart.orders.length, 2);
+    assert.deepEqual(staffData.privatePart, {}, 'Cached admin snapshot must NEVER leak privatePart to staff');
+
+    // Delta PUT updates only 1 order; cache must invalidate immediately
+    const deltaTs = baseTs + 60_000;
+    const deltaPut = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        delta: true,
+        expectedRev: 2,
+        publicPart: {
+          orders: [{ id: 'ord_3', code: 3, customerName: 'مشتری سوم', amount: 300000, updatedAt: deltaTs }],
+        },
+      }),
+    });
+    assert.equal(deltaPut.status, 200);
+
+    // Pulling with sinceUpdatedAt returns ONLY the newly changed order (1 item, not all 3)
+    const deltaGet = await fetch(
+      `${srv.baseUrl}/api/v1/sync/snapshot?sections=orders&sinceUpdatedAt=${deltaTs - 5000}`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    assert.equal(deltaGet.status, 200);
+    const deltaJson = await deltaGet.json();
+    assert.equal(deltaJson.rev, 3);
+    assert.equal(deltaJson.publicPart.orders.length, 1);
+    assert.equal(deltaJson.publicPart.orders[0].id, 'ord_3');
+
+    // Full pull after PUT reflects updated rev=3 (cache invalidated)
+    const adminGet2 = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const adminData2 = await adminGet2.json();
+    assert.equal(adminData2.rev, 3);
+    assert.equal(adminData2.publicPart.orders.length, 3);
+  } finally {
+    srv.stop();
+  }
+});
+
+test('Client DockerRestAdapter sends sinceUpdatedAt on repeat pulls and avoids dirtying all sections on incoming delta', async () => {
+  const prevLs = globalThis.localStorage;
+  const prevFetch = globalThis.fetch;
+  const fakeLs = createFakeLocalStorage();
+  globalThis.localStorage = fakeLs.api;
+
+  try {
+    const { DockerRestAdapter } = await import('../web/src/services/backendAdapter.js');
+    const { sessionStore } = await import('../web/src/core/security.js');
+    const { store } = await import('../web/src/core/store.js');
+
+    sessionStore.set({
+      accessToken: 'tok_delta_test',
+      user: { email: 'admin@test.local', name: 'مدیر', role: 'admin' },
+      expiresIn: 3600,
+    });
+
+    const requestedUrls = [];
+    let callNum = 0;
+    globalThis.fetch = async (url) => {
+      requestedUrls.push(String(url));
+      callNum += 1;
+      const body =
+        callNum === 1
+          ? {
+              rev: 10,
+              updatedAt: 1_700_000_010_000,
+              partial: true,
+              publicPart: {
+                orders: [{ id: 'ord_init', code: 501, customerName: 'اولیه', amount: 100000, updatedAt: 1_700_000_010_000 }],
+              },
+              privatePart: {},
+            }
+          : {
+              rev: 11,
+              updatedAt: 1_700_000_090_000,
+              partial: true,
+              publicPart: {
+                orders: [{ id: 'ord_delta', code: 502, customerName: 'دلتا', amount: 200000, updatedAt: 1_700_000_090_000 }],
+              },
+              privatePart: {},
+            };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(body),
+        json: async () => body,
+      };
+    };
+
+    const adapter = new DockerRestAdapter('http://delta-test.local/api/v1');
+
+    // 1st pull for orders (initial): no sinceUpdatedAt yet
+    const r1 = await adapter.pullSection('orders');
+    assert.equal(r1.ok, true);
+    assert.equal(requestedUrls[0].includes('sinceUpdatedAt='), false);
+
+    // Clear dirty sections to verify incoming delta pull does NOT mark '*' dirty
+    store.clearDirtySections();
+
+    // 2nd pull for orders: MUST include sinceUpdatedAt so server returns tiny delta
+    const r2 = await adapter.pullSection('orders');
+    assert.equal(r2.ok, true);
+    assert.ok(requestedUrls[1].includes('sinceUpdatedAt='), `Expected sinceUpdatedAt in 2nd pull URL, got ${requestedUrls[1]}`);
+    assert.ok(requestedUrls[1].includes('sinceRev=10'), `Expected sinceRev=10 in 2nd pull URL, got ${requestedUrls[1]}`);
+
+    // Incoming server pull must NOT mark '*' or 'orders' dirty for re-push
+    const dirty = store.getDirtySections();
+    assert.equal(dirty.includes('*'), false, 'Incoming sync pull must never mark wildcard * dirty');
+    assert.equal(dirty.includes('orders'), false, 'Incoming sync pull must not re-mark pulled section dirty');
+
+    sessionStore.clear();
+  } finally {
+    globalThis.localStorage = prevLs;
+    globalThis.fetch = prevFetch;
+  }
+});

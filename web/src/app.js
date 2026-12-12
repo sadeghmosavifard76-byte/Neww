@@ -1,14 +1,5 @@
-/**
- * نقطه ورود اصلی سامانه «امپراطور چرم» (App Bootstrapper — بارگذاری هوشمند و تنبل)
- *
- * مسئولیت‌ها:
- * - مسیریابی (Routing) تمیز بین ماژول‌ها با بررسی مجوزهای RBAC و بارگذاری پویا (Dynamic import)
- * - بارگذاری تنبل صفحات، پنجره‌های مودال و کتابخانه‌های سنگین فقط در زمان نیاز
- * - همگام‌سازی هوشمند بخش‌به‌بخش با سرور هنگام ورود به هر صفحه
- * - همگام‌سازی نشانگرهای شمارنده (Badges)، نوار هشدار فوری و وضعیت اتصال سرور
- * - مدیریت تم روشن/تاریک، دکمه دسترسی سریع (Quick Dial) و نمایش خطای صریح ذخیره‌سازی
- */
-
+/** نقطه ورود اصلی سامانه «امپراطور چرم» */
+import { APP_CONFIG } from '../config/app.config.js';
 import { store } from './core/store.js';
 import { esc, hasPermission, can, sessionStore } from './core/security.js';
 import { faNumber, todayLongPersian, daysUntilJalaliBirthday, toJalaliISO } from './core/jalali.js';
@@ -171,11 +162,11 @@ const ctx = {
         navigate('data');
       }),
     openToolsSection: (cardKey) => {
-      if (['status', 'sync', 'backup', 'migration', 'archive', 'server', 'advanced', 'account', 'hygiene'].includes(cardKey)) {
+      if (['auth', 'status', 'sync', 'backup', 'migration', 'archive', 'server', 'advanced', 'account', 'hygiene'].includes(cardKey)) {
         return ctx.actions.openDataBackupSection(cardKey);
       }
       return runLazyAction(loadToolsMod, (m) => {
-        m.openToolsCard(cardKey || 'auth');
+        m.openToolsCard(cardKey || 'perms');
         navigate('tools');
       });
     },
@@ -501,7 +492,7 @@ function renderUserMenuPopover() {
   });
   pop.querySelector('#um-account')?.addEventListener('click', () => {
     closeUserMenu();
-    ctx.actions.openToolsSection('auth');
+    ctx.actions.openToolsSection('perms');
   });
   pop.querySelector('#um-members')?.addEventListener('click', () => {
     closeUserMenu();
@@ -513,8 +504,10 @@ function renderUserMenuPopover() {
   });
   pop.querySelector('#um-logout')?.addEventListener('click', () => {
     closeUserMenu();
-    if (sessionStore.isAuthenticated() || store.getState().settings.backendMode === 'rest') {
+    if (sessionStore.isAuthenticated()) {
       logoutAndReload();
+    } else if (store.getState().settings.backendMode === 'rest') {
+      ctx.actions.openDataBackupSection('status');
     } else {
       ctx.actions.openToolsSection('role');
       showToast('برای تغییر کاربر یا خروج، نام و نقش را از بخش «نام و نقش شما» تغییر دهید.', 'ok');
@@ -842,22 +835,20 @@ function bindGlobalEvents() {
 async function autoDetectDockerServer() {
   try {
     const host = window.location.hostname || '';
-    if (!host || host === 'appassets.androidplatform.net' || host.endsWith('.github.io')) return;
-    const state = store.getState();
-    if (state.settings.backendMode === 'rest') return;
-    const res = await fetch('/api/v1/health', { cache: 'no-store' });
-    if (!res.ok) return;
-    const json = await res.json();
-    if (json && json.ok) {
-      store.update((s) => {
-        s.settings.backendMode = 'rest';
-        s.settings.domesticBaseUrl = '/api/v1';
-      });
-      refreshConnectionBadge();
-    }
-  } catch {
-    // Offline or static host — keep local mode silently
-  }
+    if (!host || store.getState().settings.backendMode === 'rest') return;
+    const isStatic = host === 'appassets.androidplatform.net' || host.endsWith('.github.io');
+    const apiBase = isStatic ? APP_CONFIG.domesticServer?.defaultApiBaseUrl || 'https://emperor-leather.weblines.ir/api/v1' : '/api/v1';
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const t = ctrl ? window.setTimeout(() => ctrl.abort(), 4500) : 0;
+    try {
+      const res = await fetch(`${apiBase}/health`, { cache: 'no-store', ...(ctrl ? { signal: ctrl.signal } : {}) });
+      const json = res.ok ? await res.json() : null;
+      if (json?.ok) {
+        store.update((s) => { s.settings.backendMode = 'rest'; s.settings.domesticBaseUrl = apiBase; });
+        refreshConnectionBadge();
+      }
+    } finally { if (t) window.clearTimeout(t); }
+  } catch {}
 }
 
 function dismissBrandSplash() {

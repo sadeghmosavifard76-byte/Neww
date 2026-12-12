@@ -1,22 +1,21 @@
 /**
- * ماژول «🔐 حساب و دسترسی‌ها»
+ * ماژول «⚙️ تیم و تنظیمات»
  *
  * متمرکز بر:
- * - ورود و خروج حساب سرور
  * - اعضا و دسترسی‌ها (۴ سطح ساده + کلید اطلاعات خصوصی)
  * - نام و نقش شما و گزارش فعالیت‌ها
  * - قالب‌های پیام آماده، فهرست‌های پایه فروشگاه، هشدارها و ویجت من
  *
- * تمام امور همگام‌سازی، پشتیبان‌گیری، بازیابی، بایگانی و تنظیمات سرور در صفحه «داده و پشتیبان» است.
+ * تمام امور سرور، ورود/خروج حساب سرور، همگام‌سازی، پشتیبان‌گیری، بازیابی و بایگانی
+ * به‌صورت یکپارچه فقط در صفحه «💾 پشتیبان و سرور» قرار دارد.
  */
 
 import { esc, cleanText, uid, ROLE_PRESETS, can, sessionStore } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 import { ordersMetaRepo } from '../core/ordersEngine.js';
-import { getActiveAdapter } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 
-const openToolCards = new Set(['auth']);
+const openToolCards = new Set(['perms']);
 let pendingScrollCard = '';
 
 export function openToolsCard(cardKey) {
@@ -731,16 +730,9 @@ export async function renderToolsView(root, ctx) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
   const isAdmin = role.role === 'admin' || can(role, 'admin.roles');
-  const isAuthed = sessionStore.isAuthenticated();
-  const sessUser = sessionStore.getUser();
-  const userEmail = sessUser?.email || '';
   const alerts = state.settings.alerts || { enabled: true, sound: true, showUnshipped: true, showMissed: true, showBirthdays: true };
   const dial = state.settings.dial || { enabled: true, side: 'left' };
   const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
-
-  const isLocalMode = state.settings.backendMode !== 'rest';
-  const authStatusTone = isLocalMode || isAuthed ? 'ok' : 'warn';
-  const authStatusLabel = isLocalMode ? 'حالت محلی' : isAuthed ? 'وارد شده' : 'نیاز به ورود';
 
   const activeRoleLabel = ROLE_PRESETS[normalizeRoleKey(state.settings.activeRoleKey)]?.label || role.label || 'مدیر کل';
   const usersList = state.users || [];
@@ -763,62 +755,9 @@ export async function renderToolsView(root, ctx) {
     </div>
 
     <div class="tools-stack">
-      ${secHead('🔐', 'حساب کاربری، تیم و دسترسی‌ها')}
+      ${secHead('👥', 'تیم، دسترسی‌ها و نقش‌ها')}
 
-      <!-- ۱. ورود و حساب سرور -->
-      <details class="tool-acc" data-tool-card="auth" ${isOpen('auth') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">🔐</span>
-            <span>ورود و حساب کاربری سرور</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status ${esc(authStatusTone)}">
-              <span class="tool-dot" aria-hidden="true"></span>
-              ${esc(authStatusLabel)}
-            </span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          ${
-            !isLocalMode
-              ? `<form id="auth-form" class="stack auth-login-card">
-                   <div class="auth-brand-head">
-                     <img src="./assets/emperor-logo.webp" alt="لوگوی امپراطور چرم" class="auth-brand-logo" width="52" height="52" />
-                     <div>
-                       <strong class="auth-brand-title">حساب کاربری امپراطور چرم</strong>
-                       <div class="small muted">ورود امن به سرور فروشگاه برای همگام‌سازی دستگاه‌ها</div>
-                     </div>
-                   </div>
-                   ${
-                     isAuthed
-                       ? `<div class="toolbar justify-between">
-                            <span class="tool-status ok"><span class="tool-dot"></span>${esc(userEmail)}</span>
-                            <button type="button" class="btn btn-sm btn-danger" id="auth-logout-btn">خروج از حساب</button>
-                          </div>`
-                       : `<div class="form-grid-2">
-                            <input class="input ltr" id="auth-email" type="email" required placeholder="ایمیل" />
-                            <input class="input ltr" id="auth-pass" type="password" required placeholder="رمز عبور" />
-                          </div>
-                          <button type="submit" class="btn btn-gold btn-lg-eq">ورود به حساب سرور</button>`
-                   }
-                 </form>`
-              : `<div class="auth-login-card stack">
-                   <div class="auth-brand-head">
-                     <img src="./assets/emperor-logo.webp" alt="لوگوی امپراطور چرم" class="auth-brand-logo" width="52" height="52" />
-                     <div>
-                       <strong class="auth-brand-title">در حال کار روی همین دستگاه (آفلاین)</strong>
-                       <div class="small muted">برای ورود به حساب سرور و اتصال چند دستگاه، روش ذخیره را از «داده و پشتیبان» روی سرور بگذارید.</div>
-                     </div>
-                   </div>
-                   <button type="button" class="btn btn-lg-eq" id="tools-go-server-cfg">تنظیم اتصال به سرور در داده و پشتیبان ←</button>
-                 </div>`
-          }
-        </div>
-      </details>
-
-      <!-- ۲. اعضا و دسترسی‌ها (الگوی ساده و منظم مرجع) -->
+      <!-- ۱. اعضا و دسترسی‌ها (الگوی ساده و منظم مرجع) -->
       <details class="tool-acc" data-tool-card="perms" ${isOpen('perms') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
@@ -1090,7 +1029,6 @@ export async function renderToolsView(root, ctx) {
 
   // جابه‌جایی سریع به صفحه «پشتیبان و سرور»
   root.querySelector('#tools-nav-data')?.addEventListener('click', () => ctx.navigate('data'));
-  root.querySelector('#tools-go-server-cfg')?.addEventListener('click', () => ctx.actions.openDataBackupSection('advanced'));
   root.querySelector('#tools-go-data-backup')?.addEventListener('click', () => ctx.actions.openDataBackupSection('status'));
 
   // حفظ وضعیت باز/بسته کارت‌ها حین کار کاربر
@@ -1108,28 +1046,6 @@ export async function renderToolsView(root, ctx) {
       requestAnimationFrame(() => targetCard.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
   }
-
-  // ورود و خروج سرور
-  root.querySelector('#auth-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const email = root.querySelector('#auth-email')?.value.trim();
-    const pass = root.querySelector('#auth-pass')?.value;
-    if (!email || !pass) return;
-    try {
-      await getActiveAdapter().login(email, pass);
-      showToast('ورود به سرور با موفقیت انجام شد.', 'ok');
-      ctx.actions.refreshConnectionBadge();
-      renderToolsView(root, ctx);
-    } catch (err) {
-      showToast(`ورود ناموفق: ${err.message}`, 'bad');
-    }
-  });
-  root.querySelector('#auth-logout-btn')?.addEventListener('click', () => {
-    sessionStore.clear();
-    showToast('از حساب سرور خارج شدید.', 'ok');
-    ctx.actions.refreshConnectionBadge();
-    renderToolsView(root, ctx);
-  });
 
   // نام و نقش فعال
   root.querySelector('#save-identity-btn')?.addEventListener('click', () => {

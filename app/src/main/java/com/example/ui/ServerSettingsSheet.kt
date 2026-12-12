@@ -154,7 +154,7 @@ fun ServerSettingsSheet(
                 ) {
                     TextButton(
                         onClick = {
-                            urlInput = ServerConfig.DEFAULT_GITHUB_PAGES_URL
+                            urlInput = ServerConfig.DEFAULT_WEBLINES_URL
                             localValidationError = null
                         },
                         modifier = Modifier.testTag("fill_github_pages_btn"),
