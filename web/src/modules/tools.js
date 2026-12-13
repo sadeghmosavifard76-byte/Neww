@@ -13,6 +13,7 @@
 import { esc, cleanText, uid, ROLE_PRESETS, can, sessionStore } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 import { ordersMetaRepo } from '../core/ordersEngine.js';
+import { getActiveAdapter } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 
 const openToolCards = new Set(['perms']);
@@ -726,9 +727,76 @@ function openUserPermsModal(ctx, user) {
  * نمای اصلی صفحه «حساب و دسترسی‌ها»
  * ============================================================================ */
 
+export const ROLE_ACCESS_MATRIX = Object.freeze([
+  {
+    area: 'امروز (داشبورد)',
+    admin: 'کامل',
+    accountant: 'خلاصه و گزارش‌ها',
+    operator: 'کامل (بدون مالی)',
+    viewer: 'فقط مشاهده',
+  },
+  {
+    area: 'سفارش‌ها',
+    admin: 'مشاهده، ثبت، ویرایش، بایگانی',
+    accountant: 'فقط مشاهده و خروجی',
+    operator: 'مشاهده، ثبت، ویرایش، پیام',
+    viewer: 'فقط مشاهده',
+  },
+  {
+    area: 'صف ارسال و پست',
+    admin: 'کامل (چاپ، بارکد، رسید)',
+    accountant: 'مخفی',
+    operator: 'کامل (چاپ، بارکد، رسید)',
+    viewer: 'فقط مشاهده پست',
+  },
+  {
+    area: 'مشتری‌ها و ارتباط با مشتری',
+    admin: 'کامل (پروفایل، تماس، پیام، چت)',
+    accountant: 'فقط مشاهده مشتری‌ها',
+    operator: 'کامل (پروفایل، تماس، پیام، چت)',
+    viewer: 'مخفی',
+  },
+  {
+    area: 'گزارش‌ها و آمار',
+    admin: 'مشاهده کامل',
+    accountant: 'مشاهده کامل',
+    operator: 'مشاهده آمار فروش',
+    viewer: 'فقط مشاهده',
+  },
+  {
+    area: 'حسابداری و کمیسیون',
+    admin: 'کامل + بازگشایی دوره',
+    accountant: 'کامل (بدون بازگشایی قفل)',
+    operator: 'مخفی (مسدود در سرور)',
+    viewer: 'مخفی (مسدود در سرور)',
+  },
+  {
+    area: 'پشتیبان و سرور',
+    admin: 'کامل (سرور، بک‌آپ، Supabase، ریست)',
+    accountant: 'همگام‌سازی و پشتیبان مالی',
+    operator: 'مخفی (مسدود در سرور)',
+    viewer: 'مخفی (مسدود در سرور)',
+  },
+  {
+    area: 'تیم، اعضا و تنظیمات',
+    admin: 'کامل (نقش‌ها، قالب‌ها، فهرست‌ها)',
+    accountant: 'مخفی',
+    operator: 'مخفی',
+    viewer: 'مخفی',
+  },
+  {
+    area: 'ویجت شناور من',
+    admin: 'همه میانبرها',
+    accountant: 'میانبرهای مالی و گزارش',
+    operator: 'میانبرهای فروش و مشتری',
+    viewer: 'فقط میانبرهای مشاهده',
+  },
+]);
+
 export async function renderToolsView(root, ctx) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
+  const isAuthed = sessionStore.isAuthenticated();
   const isAdmin = role.role === 'admin' || can(role, 'admin.roles');
   const alerts = state.settings.alerts || { enabled: true, sound: true, showUnshipped: true, showMissed: true, showBirthdays: true };
   const dial = state.settings.dial || { enabled: true, side: 'left' };
@@ -835,6 +903,50 @@ export async function renderToolsView(root, ctx) {
         </div>
       </details>
 
+      <!-- جدول شفاف دسترسی چهار نقش اصلی -->
+      <details class="tool-acc" data-tool-card="role-matrix" ${isOpen('role-matrix') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">📋</span>
+            <span>جدول دسترسی چهار نقش اصلی</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">۴ نقش · سرور + ظاهر</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <p class="small muted">
+            دسترسی‌ها هم در منوها و دکمه‌ها اعمال می‌شوند و هم در درخواست‌های مستقیم به سرور بررسی و مسدود می‌شوند.
+          </p>
+          <div class="table-wrap">
+            <table class="data-table rbac-matrix-table">
+              <thead>
+                <tr>
+                  <th>بخش / منو</th>
+                  <th>⭐ مدیر</th>
+                  <th>🧾 حسابدار</th>
+                  <th>👤 کارمند</th>
+                  <th>👁️ فقط‌مشاهده</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${ROLE_ACCESS_MATRIX.map(
+                  (row) => `
+                  <tr>
+                    <td><strong>${esc(row.area)}</strong></td>
+                    <td>${esc(row.admin)}</td>
+                    <td>${esc(row.accountant)}</td>
+                    <td>${esc(row.operator)}</td>
+                    <td>${esc(row.viewer)}</td>
+                  </tr>`
+                ).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+
       <!-- ۶. نام و نقش شما -->
       <details class="tool-acc" data-tool-card="role" ${isOpen('role') ? 'open' : ''}>
         <summary class="tool-acc-head">
@@ -914,9 +1026,13 @@ export async function renderToolsView(root, ctx) {
           </span>
         </summary>
         <div class="tool-acc-body">
-          <div class="toolbar justify-end">
-            <button type="button" class="btn btn-primary btn-sm" id="tpl-add-btn">＋ قالب جدید</button>
-          </div>
+          ${
+            isAdmin
+              ? `<div class="toolbar justify-end">
+                   <button type="button" class="btn btn-primary btn-sm" id="tpl-add-btn">＋ قالب جدید</button>
+                 </div>`
+              : ''
+          }
           <div class="stack">
             ${state.templates
               .map(
@@ -924,10 +1040,14 @@ export async function renderToolsView(root, ctx) {
               <div class="order-card">
                 <div class="order-card-top">
                   <strong>${esc(t.title)}</strong>
-                  <div class="toolbar">
-                    <button type="button" class="btn btn-sm" data-tpl-edit="${esc(t.id)}">ویرایش</button>
-                    <button type="button" class="btn btn-sm btn-danger" data-tpl-del="${esc(t.id)}">حذف</button>
-                  </div>
+                  ${
+                    isAdmin
+                      ? `<div class="toolbar">
+                           <button type="button" class="btn btn-sm" data-tpl-edit="${esc(t.id)}">ویرایش</button>
+                           <button type="button" class="btn btn-sm btn-danger" data-tpl-del="${esc(t.id)}">حذف</button>
+                         </div>`
+                      : ''
+                  }
                 </div>
                 <p class="small muted">${esc(t.body)}</p>
               </div>`
@@ -952,21 +1072,21 @@ export async function renderToolsView(root, ctx) {
         <div class="tool-acc-body">
           <div class="field">
             <label for="list-sellers">فروشندگان (با ویرگول جدا کنید)</label>
-            <input class="input" id="list-sellers" value="${esc(state.lists.sellers.join('، '))}" />
+            <input class="input" id="list-sellers" value="${esc(state.lists.sellers.join('، '))}" ${isAdmin ? '' : 'disabled'} />
           </div>
           <div class="field">
             <label for="list-suppliers">تأمین‌کنندگان (با ویرگول جدا کنید)</label>
-            <input class="input" id="list-suppliers" value="${esc(state.lists.suppliers.join('، '))}" />
+            <input class="input" id="list-suppliers" value="${esc(state.lists.suppliers.join('، '))}" ${isAdmin ? '' : 'disabled'} />
           </div>
           <div class="field">
             <label for="list-match-sups">تأمین‌کنندگان مجاز برای تطبیق رسید پستی</label>
-            <input class="input" id="list-match-sups" value="${esc(eligibleSuppliers.join('، '))}" />
+            <input class="input" id="list-match-sups" value="${esc(eligibleSuppliers.join('، '))}" ${isAdmin ? '' : 'disabled'} />
           </div>
           <div class="field">
             <label for="list-colors">رنگ‌های چرم (با ویرگول جدا کنید)</label>
-            <input class="input" id="list-colors" value="${esc(state.lists.colors.join('، '))}" />
+            <input class="input" id="list-colors" value="${esc(state.lists.colors.join('، '))}" ${isAdmin ? '' : 'disabled'} />
           </div>
-          <button type="button" class="btn btn-primary btn-lg-eq" id="save-lists-btn">ذخیره</button>
+          ${isAdmin ? '<button type="button" class="btn btn-primary btn-lg-eq" id="save-lists-btn">ذخیره</button>' : ''}
         </div>
       </details>
 
@@ -1008,7 +1128,7 @@ export async function renderToolsView(root, ctx) {
             </div>
           </div>
           <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-primary btn-lg-eq" id="save-ux-btn">ذخیره</button>
+            ${isAdmin ? '<button type="button" class="btn btn-primary btn-lg-eq" id="save-ux-btn">ذخیره</button>' : ''}
             <button type="button" class="btn btn-gold btn-lg-eq" id="open-widget-settings-btn">✨ تنظیمات ویجت من</button>
           </div>
         </div>
@@ -1089,11 +1209,20 @@ export async function renderToolsView(root, ctx) {
         </form>
       `,
       onMount(body, close) {
+        let submitting = false;
         body.querySelector('#uf-cancel')?.addEventListener('click', close);
         body.querySelector('#usr-form')?.addEventListener('submit', (e) => {
           e.preventDefault();
+          if (submitting) return;
           const name = cleanText(body.querySelector('#uf-name').value, 60);
-          if (!name) return;
+          if (!name) {
+            showToast('نام عضو الزامی است.', 'bad');
+            body.querySelector('#uf-name')?.focus();
+            return;
+          }
+          submitting = true;
+          const submitBtn = body.querySelector('#usr-form button[type="submit"]');
+          if (submitBtn) submitBtn.disabled = true;
           const job = cleanText(body.querySelector('#uf-job').value, 60);
           const email = cleanText(body.querySelector('#uf-email').value, 120).toLowerCase();
           const roleKey = normalizeRoleKey(body.querySelector('#uf-role').value);
@@ -1173,12 +1302,20 @@ export async function renderToolsView(root, ctx) {
         </form>
       `,
       onMount(body, close) {
+        let submitting = false;
         body.querySelector('#tf-cancel')?.addEventListener('click', close);
         body.querySelector('#tpl-form')?.addEventListener('submit', (e) => {
           e.preventDefault();
+          if (submitting) return;
           const title = cleanText(body.querySelector('#tf-title').value, 80);
           const tplBody = cleanText(body.querySelector('#tf-body').value, 800);
-          if (!title || !tplBody) return;
+          if (!title || !tplBody) {
+            showToast('عنوان و متن قالب پیام هر دو الزامی هستند.', 'bad');
+            return;
+          }
+          submitting = true;
+          const submitBtn = body.querySelector('#tpl-form button[type="submit"]');
+          if (submitBtn) submitBtn.disabled = true;
           ctx.store.update((s) => {
             if (existing) {
               const t = s.templates.find((x) => x.id === existing.id);

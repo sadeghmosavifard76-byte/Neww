@@ -7,13 +7,14 @@
  * - بازرسم خودکار و فوری بلافاصله پس از هر تغییر
  */
 
-import { esc, safeUrl, cleanText, uid } from '../core/security.js';
+import { esc, safeUrl, cleanText, uid, can } from '../core/security.js';
 import {
   faNumber,
   formatToman,
   parseAmount,
   toJalaliISO,
   displayJalali,
+  toLatinDigits,
 } from '../core/jalali.js';
 import {
   crmRepo,
@@ -227,6 +228,14 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
     return;
   }
 
+  const role = ctx.store.getRoleState?.() || { permissions: ['*'], isAdmin: true };
+  const canEditCustomer = can(role, 'customers.edit');
+  const canCreateOrder = can(role, 'orders.create');
+  const canDeleteOrder = can(role, 'o.listdel') || Boolean(role.isAdmin);
+  const canEditOrderMeta = can(role, 'orders.edit') || can(role, 'acc.edit') || can(role, 'accounting.edit');
+  const canCreateCall = can(role, 'crm.create');
+  const canMessage = can(role, 'orders.message') || can(role, 'o.sms');
+
   const tasteStats = collectTasteAnalytics(allProfiles);
   const openMap = crmRepo.getDetailsOpenState();
   const today = toJalaliISO();
@@ -306,14 +315,14 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       </div>
       <div class="prof-header-actions prof-actions-two-plus">
         <a class="btn prof-primary-act" href="${safeUrl(`tel:${p.displayPhone}`)}" title="تماس مستقیم">📞 تماس</a>
-        <button type="button" class="btn btn-gold prof-primary-act" id="prof-msg-btn">💬 پیام</button>
+        ${canMessage ? '<button type="button" class="btn btn-gold prof-primary-act" id="prof-msg-btn">💬 پیام</button>' : ''}
         <details class="prof-more-menu" id="prof-more-menu">
           <summary class="btn prof-more-btn" aria-label="عملیات بیشتر">⋯ بیشتر</summary>
           <div class="prof-more-popover">
-            <button type="button" class="btn btn-sm btn-gold" id="prof-new-order">＋ سفارش جدید</button>
+            ${canCreateOrder ? '<button type="button" class="btn btn-sm btn-gold" id="prof-new-order">＋ سفارش جدید</button>' : ''}
             <button type="button" class="btn btn-sm" id="prof-copy-phone">📋 کپی شماره</button>
-            <a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="sms" href="${safeUrl(buildMessengerUrl('sms', p.displayPhone, ''))}">📩 پیامک مستقیم</a>
-            <a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="whatsapp" data-log-body="${esc(`سلام ${p.name} عزیز 🌹`)}" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>
+            ${canMessage ? `<a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="sms" href="${safeUrl(buildMessengerUrl('sms', p.displayPhone, ''))}">📩 پیامک مستقیم</a>` : ''}
+            ${canMessage ? `<a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="whatsapp" data-log-body="${esc(`سلام ${p.name} عزیز 🌹`)}" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>` : ''}
           </div>
         </details>
       </div>
@@ -412,7 +421,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             <strong>🏅 باشگاه مشتریان · سطح ${esc(tierInfo.tier)} (${faNumber(tierInfo.points)} امتیاز)</strong>
             <div class="small muted">${esc(clubStatusLine)}</div>
           </div>
-          <button type="button" class="btn btn-sm btn-gold" id="prof-club-msg">ارسال پیام امتیاز</button>
+          ${canMessage ? '<button type="button" class="btn btn-sm btn-gold" id="prof-club-msg">ارسال پیام امتیاز</button>' : ''}
         </div>
         ${renderTierProgressBarHtml(tierInfo)}
       </section>
@@ -489,9 +498,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                     }
                     ${o.exchangeSummary ? `<div class="small pill pill-gold">${esc(o.exchangeSummary)}</div>` : ''}
                     <div class="order-actions">
-                      <button type="button" class="btn btn-sm btn-primary" data-prof-edit-om="${esc(o.id)}">✏️ ویرایش مالی / مرجوعی / تعویض</button>
+                      ${canEditOrderMeta ? `<button type="button" class="btn btn-sm btn-primary" data-prof-edit-om="${esc(o.id)}">✏️ ویرایش مالی / مرجوعی / تعویض</button>` : ''}
                       <button type="button" class="btn btn-sm" data-prof-open-ord="${esc(o.id)}">📦 جزئیات کامل و بارکد</button>
-                      <button type="button" class="btn btn-sm btn-danger" data-prof-del-ord="${esc(o.id)}">🗄️ حذف/بایگانی سفارش</button>
+                      ${canDeleteOrder ? `<button type="button" class="btn btn-sm btn-danger" data-prof-del-ord="${esc(o.id)}">🗄️ حذف/بایگانی سفارش</button>` : ''}
                     </div>
                   </article>`;
                   })
@@ -523,7 +532,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             </div>
           </div>
 
-          <form id="prof-taste-form" class="stack">
+          ${
+            canEditCustomer
+              ? `<form id="prof-taste-form" class="stack">
             <div class="form-grid-2">
               ${TASTE_FIELDS.map(
                 (f) => `
@@ -539,7 +550,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             <div class="toolbar justify-end">
               <button type="submit" class="btn btn-primary btn-sm">💾 ذخیره سلیقه‌ها</button>
             </div>
-          </form>
+          </form>`
+              : '<p class="small muted">دسترسی ویرایش سلیقه‌ها برای نقش شما فعال نیست.</p>'
+          }
         </div>
       </details>
 
@@ -549,7 +562,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           <span>👤 اطلاعات پایه، اینستاگرام و تولد</span>
         </summary>
         <div class="prof-section-body">
-          <form id="prof-info-form" class="stack">
+          ${
+            canEditCustomer
+              ? `<form id="prof-info-form" class="stack">
             <div class="form-grid-2">
               <div class="field"><label for="pi-name">نام مشتری (اولویت بالا)</label><input class="input" id="pi-name" value="${esc(p.hasRealName ? p.name : '')}" /></div>
               <div class="field"><label for="pi-city">شهر</label><input class="input" id="pi-city" value="${esc(p.city)}" /></div>
@@ -570,7 +585,13 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             <div class="toolbar justify-end">
               <button type="submit" class="btn btn-primary btn-sm">💾 ذخیره اطلاعات</button>
             </div>
-          </form>
+          </form>`
+              : `<div class="stack small">
+                  <div><strong>نام:</strong> ${esc(p.name)} · <strong>شهر:</strong> ${esc(p.city || '—')}</div>
+                  ${p.note ? `<div><strong>یادداشت:</strong> ${esc(p.note)}</div>` : ''}
+                  ${p.feedback ? `<div><strong>پیشنهاد/انتقاد:</strong> ${esc(p.feedback)}</div>` : ''}
+                </div>`
+          }
         </div>
       </details>
 
@@ -580,7 +601,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           <span>⏰ یادآوری تماس (${faNumber(p.openReminders.length)} باز)</span>
         </summary>
         <div class="prof-section-body stack">
-          <div class="toolbar">
+          ${
+            canCreateCall
+              ? `<div class="toolbar">
             <span class="small muted">انتخاب سریع:</span>
             <button type="button" class="btn btn-sm" data-rem-quick="1">فردا</button>
             <button type="button" class="btn btn-sm" data-rem-quick="3">۳ روز</button>
@@ -593,12 +616,14 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             <button type="button" class="btn btn-sm" data-jalali-trigger="pr-date" aria-label="تقویم">📅</button>
             <input class="input flex-1" id="pr-text" placeholder="موضوع یادآوری تماس..." required />
             <button type="submit" class="btn btn-primary btn-sm">＋ ثبت یادآوری</button>
-          </form>
+          </form>`
+              : ''
+          }
 
-          ${renderReminderGroupHtml('🔴 عقب‌افتاده', remGroups.overdue, 'bad')}
-          ${renderReminderGroupHtml('🟡 امروز', remGroups.today, 'warn')}
-          ${renderReminderGroupHtml('🔵 ۷ روز آینده', remGroups.week, 'info')}
-          ${renderReminderGroupHtml('⚪ بعدتر', remGroups.later, 'muted')}
+          ${renderReminderGroupHtml('🔴 عقب‌افتاده', remGroups.overdue, 'bad', canCreateCall)}
+          ${renderReminderGroupHtml('🟡 امروز', remGroups.today, 'warn', canCreateCall)}
+          ${renderReminderGroupHtml('🔵 ۷ روز آینده', remGroups.week, 'info', canCreateCall)}
+          ${renderReminderGroupHtml('⚪ بعدتر', remGroups.later, 'muted', canCreateCall)}
           ${p.openReminders.length === 0 ? '<p class="muted small">یادآوری بازی برای این مشتری ثبت نشده است.</p>' : ''}
         </div>
       </details>
@@ -610,9 +635,13 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           <span class="small muted">پاسخ: ${faNumber(p.callsStats.answered)} · بی‌پاسخ: ${faNumber(p.callsStats.missed)}</span>
         </summary>
         <div class="prof-section-body stack">
-          <div class="toolbar justify-end">
+          ${
+            canCreateCall
+              ? `<div class="toolbar justify-end">
             <button type="button" class="btn btn-primary btn-sm" id="prof-add-call">＋ ثبت تماس جدید</button>
-          </div>
+          </div>`
+              : ''
+          }
           ${
             p.calls.length
               ? p.calls
@@ -643,12 +672,16 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           <span class="pill pill-muted">${formatToman(p.manualCostsTotal + accCustCostsTotal)}</span>
         </summary>
         <div class="prof-section-body stack">
-          <form id="prof-exp-form" class="toolbar">
+          ${
+            canEditCustomer
+              ? `<form id="prof-exp-form" class="toolbar">
             <input class="input flex-1" id="pe-title" placeholder="شرح هزینه (مثلاً ارسال هدیه، پیک اختصاصی...)" required />
             <input class="input ltr w-date" id="pe-date" value="${esc(today)}" />
             <input class="input ltr w-date" id="pe-amt" data-toman-input placeholder="مبلغ (تومان)" required />
             <button type="submit" class="btn btn-primary btn-sm">＋ افزودن</button>
-          </form>
+          </form>`
+              : ''
+          }
           ${
             p.manualExpenses.length || accCustExpenses.length
               ? [
@@ -658,7 +691,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                   <span><strong>${esc(ex.title)}</strong> <span class="small muted">(${displayJalali(ex.date)}) · پروفایل</span></span>
                   <span class="toolbar">
                     <strong>${formatToman(ex.amount)}</strong>
-                    <button type="button" class="btn btn-sm btn-danger" data-del-cxexp="${esc(ex.id)}">حذف</button>
+                    ${canEditCustomer ? `<button type="button" class="btn btn-sm btn-danger" data-del-cxexp="${esc(ex.id)}">حذف</button>` : ''}
                   </span>
                 </div>`
                   ),
@@ -756,9 +789,11 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       <div class="toolbar justify-between mt-2">
         <div class="toolbar">
           ${
-            !p.isBuyer
+            canEditCustomer && !p.isBuyer
               ? '<button type="button" class="btn btn-sm btn-danger" id="prof-soft-del">🗑️ حذف مخاطب غیرخریدار</button>'
-              : '<span class="small muted">مشتریان دارای سفارش حذف نمی‌شوند (حفاظت داده).</span>'
+              : p.isBuyer
+                ? '<span class="small muted">مشتریان دارای سفارش حذف نمی‌شوند (حفاظت داده).</span>'
+                : ''
           }
         </div>
         <button type="button" class="btn" id="prof-close-btn">بستن پروفایل</button>
@@ -887,11 +922,17 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   });
 
   // ثبت یادآوری جدید
+  let remSubmitting = false;
   dialog.querySelector('#prof-rem-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (remSubmitting) return;
     const date = cleanText(dialog.querySelector('#pr-date').value, 20) || today;
     const text = cleanText(dialog.querySelector('#pr-text').value, 200);
-    if (!text) return;
+    if (!text) {
+      showToast('موضوع یادآوری تماس الزامی است.', 'bad');
+      return;
+    }
+    remSubmitting = true;
     crmRepo.mutate((d) => {
       d.rem.unshift({ id: uid('rem'), phone: canonPhone, date, text, done: false });
     });
@@ -918,12 +959,20 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   });
 
   // افزودن هزینه دستی مشتری
+  let expSubmitting = false;
   dialog.querySelector('#prof-exp-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (expSubmitting) return;
     const title = cleanText(dialog.querySelector('#pe-title').value, 100);
     const date = cleanText(dialog.querySelector('#pe-date').value, 20) || today;
-    const amount = parseAmount(dialog.querySelector('#pe-amt').value);
-    if (!title || amount <= 0) return;
+    const rawAmt = String(dialog.querySelector('#pe-amt').value || '').trim();
+    const isNeg = /^[-−]/.test(toLatinDigits(rawAmt));
+    const amount = parseAmount(rawAmt);
+    if (!title || isNeg || amount <= 0) {
+      showToast('شرح هزینه و مبلغ معتبر (بزرگ‌تر از صفر) وارد کنید.', 'bad');
+      return;
+    }
+    expSubmitting = true;
     crmRepo.mutate((d) => {
       const curCx = d.cx[canonPhone] || { name: p.hasRealName ? p.name : '', city: p.city, expenses: [], del: false };
       curCx.expenses = Array.isArray(curCx.expenses) ? curCx.expenses : [];
@@ -998,7 +1047,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   });
 }
 
-function renderReminderGroupHtml(title, list, tone) {
+function renderReminderGroupHtml(title, list, tone, canManage = true) {
   if (!list.length) return '';
   return `
     <div class="stack">
@@ -1011,7 +1060,7 @@ function renderReminderGroupHtml(title, list, tone) {
             <span class="pill pill-${esc(tone)}">${displayJalali(r.date)}</span>
             ${esc(r.text)}
           </span>
-          <button type="button" class="btn btn-sm btn-primary" data-rem-done="${esc(r.id)}">✓ انجام شد</button>
+          ${canManage ? `<button type="button" class="btn btn-sm btn-primary" data-rem-done="${esc(r.id)}">✓ انجام شد</button>` : ''}
         </div>`
         )
         .join('')}
@@ -1088,17 +1137,27 @@ function openOrderMetaEditor(order, onSaved) {
   attachTomanFormatter(dlg);
 
   dlg.querySelectorAll('[data-om-close]').forEach((b) => b.addEventListener('click', () => dlg.close()));
+  let omSubmitting = false;
   dlg.querySelector('#om-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (omSubmitting) return;
+    const rawRet = String(dlg.querySelector('#om-ret').value || '').trim();
+    const rawCost = String(dlg.querySelector('#om-cost').value || '').trim();
+    const rawNewPr = String(dlg.querySelector('#om-newpr').value || '').trim();
+    if ([rawRet, rawCost, rawNewPr].some((v) => /^[-−]/.test(toLatinDigits(v)))) {
+      showToast('مبالغ مالی سفارش نمی‌توانند منفی باشند.', 'bad');
+      return;
+    }
+    omSubmitting = true;
     crmRepo.mutate((d) => {
       d.om[order.id] = {
         payment: dlg.querySelector('#om-pay').value,
         type: dlg.querySelector('#om-type').value,
-        returnAmount: parseAmount(dlg.querySelector('#om-ret').value),
-        orderCost: parseAmount(dlg.querySelector('#om-cost').value),
+        returnAmount: parseAmount(rawRet),
+        orderCost: parseAmount(rawCost),
         oldProduct: cleanText(dlg.querySelector('#om-oldp').value, 90),
         newProduct: cleanText(dlg.querySelector('#om-newp').value, 90),
-        newPrice: parseAmount(dlg.querySelector('#om-newpr').value),
+        newPrice: parseAmount(rawNewPr),
         cancelled: dlg.querySelector('#om-cancel').checked,
         depositOnly: dlg.querySelector('#om-dep').checked,
       };

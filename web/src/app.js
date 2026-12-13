@@ -5,7 +5,6 @@ import { esc, hasPermission, can, sessionStore } from './core/security.js';
 import { faNumber, todayLongPersian, daysUntilJalaliBirthday, toJalaliISO } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
 import { showToast, closeDialog, openDialog } from './ui/feedback.js';
-import { serverIsReachable, requireLogin, logoutAndReload } from './ui/loginGate.js';
 
 const moduleCache = new Map();
 const pendingLoads = new Map();
@@ -37,8 +36,19 @@ const ROUTES = Object.freeze({
   crm: { permission: 'crm.view', title: 'ارتباط با مشتری', exportName: 'renderCrmView', repos: ['crm'], sections: ['orders', 'customers', 'calls'], load: () => loadModule('mod:crm', () => import('./modules/crm.js')) },
   analytics: { permission: 'analytics.view', title: 'گزارش‌ها و آمار', exportName: 'renderAnalyticsView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'customers', 'expenses'], load: () => loadModule('mod:analytics', () => import('./modules/analytics.js')) },
   accounting: { permission: 'accounting.view', title: 'حسابداری', exportName: 'renderAccountingView', repos: ['acc'], sections: ['orders', 'customers', 'expenses'], load: () => loadModule('mod:accounting', () => import('./modules/accounting.js')) },
-  data: { permission: 'today.view', title: 'پشتیبان و سرور', exportName: 'renderDataBackupView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'customers', 'calls', 'parcels', 'expenses', 'teamChat', 'supportChat', 'legacyArchive', 'auditLog'], load: () => loadModule('mod:data', () => import('./modules/dataBackup.js')) },
-  tools: { permission: 'today.view', title: 'تیم و تنظیمات', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'legacyArchive', 'auditLog'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
+  data: { permission: 'data.view', title: 'پشتیبان و سرور', exportName: 'renderDataBackupView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'customers', 'calls', 'parcels', 'expenses', 'teamChat', 'supportChat', 'legacyArchive', 'auditLog'], load: () => loadModule('mod:data', () => import('./modules/dataBackup.js')) },
+  tools: { permission: 'admin.roles', title: 'تیم و تنظیمات', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'legacyArchive', 'auditLog'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
+});
+
+const DIAL_PERMS = Object.freeze({
+  'phone-lookup': 'customers.view',
+  'new-order': 'orders.create',
+  'import-excel': 'o.import',
+  'new-call': 'crm.create',
+  'import-receipt': 'parcels.import',
+  'bulk-msg': 'orders.message',
+  'support-chat': 'chat.use',
+  'team-chat': 'chat.use',
 });
 
 const loadOrdersMod = () => ROUTES.orders.load();
@@ -58,6 +68,7 @@ const loadFloatingWidgetMod = () => loadModule('mod:floatingWidget', () => impor
 const loadCrmEngineMod = () => loadModule('core:crmEngine', () => import('./core/crmEngine.js'));
 const loadAccEngineMod = () => loadModule('core:accountingEngine', () => import('./core/accountingEngine.js'));
 const loadOrdersEngineMod = () => loadModule('core:ordersEngine', () => import('./core/ordersEngine.js'));
+const loadLoginGateMod = () => loadModule('ui:loginGate', () => import('./ui/loginGate.js'));
 
 let currentRoute = 'today';
 let urgentBannerDismissed = true;
@@ -156,14 +167,23 @@ const ctx = {
         m.setCustomersSubTab('notes');
         navigate('customers');
       }),
-    openDataBackupSection: (cardKey, opts) =>
-      runLazyAction(loadDataBackupMod, (m) => {
+    openDataBackupSection: (cardKey, opts) => {
+      if (!hasPermission(store.getRoleState(), 'data.view')) {
+        showToast('بخش پشتیبان و سرور فقط برای مدیر و حسابدار باز است.', 'warn');
+        return;
+      }
+      return runLazyAction(loadDataBackupMod, (m) => {
         m.openDataBackupCard(cardKey || 'sync', opts);
         navigate('data');
-      }),
+      });
+    },
     openToolsSection: (cardKey) => {
       if (['auth', 'status', 'sync', 'backup', 'migration', 'archive', 'server', 'advanced', 'account', 'hygiene'].includes(cardKey)) {
         return ctx.actions.openDataBackupSection(cardKey);
+      }
+      if (!hasPermission(store.getRoleState(), 'admin.roles')) {
+        showToast('بخش تیم و تنظیمات فقط برای مدیر کل باز است.', 'warn');
+        return;
       }
       return runLazyAction(loadToolsMod, (m) => {
         m.openToolsCard(cardKey || 'perms');
@@ -187,16 +207,25 @@ function applyTheme() {
 
 function applyShellPreferences() {
   const state = store.getState();
+  const role = store.getRoleState();
   const dial = state.settings.dial || { enabled: true, side: 'left' };
   const dialEnabled = dial.enabled !== false;
   const dialRight = dial.side === 'right';
+  let visibleDialItems = 0;
+  document.querySelectorAll('#quick-dial-menu [data-dial]').forEach((btn) => {
+    const reqPerm = DIAL_PERMS[btn.dataset.dial];
+    const allowed = !reqPerm || hasPermission(role, reqPerm);
+    btn.hidden = !allowed;
+    if (allowed) visibleDialItems += 1;
+  });
+  const showDial = dialEnabled && visibleDialItems > 0;
   const wrap = document.getElementById('quick-dial-wrap');
   if (wrap) {
-    wrap.hidden = !dialEnabled;
+    wrap.hidden = !showDial;
     wrap.classList.toggle('quick-dial-right', dialRight);
   }
-  document.body.classList.toggle('has-quick-dial', dialEnabled);
-  document.body.classList.toggle('quick-dial-side-right', dialEnabled && dialRight);
+  document.body.classList.toggle('has-quick-dial', showDial);
+  document.body.classList.toggle('quick-dial-side-right', showDial && dialRight);
   renderUrgentBanner();
 }
 
@@ -282,14 +311,15 @@ function renderUrgentBanner() {
 
   const { unshipped, missed, bdays } = computeUrgentCountsFast(state);
 
+  const role = store.getRoleState();
   const chips = [];
-  if (cfg.showUnshipped && unshipped > 0) {
+  if (cfg.showUnshipped && unshipped > 0 && hasPermission(role, 'packing.view')) {
     chips.push(`<button type="button" class="pill pill-warn" data-urg-go="packing">📦 ${faNumber(unshipped)} سفارش ارسال‌نشده</button>`);
   }
-  if (cfg.showMissed && missed > 0) {
+  if (cfg.showMissed && missed > 0 && hasPermission(role, 'crm.view')) {
     chips.push(`<button type="button" class="pill pill-bad" data-urg-queue="pbx_missed">📵 ${faNumber(missed)} تماس از دست رفته</button>`);
   }
-  if (cfg.showBirthdays && bdays > 0) {
+  if (cfg.showBirthdays && bdays > 0 && hasPermission(role, 'crm.view')) {
     chips.push(`<button type="button" class="pill pill-gold" data-urg-queue="birthday">🎂 ${faNumber(bdays)} تولد نزدیک</button>`);
   }
 
@@ -386,7 +416,17 @@ function updateHeaderAndBadges() {
     bellBadge.hidden = urgentTotal === 0;
   }
 
-  // اعمال نمایش دکمه‌های ناوبری بر اساس نقش کاربری
+  // اعمال نمایش دکمه‌های هدر و ناوبری بر اساس نقش کاربری
+  const setHidden = (id, hide) => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = Boolean(hide);
+  };
+  setHidden('btn-quick-new-order', !hasPermission(role, 'orders.create'));
+  setHidden('btn-team-chat', !hasPermission(role, 'chat.use'));
+  setHidden('btn-support-chat', !hasPermission(role, 'chat.use'));
+  setHidden('btn-link-orders', !(hasPermission(role, 'o.review') || hasPermission(role, 'orders.create')));
+  setHidden('btn-phone-lookup', !hasPermission(role, 'customers.view'));
+
   document.querySelectorAll('[data-route]').forEach((btn) => {
     const routeKey = btn.dataset.route;
     const def = ROUTES[routeKey];
@@ -394,6 +434,13 @@ function updateHeaderAndBadges() {
     const allowed = hasPermission(role, def.permission);
     btn.hidden = !allowed;
     btn.classList.toggle('active', routeKey === currentRoute);
+  });
+
+  document.querySelectorAll('.nav-group-sep[data-sep-for]').forEach((sep) => {
+    const grp = sep.dataset.sepFor;
+    const items = document.querySelectorAll(`#primary-nav .nav-item[data-nav-group="${grp}"]`);
+    const hasVisible = Array.from(items).some((el) => !el.hidden);
+    sep.hidden = !hasVisible;
   });
 
   const widgetMod = moduleCache.get('mod:floatingWidget');
@@ -461,6 +508,9 @@ function renderUserMenuPopover() {
   const isRest = state.settings.backendMode === 'rest';
   const isAuthed = sessionStore.isAuthenticated();
 
+  const canData = hasPermission(role, 'data.view');
+  const canTools = hasPermission(role, 'admin.roles');
+
   pop.innerHTML = `
     <div class="um-head">
       <div class="um-avatar" aria-hidden="true">${esc(opName.trim().charAt(0) || 'ک')}</div>
@@ -471,12 +521,13 @@ function renderUserMenuPopover() {
       </div>
     </div>
     <div class="um-list">
-      <button type="button" class="um-item" id="um-data-backup" role="menuitem"><span>💾</span><span>پشتیبان و سرور</span></button>
-      <button type="button" class="um-item" id="um-account" role="menuitem"><span>⚙️</span><span>تیم و تنظیمات</span></button>
+      ${canData ? '<button type="button" class="um-item" id="um-data-backup" role="menuitem"><span>💾</span><span>پشتیبان و سرور</span></button>' : ''}
+      ${canTools ? '<button type="button" class="um-item" id="um-account" role="menuitem"><span>⚙️</span><span>تیم و تنظیمات</span></button>' : ''}
+      ${isAdmin ? '<button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>گزارش فعالیت‌ها</span></button>' : ''}
+      <button type="button" class="um-item" id="um-widget" role="menuitem"><span>✨</span><span>تنظیمات ویجت من</span></button>
       ${
-        isAdmin
-          ? `<button type="button" class="um-item" id="um-members" role="menuitem"><span>👥</span><span>اعضا و دسترسی‌ها</span></button>
-             <button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>گزارش فعالیت‌ها</span></button>`
+        !isAuthed && !isAdmin
+          ? '<button type="button" class="um-item" id="um-local-admin" role="menuitem"><span>👑</span><span>بازگشت به حالت مدیر محلی</span></button>'
           : ''
       }
       <hr class="divider" />
@@ -494,23 +545,38 @@ function renderUserMenuPopover() {
     closeUserMenu();
     ctx.actions.openToolsSection('perms');
   });
-  pop.querySelector('#um-members')?.addEventListener('click', () => {
-    closeUserMenu();
-    ctx.actions.openToolsSection('perms');
-  });
   pop.querySelector('#um-audit')?.addEventListener('click', () => {
     closeUserMenu();
     ctx.actions.openToolsSection('audit');
   });
+  pop.querySelector('#um-widget')?.addEventListener('click', () => {
+    closeUserMenu();
+    ctx.actions.openWidgetSettings('icons');
+  });
+  pop.querySelector('#um-local-admin')?.addEventListener('click', () => {
+    closeUserMenu();
+    if (sessionStore.isAuthenticated()) return;
+    store.update((s) => {
+      s.settings.activeRoleKey = 'admin';
+    }, 'بازگشت به نقش مدیر محلی');
+    showToast('حالت محلی به «مدیر کل» بازگشت.', 'ok');
+  });
   pop.querySelector('#um-logout')?.addEventListener('click', () => {
     closeUserMenu();
     if (sessionStore.isAuthenticated()) {
-      logoutAndReload();
+      loadLoginGateMod().then((m) => m.logoutAndReload());
     } else if (store.getState().settings.backendMode === 'rest') {
-      ctx.actions.openDataBackupSection('status');
-    } else {
+      loadLoginGateMod()
+        .then((m) => m.requireLogin())
+        .then(() => {
+          refreshConnectionBadge();
+          renderCurrentView();
+        });
+    } else if (canTools) {
       ctx.actions.openToolsSection('role');
-      showToast('برای تغییر کاربر یا خروج، نام و نقش را از بخش «نام و نقش شما» تغییر دهید.', 'ok');
+      showToast('برای تغییر کاربر یا نقش محلی، بخش «نام و نقش شما» را ویرایش کنید.', 'ok');
+    } else {
+      showToast('در حالت محلی برای تغییر نقش، از گزینه «بازگشت به حالت مدیر محلی» استفاده کنید.', 'ok');
     }
   });
 }
@@ -629,6 +695,8 @@ function openMobileMoreSheet() {
   const role = store.getRoleState();
   const isDark = (store.getState().settings.theme || 'light') === 'dark';
   const hasRoute = (r) => ROUTES[r] && hasPermission(role, ROUTES[r].permission);
+  const canDial = (act) => !DIAL_PERMS[act] || hasPermission(role, DIAL_PERMS[act]);
+  const canLinks = hasPermission(role, 'o.review') || hasPermission(role, 'orders.create');
   const tileBtn = ({ icon, title, attr = '', id = '' }) => `
     <button type="button" class="old-menu-tile" ${id ? `id="${id}"` : ''} ${attr}>
       <span class="old-menu-ic" aria-hidden="true">${icon}</span>
@@ -645,42 +713,49 @@ function openMobileMoreSheet() {
     </div>
   `;
 
+  const renderGroup = (icon, title, tiles) => {
+    const visible = tiles.filter(Boolean);
+    if (!visible.length) return '';
+    return `${catHead(icon, title)}<div class="old-menu-grid">${visible.join('')}</div>`;
+  };
+
+  const ordersGroup = [
+    canDial('new-order') ? tileBtn({ icon: '➕', title: 'سفارش جدید', attr: 'data-more-dial="new-order"' }) : '',
+    canDial('import-excel') ? tileBtn({ icon: '📥', title: 'ورود اکسل', attr: 'data-more-dial="import-excel"' }) : '',
+    canLinks ? tileBtn({ icon: '🔗', title: 'سفارش‌های لینکی', id: 'more-link-orders' }) : '',
+    hasRoute('parcels') ? tileBtn({ icon: '📮', title: 'ارسال و پست', attr: 'data-more-go="parcels"' }) : '',
+    canDial('import-receipt') ? tileBtn({ icon: '📄', title: 'ورود رسید پست', attr: 'data-more-dial="import-receipt"' }) : '',
+  ];
+
+  const customersGroup = [
+    hasRoute('customers') ? tileBtn({ icon: '👥', title: 'مشتری‌ها', attr: 'data-more-go="customers"' }) : '',
+    canDial('phone-lookup') ? tileBtn({ icon: '🔍', title: 'جستجو با شماره', attr: 'data-more-dial="phone-lookup"' }) : '',
+    canDial('new-call') ? tileBtn({ icon: '☎️', title: 'ثبت تماس', attr: 'data-more-dial="new-call"' }) : '',
+    canDial('bulk-msg') ? tileBtn({ icon: '📨', title: 'پیام انبوه', attr: 'data-more-dial="bulk-msg"' }) : '',
+    canDial('support-chat') ? tileBtn({ icon: '🎧', title: 'پشتیبانی مشتری', attr: 'data-more-dial="support-chat"' }) : '',
+    canDial('team-chat') ? tileBtn({ icon: '💬', title: 'چت تیم و کارها', attr: 'data-more-dial="team-chat"' }) : '',
+  ];
+
+  const financeGroup = [
+    hasRoute('analytics') ? tileBtn({ icon: '📊', title: 'گزارش‌ها و آمار', attr: 'data-more-go="analytics"' }) : '',
+    hasRoute('accounting') ? tileBtn({ icon: '🧮', title: 'حسابداری', attr: 'data-more-go="accounting"' }) : '',
+  ];
+
+  const settingsGroup = [
+    hasRoute('data') ? tileBtn({ icon: '💾', title: 'پشتیبان و سرور', attr: 'data-more-go="data"' }) : '',
+    hasRoute('tools') ? tileBtn({ icon: '⚙️', title: 'تیم و تنظیمات', attr: 'data-more-go="tools"' }) : '',
+    tileBtn({ icon: '✨', title: 'تنظیمات ویجت من', id: 'more-widget-cfg' }),
+    tileBtn({ icon: isDark ? '☀️' : '🌙', title: isDark ? 'حالت روشن' : 'حالت تاریک', id: 'more-theme-toggle' }),
+  ];
+
   openDialog({
-    title: '☰ بیشتر — همه بخش‌ها به تفکیک موضوع',
+    title: '☰ منوی بخش‌ها',
     html: `
       <div class="old-menu-sheet">
-        ${catHead('📮', 'سفارش‌ها و ارسال و پست')}
-        <div class="old-menu-grid">
-          ${tileBtn({ icon: '➕', title: 'ثبت سفارش جدید', attr: 'data-more-dial="new-order"' })}
-          ${tileBtn({ icon: '📥', title: 'ورود سفارش از اکسل', attr: 'data-more-dial="import-excel"' })}
-          ${tileBtn({ icon: '🔗', title: 'سفارش‌های لینکی', id: 'more-link-orders' })}
-          ${hasRoute('parcels') ? tileBtn({ icon: '📮', title: 'ارسال و پست', attr: 'data-more-go="parcels"' }) : ''}
-          ${tileBtn({ icon: '📄', title: 'ورود رسید پستی', attr: 'data-more-dial="import-receipt"' })}
-        </div>
-
-        ${catHead('👥', 'مشتری‌ها و ارتباط با مشتری')}
-        <div class="old-menu-grid">
-          ${hasRoute('customers') ? tileBtn({ icon: '👥', title: 'مشتری‌ها', attr: 'data-more-go="customers"' }) : ''}
-          ${tileBtn({ icon: '🔍', title: 'جستجو با تلفن', attr: 'data-more-dial="phone-lookup"' })}
-          ${tileBtn({ icon: '☎️', title: 'ثبت تماس و یادآور', attr: 'data-more-dial="new-call"' })}
-          ${tileBtn({ icon: '📨', title: 'پیام انبوه', attr: 'data-more-dial="bulk-msg"' })}
-          ${tileBtn({ icon: '🎧', title: 'میز پشتیبانی', attr: 'data-more-dial="support-chat"' })}
-          ${tileBtn({ icon: '💬', title: 'چت تیمی و وظایف', attr: 'data-more-dial="team-chat"' })}
-        </div>
-
-        ${catHead('📊', 'گزارش‌ها و حسابداری')}
-        <div class="old-menu-grid">
-          ${hasRoute('analytics') ? tileBtn({ icon: '📊', title: 'گزارش‌ها و آمار', attr: 'data-more-go="analytics"' }) : ''}
-          ${hasRoute('accounting') ? tileBtn({ icon: '🧮', title: 'حسابداری و کمیسیون', attr: 'data-more-go="accounting"' }) : ''}
-        </div>
-
-        ${catHead('💾', 'پشتیبان، سرور و تنظیمات')}
-        <div class="old-menu-grid">
-          ${hasRoute('data') ? tileBtn({ icon: '💾', title: 'پشتیبان و سرور', attr: 'data-more-go="data"' }) : ''}
-          ${hasRoute('tools') ? tileBtn({ icon: '⚙️', title: 'تیم و تنظیمات', attr: 'data-more-go="tools"' }) : ''}
-          ${tileBtn({ icon: '✨', title: 'ویجت من', id: 'more-widget-cfg' })}
-          ${tileBtn({ icon: isDark ? '☀️' : '🌙', title: isDark ? 'حالت روشن' : 'حالت تاریک', id: 'more-theme-toggle' })}
-        </div>
+        ${renderGroup('📦', 'سفارش‌ها و ارسال', ordersGroup)}
+        ${renderGroup('👥', 'مشتری‌ها', customersGroup)}
+        ${renderGroup('🧮', 'مالی', financeGroup)}
+        ${renderGroup('⚙️', 'تنظیمات، سرور و پشتیبان', settingsGroup)}
       </div>
     `,
     onMount(body, close) {
@@ -688,6 +763,10 @@ function openMobileMoreSheet() {
         btn.addEventListener('click', () => {
           const act = btn.dataset.moreDial;
           close();
+          if (DIAL_PERMS[act] && !hasPermission(store.getRoleState(), DIAL_PERMS[act])) {
+            showToast('سطح دسترسی فعلی اجازه این عملیات را ندارد.', 'warn');
+            return;
+          }
           if (act === 'phone-lookup') ctx.actions.openPhoneLookup();
           else if (act === 'new-order') ctx.actions.openOrderForm();
           else if (act === 'import-excel') ctx.actions.openExcelImport();
@@ -729,7 +808,10 @@ function bindGlobalEvents() {
   });
 
   document.getElementById('bnav-more-btn')?.addEventListener('click', openMobileMoreSheet);
-  document.getElementById('btn-phone-lookup')?.addEventListener('click', () => ctx.actions.openPhoneLookup());
+  document.getElementById('btn-phone-lookup')?.addEventListener('click', () => {
+    if (!hasPermission(store.getRoleState(), 'customers.view')) return;
+    ctx.actions.openPhoneLookup();
+  });
   document.getElementById('btn-alerts-bell')?.addEventListener('click', () => {
     urgentBannerDismissed = !urgentBannerDismissed;
     renderUrgentBanner();
@@ -739,12 +821,30 @@ function bindGlobalEvents() {
       urgentBannerDismissed = true;
     }
   });
-  document.getElementById('btn-quick-new-order')?.addEventListener('click', () => ctx.actions.openOrderForm());
-  document.getElementById('btn-team-chat')?.addEventListener('click', () => ctx.actions.openTeamChat());
-  document.getElementById('btn-support-chat')?.addEventListener('click', () => ctx.actions.openSupportChat());
-  document.getElementById('btn-link-orders')?.addEventListener('click', () => ctx.actions.openLinkOrdersModal());
+  document.getElementById('btn-quick-new-order')?.addEventListener('click', () => {
+    if (!hasPermission(store.getRoleState(), 'orders.create')) return;
+    ctx.actions.openOrderForm();
+  });
+  document.getElementById('btn-team-chat')?.addEventListener('click', () => {
+    if (!hasPermission(store.getRoleState(), 'chat.use')) return;
+    ctx.actions.openTeamChat();
+  });
+  document.getElementById('btn-support-chat')?.addEventListener('click', () => {
+    if (!hasPermission(store.getRoleState(), 'chat.use')) return;
+    ctx.actions.openSupportChat();
+  });
+  document.getElementById('btn-link-orders')?.addEventListener('click', () => {
+    const r = store.getRoleState();
+    if (!(hasPermission(r, 'o.review') || hasPermission(r, 'orders.create'))) return;
+    ctx.actions.openLinkOrdersModal();
+  });
   document.getElementById('conn-status-btn')?.addEventListener('click', () => {
-    ctx.actions.openDataBackupSection('status');
+    if (hasPermission(store.getRoleState(), 'data.view')) {
+      ctx.actions.openDataBackupSection('status');
+    } else {
+      const label = document.getElementById('conn-label')?.textContent || 'متصل';
+      showToast(`وضعیت اتصال برنامه: ${label}`, 'ok');
+    }
   });
 
   // ناحیه کاربری (User Account Menu)
@@ -821,6 +921,10 @@ function bindGlobalEvents() {
     if (!btn) return;
     setQuickDialOpen(false);
     const act = btn.dataset.dial;
+    if (DIAL_PERMS[act] && !hasPermission(store.getRoleState(), DIAL_PERMS[act])) {
+      showToast('سطح دسترسی فعلی اجازه این عملیات را ندارد.', 'warn');
+      return;
+    }
     if (act === 'phone-lookup') ctx.actions.openPhoneLookup();
     else if (act === 'new-order') ctx.actions.openOrderForm();
     else if (act === 'import-excel') ctx.actions.openExcelImport();
@@ -895,8 +999,8 @@ async function bootstrap() {
       !document.getElementById('login-gate')
     ) {
       reloginInProgress = true;
-      serverIsReachable()
-        .then((reachable) => (reachable ? requireLogin() : null))
+      loadLoginGateMod()
+        .then((m) => m.serverIsReachable().then((reachable) => (reachable ? m.requireLogin() : null)))
         .catch(() => {})
         .finally(() => {
           reloginInProgress = false;
@@ -914,24 +1018,26 @@ async function bootstrap() {
 
   // صفحه ورودی با نوار پیشرفت واقعی می‌ماند تا همه بخش‌ها و تغییرات سرور کامل بالا بیایند
   window.setTimeout(dismissBrandSplash, 35000);
-  serverIsReachable()
-    .then(async (reachable) => {
-      if (reachable && !sessionStore.isAuthenticated()) {
-        dismissBrandSplash();
-        await requireLogin();
-        refreshConnectionBadge();
+  loadLoginGateMod()
+    .then((loginMod) =>
+      loginMod.serverIsReachable().then(async (reachable) => {
+        if (reachable && !sessionStore.isAuthenticated()) {
+          dismissBrandSplash();
+          await loginMod.requireLogin();
+          refreshConnectionBadge();
+          renderCurrentView();
+          return;
+        }
+        const adapter = getActiveAdapter();
+        const syncFn = reachable && adapter.pull ? () => adapter.pull() : null;
+        const { runBootProgress } = await import('./ui/bootProgress.js');
+        await runBootProgress({ store, syncFn });
         renderCurrentView();
-        return;
-      }
-      const adapter = getActiveAdapter();
-      const syncFn = reachable && adapter.pull ? () => adapter.pull() : null;
-      const { runBootProgress } = await import('./ui/bootProgress.js');
-      await runBootProgress({ store, syncFn });
-      renderCurrentView();
-      dismissBrandSplash();
-      refreshConnectionBadge();
-      autoDetectDockerServer();
-    })
+        dismissBrandSplash();
+        refreshConnectionBadge();
+        autoDetectDockerServer();
+      })
+    )
     .catch(() => {
       dismissBrandSplash();
       refreshConnectionBadge();

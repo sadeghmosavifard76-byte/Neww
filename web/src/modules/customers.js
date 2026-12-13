@@ -29,13 +29,7 @@ import {
   OM_PAYMENT_LABELS,
 } from '../core/crmEngine.js';
 import {
-  collectUnifiedCalls,
-  filterCallsByRange,
-  buildHourlyDistribution,
-  buildWeekdayDistribution,
-  buildMissedCallsReport,
-  buildOperatorStats,
-  buildCallToOrderImpact,
+  getCachedCallAnalyticsBundle,
   renderCallAnalyticsDashboardHtml,
   bindCallAnalyticsDashboardEvents,
 } from '../core/crmAnalytics.js';
@@ -49,6 +43,11 @@ import {
   bindViewToggleEvents,
   renderEntityCard,
 } from '../ui/listCards.js';
+import {
+  SEARCH_DEBOUNCE_MS,
+  renderLoadMoreFooter,
+  bindProgressiveList,
+} from '../ui/lazyList.js';
 
 const CUS_PAGE_SIZE = 50;
 
@@ -70,6 +69,8 @@ const ui = {
 let searchTimer = null;
 
 const SEGMENT_STATS_CACHE = new WeakMap();
+const SALES_TAB_CACHE = new WeakMap();
+const REPORT_TAB_CACHE = new WeakMap();
 
 export function getCustomerSegmentStats(allProfiles) {
   const cached = SEGMENT_STATS_CACHE.get(allProfiles);
@@ -262,40 +263,48 @@ export function renderCustomersView(root, ctx) {
   let analyticsBundle = null;
   if (ui.subTab === 'calls') {
     const crmData = crmRepo.getData();
-    const unifiedCalls = collectUnifiedCalls(state, crmData);
-    filteredCalls = filterCallsByRange(unifiedCalls, ui.callRange);
-    analyticsBundle = {
-      rangeState: ui.callRange,
-      hourly: buildHourlyDistribution(filteredCalls),
-      weekday: buildWeekdayDistribution(filteredCalls),
-      missedReport: buildMissedCallsReport(filteredCalls, unifiedCalls),
-      operatorStats: buildOperatorStats(filteredCalls),
-      impact: buildCallToOrderImpact(filteredCalls, state.orders, crmData.om || {}, 30),
-      totalFiltered: filteredCalls.length,
-      idPrefix: 'cusca',
-    };
+    const cachedCalls = getCachedCallAnalyticsBundle(state, crmData, crmRepo.version, ui.callRange, 'cusca');
+    filteredCalls = cachedCalls.filteredCalls;
+    analyticsBundle = cachedCalls.analyticsBundle;
   }
 
+  const canImportData = hasPermission(role, 'data.view');
+  const canMsg = hasPermission(role, 'orders.message') || hasPermission(role, 'o.sms');
+  const canCrm = hasPermission(role, 'crm.view');
+
   let bodyHtml = '';
-  if (ui.subTab === 'list') bodyHtml = renderListTab(allProfiles, canEdit, canExportCsv);
-  else if (ui.subTab === 'birthdays') bodyHtml = renderBirthdaysTab(allProfiles);
-  else if (ui.subTab === 'club') bodyHtml = renderClubTab(allProfiles);
-  else if (ui.subTab === 'sales') bodyHtml = renderSalesTab(allProfiles);
+  let listCtx = null;
+  if (ui.subTab === 'list') {
+    const built = renderListTab(allProfiles, canEdit, canExportCsv, canImportData);
+    bodyHtml = built.html;
+    listCtx = built;
+  } else if (ui.subTab === 'birthdays') {
+    const built = renderBirthdaysTab(allProfiles, canMsg);
+    bodyHtml = built.html;
+    listCtx = built;
+  } else if (ui.subTab === 'club') {
+    const built = renderClubTab(allProfiles, canMsg);
+    bodyHtml = built.html;
+    listCtx = built;
+  } else if (ui.subTab === 'sales') bodyHtml = renderSalesTab(allProfiles);
   else if (ui.subTab === 'report') bodyHtml = renderReportTab(allProfiles);
-  else if (ui.subTab === 'notes') bodyHtml = renderNotesTab(allProfiles);
-  else bodyHtml = renderCallStatsTab(filteredCalls || [], analyticsBundle);
+  else if (ui.subTab === 'notes') {
+    const built = renderNotesTab(allProfiles);
+    bodyHtml = built.html;
+    listCtx = built;
+  } else bodyHtml = renderCallStatsTab(filteredCalls || [], analyticsBundle);
 
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="فضای کاری مشتری‌ها و ارتباط">
       <button type="button" class="ws-link-pill is-active" data-cus-ws="customers">👥 مشتری‌ها</button>
-      <button type="button" class="ws-link-pill" data-cus-ws="crm">💬 ارتباط با مشتری</button>
+      ${canCrm ? '<button type="button" class="ws-link-pill" data-cus-ws="crm">💬 ارتباط با مشتری</button>' : ''}
       <button type="button" class="ws-link-pill" data-cus-ws="orders">🛍️ سفارش‌ها</button>
     </div>
-    ${shortcutBar}
+    ${canCrm ? shortcutBar : ''}
     <section class="panel">
       ${subTabsBar}
     </section>
-    ${bodyHtml}
+    <div id="cus-tab-body" class="stack">${bodyHtml}</div>
   `;
 
   root.querySelectorAll('[data-cus-ws]').forEach((btn) => {
@@ -322,18 +331,91 @@ export function renderCustomersView(root, ctx) {
     });
   });
 
-  // باز کردن پروفایل بزرگ مشتری
-  root.querySelectorAll('[data-open-profile]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      if (e.target.closest('[data-tier-breakdown]')) return;
-      ctx.actions.openCustomerProfile?.(el.dataset.openProfile);
-    });
+  // رویدادهای واگذار‌شده (Event Delegation) برای پروفایل، تبریک تولد و پیام باشگاه
+  root.querySelector('#cus-tab-body')?.addEventListener('click', (e) => {
+    const bdayBtn = e.target.closest('[data-bday-msg]');
+    if (bdayBtn) {
+      const p = allProfiles.find((x) => x.phone === bdayBtn.dataset.bdayMsg);
+      if (p) ctx.actions.openMessageCenter({ phone: p.displayPhone, name: p.name, templateId: 'tpl_birthday' });
+      return;
+    }
+    const clubBtn = e.target.closest('[data-club-msg]');
+    if (clubBtn) {
+      const p = allProfiles.find((x) => x.phone === clubBtn.dataset.clubMsg);
+      if (!p) return;
+      ctx.actions.openMessageCenter({
+        phone: p.displayPhone,
+        name: p.name,
+        templateId: 'tpl_club',
+        extraContext: {
+          tier: p.tier,
+          points: faNumber(p.points),
+          nextGap:
+            p.nextTier && p.nextTier.remaining > 0
+              ? `${faNumber(p.nextTier.remaining)} امتیاز تا سطح ${p.nextTier.name}`
+              : 'بالاترین سطح باشگاه (Gold) 👑',
+          code: p.code,
+        },
+      });
+      return;
+    }
+    if (e.target.closest('[data-tier-breakdown]')) return;
+    const profEl = e.target.closest('[data-open-profile]');
+    if (profEl) {
+      ctx.actions.openCustomerProfile?.(profEl.dataset.openProfile);
+    }
   });
 
-  bindSubTabEvents(root, ctx, allProfiles, analyticsBundle);
+  bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx);
 }
 
-function renderListTab(allProfiles, canEdit, canExportCsv) {
+function renderCustomerCardHtml(p) {
+  const isVip = p.tier === 'Gold' || p.orderCount >= 3;
+  const cardTone = p.totalRemaining > 0 ? 'warn' : p.tier === 'Gold' ? 'gold' : p.isBuyer ? 'ok' : 'info';
+  const remBadge = formatCustomerRemainingBadge(p.paymentTotals);
+  return renderEntityCard({
+    tone: cardTone,
+    classes: 'clickable-card',
+    attrs: `data-open-profile="${esc(p.phone)}"`,
+    leadingHtml: `<div class="avatar-badge ${isVip ? 'vip' : ''}">${esc((p.name || 'م').trim().charAt(0) || 'م')}${isVip ? '<span class="avatar-crown" title="مشتری ویژه">👑</span>' : ''}</div>`,
+    codeHtml: `<span class="u-code-pill">#${faNumber(p.code)}</span>`,
+    titleHtml: esc(p.name),
+    badgeHtml: renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name }),
+    statusHtml: remBadge || (p.isBuyer ? `<span class="pill pill-ok">${faNumber(p.orderCount)} سفارش</span>` : '<span class="pill pill-muted">مخاطب</span>'),
+    metaItems: [
+      `<span class="ltr mono">${esc(p.displayPhone)}</span>`,
+      p.city ? `<span>📍 ${esc(p.city)}</span>` : '',
+      p.lastOrderDate ? `<span>آخرین خرید: ${displayJalali(p.lastOrderDate)}</span>` : '',
+    ],
+    financeHtml: `<div class="toolbar justify-between"><span>فروش خالص: <strong>${formatToman(p.netSales)}</strong></span><span class="toolbar gap-xs">${p.tags.slice(0, 2).map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('')}</span></div>`,
+    stripHtml: p.lapsedSubtitle ? `<div class="small pill pill-warn">🕰️ ${esc(p.lapsedSubtitle)}</div>` : '',
+  });
+}
+
+function renderCustomerTableRowHtml(p) {
+  const remBadge = formatCustomerRemainingBadge(p.paymentTotals);
+  return `<tr class="clickable-row" data-open-profile="${esc(p.phone)}">
+    <td>
+      <div class="toolbar gap-xs">
+        <strong class="u-code-pill">#${faNumber(p.code)}</strong>
+        <strong>${esc(p.name)}</strong>
+      </div>
+      <div class="small muted show-sm-only ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
+    </td>
+    <td class="col-hide-sm">
+      <span class="ltr mono">${esc(p.displayPhone)}</span>
+      <div class="small muted">${esc(p.city || '—')}</div>
+    </td>
+    <td>${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name })}</td>
+    <td>
+      <strong>${formatToman(p.netSales)}</strong>
+      <div class="small muted">${faNumber(p.orderCount)} سفارش ${remBadge}</div>
+    </td>
+    <td class="col-hide-sm small muted">${p.lastOrderDate ? displayJalali(p.lastOrderDate) : '—'}</td>
+  </tr>`;
+}
+
+function renderListTab(allProfiles, canEdit, canExportCsv, canImportData = false) {
   const compiledSearch = compileCustomerSearch(ui.query);
   const seg = ui.segment;
   const dateFrom = ui.dateFrom;
@@ -363,7 +445,7 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
 
   const viewMode = getSavedViewMode('customers', 'c');
 
-  return `
+  const html = `
     <section class="panel">
       <div class="panel-header">
         <div>
@@ -374,10 +456,10 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
         </div>
         <div class="toolbar">
           ${renderViewToggleHtml('customers', viewMode)}
-          ${ui.segment === 'churn' && filtered.length ? '<button type="button" class="btn btn-gold btn-sm" id="cus-remind-churn">⏰ یادآوری فردا برای همه</button>' : ''}
+          ${canEdit && ui.segment === 'churn' && filtered.length ? '<button type="button" class="btn btn-gold btn-sm" id="cus-remind-churn">⏰ یادآوری فردا برای همه</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-primary btn-sm" id="cus-add-contact">＋ مخاطب جدید</button>' : ''}
           ${canExportCsv ? '<button type="button" class="btn btn-sm" id="cus-export-csv">⬇️ خروجی CSV</button>' : ''}
-          <button type="button" class="btn btn-sm" id="cus-go-import">📥 وارد/صادر کردن داده</button>
+          ${canImportData ? '<button type="button" class="btn btn-sm" id="cus-go-import">📥 وارد/صادر کردن داده</button>' : ''}
         </div>
       </div>
 
@@ -415,32 +497,9 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
 
       ${
         visible.length
-          ? viewMode === 'c'
-            ? `<div class="u-card-grid">
-                ${visible
-                  .map((p) => {
-                    const isVip = p.tier === 'Gold' || p.orderCount >= 3;
-                    const cardTone = p.totalRemaining > 0 ? 'warn' : p.tier === 'Gold' ? 'gold' : p.isBuyer ? 'ok' : 'info';
-                    const remBadge = formatCustomerRemainingBadge(p.paymentTotals);
-                    return renderEntityCard({
-                      tone: cardTone,
-                      classes: 'clickable-card',
-                      attrs: `data-open-profile="${esc(p.phone)}"`,
-                      leadingHtml: `<div class="avatar-badge ${isVip ? 'vip' : ''}">${esc((p.name || 'م').trim().charAt(0) || 'م')}${isVip ? '<span class="avatar-crown" title="مشتری ویژه">👑</span>' : ''}</div>`,
-                      codeHtml: `<span class="u-code-pill">#${faNumber(p.code)}</span>`,
-                      titleHtml: esc(p.name),
-                      badgeHtml: renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name }),
-                      statusHtml: remBadge || (p.isBuyer ? `<span class="pill pill-ok">${faNumber(p.orderCount)} سفارش</span>` : '<span class="pill pill-muted">مخاطب</span>'),
-                      metaItems: [
-                        `<span class="ltr mono">${esc(p.displayPhone)}</span>`,
-                        p.city ? `<span>📍 ${esc(p.city)}</span>` : '',
-                        p.lastOrderDate ? `<span>آخرین خرید: ${displayJalali(p.lastOrderDate)}</span>` : '',
-                      ],
-                      financeHtml: `<div class="toolbar justify-between"><span>فروش خالص: <strong>${formatToman(p.netSales)}</strong></span><span class="toolbar gap-xs">${p.tags.slice(0, 2).map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('')}</span></div>`,
-                      stripHtml: p.lapsedSubtitle ? `<div class="small pill pill-warn">🕰️ ${esc(p.lapsedSubtitle)}</div>` : '',
-                    });
-                  })
-                  .join('')}
+          ? (viewMode === 'c'
+            ? `<div class="u-card-grid" id="cus-list-container">
+                ${visible.map(renderCustomerCardHtml).join('')}
               </div>`
             : `<div class="table-wrap">
                 <table class="data-table u-list-table">
@@ -453,50 +512,53 @@ function renderListTab(allProfiles, canEdit, canExportCsv) {
                       <th class="col-hide-sm">آخرین خرید</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    ${visible
-                      .map((p) => {
-                        const remBadge = formatCustomerRemainingBadge(p.paymentTotals);
-                        return `<tr class="clickable-row" data-open-profile="${esc(p.phone)}">
-                          <td>
-                            <div class="toolbar gap-xs">
-                              <strong class="u-code-pill">#${faNumber(p.code)}</strong>
-                              <strong>${esc(p.name)}</strong>
-                            </div>
-                            <div class="small muted show-sm-only ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
-                          </td>
-                          <td class="col-hide-sm">
-                            <span class="ltr mono">${esc(p.displayPhone)}</span>
-                            <div class="small muted">${esc(p.city || '—')}</div>
-                          </td>
-                          <td>${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name })}</td>
-                          <td>
-                            <strong>${formatToman(p.netSales)}</strong>
-                            <div class="small muted">${faNumber(p.orderCount)} سفارش ${remBadge}</div>
-                          </td>
-                          <td class="col-hide-sm small muted">${p.lastOrderDate ? displayJalali(p.lastOrderDate) : '—'}</td>
-                        </tr>`;
-                      })
-                      .join('')}
+                  <tbody id="cus-list-container">
+                    ${visible.map(renderCustomerTableRowHtml).join('')}
                   </tbody>
                 </table>
-              </div>`
-            + (
-              filtered.length > visible.length
-                ? `<div class="toolbar justify-end mt-3">
-                     <button type="button" class="btn btn-primary btn-sm" id="cus-load-more">
-                       نمایش بیشتر (${faNumber(filtered.length - visible.length)} مورد دیگر)
-                     </button>
-                   </div>`
-                : ''
-            )
+              </div>`)
+            + renderLoadMoreFooter({
+              buttonId: 'cus-load-more',
+              shown: visible.length,
+              total: filtered.length,
+              step: CUS_PAGE_SIZE,
+              btnClass: 'btn btn-primary btn-sm',
+              wrapClass: 'toolbar justify-end mt-3',
+            })
           : '<div class="empty-state"><strong>مشتری یا مخاطبی با این فیلتر یافت نشد.</strong></div>'
       }
     </section>
   `;
+  return { html, items: filtered, shown: visible.length, viewMode };
 }
 
-function renderBirthdaysTab(allProfiles) {
+function renderBirthdayCardHtml(p, canMsg = true) {
+  const when =
+    p.daysToBirthday === 0
+      ? 'امروز 🎉'
+      : p.daysToBirthday === 1
+        ? 'فردا'
+        : `${faNumber(p.daysToBirthday)} روز دیگر`;
+  return `
+    <article class="order-card">
+      <div class="order-card-top">
+        <div>
+          <strong>${esc(p.name)}</strong>
+          <div class="small muted">🎂 ${esc(p.birthday.mmdd)}${p.age ? ` · سن ${faNumber(p.age)}` : ''}</div>
+        </div>
+        <span class="pill ${p.daysToBirthday === 0 ? 'pill-gold' : p.daysToBirthday <= 7 ? 'pill-warn' : 'pill-muted'}">${esc(when)}</span>
+      </div>
+      <div class="toolbar justify-between">
+        ${p.birthdayCalledRecently ? '<span class="pill pill-ok">✓ تماس گرفته شد</span>' : '<span class="small muted">هنوز تماس تبریک ثبت نشده</span>'}
+        <div class="toolbar">
+          ${canMsg ? `<button type="button" class="btn btn-sm btn-gold" data-bday-msg="${esc(p.phone)}">💬 پیام تبریک</button>` : ''}
+          <button type="button" class="btn btn-sm" data-open-profile="${esc(p.phone)}">پروفایل</button>
+        </div>
+      </div>
+    </article>`;
+}
+
+function renderBirthdaysTab(allProfiles, canMsg = true) {
   const withBday = [];
   let todayCnt = 0;
   let d7Cnt = 0;
@@ -514,7 +576,7 @@ function renderBirthdaysTab(allProfiles) {
   withBday.sort((a, b) => a.daysToBirthday - b.daysToBirthday);
   const visibleBday = withBday.slice(0, ui.birthdaysLimit);
 
-  return `
+  const html = `
     <section class="kpi-grid">
       <div class="kpi-card gold-bar"><span class="kpi-label">🎂 تولد امروز</span><strong class="kpi-value">${faNumber(todayCnt)}</strong></div>
       <div class="kpi-card warn"><span class="kpi-label">۷ روز آینده</span><strong class="kpi-value">${faNumber(d7Cnt)}</strong></div>
@@ -526,51 +588,43 @@ function renderBirthdaysTab(allProfiles) {
       <h3>🎂 تقویم تولد مشتریان (مرتب بر اساس نزدیک‌ترین تولد)</h3>
       ${
         visibleBday.length
-          ? `<div class="card-grid">
-              ${visibleBday
-                .map((p) => {
-                  const when =
-                    p.daysToBirthday === 0
-                      ? 'امروز 🎉'
-                      : p.daysToBirthday === 1
-                        ? 'فردا'
-                        : `${faNumber(p.daysToBirthday)} روز دیگر`;
-                  return `
-                <article class="order-card">
-                  <div class="order-card-top">
-                    <div>
-                      <strong>${esc(p.name)}</strong>
-                      <div class="small muted">🎂 ${esc(p.birthday.mmdd)}${p.age ? ` · سن ${faNumber(p.age)}` : ''}</div>
-                    </div>
-                    <span class="pill ${p.daysToBirthday === 0 ? 'pill-gold' : p.daysToBirthday <= 7 ? 'pill-warn' : 'pill-muted'}">${esc(when)}</span>
-                  </div>
-                  <div class="toolbar justify-between">
-                    ${p.birthdayCalledRecently ? '<span class="pill pill-ok">✓ تماس گرفته شد</span>' : '<span class="small muted">هنوز تماس تبریک ثبت نشده</span>'}
-                    <div class="toolbar">
-                      <button type="button" class="btn btn-sm btn-gold" data-bday-msg="${esc(p.phone)}">💬 پیام تبریک</button>
-                      <button type="button" class="btn btn-sm" data-open-profile="${esc(p.phone)}">پروفایل</button>
-                    </div>
-                  </div>
-                </article>`;
-                })
-                .join('')}
+          ? `<div class="card-grid" id="cus-bday-container">
+              ${visibleBday.map((p) => renderBirthdayCardHtml(p, canMsg)).join('')}
             </div>`
-            + (
-              withBday.length > visibleBday.length
-                ? `<div class="toolbar justify-end mt-3">
-                     <button type="button" class="btn btn-primary btn-sm" id="cus-bday-more">
-                       نمایش بیشتر (${faNumber(withBday.length - visibleBday.length)} مورد دیگر)
-                     </button>
-                   </div>`
-                : ''
-            )
+            + renderLoadMoreFooter({
+              buttonId: 'cus-bday-more',
+              shown: visibleBday.length,
+              total: withBday.length,
+              step: CUS_PAGE_SIZE,
+              btnClass: 'btn btn-primary btn-sm',
+              wrapClass: 'toolbar justify-end mt-3',
+            })
           : '<div class="empty-state"><strong>تاریخ تولدی ثبت نشده است.</strong></div>'
       }
     </section>
   `;
+  return { html, items: withBday, shown: visibleBday.length, canMsg };
 }
 
-function renderClubTab(allProfiles) {
+function renderClubRowHtml(p, rankIdx, canMsg = true) {
+  return `
+    <tr>
+      <td><strong>#${faNumber(rankIdx + 1)}</strong></td>
+      <td><strong>${esc(p.name)}</strong><div class="small muted ltr">${esc(p.displayPhone)}</div></td>
+      <td>${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, customerName: p.name })}</td>
+      <td><strong>${faNumber(p.points)}</strong></td>
+      <td>${faNumber(p.orderCount)}</td>
+      <td>${formatToman(p.netSales)}</td>
+      <td>
+        <div class="toolbar">
+          ${canMsg ? `<button type="button" class="btn btn-sm btn-gold" data-club-msg="${esc(p.phone)}">🏅 پیام امتیاز</button>` : ''}
+          <button type="button" class="btn btn-sm" data-open-profile="${esc(p.phone)}">پروفایل</button>
+        </div>
+      </td>
+    </tr>`;
+}
+
+function renderClubTab(allProfiles, canMsg = true) {
   const buyers = [];
   let goldCnt = 0;
   let proCnt = 0;
@@ -588,7 +642,7 @@ function renderClubTab(allProfiles) {
   const filtered = ui.clubTier === 'all' ? buyers : buyers.filter((p) => p.tier === ui.clubTier);
   const visible = filtered.slice(0, ui.clubLimit);
 
-  return `
+  const html = `
     <section class="kpi-grid">
       <button type="button" class="kpi-card gold-bar" data-club-tier="Gold">
         <span class="kpi-label">👑 سطح Gold (بالای ۱۰۰ امتیاز)</span>
@@ -619,68 +673,58 @@ function renderClubTab(allProfiles) {
           <thead>
             <tr><th>رتبه</th><th>مشتری</th><th>سطح</th><th>امتیاز</th><th>خرید غیرلغو</th><th>فروش خالص</th><th>عملیات</th></tr>
           </thead>
-          <tbody>
-            ${visible
-              .map(
-                (p, idx) => `
-              <tr>
-                <td><strong>#${faNumber(idx + 1)}</strong></td>
-                <td><strong>${esc(p.name)}</strong><div class="small muted ltr">${esc(p.displayPhone)}</div></td>
-                <td>${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, customerName: p.name })}</td>
-                <td><strong>${faNumber(p.points)}</strong></td>
-                <td>${faNumber(p.orderCount)}</td>
-                <td>${formatToman(p.netSales)}</td>
-                <td>
-                  <div class="toolbar">
-                    <button type="button" class="btn btn-sm btn-gold" data-club-msg="${esc(p.phone)}">🏅 پیام امتیاز</button>
-                    <button type="button" class="btn btn-sm" data-open-profile="${esc(p.phone)}">پروفایل</button>
-                  </div>
-                </td>
-              </tr>`
-              )
-              .join('')}
+          <tbody id="cus-club-container">
+            ${visible.map((p, idx) => renderClubRowHtml(p, idx, canMsg)).join('')}
           </tbody>
         </table>
       </div>
-      ${
-        filtered.length > visible.length
-          ? `<div class="toolbar justify-end mt-2">
-               <button type="button" class="btn btn-primary btn-sm" id="club-load-more">نمایش بیشتر</button>
-             </div>`
-          : ''
-      }
+      ${renderLoadMoreFooter({
+        buttonId: 'club-load-more',
+        shown: visible.length,
+        total: filtered.length,
+        step: CUS_PAGE_SIZE,
+        btnClass: 'btn btn-primary btn-sm',
+        wrapClass: 'toolbar justify-end mt-2',
+      })}
     </section>
   `;
+  return { html, items: filtered, shown: visible.length, canMsg };
 }
 
 function renderSalesTab(allProfiles) {
-  let gross = 0;
-  let returns = 0;
-  let net = 0;
-  let costs = 0;
-  const payMap = new Map();
-  const prodMap = new Map();
-  for (let i = 0; i < allProfiles.length; i += 1) {
-    const p = allProfiles[i];
-    gross += p.grossSales;
-    returns += p.totalReturns;
-    net += p.netSales;
-    costs += p.totalCosts;
-    for (let j = 0; j < p.orders.length; j += 1) {
-      const o = p.orders[j];
-      if (o.om.cancelled) continue;
-      const lbl = OM_PAYMENT_LABELS[o.om.payment] || 'ثبت‌نشده';
-      payMap.set(lbl, (payMap.get(lbl) || 0) + o.amountToman);
-      if (o.product) prodMap.set(o.product, (prodMap.get(o.product) || 0) + 1);
+  let cached = SALES_TAB_CACHE.get(allProfiles);
+  if (!cached) {
+    let gross = 0;
+    let returns = 0;
+    let net = 0;
+    let costs = 0;
+    const payMap = new Map();
+    const prodMap = new Map();
+    for (let i = 0; i < allProfiles.length; i += 1) {
+      const p = allProfiles[i];
+      gross += p.grossSales;
+      returns += p.totalReturns;
+      net += p.netSales;
+      costs += p.totalCosts;
+      for (let j = 0; j < p.orders.length; j += 1) {
+        const o = p.orders[j];
+        if (o.om.cancelled) continue;
+        const lbl = OM_PAYMENT_LABELS[o.om.payment] || 'ثبت‌نشده';
+        payMap.set(lbl, (payMap.get(lbl) || 0) + o.amountToman);
+        if (o.product) prodMap.set(o.product, (prodMap.get(o.product) || 0) + 1);
+      }
     }
+    const payBars = Array.from(payMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, value]) => ({ label, value, display: formatToman(value) }));
+    const prodBars = Array.from(prodMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([label, value]) => ({ label, value, display: `${faNumber(value)} عدد` }));
+    cached = { gross, returns, net, costs, payBars, prodBars };
+    SALES_TAB_CACHE.set(allProfiles, cached);
   }
-  const payBars = Array.from(payMap.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([label, value]) => ({ label, value, display: formatToman(value) }));
-  const prodBars = Array.from(prodMap.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8)
-    .map(([label, value]) => ({ label, value, display: `${faNumber(value)} عدد` }));
+  const { gross, returns, net, costs, payBars, prodBars } = cached;
 
   return `
     <section class="kpi-grid">
@@ -697,21 +741,27 @@ function renderSalesTab(allProfiles) {
 }
 
 function renderReportTab(allProfiles) {
-  const { segCounts: cachedSegCounts } = getCustomerSegmentStats(allProfiles);
-  const segCounts = SEGMENT_CHIPS.filter((c) => c.key !== 'all')
-    .map((c) => {
-      const cnt = cachedSegCounts[c.key] || 0;
-      return { label: c.label, value: cnt, display: `${faNumber(cnt)} نفر` };
-    })
-    .filter((x) => x.value > 0);
+  let cached = REPORT_TAB_CACHE.get(allProfiles);
+  if (!cached) {
+    const { segCounts: cachedSegCounts } = getCustomerSegmentStats(allProfiles);
+    const segCounts = SEGMENT_CHIPS.filter((c) => c.key !== 'all')
+      .map((c) => {
+        const cnt = cachedSegCounts[c.key] || 0;
+        return { label: c.label, value: cnt, display: `${faNumber(cnt)} نفر` };
+      })
+      .filter((x) => x.value > 0);
 
-  const srcMap = new Map();
-  for (const p of allProfiles) {
-    for (const s of p.sources) srcMap.set(s, (srcMap.get(s) || 0) + 1);
+    const srcMap = new Map();
+    for (const p of allProfiles) {
+      for (const s of p.sources) srcMap.set(s, (srcMap.get(s) || 0) + 1);
+    }
+    const srcBars = Array.from(srcMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, value]) => ({ label, value, display: `${faNumber(value)} پروفایل` }));
+    cached = { segCounts, srcBars };
+    REPORT_TAB_CACHE.set(allProfiles, cached);
   }
-  const srcBars = Array.from(srcMap.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([label, value]) => ({ label, value, display: `${faNumber(value)} پروفایل` }));
+  const { segCounts, srcBars } = cached;
 
   return `
     <div class="two-col">
@@ -719,6 +769,21 @@ function renderReportTab(allProfiles) {
       <section class="panel"><h3>🗂️ توزیع منابع اطلاعات (بیت‌ماسک)</h3>${renderBarList(srcBars, 'ok')}</section>
     </div>
   `;
+}
+
+function renderNoteCardHtml(it) {
+  return `
+    <article class="order-card">
+      <div class="order-card-top">
+        <div>
+          <strong>${esc(it.name)}</strong>
+          <span class="pill pill-info">${esc(it.kind)}</span>
+          ${it.date ? `<span class="small muted">${displayJalali(it.date)}</span>` : ''}
+        </div>
+        <button type="button" class="btn btn-sm" data-open-profile="${esc(it.phone)}">باز کردن پروفایل</button>
+      </div>
+      <p class="small">${esc(it.text)}</p>
+    </article>`;
 }
 
 function renderNotesTab(allProfiles) {
@@ -732,42 +797,27 @@ function renderNotesTab(allProfiles) {
   }
   const visibleItems = items.slice(0, ui.notesLimit);
 
-  return `
+  const html = `
     <section class="panel">
       <h3>📝 همه یادداشت‌ها و پیشنهادهای مشتریان (${faNumber(items.length)})</h3>
       ${
         visibleItems.length
-          ? `<div class="stack">
-              ${visibleItems
-                .map(
-                  (it) => `
-                <article class="order-card">
-                  <div class="order-card-top">
-                    <div>
-                      <strong>${esc(it.name)}</strong>
-                      <span class="pill pill-info">${esc(it.kind)}</span>
-                      ${it.date ? `<span class="small muted">${displayJalali(it.date)}</span>` : ''}
-                    </div>
-                    <button type="button" class="btn btn-sm" data-open-profile="${esc(it.phone)}">باز کردن پروفایل</button>
-                  </div>
-                  <p class="small">${esc(it.text)}</p>
-                </article>`
-                )
-                .join('')}
+          ? `<div class="stack" id="cus-notes-container">
+              ${visibleItems.map(renderNoteCardHtml).join('')}
             </div>`
-            + (
-              items.length > visibleItems.length
-                ? `<div class="toolbar justify-end mt-3">
-                     <button type="button" class="btn btn-primary btn-sm" id="cus-notes-more">
-                       نمایش بیشتر (${faNumber(items.length - visibleItems.length)} مورد دیگر)
-                     </button>
-                   </div>`
-                : ''
-            )
+            + renderLoadMoreFooter({
+              buttonId: 'cus-notes-more',
+              shown: visibleItems.length,
+              total: items.length,
+              step: CUS_PAGE_SIZE,
+              btnClass: 'btn btn-primary btn-sm',
+              wrapClass: 'toolbar justify-end mt-3',
+            })
           : '<div class="empty-state"><strong>یادداشتی ثبت نشده است.</strong></div>'
       }
     </section>
   `;
+  return { html, items, shown: visibleItems.length };
 }
 
 function renderCallStatsTab(filteredCalls, analyticsBundle) {
@@ -789,7 +839,7 @@ function renderCallStatsTab(filteredCalls, analyticsBundle) {
   `;
 }
 
-function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
+function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = null) {
   attachJalaliPickers(root);
   bindViewToggleEvents(root, 'customers', () => renderCustomersView(root, ctx));
   if (ui.subTab === 'calls' && analyticsBundle) {
@@ -801,7 +851,7 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
     });
   }
 
-  // جستجو با تأخیر ۲۰۰ms و حفظ مکان‌نما (بخش ۱۰)
+  // جستجو با تأخیر ۲۵۰ms و حفظ مکان‌نما
   const searchEl = root.querySelector('#cus-search');
   searchEl?.addEventListener('input', (e) => {
     const val = e.target.value;
@@ -816,7 +866,7 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
         next.focus();
         next.setSelectionRange(pos, pos);
       }
-    }, 200);
+    }, SEARCH_DEBOUNCE_MS);
   });
 
   root.querySelector('#cus-sort')?.addEventListener('change', (e) => {
@@ -840,20 +890,78 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
     });
   });
 
-  root.querySelector('#cus-load-more')?.addEventListener('click', () => {
-    ui.limit += CUS_PAGE_SIZE;
-    renderCustomersView(root, ctx);
-  });
-
-  root.querySelector('#cus-bday-more')?.addEventListener('click', () => {
-    ui.birthdaysLimit += CUS_PAGE_SIZE;
-    renderCustomersView(root, ctx);
-  });
-
-  root.querySelector('#cus-notes-more')?.addEventListener('click', () => {
-    ui.notesLimit += CUS_PAGE_SIZE;
-    renderCustomersView(root, ctx);
-  });
+  // بارگذاری تدریجی با اسکرول و دکمه «نمایش ۵۰ تای بعدی» بدون بازسازی کل صفحه
+  if (ui.subTab === 'list' && listCtx) {
+    bindProgressiveList({
+      root,
+      buttonSelector: '#cus-load-more',
+      items: listCtx.items,
+      initialShown: listCtx.shown,
+      step: CUS_PAGE_SIZE,
+      onLimitChange: (n) => {
+        ui.limit = n;
+      },
+      onAppendSlice: (slice) => {
+        const box = root.querySelector('#cus-list-container');
+        if (!box) return;
+        const html = slice
+          .map(listCtx.viewMode === 'c' ? renderCustomerCardHtml : renderCustomerTableRowHtml)
+          .join('');
+        box.insertAdjacentHTML('beforeend', html);
+      },
+    });
+  } else if (ui.subTab === 'birthdays' && listCtx) {
+    bindProgressiveList({
+      root,
+      buttonSelector: '#cus-bday-more',
+      items: listCtx.items,
+      initialShown: listCtx.shown,
+      step: CUS_PAGE_SIZE,
+      onLimitChange: (n) => {
+        ui.birthdaysLimit = n;
+      },
+      onAppendSlice: (slice) => {
+        root.querySelector('#cus-bday-container')?.insertAdjacentHTML(
+          'beforeend',
+          slice.map((p) => renderBirthdayCardHtml(p, listCtx.canMsg)).join('')
+        );
+      },
+    });
+  } else if (ui.subTab === 'club' && listCtx) {
+    bindProgressiveList({
+      root,
+      buttonSelector: '#club-load-more',
+      items: listCtx.items,
+      initialShown: listCtx.shown,
+      step: CUS_PAGE_SIZE,
+      onLimitChange: (n) => {
+        ui.clubLimit = n;
+      },
+      onAppendSlice: (slice, prevShown) => {
+        root.querySelector('#cus-club-container')?.insertAdjacentHTML(
+          'beforeend',
+          slice.map((p, idx) => renderClubRowHtml(p, prevShown + idx, listCtx.canMsg)).join('')
+        );
+      },
+    });
+  } else if (ui.subTab === 'notes' && listCtx) {
+    bindProgressiveList({
+      root,
+      buttonSelector: '#cus-notes-more',
+      items: listCtx.items,
+      initialShown: listCtx.shown,
+      step: CUS_PAGE_SIZE,
+      onLimitChange: (n) => {
+        ui.notesLimit = n;
+      },
+      onAppendSlice: (slice) => {
+        root.querySelector('#cus-notes-container')?.insertAdjacentHTML(
+          'beforeend',
+          slice.map(renderNoteCardHtml).join('')
+        );
+      },
+    });
+  }
 
   // یادآوری فردا برای همه مشتریان در خطر ریزش (بخش ۸)
   root.querySelector('#cus-remind-churn')?.addEventListener('click', () => {
@@ -890,45 +998,11 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle) {
     ctx.actions.openDataBackupSection?.('migration');
   });
 
-  // دکمه‌های پیام تبریک تولد و باشگاه
-  root.querySelectorAll('[data-bday-msg]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = allProfiles.find((x) => x.phone === btn.dataset.bdayMsg);
-      if (p) ctx.actions.openMessageCenter({ phone: p.displayPhone, name: p.name, templateId: 'tpl_birthday' });
-    });
-  });
-
   root.querySelectorAll('[data-club-tier]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.clubTier = btn.dataset.clubTier;
       ui.clubLimit = CUS_PAGE_SIZE;
       renderCustomersView(root, ctx);
-    });
-  });
-
-  root.querySelector('#club-load-more')?.addEventListener('click', () => {
-    ui.clubLimit += CUS_PAGE_SIZE;
-    renderCustomersView(root, ctx);
-  });
-
-  root.querySelectorAll('[data-club-msg]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = allProfiles.find((x) => x.phone === btn.dataset.clubMsg);
-      if (!p) return;
-      ctx.actions.openMessageCenter({
-        phone: p.displayPhone,
-        name: p.name,
-        templateId: 'tpl_club',
-        extraContext: {
-          tier: p.tier,
-          points: faNumber(p.points),
-          nextGap:
-            p.nextTier && p.nextTier.remaining > 0
-              ? `${faNumber(p.nextTier.remaining)} امتیاز تا سطح ${p.nextTier.name}`
-              : 'بالاترین سطح باشگاه (Gold) 👑',
-          code: p.code,
-        },
-      });
     });
   });
 }
@@ -953,15 +1027,26 @@ function openNewContactModal(ctx) {
       </form>
     `,
     onMount(body, close) {
+      let submitting = false;
       body.querySelector('#nc-cancel')?.addEventListener('click', close);
       body.querySelector('#nc-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
+        if (submitting) return;
+        const name = cleanText(body.querySelector('#nc-name').value, 80);
+        if (!name) {
+          showToast('نام و نام خانوادگی مشتری الزامی است.', 'bad');
+          body.querySelector('#nc-name')?.focus();
+          return;
+        }
         const phone = toCanonicalPhone(body.querySelector('#nc-phone').value);
         if (!phone) {
           showToast('شماره موبایل معتبر ایران (۱۱ رقمی با ۰۹) وارد کنید.', 'bad');
+          body.querySelector('#nc-phone')?.focus();
           return;
         }
-        const name = cleanText(body.querySelector('#nc-name').value, 80);
+        submitting = true;
+        const submitBtn = body.querySelector('#nc-form button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
         const city = cleanText(body.querySelector('#nc-city').value, 50);
         const instagram = cleanText(body.querySelector('#nc-ig').value, 50).replace(/^@+/, '');
         const note = cleanText(body.querySelector('#nc-note').value, 500);

@@ -7,14 +7,22 @@ import { faNumber, formatToman, normalizePhone, displayJalali } from '../core/ja
 import { ordersMetaRepo, WORK_STATUSES, SHIP_STATUSES } from '../core/ordersEngine.js';
 import { crmRepo } from '../core/crmEngine.js';
 import { renderBarList } from '../ui/feedback.js';
+import { VersionedComputeCache, buildDataVersionKey } from '../core/versionedCache.js';
+import { createDebouncer, SEARCH_DEBOUNCE_MS } from '../ui/lazyList.js';
 
 let rangeFrom = '';
 let rangeTo = '';
 
-let ANALYTICS_CACHE = { key: '', value: null };
+const ANALYTICS_CACHE = new VersionedComputeCache(16);
+const rangeDebouncer = createDebouncer(SEARCH_DEBOUNCE_MS);
+const JALALI_DATE_RX = /^\d{4}\/\d{2}\/\d{2}$/;
 
 export function clearAnalyticsCache() {
-  ANALYTICS_CACHE = { key: '', value: null };
+  ANALYTICS_CACHE.clear();
+}
+
+export function getAnalyticsCacheStats() {
+  return ANALYTICS_CACHE.stats();
 }
 
 /**
@@ -141,23 +149,17 @@ export function computeAnalyticsSummary(enrichedOrders, calls = [], from = '', t
 export function renderAnalyticsView(root, ctx) {
   const state = ctx.store.getState();
   const { enriched } = ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev);
-  const cacheKey = [
+  const versionKey = buildDataVersionKey([
     state.rev,
     ordersMetaRepo.version,
     crmRepo.version,
     state.orders.length,
     state.calls.length,
-    rangeFrom,
-    rangeTo,
-  ].join('|');
-
-  let stats;
-  if (ANALYTICS_CACHE.key === cacheKey && ANALYTICS_CACHE.value) {
-    stats = ANALYTICS_CACHE.value;
-  } else {
-    stats = computeAnalyticsSummary(enriched, state.calls, rangeFrom, rangeTo);
-    ANALYTICS_CACHE = { key: cacheKey, value: stats };
-  }
+  ]);
+  const rangeKey = `${rangeFrom}|${rangeTo}`;
+  const stats = ANALYTICS_CACHE.getOrCompute(versionKey, rangeKey, () =>
+    computeAnalyticsSummary(enriched, state.calls, rangeFrom, rangeTo)
+  );
 
   const {
     validCount,
@@ -367,15 +369,33 @@ export function renderAnalyticsView(root, ctx) {
     });
   });
 
-  root.querySelector('#an-from')?.addEventListener('change', (e) => {
+  const fromInp = root.querySelector('#an-from');
+  const toInp = root.querySelector('#an-to');
+  const scheduleDateFilter = () => {
+    rangeDebouncer.run(() => {
+      const f = (fromInp?.value || '').trim();
+      const t = (toInp?.value || '').trim();
+      if ((f && !JALALI_DATE_RX.test(f)) || (t && !JALALI_DATE_RX.test(t))) return;
+      if (f === rangeFrom && t === rangeTo) return;
+      rangeFrom = f;
+      rangeTo = t;
+      renderAnalyticsView(root, ctx);
+    });
+  };
+  fromInp?.addEventListener('input', scheduleDateFilter);
+  toInp?.addEventListener('input', scheduleDateFilter);
+  fromInp?.addEventListener('change', (e) => {
+    rangeDebouncer.cancel();
     rangeFrom = e.target.value.trim();
     renderAnalyticsView(root, ctx);
   });
-  root.querySelector('#an-to')?.addEventListener('change', (e) => {
+  toInp?.addEventListener('change', (e) => {
+    rangeDebouncer.cancel();
     rangeTo = e.target.value.trim();
     renderAnalyticsView(root, ctx);
   });
   root.querySelector('#an-reset')?.addEventListener('click', () => {
+    rangeDebouncer.cancel();
     rangeFrom = '';
     rangeTo = '';
     renderAnalyticsView(root, ctx);

@@ -29,6 +29,17 @@ import {
   orderAmountToman,
 } from './crmEngine.js';
 import { openDialog } from '../ui/feedback.js';
+import { VersionedComputeCache, buildDataVersionKey } from './versionedCache.js';
+
+const CALL_ANALYTICS_CACHE = new VersionedComputeCache(16);
+
+export function clearCallAnalyticsCache() {
+  CALL_ANALYTICS_CACHE.clear();
+}
+
+export function getCallAnalyticsCacheStats() {
+  return CALL_ANALYTICS_CACHE.stats();
+}
 
 const WEEKDAY_LABELS = Object.freeze([
   'شنبه',
@@ -852,4 +863,59 @@ export function bindCallAnalyticsDashboardEvents(
     });
   });
 }
+
+/**
+ * کش نسخه‌محور برای تمام تحلیل‌های تماس‌ها (ساعتی، روز هفته، بی‌پاسخ‌ها، عملکرد اپراتورها، اثر بر فروش)
+ * فقط وقتی rev، طول سفارش‌ها/تماس‌ها یا نسخه crm تغییر کند دوباره محاسبه می‌شود.
+ */
+export function getCachedCallAnalyticsBundle(
+  state,
+  crmData,
+  crmVersion,
+  rangeState,
+  idPrefix = 'crmca'
+) {
+  const verKey = buildDataVersionKey([
+    state?.rev,
+    state?.orders?.length || 0,
+    state?.calls?.length || 0,
+    crmVersion ?? '',
+    crmData?.pbxCalls?.length || 0,
+    toJalaliISO(),
+  ]);
+  const unifiedCalls = CALL_ANALYTICS_CACHE.getOrCompute(verKey, 'unifiedCalls', () =>
+    collectUnifiedCalls(state, crmData)
+  );
+  const rangeKey = buildDataVersionKey([
+    'range',
+    rangeState?.preset || '30d',
+    rangeState?.from || '',
+    rangeState?.to || '',
+  ]);
+  const computed = CALL_ANALYTICS_CACHE.getOrCompute(verKey, rangeKey, () => {
+    const filteredCalls = filterCallsByRange(unifiedCalls, rangeState);
+    return {
+      filteredCalls,
+      hourly: buildHourlyDistribution(filteredCalls),
+      weekday: buildWeekdayDistribution(filteredCalls),
+      missedReport: buildMissedCallsReport(filteredCalls, unifiedCalls),
+      operatorStats: buildOperatorStats(filteredCalls),
+      impact: buildCallToOrderImpact(filteredCalls, state?.orders || [], crmData?.om || {}, 30),
+    };
+  });
+  return {
+    filteredCalls: computed.filteredCalls,
+    analyticsBundle: {
+      rangeState,
+      hourly: computed.hourly,
+      weekday: computed.weekday,
+      missedReport: computed.missedReport,
+      operatorStats: computed.operatorStats,
+      impact: computed.impact,
+      totalFiltered: computed.filteredCalls.length,
+      idPrefix,
+    },
+  };
+}
+
 

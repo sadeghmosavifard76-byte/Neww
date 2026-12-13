@@ -14,8 +14,9 @@
 
 import { cleanText, safeJsonParse, sanitizeCsvCell, sha256Hex, hasPermission } from './security.js';
 import { toLatinDigits, faNumber, faOrderCode, toJalaliISO, normalizePersian, jalaliToGregorian } from './jalali.js';
-import { crmRepo, orderAmountToman, detectPaymentMethod, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone } from './crmEngine.js';
+import { crmRepo, orderAmountToman, detectPaymentMethod, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone, detectColorAndSize } from './crmEngine.js';
 import { calculateOrderPaymentStatus } from './paymentStatus.js';
+import { buildDataVersionKey } from './versionedCache.js';
 
 const ACC_STORAGE_KEY = 'emperor_acc_v5';
 const MAX_SAFE_TOMAN = 50_000_000_000; // سقف منطقی ۵۰ میلیارد تومان برای هر ردیف
@@ -2645,54 +2646,94 @@ export function getAccountingContextHelpers() {
  * ۱۲. کش هوشمند محاسبات سنگین حسابداری بر اساس rev و بازه تاریخ
  * ============================================================================ */
 
-let ACC_BUNDLE_CACHE = {
-  baseKey: '',
-  activeOrders: null,
-  autoApproxBp: 5500,
-  ordersByYm: null,
-  sellersList: null,
-  suppliersList: null,
-  receivables: null,
-  ltvList: null,
-  summaryMap: new Map(),
-  monthlyMap: new Map(),
-};
+const PAY_LABEL_MAP = Object.fromEntries(PAYMENT_METHOD_KEYS.map((p) => [p.key, p.label]));
 
-export function clearAccountingCache() {
-  ACC_BUNDLE_CACHE = {
+function createEmptyAccCache() {
+  return {
     baseKey: '',
     activeOrders: null,
     autoApproxBp: 5500,
     ordersByYm: null,
+    finByOrderId: null,
     sellersList: null,
     suppliersList: null,
     receivables: null,
     ltvList: null,
+    supplierLedgers: null,
+    accountBalances: null,
+    returnReasons: null,
     summaryMap: new Map(),
     monthlyMap: new Map(),
+    alertsMap: new Map(),
+    ledgerMap: new Map(),
+    summaryExtrasMap: new Map(),
+    reportsMap: new Map(),
   };
+}
+
+let ACC_BUNDLE_CACHE = createEmptyAccCache();
+let ACC_CACHE_HITS = 0;
+let ACC_CACHE_MISSES = 0;
+
+export function clearAccountingCache() {
+  ACC_BUNDLE_CACHE = createEmptyAccCache();
+  ACC_CACHE_HITS = 0;
+  ACC_CACHE_MISSES = 0;
+}
+
+export function getAccountingCacheStats() {
+  return {
+    baseKey: ACC_BUNDLE_CACHE.baseKey,
+    hits: ACC_CACHE_HITS,
+    misses: ACC_CACHE_MISSES,
+    summaryCount: ACC_BUNDLE_CACHE.summaryMap.size,
+    monthlyCount: ACC_BUNDLE_CACHE.monthlyMap.size,
+    reportsCount: ACC_BUNDLE_CACHE.reportsMap.size,
+    ledgerCount: ACC_BUNDLE_CACHE.ledgerMap.size,
+  };
+}
+
+function setBoundedMap(map, key, val, limit = 24) {
+  if (map.size >= limit && !map.has(key)) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+  map.set(key, val);
+  return val;
 }
 
 function buildAccountingBaseKey({ orders, rev, accData }) {
   const len = Array.isArray(orders) ? orders.length : 0;
   const finCount = accData?.orderFin ? Object.keys(accData.orderFin).length : 0;
   const expCount = Array.isArray(accData?.expenses) ? accData.expenses.length : 0;
-  return [
+  const payCount = Array.isArray(accData?.payments) ? accData.payments.length : 0;
+  const chqCount = Array.isArray(accData?.cheques) ? accData.cheques.length : 0;
+  const accCount = Array.isArray(accData?.accounts) ? accData.accounts.length : 0;
+  const supCount = Array.isArray(accData?.suppliers) ? accData.suppliers.length : 0;
+  const jrnCount = Array.isArray(accData?.journal) ? accData.journal.length : 0;
+  return buildDataVersionKey([
     rev ?? '',
     len,
     accRepo.version,
     crmRepo.version,
     finCount,
     expCount,
+    payCount,
+    chqCount,
+    accCount,
+    supCount,
+    jrnCount,
     toJalaliISO(),
-  ].join('|');
+  ]);
 }
 
 function ensureAccountingBase({ orders, rev, accData, omMap }) {
   const baseKey = buildAccountingBaseKey({ orders, rev, accData });
   if (ACC_BUNDLE_CACHE.baseKey === baseKey && ACC_BUNDLE_CACHE.activeOrders) {
+    ACC_CACHE_HITS += 1;
     return ACC_BUNDLE_CACHE;
   }
+  ACC_CACHE_MISSES += 1;
 
   const activeOrders = [];
   const ordersByYm = new Map();
@@ -2746,6 +2787,7 @@ function ensureAccountingBase({ orders, rev, accData, omMap }) {
   }
 
   ACC_BUNDLE_CACHE = {
+    ...createEmptyAccCache(),
     baseKey,
     activeOrders,
     autoApproxBp,
@@ -2753,10 +2795,6 @@ function ensureAccountingBase({ orders, rev, accData, omMap }) {
     finByOrderId,
     sellersList: Array.from(sellersSet),
     suppliersList: Array.from(suppliersSet),
-    receivables: null,
-    ltvList: null,
-    summaryMap: new Map(),
-    monthlyMap: new Map(),
   };
   return ACC_BUNDLE_CACHE;
 }
@@ -2780,8 +2818,8 @@ function applyDeductCommissionToggle(monthlyBase, deductCommission) {
 
 /**
  * دریافت نتایج کش‌شده محاسبات حسابداری برای یک بازه تاریخ و rev.
- * محاسبه‌های مستقل از فیلتر (autoApproxBp، مطالبات، LTV، لیست فروشندگان/تأمین‌کنندگان)
- * فقط یک‌بار به ازای هر تغییر داده حساب می‌شوند و با تغییر فیلتر یا تب دوباره اجرا نمی‌شوند.
+ * محاسبه‌های سنگین فقط یک‌بار به ازای هر شماره‌ی نسخه‌ی داده (rev + accRepo.version + crmRepo.version)
+ * محاسبه می‌شوند و با جابه‌جایی بین تب‌ها یا فیلترهای قبلی دوباره اجرا نمی‌شوند.
  */
 export function getCachedAccountingBundle({
   orders,
@@ -2795,6 +2833,13 @@ export function getCachedAccountingBundle({
   includeMonthly = false,
   includeReceivables = false,
   includeLtv = false,
+  includeAlerts = false,
+  includeSuppliers = false,
+  includeAccountBalances = false,
+  includeLedger = false,
+  includeReports = false,
+  includeSummaryExtras = false,
+  breakdownDim = '',
 }) {
   const base = ensureAccountingBase({ orders, rev, accData, omMap });
   const pre = {
@@ -2831,23 +2876,116 @@ export function getCachedAccountingBundle({
         ? { activeOrders: base.activeOrders, autoApproxBp: base.autoApproxBp, candidateOrders: monthBucket, skipDateCheck: true, finByOrderId: base.finByOrderId }
         : { activeOrders: base.activeOrders, autoApproxBp: base.autoApproxBp, finByOrderId: base.finByOrderId },
     });
-    if (base.summaryMap.size >= 24) {
-      const firstKey = base.summaryMap.keys().next().value;
-      base.summaryMap.delete(firstKey);
-    }
-    base.summaryMap.set(filterKey, summary);
+    setBoundedMap(base.summaryMap, filterKey, summary, 24);
   }
 
   let receivables = base.receivables;
-  if (includeReceivables && !receivables) {
+  if ((includeReceivables || includeAlerts) && !receivables) {
     receivables = Reports.computeReceivables(base.activeOrders, accData, omMap, pre);
     base.receivables = receivables;
   }
 
   let ltvList = base.ltvList;
-  if (includeLtv && !ltvList) {
+  if ((includeLtv || includeAlerts || includeReports) && !ltvList) {
     ltvList = Reports.computeCustomerLtv(base.activeOrders, accData, omMap, cxMap, pre);
     base.ltvList = ltvList;
+  }
+
+  let alertsAndInsights = null;
+  if (includeAlerts) {
+    alertsAndInsights = base.alertsMap.get(filterKey);
+    if (!alertsAndInsights) {
+      alertsAndInsights = setBoundedMap(
+        base.alertsMap,
+        filterKey,
+        Reports.buildAlertsAndInsights(summary, accData, receivables, ltvList),
+        24
+      );
+    }
+  }
+
+  let supplierLedgers = base.supplierLedgers;
+  if (includeSuppliers && !supplierLedgers) {
+    supplierLedgers = Reports.computeSupplierLedgers(base.activeOrders, accData, omMap);
+    base.supplierLedgers = supplierLedgers;
+  }
+
+  let accountBalances = base.accountBalances;
+  if (includeAccountBalances && !accountBalances) {
+    accountBalances = Reports.computeAccountBalances(base.activeOrders, accData, omMap);
+    base.accountBalances = accountBalances;
+  }
+
+  let returnReasons = base.returnReasons;
+  if (includeReports && !returnReasons) {
+    returnReasons = Calc.buildReturnReasonsReport(base.activeOrders, accData, omMap);
+    base.returnReasons = returnReasons;
+  }
+
+  let ledgerData = null;
+  if (includeLedger) {
+    ledgerData = base.ledgerMap.get(filterKey);
+    if (!ledgerData) {
+      const entries = Ledger.buildAutoEntries(summary, accData);
+      const trialBalance = Ledger.computeTrialBalance(entries);
+      ledgerData = setBoundedMap(base.ledgerMap, filterKey, { entries, trialBalance }, 16);
+    }
+  }
+
+  let summaryExtras = null;
+  let profitBreakdown = null;
+  if (includeSummaryExtras || breakdownDim) {
+    summaryExtras = base.summaryExtrasMap.get(filterKey);
+    if (!summaryExtras) {
+      const paySplit = Calc.buildPaymentMethodSplit(summary.rows);
+      const sellerCommissions = Calc.calculateSellerCommissions(summary.rows, accData.settings);
+      const totalSellerComm = sellerCommissions.reduce((acc, c) => acc + c.commission, 0);
+      summaryExtras = setBoundedMap(
+        base.summaryExtrasMap,
+        filterKey,
+        {
+          paySplit,
+          sellerCommissions,
+          totalSellerComm,
+          breakdowns: new Map(),
+        },
+        24
+      );
+    }
+    if (breakdownDim) {
+      profitBreakdown = summaryExtras.breakdowns.get(breakdownDim);
+      if (!profitBreakdown) {
+        profitBreakdown = Calc.buildProfitBreakdown(summary.rows, breakdownDim);
+        summaryExtras.breakdowns.set(breakdownDim, profitBreakdown);
+      }
+    }
+  }
+
+  let reportsGroups = null;
+  if (includeReports) {
+    reportsGroups = base.reportsMap.get(filterKey);
+    if (!reportsGroups) {
+      const commissions = summaryExtras?.sellerCommissions
+        || Calc.calculateSellerCommissions(summary.rows, accData.settings);
+      reportsGroups = setBoundedMap(
+        base.reportsMap,
+        filterKey,
+        {
+          bySeller: Reports.groupBreakdown(summary.rows, (r) => r.order.seller || 'نامشخص'),
+          byCat: Reports.groupBreakdown(summary.rows, (r) => detectProductCategory(r.order.product)),
+          bySup: Reports.groupBreakdown(summary.rows, (r) => normalizeSupplierName(r.order.supplier)),
+          byPay: Reports.groupBreakdown(summary.rows, (r) => PAY_LABEL_MAP[r.payKey] || r.payKey),
+          byCity: Reports.groupBreakdown(summary.rows, (r) => r.order.city || 'نامشخص'),
+          byProd: Reports.groupBreakdown(summary.rows, (r) => r.order.product || 'نامشخص').slice(0, 15),
+          byColorSize: Reports.groupBreakdown(summary.rows, (r) => {
+            const cs = detectColorAndSize(r.order.product, r.order.color, r.order.size);
+            return `${cs.color || 'نامشخص'} · سایز ${cs.size || '—'}`;
+          }).slice(0, 15),
+          commissions,
+        },
+        16
+      );
+    }
   }
 
   let monthly12 = null;
@@ -2879,11 +3017,7 @@ export function getCachedAccountingBundle({
             filters: { month: ym },
             _precomputed: { activeOrders: base.activeOrders, autoApproxBp: base.autoApproxBp, candidateOrders: bucket, skipDateCheck: true, finByOrderId: base.finByOrderId },
           });
-          if (base.summaryMap.size >= 24) {
-            const fk = base.summaryMap.keys().next().value;
-            base.summaryMap.delete(fk);
-          }
-          base.summaryMap.set(mk, hit);
+          setBoundedMap(base.summaryMap, mk, hit, 24);
         }
         return hit;
       };
@@ -2893,11 +3027,7 @@ export function getCachedAccountingBundle({
         prevSummary: getMonthSummaryCached(prevYm),
         yoySummary: getMonthSummaryCached(yoyYm),
       };
-      if (base.monthlyMap.size >= 12) {
-        const fk = base.monthlyMap.keys().next().value;
-        base.monthlyMap.delete(fk);
-      }
-      base.monthlyMap.set(effAnchor, mEntry);
+      setBoundedMap(base.monthlyMap, effAnchor, mEntry, 12);
     }
     if (deductCommission) {
       if (!mEntry.monthly12WithComm) {
@@ -2915,6 +3045,14 @@ export function getCachedAccountingBundle({
     summary,
     receivables,
     ltvList,
+    alertsAndInsights,
+    supplierLedgers,
+    accountBalances,
+    returnReasons,
+    ledgerData,
+    summaryExtras,
+    profitBreakdown,
+    reportsGroups,
     monthly12,
     prevSummary,
     yoySummary,

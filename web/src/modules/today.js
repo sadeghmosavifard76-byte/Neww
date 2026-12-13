@@ -2,7 +2,7 @@
  * ماژول «امروز» (میز کار روزانه فشرده، استعلام فوری و هشدارهای امروز)
  */
 
-import { esc } from '../core/security.js';
+import { esc, can } from '../core/security.js';
 import { faNumber, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali, toJalaliISO } from '../core/jalali.js';
 
 let TODAY_STATS_CACHE = { key: '', value: null };
@@ -96,6 +96,20 @@ export function computeTodayStats(state, metaCounts = null) {
 
 export function renderTodayView(root, ctx) {
   const state = ctx.store.getState();
+  const role = ctx.store.getRoleState?.() || { permissions: ['*'], isAdmin: true };
+  const canOrders = can(role, 'orders.view');
+  const canCreateOrder = can(role, 'orders.create');
+  const canImportExcel = can(role, 'o.import');
+  const canLinks = can(role, 'o.review') || canCreateOrder;
+  const canPacking = can(role, 'packing.view');
+  const canParcels = can(role, 'parcels.view');
+  const canCustomers = can(role, 'customers.view');
+  const canCrm = can(role, 'crm.view');
+  const canCrmCreate = can(role, 'crm.create');
+  const canMsg = can(role, 'orders.message') || can(role, 'o.sms');
+  const canAnalytics = can(role, 'analytics.view');
+  const canAccounting = can(role, 'accounting.view');
+
   const metaCounts = ctx.store.getMetaCounts?.() || null;
   const {
     activeCount,
@@ -111,6 +125,28 @@ export function renderTodayView(root, ctx) {
     topBirthdays,
   } = computeTodayStats(state, metaCounts);
 
+  const quickTiles = [
+    canCreateOrder
+      ? `<button type="button" class="quick-tile accent" data-today-act="new-order"><span class="quick-tile-ic">＋</span><span>سفارش جدید</span></button>`
+      : '',
+    canPacking
+      ? `<button type="button" class="quick-tile" data-today-act="go-packing"><span class="quick-tile-ic">📦</span><span>ارسال (${faNumber(unshippedCount)})</span></button>`
+      : '',
+    canImportExcel
+      ? `<button type="button" class="quick-tile" data-today-act="import-excel"><span class="quick-tile-ic">📥</span><span>ورود اکسل</span></button>`
+      : '',
+    canMsg
+      ? `<button type="button" class="quick-tile" data-today-act="bulk-msg"><span class="quick-tile-ic">💬</span><span>پیام انبوه</span></button>`
+      : '',
+  ].filter(Boolean);
+
+  const wsPills = [
+    canOrders ? '<button type="button" class="ws-link-pill" data-today-act="go-orders">🛍️ سفارش‌ها</button>' : '',
+    canParcels ? '<button type="button" class="ws-link-pill" data-today-act="go-parcels">📮 ارسال و پست</button>' : '',
+    canCustomers ? '<button type="button" class="ws-link-pill" data-today-act="go-customers">👥 مشتری‌ها</button>' : '',
+    canAccounting ? '<button type="button" class="ws-link-pill" data-today-act="go-accounting">🧮 حسابداری</button>' : '',
+  ].filter(Boolean);
+
   root.innerHTML = `
     <section class="hero-banner today-hero today-hero-compact">
       <div class="today-hero-copy">
@@ -118,157 +154,183 @@ export function renderTodayView(root, ctx) {
         <p>${esc(todayLongPersian())} · ${faNumber(unshippedCount)} ارسال‌نشده</p>
       </div>
       ${
-        newLinkOrdersCount
+        newLinkOrdersCount && canLinks
           ? `<button type="button" class="btn btn-gold btn-sm" data-today-act="open-links">🔗 ${faNumber(newLinkOrdersCount)} لینک جدید</button>`
           : ''
       }
     </section>
 
-    <section class="today-lookup-bar" aria-label="استعلام سریع شماره مشتری">
-      <div class="phone-lookup-row">
-        <input
-          type="search"
-          class="input ltr flex-1"
-          id="today-phone-lookup"
-          placeholder="🔍 استعلام شماره (0912...) یا نام مشتری..."
-          autocomplete="off"
-        />
-        <button type="button" class="btn btn-primary btn-sm" id="today-phone-lookup-clear" hidden>پاک</button>
-      </div>
-      <div id="today-phone-lookup-results"></div>
-    </section>
+    ${
+      canCustomers
+        ? `<section class="today-lookup-bar" aria-label="استعلام سریع شماره مشتری">
+            <div class="phone-lookup-row">
+              <input
+                type="search"
+                class="input ltr flex-1"
+                id="today-phone-lookup"
+                placeholder="🔍 استعلام شماره (0912...) یا نام مشتری..."
+                autocomplete="off"
+              />
+              <button type="button" class="btn btn-primary btn-sm" id="today-phone-lookup-clear" hidden>پاک</button>
+            </div>
+            <div id="today-phone-lookup-results"></div>
+          </section>`
+        : ''
+    }
 
     <section class="kpi-grid today-kpi-grid today-kpi-compact">
-      <button type="button" class="kpi-card hero-kpi" data-today-act="go-analytics">
-        <span class="kpi-label">فروش فعال</span>
-        <strong class="kpi-value">${formatToman(totalSales)}</strong>
-        <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
-      </button>
+      ${
+        canAnalytics
+          ? `<button type="button" class="kpi-card hero-kpi" data-today-act="go-analytics">
+              <span class="kpi-label">فروش فعال</span>
+              <strong class="kpi-value">${formatToman(totalSales)}</strong>
+              <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
+            </button>`
+          : `<div class="kpi-card hero-kpi">
+              <span class="kpi-label">فروش فعال</span>
+              <strong class="kpi-value">${formatToman(totalSales)}</strong>
+              <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
+            </div>`
+      }
 
-      <button type="button" class="kpi-card warn" data-today-act="go-packing">
-        <span class="kpi-label">ارسال‌نشده</span>
-        <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
-        <span class="kpi-sub">${formatToman(unshippedTotal)}</span>
-      </button>
+      ${
+        canPacking
+          ? `<button type="button" class="kpi-card warn" data-today-act="go-packing">
+              <span class="kpi-label">ارسال‌نشده</span>
+              <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
+              <span class="kpi-sub">${formatToman(unshippedTotal)}</span>
+            </button>`
+          : `<div class="kpi-card warn">
+              <span class="kpi-label">ارسال‌نشده</span>
+              <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
+              <span class="kpi-sub">${formatToman(unshippedTotal)}</span>
+            </div>`
+      }
 
-      <button type="button" class="kpi-card info" data-today-act="notify-barcodes">
-        <span class="kpi-label">بارکد منتظر پیام</span>
-        <strong class="kpi-value">${faNumber(unnotifiedBarcodesCount)}</strong>
-        <span class="kpi-sub">صف پیامک بارکد</span>
-      </button>
+      ${
+        canMsg
+          ? `<button type="button" class="kpi-card info" data-today-act="notify-barcodes">
+              <span class="kpi-label">بارکد منتظر پیام</span>
+              <strong class="kpi-value">${faNumber(unnotifiedBarcodesCount)}</strong>
+              <span class="kpi-sub">صف پیامک بارکد</span>
+            </button>`
+          : ''
+      }
 
-      <button type="button" class="kpi-card bad" data-today-act="go-crm">
-        <span class="kpi-label">پیگیری و تماس</span>
-        <strong class="kpi-value">${faNumber(openFollowUpsCount)}</strong>
-        <span class="kpi-sub">صف تماس امروز</span>
-      </button>
+      ${
+        canCrm
+          ? `<button type="button" class="kpi-card bad" data-today-act="go-crm">
+              <span class="kpi-label">پیگیری و تماس</span>
+              <strong class="kpi-value">${faNumber(openFollowUpsCount)}</strong>
+              <span class="kpi-sub">صف تماس امروز</span>
+            </button>`
+          : ''
+      }
     </section>
 
-    <section class="quick-tiles quick-tiles-2x2" aria-label="عملیات سریع">
-      <button type="button" class="quick-tile accent" data-today-act="new-order">
-        <span class="quick-tile-ic">＋</span>
-        <span>سفارش جدید</span>
-      </button>
-      <button type="button" class="quick-tile" data-today-act="go-packing">
-        <span class="quick-tile-ic">📦</span>
-        <span>ارسال (${faNumber(unshippedCount)})</span>
-      </button>
-      <button type="button" class="quick-tile" data-today-act="import-excel">
-        <span class="quick-tile-ic">📥</span>
-        <span>ورود اکسل</span>
-      </button>
-      <button type="button" class="quick-tile" data-today-act="bulk-msg">
-        <span class="quick-tile-ic">💬</span>
-        <span>پیام انبوه</span>
-      </button>
-    </section>
+    ${
+      quickTiles.length
+        ? `<section class="quick-tiles quick-tiles-2x2" aria-label="عملیات سریع">
+            ${quickTiles.join('')}
+          </section>`
+        : ''
+    }
 
-    <section class="ws-link-strip" aria-label="بخش‌های مرتبط">
-      <button type="button" class="ws-link-pill" data-today-act="go-orders">🛍️ سفارش‌ها</button>
-      <button type="button" class="ws-link-pill" data-today-act="go-parcels">📮 ارسال و پست</button>
-      <button type="button" class="ws-link-pill" data-today-act="go-customers">👥 مشتری‌ها</button>
-      <button type="button" class="ws-link-pill" data-today-act="go-accounting">🧮 حسابداری</button>
-    </section>
+    ${
+      wsPills.length
+        ? `<section class="ws-link-strip" aria-label="بخش‌های مرتبط">
+            ${wsPills.join('')}
+          </section>`
+        : ''
+    }
 
     <div class="two-col today-lists">
-      <details class="panel today-list-panel od-acc" ${topUnshipped.length ? 'open' : ''}>
-        <summary class="panel-header">
-          <h3>📦 سفارش‌های فوری (${faNumber(unshippedCount)})</h3>
-          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-orders">همه سفارش‌ها</button>
-        </summary>
-        <div class="mt-2">
-          ${
-            topUnshipped.length
-              ? `<div class="stack gap-xs">
-                  ${topUnshipped
-                    .map(
-                      (o) => `
-                    <div class="order-card compact-row">
-                      <div class="order-card-top">
-                        <div class="min-w-0">
-                          <strong>#${faNumber(o.code)} · ${esc(o.customerName)}</strong>
-                          <div class="muted small">${esc(o.product)} · ${displayJalali(o.date)}</div>
-                        </div>
-                        <button type="button" class="btn btn-sm btn-soft" data-today-open-order="${esc(o.id)}">جزئیات</button>
-                      </div>
-                    </div>`
-                    )
-                    .join('')}
-                </div>`
-              : `<p class="muted small">🎉 همه سفارش‌های فعال ارسال شده‌اند.</p>`
-          }
-        </div>
-      </details>
+      ${
+        canOrders
+          ? `<details class="panel today-list-panel od-acc" ${topUnshipped.length ? 'open' : ''}>
+              <summary class="panel-header">
+                <h3>📦 سفارش‌های فوری (${faNumber(unshippedCount)})</h3>
+                <button type="button" class="btn btn-sm btn-soft" data-today-act="go-orders">همه سفارش‌ها</button>
+              </summary>
+              <div class="mt-2">
+                ${
+                  topUnshipped.length
+                    ? `<div class="stack gap-xs">
+                        ${topUnshipped
+                          .map(
+                            (o) => `
+                          <div class="order-card compact-row">
+                            <div class="order-card-top">
+                              <div class="min-w-0">
+                                <strong>#${faNumber(o.code)} · ${esc(o.customerName)}</strong>
+                                <div class="muted small">${esc(o.product)} · ${displayJalali(o.date)}</div>
+                              </div>
+                              <button type="button" class="btn btn-sm btn-soft" data-today-open-order="${esc(o.id)}">جزئیات</button>
+                            </div>
+                          </div>`
+                          )
+                          .join('')}
+                      </div>`
+                    : `<p class="muted small">🎉 همه سفارش‌های فعال ارسال شده‌اند.</p>`
+                }
+              </div>
+            </details>`
+          : ''
+      }
 
-      <details class="panel today-list-panel od-acc" ${topBirthdays.length || topFollowUps.length ? 'open' : ''}>
-        <summary class="panel-header">
-          <h3>🎂 تولدها و پیگیری‌های امروز (${faNumber(upcomingBirthdays.length + openFollowUpsCount)})</h3>
-          <button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">ارتباط با مشتری</button>
-        </summary>
-        <div class="stack gap-xs mt-2">
-          ${
-            topBirthdays.length
-              ? topBirthdays
-                  .map(
-                    (c) => `
-                <div class="order-card compact-row">
-                  <div class="order-card-top">
-                    <div class="min-w-0">
-                      <strong>🎂 ${esc(c.name)}</strong>
-                      <div class="small muted">${c.daysLeft === 0 ? 'امروز تولدش است!' : `${faNumber(c.daysLeft)} روز دیگر`}</div>
-                    </div>
-                    <button type="button" class="btn btn-sm btn-gold" data-today-bday="${esc(c.id)}">تبریک</button>
-                  </div>
-                </div>`
-                  )
-                  .join('')
-              : ''
-          }
-          ${
-            topFollowUps.length
-              ? topFollowUps
-                  .map(
-                    (call) => `
-                <div class="order-card compact-row">
-                  <div class="order-card-top">
-                    <div class="min-w-0">
-                      <strong>☎️ ${esc(call.customerName)}</strong>
-                      <div class="small muted">${esc(call.topic)}</div>
-                    </div>
-                    <button type="button" class="btn btn-sm btn-primary" data-today-done-call="${esc(call.id)}">✔ انجام شد</button>
-                  </div>
-                </div>`
-                  )
-                  .join('')
-              : ''
-          }
-          ${
-            !topBirthdays.length && !topFollowUps.length
-              ? '<p class="muted small">تولد یا پیگیری باز برای امروز ثبت نشده است.</p>'
-              : ''
-          }
-        </div>
-      </details>
+      ${
+        canCrm || canCustomers
+          ? `<details class="panel today-list-panel od-acc" ${topBirthdays.length || topFollowUps.length ? 'open' : ''}>
+              <summary class="panel-header">
+                <h3>🎂 تولدها و پیگیری‌های امروز (${faNumber(upcomingBirthdays.length + openFollowUpsCount)})</h3>
+                ${canCrm ? '<button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">ارتباط با مشتری</button>' : ''}
+              </summary>
+              <div class="stack gap-xs mt-2">
+                ${
+                  topBirthdays.length
+                    ? topBirthdays
+                        .map(
+                          (c) => `
+                      <div class="order-card compact-row">
+                        <div class="order-card-top">
+                          <div class="min-w-0">
+                            <strong>🎂 ${esc(c.name)}</strong>
+                            <div class="small muted">${c.daysLeft === 0 ? 'امروز تولدش است!' : `${faNumber(c.daysLeft)} روز دیگر`}</div>
+                          </div>
+                          ${canMsg ? `<button type="button" class="btn btn-sm btn-gold" data-today-bday="${esc(c.id)}">تبریک</button>` : ''}
+                        </div>
+                      </div>`
+                        )
+                        .join('')
+                    : ''
+                }
+                ${
+                  canCrm && topFollowUps.length
+                    ? topFollowUps
+                        .map(
+                          (call) => `
+                      <div class="order-card compact-row">
+                        <div class="order-card-top">
+                          <div class="min-w-0">
+                            <strong>☎️ ${esc(call.customerName)}</strong>
+                            <div class="small muted">${esc(call.topic)}</div>
+                          </div>
+                          ${canCrmCreate ? `<button type="button" class="btn btn-sm btn-primary" data-today-done-call="${esc(call.id)}">✔ انجام شد</button>` : ''}
+                        </div>
+                      </div>`
+                        )
+                        .join('')
+                    : ''
+                }
+                ${
+                  !topBirthdays.length && !(canCrm && topFollowUps.length)
+                    ? '<p class="muted small">تولد یا پیگیری باز برای امروز ثبت نشده است.</p>'
+                    : ''
+                }
+              </div>
+            </details>`
+          : ''
+      }
     </div>
   `;
 

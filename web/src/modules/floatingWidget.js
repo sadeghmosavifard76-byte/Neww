@@ -10,7 +10,7 @@
  * - ذخیره کامل تنظیمات و موقعیت در localStorage و کاملاً سازگار با CSP سخت‌گیرانه (بدون تزریق <style> یا style=)
  */
 
-import { esc, safeJsonParse } from '../core/security.js';
+import { esc, safeJsonParse, can } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 
 const STORAGE_SEL = 'hc_dial';
@@ -21,8 +21,8 @@ const MAX_ITEMS = 8;
 
 const DEFAULT_SELECTED = ['call', 'order', 'team', 'notes', 'flagged', 'pricing'];
 
-const DEFAULT_CFG = Object.freeze({
-  enabled: false, // به‌طور پیش‌فرض غیرفعال تا لبه صفحه را نپوشاند؛ از «ویجت من» قابل فعال‌سازی است
+export const DEFAULT_CFG = Object.freeze({
+  enabled: true, // به‌طور پیش‌فرض روشن است؛ اگر کاربر خاموش کند، همان حالت ذخیره می‌ماند
   shape: 'edge', // 'edge' (فلش کنار صفحه) | 'round' (دکمه‌ی گرد)
   size: 56,      // 42..84
   op: 95,        // 5..100
@@ -61,6 +61,52 @@ export const WIDGET_CATALOG = [
 ];
 
 const CATALOG_MAP = new Map(WIDGET_CATALOG.map((item) => [item.id, item]));
+
+/**
+ * بررسی مجاز بودن هر آیکون ویجت شناور برای نقش فعال کاربر
+ */
+export function isWidgetItemAllowed(id, role) {
+  if (!role) return true;
+  switch (id) {
+    case 'call':
+      return can(role, 'crm.create');
+    case 'order':
+      return can(role, 'orders.create') || can(role, 'o.manual');
+    case 'team':
+      return can(role, 'chat.use');
+    case 'notes':
+      return can(role, 'customers.view');
+    case 'flagged':
+      return can(role, 'orders.view');
+    case 'pricing':
+      return can(role, 'accounting.view');
+    case 'addfile':
+      return can(role, 'o.import') || can(role, 'orders.create');
+    case 'bulk':
+      return can(role, 'orders.message') || can(role, 'o.sms');
+    case 'backup':
+      return can(role, 'data.view') || can(role, 'acc.backup');
+    case 'archive':
+      return can(role, 'o.listdel');
+    case 'settings':
+      return Boolean(role.isAdmin || role.role === 'admin' || can(role, 'admin.roles'));
+    case 'theme':
+    default:
+      return true;
+  }
+}
+
+export function resolveWidgetConfig(savedCfg = null) {
+  return {
+    enabled: savedCfg && savedCfg.enabled === false ? false : DEFAULT_CFG.enabled,
+    shape: savedCfg?.shape === 'round' ? 'round' : 'edge',
+    size: clamp(Number(savedCfg?.size) || DEFAULT_CFG.size, 42, 84),
+    op: clamp(Number(savedCfg?.op) || DEFAULT_CFG.op, 5, 100),
+    color: normalizeHex(savedCfg?.color || DEFAULT_CFG.color),
+    snap: savedCfg?.snap !== undefined ? Boolean(savedCfg.snap) : DEFAULT_CFG.snap,
+    labels: savedCfg?.labels !== undefined ? Boolean(savedCfg.labels) : DEFAULT_CFG.labels,
+  };
+}
 
 function readStorage(key, fallback) {
   try {
@@ -114,20 +160,23 @@ function luminance(hex) {
 
 /**
  * محاسبه قوس‌های ایمن برای چیدمان دایره‌ای آیکون‌ها داخل عرض/ارتفاع صفحه
- * برگرفته از الگوریتم مرجع با پشتیبانی کامل از موبایل ۳۶۰px و دسکتاپ
+ * تضمین می‌کند روی گوشی‌های ۳۶۰ تا ۴۲۰ پیکسل هیچ آیکون یا برچسبی از لبه‌های صفحه یا نوار بالا/پایین بیرون نزند.
  */
-function layoutRadialArc(count, cx, cy, buttonSize) {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const itemWidth = Math.round(clamp(buttonSize * 0.88, 44, 62));
-  const marginX = itemWidth / 2 + 24;
-  const marginTop = 72;
-  const marginBottom = itemWidth / 2 + 82;
-  const gap = itemWidth + 14;
+export function computeSafeRadialPositions(count, cx, cy, buttonSize, vw, vh, labelsVisible = true) {
+  const itemWidth = Math.round(clamp(buttonSize * 0.86, 44, 60));
+  const labelHalfW = labelsVisible ? 38 : 14;
+  const marginX = Math.min(Math.floor(vw * 0.38), Math.max(Math.ceil(itemWidth / 2) + labelHalfW, 56));
+  const marginTop = Math.max(Math.ceil(itemWidth / 2) + 70, 92);
+  const marginBottom = Math.max(Math.ceil(itemWidth / 2) + (labelsVisible ? 108 : 90), 112);
+  const minX = marginX;
+  const maxX = Math.max(minX, vw - marginX);
+  const minY = marginTop;
+  const maxY = Math.max(minY, vh - marginBottom);
+  const gap = itemWidth + (labelsVisible ? 18 : 14);
 
   const out = [];
   let rem = count;
-  let radius = Math.round(clamp(buttonSize * 1.65, 84, 118));
+  let radius = Math.round(clamp(buttonSize * 1.6, 82, 114));
   let ring = 0;
 
   while (rem > 0 && ring < 4) {
@@ -136,7 +185,7 @@ function layoutRadialArc(count, cx, cy, buttonSize) {
       const ang = (i * 5 * Math.PI) / 180;
       const x = cx + radius * Math.cos(ang);
       const y = cy - radius * Math.sin(ang);
-      ok.push(x >= marginX && x <= vw - marginX && y >= marginTop && y <= vh - marginBottom);
+      ok.push(x >= minX && x <= maxX && y >= minY && y <= maxY);
     }
 
     const allOk = ok.every(Boolean);
@@ -166,7 +215,7 @@ function layoutRadialArc(count, cx, cy, buttonSize) {
       } else {
         const arcLen = (((bestLen - 1) * 5 * Math.PI) / 180) * radius;
         k = Math.min(rem, Math.floor(arcLen / gap) + 1);
-        const spacing = k > 1 ? Math.min(gap + 20, arcLen / (k - 1)) : 0;
+        const spacing = k > 1 ? Math.min(gap + 18, arcLen / (k - 1)) : 0;
         stepAng = spacing / radius;
         const midAng = ((bestStart + (bestLen - 1) / 2) * 5 * Math.PI) / 180;
         startAng = midAng - ((k - 1) * stepAng) / 2;
@@ -174,7 +223,9 @@ function layoutRadialArc(count, cx, cy, buttonSize) {
 
       for (let i = 0; i < k; i += 1) {
         const a = startAng + i * stepAng;
-        out.push([radius * Math.cos(a), -radius * Math.sin(a)]);
+        const absX = clamp(cx + radius * Math.cos(a), minX, maxX);
+        const absY = clamp(cy - radius * Math.sin(a), minY, maxY);
+        out.push([absX - cx, absY - cy]);
       }
       rem -= k;
     }
@@ -183,7 +234,22 @@ function layoutRadialArc(count, cx, cy, buttonSize) {
     ring += 1;
   }
 
+  // Fallback امن برای صفحه‌های بسیار کوچک تا هیچ آیکونی حذف یا از کادر خارج نشود
+  if (rem > 0) {
+    const inwardX = cx < vw / 2 ? Math.min(maxX, cx + Math.max(76, itemWidth + 24)) : Math.max(minX, cx - Math.max(76, itemWidth + 24));
+    const spanY = Math.max(0, maxY - minY);
+    for (let i = 0; i < rem; i += 1) {
+      const ratio = rem === 1 ? 0.5 : i / (rem - 1);
+      const absY = clamp(minY + ratio * spanY, minY, maxY);
+      out.push([inwardX - cx, absY - cy]);
+    }
+  }
+
   return out;
+}
+
+function layoutRadialArc(count, cx, cy, buttonSize, labelsVisible = true) {
+  return computeSafeRadialPositions(count, cx, cy, buttonSize, window.innerWidth, window.innerHeight, labelsVisible);
 }
 
 let controller = null;
@@ -202,17 +268,9 @@ export function initFloatingWidget(ctx) {
     return controller;
   }
 
-  // بارگذاری تنظیمات از localStorage
-  const savedCfg = readStorage(STORAGE_CFG, {});
-  const cfg = {
-    enabled: savedCfg?.enabled === true,
-    shape: savedCfg?.shape === 'round' ? 'round' : 'edge',
-    size: clamp(Number(savedCfg?.size) || DEFAULT_CFG.size, 42, 84),
-    op: clamp(Number(savedCfg?.op) || DEFAULT_CFG.op, 5, 100),
-    color: normalizeHex(savedCfg?.color || DEFAULT_CFG.color),
-    snap: savedCfg?.snap !== undefined ? Boolean(savedCfg.snap) : DEFAULT_CFG.snap,
-    labels: savedCfg?.labels !== undefined ? Boolean(savedCfg.labels) : DEFAULT_CFG.labels,
-  };
+  // بارگذاری تنظیمات از localStorage (پیش‌فرض روشن؛ اگر کاربر خاموش کرده باشد، خاموش می‌ماند)
+  const savedCfg = readStorage(STORAGE_CFG, null);
+  const cfg = resolveWidgetConfig(savedCfg);
 
   const savedSel = readStorage(STORAGE_SEL, null);
   let selectedIds = Array.isArray(savedSel)
@@ -226,7 +284,7 @@ export function initFloatingWidget(ctx) {
   const pos = {
     side: savedPos?.side === 'left' ? 'left' : 'right',
     x: typeof savedPos?.x === 'number' ? savedPos.x : null,
-    y: typeof savedPos?.y === 'number' ? clamp(savedPos.y, 0.12, 0.78) : 0.54,
+    y: typeof savedPos?.y === 'number' ? clamp(savedPos.y, 0.14, 0.74) : 0.52,
   };
 
   let isOpen = false;
@@ -340,9 +398,9 @@ export function initFloatingWidget(ctx) {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const h = cfg.shape === 'edge' ? Math.round(cfg.size * 1.18) : cfg.size;
-    const w = cfg.shape === 'edge' ? Math.round(clamp(cfg.size * 0.52, 26, 40)) : cfg.size;
-    const minY = 66;
-    const maxY = Math.max(minY, vh - h - 86);
+    const w = cfg.shape === 'edge' ? Math.round(clamp(cfg.size * 0.52, 28, 42)) : cfg.size;
+    const minY = 68;
+    const maxY = Math.max(minY, vh - h - 96);
     const top = clamp(Math.round(pos.y * vh - h / 2), minY, maxY);
 
     let left;
@@ -374,7 +432,7 @@ export function initFloatingWidget(ctx) {
     const w = rect.width || cfg.size;
     const h = rect.height || cfg.size;
     const left = clamp(rawX, 0, Math.max(0, vw - w));
-    const top = clamp(rawY, 62, Math.max(62, vh - h - 76));
+    const top = clamp(rawY, 68, Math.max(68, vh - h - 92));
 
     btn.style.left = `${Math.round(left)}px`;
     btn.style.top = `${Math.round(top)}px`;
@@ -383,7 +441,7 @@ export function initFloatingWidget(ctx) {
     const centerY = top + h / 2;
     pos.side = centerX < vw / 2 ? 'left' : 'right';
     pos.x = clamp(centerX / vw, 0.04, 0.96);
-    pos.y = clamp(centerY / vh, 0.12, 0.82);
+    pos.y = clamp(centerY / vh, 0.14, 0.78);
 
     btn.classList.toggle('is-left', pos.side === 'left');
     btn.classList.toggle('is-right', pos.side !== 'left');
@@ -391,6 +449,11 @@ export function initFloatingWidget(ctx) {
   }
 
   function executeItem(id) {
+    const role = ctx.store.getRoleState?.();
+    if (!isWidgetItemAllowed(id, role)) {
+      ctx.toast('نقش فعلی شما به این بخش دسترسی ندارد.', 'warn');
+      return;
+    }
     switch (id) {
       case 'call':
         ctx.actions.openCallForm();
@@ -436,11 +499,15 @@ export function initFloatingWidget(ctx) {
   }
 
   function buildRadialMenu() {
-    const ids = [...selectedIds.filter((id) => CATALOG_MAP.has(id)).slice(0, MAX_ITEMS), '__edit'];
+    const role = ctx.store.getRoleState?.();
+    const allowedSelected = selectedIds
+      .filter((id) => CATALOG_MAP.has(id) && isWidgetItemAllowed(id, role))
+      .slice(0, MAX_ITEMS);
+    const ids = [...allowedSelected, '__edit'];
     const rect = btn.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const pts = layoutRadialArc(ids.length, cx, cy, cfg.size);
+    const pts = layoutRadialArc(ids.length, cx, cy, cfg.size, cfg.labels);
     const unread = getUnreadCount();
 
     overlay.innerHTML = '';
@@ -515,8 +582,23 @@ export function initFloatingWidget(ctx) {
   }
 
   function renderSheet() {
-    const selCount = selectedIds.length;
+    const role = ctx.store.getRoleState?.();
+    const visibleCatalog = WIDGET_CATALOG.filter((item) => isWidgetItemAllowed(item.id, role));
+    const activeSelected = selectedIds.filter((id) => isWidgetItemAllowed(id, role));
+    const selCount = activeSelected.length;
     const isIconsTab = sheetTab === 'icons';
+
+    const disabledNoticeHtml = !cfg.enabled
+      ? `
+        <div class="hc-off-banner" id="hc-off-banner" role="status">
+          <div class="hc-off-copy">
+            <strong>ویجت شناور خاموش است</strong>
+            <span>برای دیدن دکمه‌ی شناور کنار صفحه، روی «روشن کن» بزنید.</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="hc-enable-now">روشن کن</button>
+        </div>
+      `
+      : '';
 
     const iconsBodyHtml = `
       <div class="hc-dnote">
@@ -525,8 +607,8 @@ export function initFloatingWidget(ctx) {
         <span class="pill pill-gold">${faNumber(selCount)} از ${faNumber(MAX_ITEMS)}</span>
       </div>
       <div class="hc-dgrid" role="list">
-        ${WIDGET_CATALOG.map((item) => {
-          const orderIdx = selectedIds.indexOf(item.id);
+        ${visibleCatalog.map((item) => {
+          const orderIdx = activeSelected.indexOf(item.id);
           const isSelected = orderIdx >= 0;
           return `
             <button
@@ -647,6 +729,7 @@ export function initFloatingWidget(ctx) {
         </div>
 
         <div class="hc-dsc-body">
+          ${disabledNoticeHtml}
           ${isIconsTab ? iconsBodyHtml : styleBodyHtml}
         </div>
       </div>
@@ -682,6 +765,14 @@ export function initFloatingWidget(ctx) {
 
   function bindSheetEvents() {
     sheet.querySelector('#hc-close-sheet')?.addEventListener('click', () => toggleSheet(false));
+    sheet.querySelector('#hc-enable-now')?.addEventListener('click', () => {
+      cfg.enabled = true;
+      applyThemeVars();
+      placeButton(false);
+      saveAll();
+      renderSheet();
+      ctx.toast('ویجت شناور روشن شد.', 'ok');
+    });
     sheet.querySelector('#hc-done-sheet')?.addEventListener('click', () => {
       saveAll();
       toggleSheet(false);
@@ -774,7 +865,9 @@ export function initFloatingWidget(ctx) {
       cfg.enabled = Boolean(e.target.checked);
       applyThemeVars();
       if (cfg.enabled) placeButton(false);
+      else closeRadial();
       saveAll();
+      renderSheet();
     });
 
     sheet.querySelector('#hc-chk-snap')?.addEventListener('change', (e) => {
@@ -793,7 +886,7 @@ export function initFloatingWidget(ctx) {
       Object.assign(cfg, DEFAULT_CFG);
       pos.side = 'right';
       pos.x = null;
-      pos.y = 0.54;
+      pos.y = 0.52;
       applyThemeVars();
       placeButton(true);
       saveAll();

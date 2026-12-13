@@ -709,10 +709,16 @@ export function openTeamChatModal(ctx, initialTab = '') {
       });
     });
 
+    let taskSubmitting = false;
     bodyEl.querySelector('#tc-task-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (taskSubmitting) return;
       const title = cleanText(bodyEl.querySelector('#tc-task-title')?.value, 160);
-      if (!title) return;
+      if (!title) {
+        showToast('عنوان وظیفه الزامی است.', 'bad');
+        return;
+      }
+      taskSubmitting = true;
       const scope = bodyEl.querySelector('#tc-task-scope')?.value || 'daily';
       const weekday = cleanText(bodyEl.querySelector('#tc-task-weekday')?.value, 20);
       const reminderTime = cleanText(bodyEl.querySelector('#tc-task-time')?.value, 10);

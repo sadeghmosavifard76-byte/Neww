@@ -34,13 +34,7 @@ import {
 } from '../core/crmEngine.js';
 import { readSpreadsheetFile, mapRowsToPbxCalls } from '../services/xlsxService.js';
 import {
-  collectUnifiedCalls,
-  filterCallsByRange,
-  buildHourlyDistribution,
-  buildWeekdayDistribution,
-  buildMissedCallsReport,
-  buildOperatorStats,
-  buildCallToOrderImpact,
+  getCachedCallAnalyticsBundle,
   renderCallAnalyticsDashboardHtml,
   bindCallAnalyticsDashboardEvents,
 } from '../core/crmAnalytics.js';
@@ -58,6 +52,12 @@ import {
   renderCallerPreviewCardHtml,
   bindCallerPreviewEvents,
 } from './phoneLookup.js';
+import {
+  SEARCH_DEBOUNCE_MS,
+  createDebouncer,
+  renderLoadMoreFooter,
+  bindProgressiveList,
+} from '../ui/lazyList.js';
 
 const CRM_PAGE_SIZE = 50;
 let crmCardsSearchTimer = null;
@@ -121,29 +121,27 @@ export function renderCrmView(root, ctx) {
   let analyticsBundle = null;
   if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact') {
     const crmData = crmRepo.getData();
-    const unifiedCalls = collectUnifiedCalls(state, crmData);
-    filteredCalls = filterCallsByRange(unifiedCalls, crmUi.callRange);
-    analyticsBundle = {
-      rangeState: crmUi.callRange,
-      hourly: buildHourlyDistribution(filteredCalls),
-      weekday: buildWeekdayDistribution(filteredCalls),
-      missedReport: buildMissedCallsReport(filteredCalls, unifiedCalls),
-      operatorStats: buildOperatorStats(filteredCalls),
-      impact: buildCallToOrderImpact(filteredCalls, state.orders, crmData.om || {}, 30),
-      totalFiltered: filteredCalls.length,
-      idPrefix: 'crmca',
-    };
+    const cachedCalls = getCachedCallAnalyticsBundle(state, crmData, crmRepo.version, crmUi.callRange, 'crmca');
+    filteredCalls = cachedCalls.filteredCalls;
+    analyticsBundle = cachedCalls.analyticsBundle;
   }
 
   let tabBody = '';
+  let listCtx = null;
   if (crmUi.subTab === 'calls') {
     const queue = buildDailyCallQueue(profiles);
-    tabBody = renderCallsDeskTab(state, queue);
+    const built = renderCallsDeskTab(state, queue);
+    tabBody = built.html;
+    listCtx = built;
   } else if (crmUi.subTab === 'tastes') {
     const tasteStats = collectTasteAnalytics(profiles);
-    tabBody = renderTastesTab(profiles, tasteStats);
+    const built = renderTastesTab(profiles, tasteStats);
+    tabBody = built.html;
+    listCtx = built;
   } else if (crmUi.subTab === 'cards') {
-    tabBody = renderCrmCardsTab(profiles, role);
+    const built = renderCrmCardsTab(profiles, role);
+    tabBody = built.html;
+    listCtx = built;
   } else if (crmUi.subTab === 'stats') {
     tabBody = renderBirthdayAndCallStatsTab(profiles, filteredCalls || [], analyticsBundle);
   } else if (crmUi.subTab === 'sales_impact') {
@@ -179,7 +177,7 @@ export function renderCrmView(root, ctx) {
       </div>
     </section>
 
-    ${tabBody}
+    <div id="crm-tab-body" class="stack">${tabBody}</div>
   `;
 
   root.querySelectorAll('[data-ws-nav]').forEach((btn) => {
@@ -199,11 +197,84 @@ export function renderCrmView(root, ctx) {
     });
   });
 
-  root.querySelectorAll('[data-open-profile]').forEach((el) => {
-    el.addEventListener('click', () => ctx.actions.openCustomerProfile?.(el.dataset.openProfile));
+  // رویدادهای واگذارشده برای پروفایل و ثبت گزارش تماس (پشتیبانی کامل از ردیف‌های اضافه‌شده با اسکرول)
+  root.querySelector('#crm-tab-body')?.addEventListener('click', (e) => {
+    const logBtn = e.target.closest('[data-q-log]');
+    if (logBtn) {
+      e.stopPropagation();
+      openCallFormModal(ctx, {
+        phone: formatDisplayPhone(logBtn.dataset.qLog),
+        name: logBtn.dataset.qName,
+        topic: logBtn.dataset.qTopic,
+      });
+      return;
+    }
+    const profEl = e.target.closest('[data-open-profile]');
+    if (profEl) {
+      ctx.actions.openCustomerProfile?.(profEl.dataset.openProfile);
+    }
   });
 
-  bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle);
+  bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCtx);
+}
+
+function renderQueueCardHtml(row) {
+  return renderEntityCard({
+    tone: row.meta.tone === 'bad' ? 'bad' : row.meta.tone === 'warn' ? 'warn' : row.meta.tone === 'gold' ? 'gold' : row.meta.tone === 'ok' ? 'ok' : 'info',
+    classes: 'queue-row',
+    titleHtml: esc(row.name),
+    statusHtml: `<span class="pill pill-${esc(row.meta.tone)}">${esc(row.meta.label)}</span>`,
+    metaItems: [
+      `<span class="ltr mono">${esc(formatDisplayPhone(row.phone))}</span>`,
+      `<span>موضوع: <strong>${esc(row.suggestedTopic)}</strong></span>`,
+    ],
+    highlightHtml: `<span class="small">${esc(row.reason)}</span>`,
+    actionsHtml: `
+      <div class="toolbar gap-xs">
+        <a class="btn btn-sm" href="${safeUrl(`tel:${formatDisplayPhone(row.phone)}`)}">📞 تماس</a>
+        <button type="button" class="btn btn-sm btn-gold" data-q-log="${esc(row.phone)}" data-q-name="${esc(row.name)}" data-q-topic="${esc(row.suggestedTopic)}">✍️ ثبت گزارش</button>
+        <button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(row.phone)}">پروفایل</button>
+      </div>
+    `,
+  });
+}
+
+function renderQueueTableRowHtml(row) {
+  return `<tr>
+    <td>
+      <strong>${esc(row.name)}</strong>
+      <div class="small muted ltr">${esc(formatDisplayPhone(row.phone))}</div>
+    </td>
+    <td>
+      <span class="pill pill-${esc(row.meta.tone)}">${esc(row.meta.label)}</span>
+      <div class="small muted mt-1">${esc(row.reason)}</div>
+    </td>
+    <td class="col-hide-sm small">${esc(row.suggestedTopic)}</td>
+    <td>
+      <div class="toolbar gap-xs">
+        <a class="btn btn-sm" href="${safeUrl(`tel:${formatDisplayPhone(row.phone)}`)}">📞</a>
+        <button type="button" class="btn btn-sm btn-gold" data-q-log="${esc(row.phone)}" data-q-name="${esc(row.name)}" data-q-topic="${esc(row.suggestedTopic)}">✍️</button>
+        <button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(row.phone)}">پروفایل</button>
+      </div>
+    </td>
+  </tr>`;
+}
+
+function renderRecentCallCardHtml(c) {
+  return `
+    <article class="order-card">
+      <div class="order-card-top">
+        <div>
+          <strong>${c.direction === 'inbound' ? '📲' : '📞'} ${esc(c.customerName)}</strong>
+          <div class="small muted"><span class="ltr">${esc(formatDisplayPhone(c.phone))}</span> · اپراتور: ${esc(c.operator)} · ${displayJalali(c.date)} ${esc(c.time || '')}</div>
+        </div>
+        <span class="pill pill-${esc(resultTone(c.result))}">${esc(c.result || '—')}</span>
+      </div>
+      <div class="small"><strong>${esc(c.topic)}:</strong> ${esc(c.summary || 'بدون توضیح')}</div>
+      <div class="order-actions">
+        <button type="button" class="btn btn-sm" data-open-profile="${esc(toCanonicalPhone(c.phone))}">باز کردن پروفایل</button>
+      </div>
+    </article>`;
 }
 
 function renderCallsDeskTab(state, queue) {
@@ -213,12 +284,10 @@ function renderCallsDeskTab(state, queue) {
       ? allRows
       : allRows.filter((r) => r.type === crmUi.queueBucket);
   const pagedQueue = visibleRows.slice(0, crmUi.queueLimit);
-  const queueRemaining = Math.max(0, visibleRows.length - pagedQueue.length);
   const pagedCalls = state.calls.slice(0, crmUi.callsLimit);
-  const callsRemaining = Math.max(0, state.calls.length - pagedCalls.length);
   const viewMode = getSavedViewMode('crm', 'c');
 
-  return `
+  const html = `
     <section class="panel">
       <div class="panel-header">
         <h3>📋 صف تماس روزانه خودکار اپراتور (${faNumber(allRows.length)} مورد)</h3>
@@ -239,29 +308,8 @@ function renderCallsDeskTab(state, queue) {
       ${
         pagedQueue.length
           ? viewMode === 'c'
-            ? `<div class="u-card-grid">
-                ${pagedQueue
-                  .map((row) =>
-                    renderEntityCard({
-                      tone: row.meta.tone === 'bad' ? 'bad' : row.meta.tone === 'warn' ? 'warn' : row.meta.tone === 'gold' ? 'gold' : row.meta.tone === 'ok' ? 'ok' : 'info',
-                      classes: 'queue-row',
-                      titleHtml: esc(row.name),
-                      statusHtml: `<span class="pill pill-${esc(row.meta.tone)}">${esc(row.meta.label)}</span>`,
-                      metaItems: [
-                        `<span class="ltr mono">${esc(formatDisplayPhone(row.phone))}</span>`,
-                        `<span>موضوع: <strong>${esc(row.suggestedTopic)}</strong></span>`,
-                      ],
-                      highlightHtml: `<span class="small">${esc(row.reason)}</span>`,
-                      actionsHtml: `
-                        <div class="toolbar gap-xs">
-                          <a class="btn btn-sm" href="${safeUrl(`tel:${formatDisplayPhone(row.phone)}`)}">📞 تماس</a>
-                          <button type="button" class="btn btn-sm btn-gold" data-q-log="${esc(row.phone)}" data-q-name="${esc(row.name)}" data-q-topic="${esc(row.suggestedTopic)}">✍️ ثبت گزارش</button>
-                          <button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(row.phone)}">پروفایل</button>
-                        </div>
-                      `,
-                    })
-                  )
-                  .join('')}
+            ? `<div class="u-card-grid" id="crm-queue-container">
+                ${pagedQueue.map(renderQueueCardHtml).join('')}
               </div>`
             : `<div class="table-wrap">
                 <table class="data-table u-list-table">
@@ -273,38 +321,17 @@ function renderCallsDeskTab(state, queue) {
                       <th>عملیات</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    ${pagedQueue
-                      .map(
-                        (row) => `<tr>
-                          <td>
-                            <strong>${esc(row.name)}</strong>
-                            <div class="small muted ltr">${esc(formatDisplayPhone(row.phone))}</div>
-                          </td>
-                          <td>
-                            <span class="pill pill-${esc(row.meta.tone)}">${esc(row.meta.label)}</span>
-                            <div class="small muted mt-1">${esc(row.reason)}</div>
-                          </td>
-                          <td class="col-hide-sm small">${esc(row.suggestedTopic)}</td>
-                          <td>
-                            <div class="toolbar gap-xs">
-                              <a class="btn btn-sm" href="${safeUrl(`tel:${formatDisplayPhone(row.phone)}`)}">📞</a>
-                              <button type="button" class="btn btn-sm btn-gold" data-q-log="${esc(row.phone)}" data-q-name="${esc(row.name)}" data-q-topic="${esc(row.suggestedTopic)}">✍️</button>
-                              <button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(row.phone)}">پروفایل</button>
-                            </div>
-                          </td>
-                        </tr>`
-                      )
-                      .join('')}
+                  <tbody id="crm-queue-container">
+                    ${pagedQueue.map(renderQueueTableRowHtml).join('')}
                   </tbody>
                 </table>
               </div>`
           : '<div class="empty-state"><strong>عالی! 🎉</strong><span>صف تماس این دسته خالی است.</span></div>'
       }
       ${
-        queueRemaining > 0
-          ? `<div class="toolbar justify-center mt-2">
-              <button type="button" class="btn btn-sm" id="crm-queue-more">نمایش بیشتر صف تماس (${faNumber(queueRemaining)} مورد دیگر)</button>
+        visibleRows.length > pagedQueue.length
+          ? `<div class="toolbar justify-center mt-2" data-lazy-footer="crm-queue-more">
+              <button type="button" class="btn btn-sm" id="crm-queue-more" data-lazy-more="1">نمایش ${faNumber(Math.min(CRM_PAGE_SIZE, visibleRows.length - pagedQueue.length))} تای بعدی (${faNumber(pagedQueue.length)} از ${faNumber(visibleRows.length)})</button>
             </div>`
           : ''
       }
@@ -314,30 +341,13 @@ function renderCallsDeskTab(state, queue) {
       <h3>📞 آخرین تماس‌های ثبت‌شده (${faNumber(state.calls.length)})</h3>
       ${
         pagedCalls.length
-          ? `<div class="stack">
-              ${pagedCalls
-                .map(
-                  (c) => `
-                <article class="order-card">
-                  <div class="order-card-top">
-                    <div>
-                      <strong>${c.direction === 'inbound' ? '📲' : '📞'} ${esc(c.customerName)}</strong>
-                      <div class="small muted"><span class="ltr">${esc(formatDisplayPhone(c.phone))}</span> · اپراتور: ${esc(c.operator)} · ${displayJalali(c.date)} ${esc(c.time || '')}</div>
-                    </div>
-                    <span class="pill pill-${esc(resultTone(c.result))}">${esc(c.result || '—')}</span>
-                  </div>
-                  <div class="small"><strong>${esc(c.topic)}:</strong> ${esc(c.summary || 'بدون توضیح')}</div>
-                  <div class="order-actions">
-                    <button type="button" class="btn btn-sm" data-open-profile="${esc(toCanonicalPhone(c.phone))}">باز کردن پروفایل</button>
-                  </div>
-                </article>`
-                )
-                .join('')}
+          ? `<div class="stack" id="crm-calls-container">
+              ${pagedCalls.map(renderRecentCallCardHtml).join('')}
             </div>
             ${
-              callsRemaining > 0
-                ? `<div class="toolbar justify-center mt-2">
-                    <button type="button" class="btn btn-sm" id="crm-calls-more">نمایش تماس‌های بیشتر (${faNumber(callsRemaining)} تماس دیگر)</button>
+              state.calls.length > pagedCalls.length
+                ? `<div class="toolbar justify-center mt-2" data-lazy-footer="crm-calls-more">
+                    <button type="button" class="btn btn-sm" id="crm-calls-more" data-lazy-more="1">نمایش ${faNumber(Math.min(CRM_PAGE_SIZE, state.calls.length - pagedCalls.length))} تای بعدی (${faNumber(pagedCalls.length)} از ${faNumber(state.calls.length)})</button>
                   </div>`
                 : ''
             }`
@@ -345,6 +355,30 @@ function renderCallsDeskTab(state, queue) {
       }
     </section>
   `;
+  return {
+    html,
+    queueItems: visibleRows,
+    queueShown: pagedQueue.length,
+    callsItems: state.calls,
+    callsShown: pagedCalls.length,
+    viewMode,
+  };
+}
+
+function renderTasteCardHtml(p) {
+  return `
+    <article class="order-card clickable-card" data-open-profile="${esc(p.phone)}">
+      <div class="order-card-top">
+        <strong>${esc(p.name)}</strong>
+        <span class="small muted ltr">${esc(p.displayPhone)}</span>
+      </div>
+      <div class="small">
+        ${p.taste.favProduct ? `<div>❤️ علاقه: ${esc(p.taste.favProduct)}</div>` : ''}
+        ${p.taste.color ? `<div>🎨 رنگ: ${esc(p.taste.color)}</div>` : ''}
+        ${p.taste.excludes ? `<div class="pill pill-bad mt-1">🚫 حذفی: ${esc(p.taste.excludes)}</div>` : ''}
+        ${!p.hasTaste ? '<span class="muted">سلیقه‌ای ثبت نشده — کلیک برای تکمیل</span>' : ''}
+      </div>
+    </article>`;
 }
 
 function renderTastesTab(profiles, tasteStats) {
@@ -359,8 +393,9 @@ function renderTastesTab(profiles, tasteStats) {
   } else {
     matching = profiles.filter((p) => p.hasTaste);
   }
+  const pagedTastes = matching.slice(0, crmUi.tastesLimit);
 
-  return `
+  const html = `
     <section class="kpi-grid">
       <button type="button" class="kpi-card ok" id="tst-with-btn">
         <span class="kpi-label">🎨 مشتری با سلیقه‌ی ثبت‌شده</span>
@@ -395,39 +430,70 @@ function renderTastesTab(profiles, tasteStats) {
           .join('')}
       </div>
 
-      <div class="card-grid">
+      <div class="card-grid" id="crm-tastes-container">
         ${
-          matching.length
-            ? matching
-                .slice(0, crmUi.tastesLimit)
-                .map(
-                  (p) => `
-              <article class="order-card clickable-card" data-open-profile="${esc(p.phone)}">
-                <div class="order-card-top">
-                  <strong>${esc(p.name)}</strong>
-                  <span class="small muted ltr">${esc(p.displayPhone)}</span>
-                </div>
-                <div class="small">
-                  ${p.taste.favProduct ? `<div>❤️ علاقه: ${esc(p.taste.favProduct)}</div>` : ''}
-                  ${p.taste.color ? `<div>🎨 رنگ: ${esc(p.taste.color)}</div>` : ''}
-                  ${p.taste.excludes ? `<div class="pill pill-bad mt-1">🚫 حذفی: ${esc(p.taste.excludes)}</div>` : ''}
-                  ${!p.hasTaste ? '<span class="muted">سلیقه‌ای ثبت نشده — کلیک برای تکمیل</span>' : ''}
-                </div>
-              </article>`
-                )
-                .join('')
+          pagedTastes.length
+            ? pagedTastes.map(renderTasteCardHtml).join('')
             : '<div class="empty-state"><strong>موردی یافت نشد.</strong></div>'
         }
       </div>
-      ${
-        matching.length > crmUi.tastesLimit
-          ? `<div class="toolbar justify-center mt-2">
-              <button type="button" class="btn btn-sm" id="crm-tastes-more">نمایش بیشتر (${faNumber(matching.length - crmUi.tastesLimit)} نفر دیگر)</button>
-            </div>`
-          : ''
-      }
+      ${renderLoadMoreFooter({
+        buttonId: 'crm-tastes-more',
+        shown: pagedTastes.length,
+        total: matching.length,
+        step: CRM_PAGE_SIZE,
+      })}
     </section>
   `;
+  return { html, tasteItems: matching, tasteShown: pagedTastes.length };
+}
+
+function renderCrmCardHtml(p) {
+  return renderEntityCard({
+    tone: p.hasNoAnswerNote ? 'bad' : p.totalRemaining > 0 ? 'warn' : p.isBuyer ? 'ok' : 'info',
+    classes: 'clickable-card',
+    attrs: `data-open-profile="${esc(p.phone)}"`,
+    codeHtml: `<span class="u-code-pill">#${faNumber(p.code)}</span>`,
+    titleHtml: esc(p.name),
+    statusHtml: p.hasNoAnswerNote
+      ? '<span class="pill pill-bad">جواب نداده</span>'
+      : p.totalRemaining > 0
+        ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span>`
+        : '',
+    metaItems: [
+      `<span class="ltr mono">${esc(p.displayPhone)}</span>`,
+      p.city ? `<span>📍 ${esc(p.city)}</span>` : '',
+    ],
+    highlightHtml: p.taste.favProduct
+      ? `<span>❤️ ${esc(p.taste.favProduct)}${p.taste.color ? ` (${esc(p.taste.color)})` : ''}</span>`
+      : '',
+    bodyHtml: `
+      <div class="small stack">
+        ${p.taste.budget ? `<div>💰 بودجه: ${esc(p.taste.budget)}</div>` : ''}
+        ${p.feedback ? `<div>💬 نظر: ${esc(p.feedback)}</div>` : ''}
+        ${p.expertNotes[0] ? `<div class="muted">📝 ${esc(p.expertNotes[0].text)}</div>` : ''}
+      </div>
+    `,
+  });
+}
+
+function renderCrmTableRowHtml(p) {
+  return `<tr class="clickable-row" data-open-profile="${esc(p.phone)}">
+    <td>
+      <strong class="u-code-pill">#${faNumber(p.code)}</strong>
+      <strong>${esc(p.name)}</strong>
+      <div class="small muted ltr">${esc(p.displayPhone)} · ${esc(p.city || '—')}</div>
+    </td>
+    <td class="col-hide-sm small">
+      ${p.taste.favProduct ? `❤️ ${esc(p.taste.favProduct)}` : '—'}
+      ${p.taste.budget ? `<div class="muted">💰 ${esc(p.taste.budget)}</div>` : ''}
+    </td>
+    <td class="small">
+      ${p.hasNoAnswerNote ? '<span class="pill pill-bad">جواب نداده</span> ' : ''}
+      ${p.totalRemaining > 0 ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span> ` : ''}
+      <div class="muted">${esc(p.expertNotes[0]?.text || p.feedback || '—')}</div>
+    </td>
+  </tr>`;
 }
 
 function renderCrmCardsTab(profiles, role) {
@@ -504,8 +570,9 @@ function renderCrmCardsTab(profiles, role) {
   const canDlTpl = role.isAdmin || role.permissions?.includes('*') || role.permissions?.includes('crm.download_template') || role.permissions?.includes('crm.view');
 
   const viewMode = getSavedViewMode('crm', 'c');
+  const pagedCards = visible.slice(0, crmUi.cardsLimit);
 
-  return `
+  const html = `
     <section class="panel">
       <div class="panel-header">
         <h3>📇 کارت‌های مشتریان CRM (${faNumber(visible.length)})</h3>
@@ -536,40 +603,10 @@ function renderCrmCardsTab(profiles, role) {
       </div>
 
       ${
-        visible.length
+        pagedCards.length
           ? viewMode === 'c'
-            ? `<div class="u-card-grid">
-                ${visible
-                  .slice(0, crmUi.cardsLimit)
-                  .map((p) =>
-                    renderEntityCard({
-                      tone: p.hasNoAnswerNote ? 'bad' : p.totalRemaining > 0 ? 'warn' : p.isBuyer ? 'ok' : 'info',
-                      classes: 'clickable-card',
-                      attrs: `data-open-profile="${esc(p.phone)}"`,
-                      codeHtml: `<span class="u-code-pill">#${faNumber(p.code)}</span>`,
-                      titleHtml: esc(p.name),
-                      statusHtml: p.hasNoAnswerNote
-                        ? '<span class="pill pill-bad">جواب نداده</span>'
-                        : p.totalRemaining > 0
-                          ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span>`
-                          : '',
-                      metaItems: [
-                        `<span class="ltr mono">${esc(p.displayPhone)}</span>`,
-                        p.city ? `<span>📍 ${esc(p.city)}</span>` : '',
-                      ],
-                      highlightHtml: p.taste.favProduct
-                        ? `<span>❤️ ${esc(p.taste.favProduct)}${p.taste.color ? ` (${esc(p.taste.color)})` : ''}</span>`
-                        : '',
-                      bodyHtml: `
-                        <div class="small stack">
-                          ${p.taste.budget ? `<div>💰 بودجه: ${esc(p.taste.budget)}</div>` : ''}
-                          ${p.feedback ? `<div>💬 نظر: ${esc(p.feedback)}</div>` : ''}
-                          ${p.expertNotes[0] ? `<div class="muted">📝 ${esc(p.expertNotes[0].text)}</div>` : ''}
-                        </div>
-                      `,
-                    })
-                  )
-                  .join('')}
+            ? `<div class="u-card-grid" id="crm-cards-container">
+                ${pagedCards.map(renderCrmCardHtml).join('')}
               </div>`
             : `<div class="table-wrap">
                 <table class="data-table u-list-table">
@@ -580,42 +617,23 @@ function renderCrmCardsTab(profiles, role) {
                       <th>یادداشت و وضعیت</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    ${visible
-                      .slice(0, crmUi.cardsLimit)
-                      .map(
-                        (p) => `<tr class="clickable-row" data-open-profile="${esc(p.phone)}">
-                          <td>
-                            <strong class="u-code-pill">#${faNumber(p.code)}</strong>
-                            <strong>${esc(p.name)}</strong>
-                            <div class="small muted ltr">${esc(p.displayPhone)} · ${esc(p.city || '—')}</div>
-                          </td>
-                          <td class="col-hide-sm small">
-                            ${p.taste.favProduct ? `❤️ ${esc(p.taste.favProduct)}` : '—'}
-                            ${p.taste.budget ? `<div class="muted">💰 ${esc(p.taste.budget)}</div>` : ''}
-                          </td>
-                          <td class="small">
-                            ${p.hasNoAnswerNote ? '<span class="pill pill-bad">جواب نداده</span> ' : ''}
-                            ${p.totalRemaining > 0 ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span> ` : ''}
-                            <div class="muted">${esc(p.expertNotes[0]?.text || p.feedback || '—')}</div>
-                          </td>
-                        </tr>`
-                      )
-                      .join('')}
+                  <tbody id="crm-cards-container">
+                    ${pagedCards.map(renderCrmTableRowHtml).join('')}
                   </tbody>
                 </table>
               </div>`
           : '<div class="empty-state"><strong>کارتی در این فیلتر یافت نشد.</strong></div>'
       }
       ${
-        visible.length > crmUi.cardsLimit
-          ? `<div class="toolbar justify-center mt-2">
-              <button type="button" class="btn btn-sm" id="crm-cards-more">نمایش کارت‌های بیشتر (${faNumber(visible.length - crmUi.cardsLimit)} مورد دیگر)</button>
+        visible.length > pagedCards.length
+          ? `<div class="toolbar justify-center mt-2" data-lazy-footer="crm-cards-more">
+              <button type="button" class="btn btn-sm" id="crm-cards-more" data-lazy-more="1">نمایش ${faNumber(Math.min(CRM_PAGE_SIZE, visible.length - pagedCards.length))} تای بعدی (${faNumber(pagedCards.length)} از ${faNumber(visible.length)})</button>
             </div>`
           : ''
       }
     </section>
   `;
+  return { html, cardItems: visible, cardShown: pagedCards.length, viewMode };
 }
 
 function renderBirthdayAndCallStatsTab(profiles, calls, analyticsBundle) {
@@ -722,7 +740,7 @@ function renderImportTab() {
   `;
 }
 
-function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
+function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCtx = null) {
   attachJalaliPickers(root);
   bindViewToggleEvents(root, 'crm', () => renderCrmView(root, ctx));
   if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact') {
@@ -742,25 +760,42 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
     });
   });
 
-  root.querySelector('#crm-queue-more')?.addEventListener('click', () => {
-    crmUi.queueLimit += CRM_PAGE_SIZE;
-    renderCrmView(root, ctx);
-  });
-
-  root.querySelector('#crm-calls-more')?.addEventListener('click', () => {
-    crmUi.callsLimit += CRM_PAGE_SIZE;
-    renderCrmView(root, ctx);
-  });
-
-  root.querySelectorAll('[data-q-log]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openCallFormModal(ctx, {
-        phone: formatDisplayPhone(btn.dataset.qLog),
-        name: btn.dataset.qName,
-        topic: btn.dataset.qTopic,
-      });
+  if (crmUi.subTab === 'calls' && listCtx) {
+    bindProgressiveList({
+      root,
+      buttonSelector: '#crm-queue-more',
+      items: listCtx.queueItems,
+      initialShown: listCtx.queueShown,
+      step: CRM_PAGE_SIZE,
+      onLimitChange: (n) => {
+        crmUi.queueLimit = n;
+      },
+      onAppendSlice: (slice) => {
+        const box = root.querySelector('#crm-queue-container');
+        if (!box) return;
+        box.insertAdjacentHTML(
+          'beforeend',
+          slice.map(listCtx.viewMode === 'c' ? renderQueueCardHtml : renderQueueTableRowHtml).join('')
+        );
+      },
     });
-  });
+    bindProgressiveList({
+      root,
+      buttonSelector: '#crm-calls-more',
+      items: listCtx.callsItems,
+      initialShown: listCtx.callsShown,
+      step: CRM_PAGE_SIZE,
+      onLimitChange: (n) => {
+        crmUi.callsLimit = n;
+      },
+      onAppendSlice: (slice) => {
+        root.querySelector('#crm-calls-container')?.insertAdjacentHTML(
+          'beforeend',
+          slice.map(renderRecentCallCardHtml).join('')
+        );
+      },
+    });
+  }
 
   // زیرتب سلیقه‌ها
   root.querySelector('#tst-with-btn')?.addEventListener('click', () => {
@@ -790,10 +825,24 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
       renderCrmView(root, ctx);
     });
   });
-  root.querySelector('#crm-tastes-more')?.addEventListener('click', () => {
-    crmUi.tastesLimit += CRM_PAGE_SIZE;
-    renderCrmView(root, ctx);
-  });
+  if (crmUi.subTab === 'tastes' && listCtx) {
+    bindProgressiveList({
+      root,
+      buttonSelector: '#crm-tastes-more',
+      items: listCtx.tasteItems,
+      initialShown: listCtx.tasteShown,
+      step: CRM_PAGE_SIZE,
+      onLimitChange: (n) => {
+        crmUi.tastesLimit = n;
+      },
+      onAppendSlice: (slice) => {
+        root.querySelector('#crm-tastes-container')?.insertAdjacentHTML(
+          'beforeend',
+          slice.map(renderTasteCardHtml).join('')
+        );
+      },
+    });
+  }
 
   // زیرتب مشتریان CRM
   root.querySelectorAll('[data-cflt]').forEach((btn) => {
@@ -803,10 +852,26 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
       renderCrmView(root, ctx);
     });
   });
-  root.querySelector('#crm-cards-more')?.addEventListener('click', () => {
-    crmUi.cardsLimit += CRM_PAGE_SIZE;
-    renderCrmView(root, ctx);
-  });
+  if (crmUi.subTab === 'cards' && listCtx) {
+    bindProgressiveList({
+      root,
+      buttonSelector: '#crm-cards-more',
+      items: listCtx.cardItems,
+      initialShown: listCtx.cardShown,
+      step: CRM_PAGE_SIZE,
+      onLimitChange: (n) => {
+        crmUi.cardsLimit = n;
+      },
+      onAppendSlice: (slice) => {
+        const box = root.querySelector('#crm-cards-container');
+        if (!box) return;
+        box.insertAdjacentHTML(
+          'beforeend',
+          slice.map(listCtx.viewMode === 'c' ? renderCrmCardHtml : renderCrmTableRowHtml).join('')
+        );
+      },
+    });
+  }
   root.querySelector('#crm-cards-search')?.addEventListener('input', (e) => {
     const val = e.target.value;
     const pos = e.target.selectionStart ?? val.length;
@@ -820,7 +885,7 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle) {
         next.focus();
         next.setSelectionRange(pos, pos);
       }
-    }, 200);
+    }, SEARCH_DEBOUNCE_MS);
   });
   root.querySelector('#crm-exp-18')?.addEventListener('click', () => {
     exportCrm18Csv(profiles);
@@ -1038,23 +1103,37 @@ export function openCallFormModal(ctx, preset = {}) {
         }
       };
 
-      phoneEl.addEventListener('input', lookupLive);
+      const liveDebouncer = createDebouncer(SEARCH_DEBOUNCE_MS);
+      phoneEl.addEventListener('input', () => liveDebouncer.run(lookupLive));
       lookupLive();
 
+      let callSubmitting = false;
       body.querySelector('#cf2-cancel')?.addEventListener('click', close);
       body.querySelector('#call-form-v2')?.addEventListener('submit', (e) => {
         e.preventDefault();
+        if (callSubmitting) return;
         const canon = toCanonicalPhone(phoneEl.value);
         if (!canon) {
           showToast('لطفاً شماره موبایل معتبر ایران وارد کنید.', 'bad');
+          phoneEl?.focus();
           return;
         }
+        const rawDurStr = String(body.querySelector('#cf2-dur')?.value ?? '').trim();
+        const rawDurNum = rawDurStr === '' ? 0 : Number(rawDurStr);
+        if (!Number.isFinite(rawDurNum) || rawDurNum < 0) {
+          showToast('مدت تماس نمی‌تواند منفی باشد.', 'bad');
+          body.querySelector('#cf2-dur')?.focus();
+          return;
+        }
+        callSubmitting = true;
+        const submitBtn = body.querySelector('#call-form-v2 button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
         const nowSave = new Date();
         const today = toJalaliISO(nowSave);
         const timeInput = cleanText(body.querySelector('#cf2-time')?.value, 10);
         const timeStr =
           timeInput || `${String(nowSave.getHours()).padStart(2, '0')}:${String(nowSave.getMinutes()).padStart(2, '0')}`;
-        const durationSec = Math.max(0, Math.round(Number(body.querySelector('#cf2-dur')?.value) || 0));
+        const durationSec = Math.max(0, Math.round(rawDurNum));
         const op = role.isAdmin
           ? cleanText(body.querySelector('#cf2-op').value, 50) || activeOp
           : activeOp;

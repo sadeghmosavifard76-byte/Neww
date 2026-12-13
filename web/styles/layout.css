@@ -710,26 +710,37 @@
 @media (max-width: 780px) {
   .topbar {
     padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px;
+    gap: 6px;
+  }
+  .topbar-start {
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
   }
   .topbar-end {
-    gap: 5px;
+    gap: 6px;
+    flex: none;
   }
   .topbar .icon-btn {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    font-size: 0.92rem;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 12px;
+    font-size: 0.96rem;
   }
   .topbar .conn-pill {
-    min-height: 36px;
-    padding: 4px 9px;
+    min-height: 44px;
+    padding: 6px 10px;
     gap: 6px;
-    font-size: 0.75rem;
+    font-size: 0.76rem;
   }
   .user-menu-btn {
-    min-height: 36px;
-    padding: 3px 6px;
-    gap: 3px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 4px 8px;
+    gap: 4px;
+    justify-content: center;
   }
   .user-menu-name {
     display: none;
@@ -742,13 +753,14 @@
   }
   .main-content {
     padding: 10px;
-    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    overflow-x: clip;
   }
   .view-container {
     gap: 10px;
   }
   .app-footer {
-    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
   }
   .bottom-nav {
     position: fixed;
@@ -774,6 +786,7 @@
     justify-content: center;
     gap: 2px;
     min-height: 48px;
+    min-width: 44px;
     border: none;
     background: transparent;
     color: var(--ink-muted);
@@ -785,6 +798,7 @@
     font-size: 0.72rem;
     font-weight: 700;
     line-height: 1.2;
+    white-space: nowrap;
   }
   .bnav-item.active {
     color: var(--brand);
@@ -829,35 +843,58 @@
     display: none !important;
   }
   .toast-stack {
-    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
     right: 12px;
+  }
+}
+
+@media (max-width: 520px) {
+  /* در عرض گوشی (~۴۱۰px) چت تیم و پشتیبانی در منوی «بیشتر» هستند تا هدر شلوغ نشود و همه دکمه‌ها ≥۴۴px بمانند */
+  #btn-support-chat,
+  #btn-team-chat {
+    display: none;
   }
 }
 
 @media (max-width: 420px) {
   .topbar {
     padding: calc(7px + env(safe-area-inset-top, 0px)) 8px 7px;
-    gap: 4px;
+    gap: 5px;
   }
   .topbar-start {
     gap: 6px;
   }
   .topbar-end {
-    gap: 4px;
+    gap: 5px;
   }
   .topbar .icon-btn {
-    width: 34px;
-    height: 34px;
-    font-size: 0.88rem;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 0.94rem;
   }
   .topbar .conn-pill {
-    min-height: 34px;
-    padding: 4px 7px;
-    gap: 4px;
-    font-size: 0.72rem;
+    min-height: 44px;
+    padding: 4px 9px;
+    gap: 5px;
+    font-size: 0.73rem;
   }
   .brand-copy h1 {
-    font-size: 0.88rem;
+    font-size: 0.9rem;
+    white-space: nowrap;
+  }
+  .dialog-header {
+    padding: 12px 14px;
+  }
+  .dialog-header .icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .dialog-body {
+    padding: 12px;
   }
 }
 

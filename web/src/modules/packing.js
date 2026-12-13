@@ -372,7 +372,7 @@ export function renderPackingView(root, ctx) {
         next.focus();
         next.setSelectionRange(pos, pos);
       }
-    }, 200);
+    }, 250);
   });
 
   root.querySelectorAll('[data-pk]').forEach((chk) => {

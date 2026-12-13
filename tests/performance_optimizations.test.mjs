@@ -48,6 +48,15 @@ const { computeAnalyticsSummary, clearAnalyticsCache } = await import(
 );
 const { getCustomerSegmentStats } = await import('../web/src/modules/customers.js');
 const { getParcelsSearchData } = await import('../web/src/modules/parcels.js');
+const { VersionedComputeCache, buildDataVersionKey } = await import(
+  '../web/src/core/versionedCache.js'
+);
+const { SEARCH_DEBOUNCE_MS, createDebouncer, renderLoadMoreFooter } = await import(
+  '../web/src/ui/lazyList.js'
+);
+const { getCachedCallAnalyticsBundle, clearCallAnalyticsCache } = await import(
+  '../web/src/core/crmAnalytics.js'
+);
 
 function resetRepos() {
   lsMap.clear();
@@ -590,19 +599,19 @@ test('6. Parcels pre-built search index searches full dataset past page 50 and U
   const idx2 = getParcelsSearchData(parcels, 6);
   assert.notStrictEqual(idx2, idx1);
 
-  // Verify 50-by-50 pagination buttons and ~200ms debounce wiring across long-list modules
+  // Verify 50-by-50 pagination buttons and 250ms debounce wiring across long-list modules
   const rootDir = path.resolve(process.cwd(), 'web/src/modules');
   const checks = [
-    { file: 'packing.js', mustContain: ['pk-load-more', 'PACKING_PAGE_SIZE = 50', '200'] },
-    { file: 'parcels.js', mustContain: ['prc-load-more', 'PARCELS_PAGE_SIZE = 50', '200'] },
-    { file: 'customers.js', mustContain: ['cus-load-more', 'CUS_PAGE_SIZE = 50', '200'] },
-    { file: 'crm.js', mustContain: ['crm-queue-more', 'crm-calls-more', 'crm-cards-more', '200'] },
-    { file: 'accountingSubTabs.js', mustContain: ['rec-pending-more', 'rec-dep-more', 'recPendingLimit'] },
-    { file: 'accounting.js', mustContain: ['exp-load-more', 'ord-load-more'] },
+    { file: 'packing.js', mustContain: ['pk-load-more', 'PACKING_PAGE_SIZE = 50', '250'] },
+    { file: 'parcels.js', mustContain: ['prc-load-more', 'PARCELS_PAGE_SIZE = 50', '250'] },
+    { file: 'customers.js', mustContain: ['cus-load-more', 'CUS_PAGE_SIZE = 50', 'SEARCH_DEBOUNCE_MS'] },
+    { file: 'crm.js', mustContain: ['crm-queue-more', 'crm-calls-more', 'crm-cards-more', 'SEARCH_DEBOUNCE_MS'] },
+    { file: 'accountingSubTabs.js', mustContain: ['rec-pending-more', 'rec-dep-more', 'recPendingLimit', 'ldg-load-more'] },
+    { file: 'accounting.js', mustContain: ['exp-load-more', 'ord-load-more', 'bindProgressiveList'] },
     { file: 'bulkMessaging.js', mustContain: ['bulk-pool-more', 'BULK_POOL_PAGE_SIZE = 50'] },
     { file: 'teamChat.js', mustContain: ['tc-feed-more', 'TC_FEED_PAGE_SIZE = 50'] },
     { file: 'supportChat.js', mustContain: ['sup-threads-more', 'SUP_PAGE_SIZE = 50'] },
-    { file: 'orders.js', mustContain: ['PAGE_SIZE = 40', 'ordersSearchTimer', '200'] },
+    { file: 'orders.js', mustContain: ['PAGE_SIZE = 40', 'ordersSearchTimer', 'SEARCH_DEBOUNCE_MS'] },
   ];
   for (const { file, mustContain } of checks) {
     const src = fs.readFileSync(path.join(rootDir, file), 'utf8');
@@ -839,4 +848,113 @@ test('7. Startup optimizations: safeJsonParse fast-path, computeTodayStats rev-c
     globalThis.indexedDB = prevIdb;
   }
 });
+
+test('8. Lazy progressive list, 250ms debounce, and version-based caches for Analytics, CRM, and Accounting', async () => {
+  resetRepos();
+  clearCallAnalyticsCache();
+
+  // 1) 250ms debounce constant + coalescing rapid keystrokes into 1 call
+  assert.equal(SEARCH_DEBOUNCE_MS, 250);
+  const deb = createDebouncer(40);
+  let ran = 0;
+  let lastVal = '';
+  deb.run(() => { ran += 1; lastVal = 'a'; });
+  deb.run(() => { ran += 1; lastVal = 'ab'; });
+  deb.run(() => { ran += 1; lastVal = 'abc'; });
+  assert.equal(ran, 0);
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(ran, 1);
+  assert.equal(lastVal, 'abc');
+
+  // 2) renderLoadMoreFooter displays next batch size and hides when complete
+  const footerHtml = renderLoadMoreFooter({ buttonId: 'test-more', shown: 50, total: 135, step: 50 });
+  assert.ok(footerHtml.includes('id="test-more"'));
+  assert.ok(footerHtml.includes('تای بعدی'));
+  assert.equal(renderLoadMoreFooter({ buttonId: 'test-more', shown: 135, total: 135, step: 50 }), '');
+
+  // 3) VersionedComputeCache hits on same version and invalidates on version bump
+  const vCache = new VersionedComputeCache(4);
+  let computes = 0;
+  const v1 = buildDataVersionKey([1, 2, 3]);
+  const a1 = vCache.getOrCompute(v1, 'rangeA', () => ({ n: ++computes }));
+  const a2 = vCache.getOrCompute(v1, 'rangeA', () => ({ n: ++computes }));
+  assert.strictEqual(a1, a2);
+  assert.equal(computes, 1);
+  const b1 = vCache.getOrCompute(v1, 'rangeB', () => ({ n: ++computes }));
+  assert.notStrictEqual(b1, a1);
+  assert.equal(computes, 2);
+  const v2 = buildDataVersionKey([2, 2, 3]);
+  const a3 = vCache.getOrCompute(v2, 'rangeA', () => ({ n: ++computes }));
+  assert.notStrictEqual(a3, a1);
+  assert.equal(computes, 3);
+  assert.equal(vCache.stats().hits, 1);
+
+  // 4) Expanded accounting versioned bundle caches alerts, suppliers, balances, ledger, summaryExtras, and reportsGroups
+  const orders = makeSyntheticOrders(40);
+  const accData = accRepo.getData();
+  const crmData = crmRepo.getData();
+  const req = {
+    orders,
+    rev: 99,
+    accData,
+    omMap: crmData.om || {},
+    cxMap: crmData.cx || {},
+    filters: { month: '1404/02' },
+    includeAlerts: true,
+    includeSuppliers: true,
+    includeAccountBalances: true,
+    includeLedger: true,
+    includeReports: true,
+    includeSummaryExtras: true,
+    breakdownDim: 'seller',
+  };
+  const bFirst = getCachedAccountingBundle(req);
+  const bSecond = getCachedAccountingBundle(req);
+  assert.strictEqual(bFirst.alertsAndInsights, bSecond.alertsAndInsights);
+  assert.strictEqual(bFirst.supplierLedgers, bSecond.supplierLedgers);
+  assert.strictEqual(bFirst.accountBalances, bSecond.accountBalances);
+  assert.strictEqual(bFirst.returnReasons, bSecond.returnReasons);
+  assert.strictEqual(bFirst.ledgerData, bSecond.ledgerData);
+  assert.strictEqual(bFirst.summaryExtras, bSecond.summaryExtras);
+  assert.strictEqual(bFirst.profitBreakdown, bSecond.profitBreakdown);
+  assert.strictEqual(bFirst.reportsGroups, bSecond.reportsGroups);
+
+  // Version change invalidates cached accounting bundle cleanly
+  const bNextRev = getCachedAccountingBundle({ ...req, rev: 100 });
+  assert.notStrictEqual(bNextRev.reportsGroups, bFirst.reportsGroups);
+  assert.notStrictEqual(bNextRev.ledgerData, bFirst.ledgerData);
+
+  // 5) CRM call analytics cache hits on same version and invalidates on rev bump
+  const calls = [
+    { id: 'c1', phone: '09120000001', date: '1404/02/05', result: 'پاسخ داد', topic: 'پیگیری' },
+    { id: 'c2', phone: '09120000002', date: '1404/02/08', result: 'بی‌پاسخ', topic: 'معرفی' },
+  ];
+  const rangeState = { preset: 'all', from: '', to: '' };
+  const c1 = getCachedCallAnalyticsBundle(
+    { rev: 12, orders, calls },
+    crmData,
+    crmRepo.version,
+    rangeState,
+    'crmca'
+  );
+  const c2 = getCachedCallAnalyticsBundle(
+    { rev: 12, orders, calls },
+    crmData,
+    crmRepo.version,
+    rangeState,
+    'crmca'
+  );
+  assert.strictEqual(c1.filteredCalls, c2.filteredCalls);
+  assert.strictEqual(c1.analyticsBundle.hourly, c2.analyticsBundle.hourly);
+  assert.strictEqual(c1.analyticsBundle.impact, c2.analyticsBundle.impact);
+  const c3 = getCachedCallAnalyticsBundle(
+    { rev: 13, orders, calls },
+    crmData,
+    crmRepo.version,
+    rangeState,
+    'crmca'
+  );
+  assert.notStrictEqual(c3.analyticsBundle.hourly, c1.analyticsBundle.hourly);
+});
+
 

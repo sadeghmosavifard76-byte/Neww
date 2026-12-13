@@ -13,7 +13,7 @@
  */
 
 import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can } from '../core/security.js';
-import { faNumber, formatToman, parseAmount, displayJalali, toJalaliISO, toIntlPhone } from '../core/jalali.js';
+import { faNumber, formatToman, parseAmount, displayJalali, toJalaliISO, toIntlPhone, toLatinDigits } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
 import {
   SHIP_STATUSES,
@@ -84,6 +84,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
   const canClearBarcode = can(role, 'p.clear');
   const canSms = can(role, 'o.sms') || can(role, 'orders.message');
   const canAcc = can(role, 'accounting.view');
+  const canCustomerProfile = can(role, 'customers.view');
+  const canPrintQr = can(role, 'o.print') || can(role, 'w.pack');
 
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
   const crmOm = crmRepo.getData().om?.[o.id] || {};
@@ -426,8 +428,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
         <!-- دکمه‌های پایانی -->
         <div class="toolbar">
-          <button type="button" class="btn btn-sm btn-gold" id="od-customer-profile">👤 پروفایل مشتری</button>
-          <button type="button" class="btn btn-sm" id="od-qr-label">🖨️ برچسب QR</button>
+          ${canCustomerProfile ? '<button type="button" class="btn btn-sm btn-gold" id="od-customer-profile">👤 پروفایل مشتری</button>' : ''}
+          ${canPrintQr ? '<button type="button" class="btn btn-sm" id="od-qr-label">🖨️ برچسب QR</button>' : ''}
           ${canAcc ? '<button type="button" class="btn btn-sm btn-primary" id="od-acc-edit">🧮 حسابداری</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-sm" id="od-edit">✏️ ویرایش کامل</button>' : ''}
           ${
@@ -570,11 +572,19 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         }
       });
 
+      let returnSubmitting = false;
       body.querySelector('#od-return-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
+        if (returnSubmitting) return;
         const retType = retTypeSel?.value === 'partial' ? 'partial' : 'full';
         const reason = cleanText(body.querySelector('#od-ret-reason')?.value || RETURN_REASONS[0], 80);
-        const refundAmount = parseAmount(retRefundInp?.value || 0);
+        const rawRefund = String(retRefundInp?.value ?? '').trim();
+        if (/^[-−]/.test(toLatinDigits(rawRefund))) {
+          showToast('مبلغ بازپرداخت نمی‌تواند منفی باشد.', 'bad');
+          retRefundInp?.focus();
+          return;
+        }
+        const refundAmount = parseAmount(rawRefund || 0);
         const note = cleanText(body.querySelector('#od-ret-note')?.value || '', 240);
         const restocked = Boolean(body.querySelector('#od-ret-restock')?.checked);
         const actor = ctx.store.getState().settings.operatorName || 'کاربر';
@@ -584,6 +594,9 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           showToast('مبلغ بازپرداخت نمی‌تواند منفی یا بیشتر از کل مبلغ سفارش باشد.', 'bad');
           return;
         }
+        returnSubmitting = true;
+        const submitBtn = body.querySelector('#od-return-form button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
 
         const returnRec = {
           id: uid('ret'),

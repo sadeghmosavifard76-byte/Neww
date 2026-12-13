@@ -15,8 +15,8 @@
 
   <link rel="stylesheet" href="./styles/tokens.css?v=5.3" />
   <link rel="stylesheet" href="./styles/base.css?v=5.3" />
-  <link rel="stylesheet" href="./styles/layout.css?v=5.4" />
-  <link rel="stylesheet" href="./styles/components.css?v=5.7" />
+  <link rel="stylesheet" href="./styles/layout.css?v=5.5" />
+  <link rel="stylesheet" href="./styles/components.css?v=5.8" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">رفتن به محتوای اصلی</a>
@@ -28,7 +28,7 @@
         <img src="./assets/emperor-logo.webp" alt="لوگوی امپراطور چرم" width="128" height="128" />
       </div>
       <h2 class="brand-splash-title">امپراطور چرم</h2>
-      <p class="brand-splash-sub">سامانه مدیریت سفارش‌ها، ارسال و CRM</p>
+      <p class="brand-splash-sub">سامانه مدیریت سفارش‌ها، ارسال و مشتری‌ها</p>
       <div class="brand-splash-spinner" aria-hidden="true"></div>
       <div class="boot-bar" id="boot-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="5"><i id="boot-bar-fill"></i></div>
       <p class="boot-label" id="boot-label">در حال آماده‌سازی…</p>
@@ -44,7 +44,7 @@
         </div>
         <div class="brand-copy">
           <h1>امپراطور چرم</h1>
-          <p class="brand-sub" id="brand-date">سامانه مدیریت سفارش، ارسال، CRM و حسابداری</p>
+          <p class="brand-sub" id="brand-date">مدیریت سفارش‌ها، ارسال، مشتری‌ها و مالی</p>
         </div>
       </div>
 
@@ -64,8 +64,8 @@
           type="button"
           class="icon-btn"
           id="btn-phone-lookup"
-          title="استعلام فوری شماره و پروفایل مشتری"
-          aria-label="استعلام فوری شماره مشتری"
+          title="جستجوی شماره مشتری"
+          aria-label="جستجوی شماره مشتری"
         >
           <span>🔍</span>
         </button>
@@ -74,8 +74,8 @@
           type="button"
           class="icon-btn"
           id="btn-alerts-bell"
-          title="یادآوری‌ها و هشدارهای فوری"
-          aria-label="یادآوری‌ها و هشدارهای فوری"
+          title="یادآورها و هشدارهای فوری"
+          aria-label="یادآورها و هشدارهای فوری"
         >
           <span>🔔</span>
           <span class="badge-dot" id="alerts-bell-badge" hidden>0</span>
@@ -85,8 +85,8 @@
           type="button"
           class="icon-btn"
           id="btn-support-chat"
-          title="میز پشتیبانی مشتریان"
-          aria-label="میز پشتیبانی مشتریان"
+          title="پشتیبانی مشتری‌ها"
+          aria-label="پشتیبانی مشتری‌ها"
         >
           <span>🎧</span>
           <span class="badge-dot" id="support-unread-badge" hidden>0</span>
@@ -96,8 +96,8 @@
           type="button"
           class="icon-btn"
           id="btn-team-chat"
-          title="چت تیمی و وظایف"
-          aria-label="چت تیمی و وظایف"
+          title="چت تیم و کارها"
+          aria-label="چت تیم و کارها"
         >
           <span>💬</span>
           <span class="badge-dot" id="chat-unread-badge" hidden>0</span>
@@ -107,8 +107,8 @@
           type="button"
           class="icon-btn"
           id="btn-link-orders"
-          title="سفارش‌های لینک آنلاین"
-          aria-label="سفارش‌های لینک آنلاین"
+          title="سفارش‌های لینکی"
+          aria-label="سفارش‌های لینکی"
         >
           <span>🔗</span>
           <span class="badge-dot" id="link-orders-badge" hidden>0</span>
@@ -118,8 +118,8 @@
           type="button"
           class="icon-btn"
           id="btn-theme-toggle"
-          title="تغییر پوسته روشن و تاریک"
-          aria-label="تغییر پوسته"
+          title="حالت روشن و تاریک"
+          aria-label="حالت روشن و تاریک"
         >
           🌓
         </button>
@@ -131,8 +131,8 @@
             id="btn-user-menu"
             aria-haspopup="menu"
             aria-expanded="false"
-            aria-label="ناحیه کاربری"
-            title="ناحیه کاربری"
+            aria-label="حساب کاربری"
+            title="حساب کاربری"
           >
             <span class="user-menu-avatar" id="user-menu-avatar" aria-hidden="true">م</span>
             <span class="user-menu-name" id="user-menu-name">حساب</span>
@@ -151,52 +151,52 @@
       </div>
     </header>
 
-    <!-- Primary Navigation (Desktop Tabs / Sidebar — گروه‌بندی موضوعی از پرکاربرد به نادر) -->
+    <!-- Primary Navigation (گروه‌بندی موضوعی: امروز | سفارش‌ها و ارسال | مشتری‌ها | مالی | تنظیمات، سرور و پشتیبان) -->
     <nav class="primary-nav" id="primary-nav" aria-label="بخش‌های اصلی سامانه">
-      <button type="button" class="nav-item active" data-route="today">
+      <button type="button" class="nav-item active" data-route="today" data-nav-group="today">
         <span class="nav-ic" aria-hidden="true">☀️</span>
         <span>امروز</span>
       </button>
-      <span class="nav-group-sep" aria-hidden="true"></span>
-      <button type="button" class="nav-item" data-route="orders">
+      <span class="nav-group-sep" data-sep-for="orders" aria-hidden="true"></span>
+      <button type="button" class="nav-item" data-route="orders" data-nav-group="orders">
         <span class="nav-ic" aria-hidden="true">🛍️</span>
         <span>سفارش‌ها</span>
         <span class="nav-count" id="nav-count-orders">۰</span>
       </button>
-      <button type="button" class="nav-item" data-route="packing">
+      <button type="button" class="nav-item" data-route="packing" data-nav-group="orders">
         <span class="nav-ic" aria-hidden="true">📦</span>
         <span>صف ارسال</span>
         <span class="nav-count warn" id="nav-count-packing">۰</span>
       </button>
-      <button type="button" class="nav-item" data-route="parcels">
+      <button type="button" class="nav-item" data-route="parcels" data-nav-group="orders">
         <span class="nav-ic" aria-hidden="true">📮</span>
         <span>ارسال و پست</span>
       </button>
-      <span class="nav-group-sep" aria-hidden="true"></span>
-      <button type="button" class="nav-item" data-route="customers">
+      <span class="nav-group-sep" data-sep-for="customers" aria-hidden="true"></span>
+      <button type="button" class="nav-item" data-route="customers" data-nav-group="customers">
         <span class="nav-ic" aria-hidden="true">👥</span>
         <span>مشتری‌ها</span>
       </button>
-      <button type="button" class="nav-item" data-route="crm">
+      <button type="button" class="nav-item" data-route="crm" data-nav-group="customers">
         <span class="nav-ic" aria-hidden="true">💬</span>
         <span>ارتباط با مشتری</span>
         <span class="nav-count bad" id="nav-count-crm" hidden>۰</span>
       </button>
-      <span class="nav-group-sep" aria-hidden="true"></span>
-      <button type="button" class="nav-item" data-route="analytics">
+      <span class="nav-group-sep" data-sep-for="finance" aria-hidden="true"></span>
+      <button type="button" class="nav-item" data-route="analytics" data-nav-group="finance">
         <span class="nav-ic" aria-hidden="true">📊</span>
         <span>گزارش‌ها و آمار</span>
       </button>
-      <button type="button" class="nav-item" data-route="accounting">
+      <button type="button" class="nav-item" data-route="accounting" data-nav-group="finance">
         <span class="nav-ic" aria-hidden="true">🧮</span>
         <span>حسابداری</span>
       </button>
-      <span class="nav-group-sep" aria-hidden="true"></span>
-      <button type="button" class="nav-item" data-route="data">
+      <span class="nav-group-sep" data-sep-for="settings" aria-hidden="true"></span>
+      <button type="button" class="nav-item" data-route="data" data-nav-group="settings">
         <span class="nav-ic" aria-hidden="true">💾</span>
         <span>پشتیبان و سرور</span>
       </button>
-      <button type="button" class="nav-item" data-route="tools">
+      <button type="button" class="nav-item" data-route="tools" data-nav-group="settings">
         <span class="nav-ic" aria-hidden="true">⚙️</span>
         <span>تیم و تنظیمات</span>
       </button>
@@ -220,7 +220,7 @@
         <span>📦</span><small>ارسال</small>
       </button>
       <button type="button" class="bnav-item" data-route="crm">
-        <span>💬</span><small>ارتباط</small>
+        <span>💬</span><small>مشتری‌ها</small>
       </button>
       <button type="button" class="bnav-item bnav-menu-plus" id="bnav-more-btn" aria-label="بیشتر و همه بخش‌ها">
         <span class="bnav-plus-dot" aria-hidden="true">＋</span><small>بیشتر</small>
@@ -229,7 +229,7 @@
 
     <!-- Footer -->
     <footer class="app-footer">
-      <span>Ecrm · سامانه مدیریت سفارش، CRM و حسابداری · <a href="./privacy.html">حریم خصوصی</a></span>
+      <span>امپراطور چرم · مدیریت سفارش‌ها، مشتری‌ها و مالی · <a href="./privacy.html">حریم خصوصی</a></span>
       <span id="footer-role-pill" class="pill pill-muted">نقش: مدیر کل</span>
     </footer>
   </div>
@@ -253,11 +253,11 @@
       <div class="quick-dial-grid">
         <button type="button" class="dial-action dial-tile" data-dial="phone-lookup" role="menuitem">
           <span class="dial-circle" aria-hidden="true">🔍</span>
-          <span class="dial-label">استعلام شماره مشتری</span>
+          <span class="dial-label">جستجو با شماره</span>
         </button>
         <button type="button" class="dial-action dial-tile" data-dial="new-order" role="menuitem">
           <span class="dial-circle" aria-hidden="true">🛍️</span>
-          <span class="dial-label">ثبت سفارش</span>
+          <span class="dial-label">سفارش جدید</span>
         </button>
         <button type="button" class="dial-action dial-tile" data-dial="import-excel" role="menuitem">
           <span class="dial-circle" aria-hidden="true">📥</span>
@@ -265,7 +265,7 @@
         </button>
         <button type="button" class="dial-action dial-tile" data-dial="new-call" role="menuitem">
           <span class="dial-circle" aria-hidden="true">☎️</span>
-          <span class="dial-label">ثبت تماس CRM</span>
+          <span class="dial-label">ثبت تماس</span>
         </button>
         <button type="button" class="dial-action dial-tile" data-dial="import-receipt" role="menuitem">
           <span class="dial-circle" aria-hidden="true">📄</span>
@@ -273,15 +273,15 @@
         </button>
         <button type="button" class="dial-action dial-tile" data-dial="bulk-msg" role="menuitem">
           <span class="dial-circle" aria-hidden="true">💬</span>
-          <span class="dial-label">پیام انبوه نوبتی</span>
+          <span class="dial-label">پیام انبوه</span>
         </button>
         <button type="button" class="dial-action dial-tile" data-dial="support-chat" role="menuitem">
           <span class="dial-circle" aria-hidden="true">🎧</span>
-          <span class="dial-label">میز پشتیبانی</span>
+          <span class="dial-label">پشتیبانی مشتری</span>
         </button>
         <button type="button" class="dial-action dial-tile" data-dial="team-chat" role="menuitem">
           <span class="dial-circle" aria-hidden="true">👥</span>
-          <span class="dial-label">چت تیمی و وظایف</span>
+          <span class="dial-label">چت تیم و کارها</span>
         </button>
       </div>
     </div>

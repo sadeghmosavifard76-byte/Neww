@@ -5,7 +5,7 @@
  * بلافاصله هویت مشتری، سطح باشگاه، آخرین سفارش، سلیقه (سایز/رنگ)، هشدارها و دکمه‌های اقدام نمایش داده می‌شود.
  */
 
-import { esc, safeUrl } from '../core/security.js';
+import { esc, safeUrl, can } from '../core/security.js';
 import {
   faNumber,
   formatToman,
@@ -83,7 +83,10 @@ export function findProfilesByPhoneOrQuery(allProfiles, rawInput, maxResults = 6
 /**
  * رندر کارت خلاصه و خوانای پروفایل مشتری هنگام زدن شماره تلفن
  */
-export function renderCallerPreviewCardHtml(p, { compact = false } = {}) {
+export function renderCallerPreviewCardHtml(
+  p,
+  { compact = false, canCreateOrder = true, canCreateCall = true, canMessage = true } = {}
+) {
   const isVip = p.tier === 'Gold' || p.orderCount >= 3;
   const initial = (p.name || 'م').trim().charAt(0) || 'م';
   const lastOrder = p.orders?.[0] || null;
@@ -162,19 +165,31 @@ export function renderCallerPreviewCardHtml(p, { compact = false } = {}) {
       ${
         !compact
           ? `<div class="order-actions">
-              <button
-                type="button"
-                class="btn btn-sm btn-gold"
-                data-lookup-new-order="${esc(p.displayPhone)}"
-                data-lookup-code="${esc(String(p.code || ''))}"
-                data-lookup-name="${esc(p.hasRealName ? p.name : '')}"
-                data-lookup-city="${esc(p.city || '')}"
-                data-lookup-color="${esc(topColor || '')}"
-                data-lookup-size="${esc(topSize || '')}"
-              >＋ سفارش جدید</button>
-              <button type="button" class="btn btn-sm btn-soft" data-lookup-new-call="${esc(p.displayPhone)}" data-lookup-name="${esc(p.name)}">☎️ ثبت تماس</button>
+              ${
+                canCreateOrder
+                  ? `<button
+                      type="button"
+                      class="btn btn-sm btn-gold"
+                      data-lookup-new-order="${esc(p.displayPhone)}"
+                      data-lookup-code="${esc(String(p.code || ''))}"
+                      data-lookup-name="${esc(p.hasRealName ? p.name : '')}"
+                      data-lookup-city="${esc(p.city || '')}"
+                      data-lookup-color="${esc(topColor || '')}"
+                      data-lookup-size="${esc(topSize || '')}"
+                    >＋ سفارش جدید</button>`
+                  : ''
+              }
+              ${
+                canCreateCall
+                  ? `<button type="button" class="btn btn-sm btn-soft" data-lookup-new-call="${esc(p.displayPhone)}" data-lookup-name="${esc(p.name)}">☎️ ثبت تماس</button>`
+                  : ''
+              }
               <a class="btn btn-sm" href="${safeUrl(`tel:${p.displayPhone}`)}">📞 تماس</a>
-              <a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="whatsapp" data-log-body="${esc(`سلام ${p.name} عزیز 🌹`)}" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>
+              ${
+                canMessage
+                  ? `<a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="whatsapp" data-log-body="${esc(`سلام ${p.name} عزیز 🌹`)}" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>`
+                  : ''
+              }
             </div>`
           : ''
       }
@@ -232,11 +247,15 @@ export function renderPhoneLookupResults(resultsEl, rawValue, allProfiles, ctx, 
 
   const matches = findProfilesByPhoneOrQuery(allProfiles, trimmed, 6);
   const exactCanon = toCanonicalPhone(trimmed);
+  const role = ctx?.store?.getRoleState?.() || null;
+  const canCreateOrder = role ? can(role, 'orders.create') : true;
+  const canCreateCall = role ? can(role, 'crm.create') : true;
+  const canMessage = role ? can(role, 'orders.message') || can(role, 'o.sms') : true;
 
   if (matches.length) {
     resultsEl.innerHTML = `
       <div class="stack mt-2">
-        ${matches.map((p) => renderCallerPreviewCardHtml(p)).join('')}
+        ${matches.map((p) => renderCallerPreviewCardHtml(p, { canCreateOrder, canCreateCall, canMessage })).join('')}
       </div>
     `;
     bindCallerPreviewEvents(resultsEl, ctx, onCloseModal);
@@ -252,10 +271,14 @@ export function renderPhoneLookupResults(resultsEl, rawValue, allProfiles, ctx, 
             <strong>مشتری جدید در سامانه</strong>
             <div class="small muted">شماره <span class="ltr mono">${esc(disp)}</span> هنوز در Ecrm ثبت نشده است.</div>
           </div>
-          <div class="toolbar">
-            <button type="button" class="btn btn-sm btn-primary" data-lookup-new-order="${esc(disp)}" data-lookup-name="">＋ ثبت سفارش</button>
-            <button type="button" class="btn btn-sm btn-gold" data-lookup-new-call="${esc(disp)}" data-lookup-name="">☎️ ثبت تماس و پروفایل</button>
-          </div>
+          ${
+            canCreateOrder || canCreateCall
+              ? `<div class="toolbar">
+                  ${canCreateOrder ? `<button type="button" class="btn btn-sm btn-primary" data-lookup-new-order="${esc(disp)}" data-lookup-name="">＋ ثبت سفارش</button>` : ''}
+                  ${canCreateCall ? `<button type="button" class="btn btn-sm btn-gold" data-lookup-new-call="${esc(disp)}" data-lookup-name="">☎️ ثبت تماس و پروفایل</button>` : ''}
+                </div>`
+              : ''
+          }
         </div>
       </article>
     `;

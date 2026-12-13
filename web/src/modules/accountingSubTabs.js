@@ -14,6 +14,7 @@ import { faNumber, faOrderCode, toJalaliISO } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { renderEntityCard } from '../ui/listCards.js';
+import { renderLoadMoreFooter, bindProgressiveList } from '../ui/lazyList.js';
 import {
   accRepo,
   Money,
@@ -49,6 +50,69 @@ export function renderReceivablesTab(container, shared) {
   const visibleDeposits = rec.deposits.slice(0, recDepositsLimit);
   const canSettle = hasPermission(role, 'acc.settle');
   const canCsv = hasPermission(role, 'acc.csv');
+
+  const renderPendingCard = (r) =>
+    renderEntityCard({
+      tone: r.ageDays > 30 ? 'bad' : r.ageDays > 7 ? 'warn' : 'info',
+      leadingHtml: canSettle
+        ? `<input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" />`
+        : '',
+      codeHtml: `<span class="u-code-pill">#${faOrderCode(r.code, r.orderId)}</span>`,
+      titleHtml: esc(r.customerName),
+      statusHtml: `<span class="pill ${r.ageDays > 30 ? 'pill-bad' : r.ageDays > 7 ? 'pill-warn' : 'pill-ok'}">${faNumber(r.ageDays)} روز</span>`,
+      metaItems: [
+        `<span>📅 ${esc(r.date)}</span>`,
+        `<span class="pill pill-info">${esc(PAY_LABEL[r.payKey] || r.payKey)}</span>`,
+      ],
+      financeHtml: `
+        <div class="pay-inline-grid small">
+          <span>فروش خالص: <strong>${esc(fmt(r.netSales, masked))}</strong></span>
+          <span>کمیسیون تخمینی: <span class="muted">${esc(fmt(r.estimatedFee, masked))}</span></span>
+          <span>قابل دریافت: <strong>${esc(fmt(r.expectedNet, masked))}</strong></span>
+        </div>
+      `,
+    });
+
+  const renderPendingRow = (r) => `<tr>
+    ${canSettle ? `<td><input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" /></td>` : ''}
+    <td>#${faOrderCode(r.code, r.orderId)}</td>
+    <td class="small">${esc(r.date)}</td>
+    <td>${esc(r.customerName)}</td>
+    <td><span class="pill pill-info">${esc(PAY_LABEL[r.payKey] || r.payKey)}</span></td>
+    <td>${esc(fmt(r.netSales, masked))}</td>
+    <td class="col-hide-sm muted">${esc(fmt(r.estimatedFee, masked))}</td>
+    <td><strong>${esc(fmt(r.expectedNet, masked))}</strong></td>
+    <td><span class="pill ${r.ageDays > 30 ? 'pill-bad' : r.ageDays > 7 ? 'pill-warn' : 'pill-ok'}">${faNumber(r.ageDays)} روز</span></td>
+  </tr>`;
+
+  const renderDepositCard = (d) =>
+    renderEntityCard({
+      tone: d.remaining > 0 ? 'bad' : 'ok',
+      codeHtml: `<span class="u-code-pill">#${faOrderCode(d.code, d.orderId)}</span>`,
+      titleHtml: esc(d.customerName),
+      statusHtml: `<span class="pill ${d.remaining > 0 ? 'pill-bad' : 'pill-ok'}">${d.remaining > 0 ? 'مانده‌دار' : 'تسویه'}</span>`,
+      metaItems: [
+        d.date ? `<span>📅 ${esc(d.date)}</span>` : '',
+        d.product ? `<span>👞 ${esc(d.product)}</span>` : '',
+      ],
+      financeHtml: `
+        <div class="pay-inline-grid small">
+          <span>کل: <strong>${esc(fmt(d.gross, masked))}</strong></span>
+          <span>بیعانه: <strong class="ok-text">${esc(fmt(d.deposit, masked))}</strong></span>
+          <span>مانده: <strong class="bad-text">${esc(fmt(d.remaining, masked))}</strong></span>
+        </div>
+      `,
+      actionsHtml: `<button type="button" class="btn btn-sm btn-primary" data-open-prof="${esc(d.phone)}">👤 پروفایل و یادآوری</button>`,
+    });
+
+  const renderDepositRow = (d) => `<tr>
+    <td>#${faOrderCode(d.code, d.orderId)}</td>
+    <td>${esc(d.customerName)}</td>
+    <td>${esc(fmt(d.gross, masked))}</td>
+    <td class="ok-text">${esc(fmt(d.deposit, masked))}</td>
+    <td class="bad-text"><strong>${esc(fmt(d.remaining, masked))}</strong></td>
+    <td><button type="button" class="btn btn-sm" data-open-prof="${esc(d.phone)}">👤 پروفایل و یادآوری</button></td>
+  </tr>`;
 
   container.innerHTML = `
     <div class="kpi-grid">
@@ -90,32 +154,7 @@ export function renderReceivablesTab(container, shared) {
       ${
         visiblePending.length
           ? viewMode === 'c'
-            ? `<div class="u-card-grid">
-                ${visiblePending
-                  .map((r) =>
-                    renderEntityCard({
-                      tone: r.ageDays > 30 ? 'bad' : r.ageDays > 7 ? 'warn' : 'info',
-                      leadingHtml: canSettle
-                        ? `<input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" />`
-                        : '',
-                      codeHtml: `<span class="u-code-pill">#${faOrderCode(r.code, r.orderId)}</span>`,
-                      titleHtml: esc(r.customerName),
-                      statusHtml: `<span class="pill ${r.ageDays > 30 ? 'pill-bad' : r.ageDays > 7 ? 'pill-warn' : 'pill-ok'}">${faNumber(r.ageDays)} روز</span>`,
-                      metaItems: [
-                        `<span>📅 ${esc(r.date)}</span>`,
-                        `<span class="pill pill-info">${esc(PAY_LABEL[r.payKey] || r.payKey)}</span>`,
-                      ],
-                      financeHtml: `
-                        <div class="pay-inline-grid small">
-                          <span>فروش خالص: <strong>${esc(fmt(r.netSales, masked))}</strong></span>
-                          <span>کمیسیون تخمینی: <span class="muted">${esc(fmt(r.estimatedFee, masked))}</span></span>
-                          <span>قابل دریافت: <strong>${esc(fmt(r.expectedNet, masked))}</strong></span>
-                        </div>
-                      `,
-                    })
-                  )
-                  .join('')}
-              </div>`
+            ? `<div class="u-card-grid" id="rec-pending-list">${visiblePending.map(renderPendingCard).join('')}</div>`
             : `<div class="table-wrap">
                 <table class="u-list-table">
                   <thead>
@@ -125,34 +164,17 @@ export function renderReceivablesTab(container, shared) {
                       <th>فروش خالص</th><th class="col-hide-sm">کمیسیون تخمینی</th><th>خالص قابل دریافت</th><th>سن</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    ${visiblePending
-                      .map(
-                        (r) => `<tr>
-                          ${canSettle ? `<td><input type="checkbox" class="rec-chk" value="${esc(r.orderId)}" aria-label="انتخاب سفارش" /></td>` : ''}
-                          <td>#${faOrderCode(r.code, r.orderId)}</td>
-                          <td class="small">${esc(r.date)}</td>
-                          <td>${esc(r.customerName)}</td>
-                          <td><span class="pill pill-info">${esc(PAY_LABEL[r.payKey] || r.payKey)}</span></td>
-                          <td>${esc(fmt(r.netSales, masked))}</td>
-                          <td class="col-hide-sm muted">${esc(fmt(r.estimatedFee, masked))}</td>
-                          <td><strong>${esc(fmt(r.expectedNet, masked))}</strong></td>
-                          <td><span class="pill ${r.ageDays > 30 ? 'pill-bad' : r.ageDays > 7 ? 'pill-warn' : 'pill-ok'}">${faNumber(r.ageDays)} روز</span></td>
-                        </tr>`
-                      )
-                      .join('')}
-                  </tbody>
+                  <tbody id="rec-pending-list">${visiblePending.map(renderPendingRow).join('')}</tbody>
                 </table>
               </div>`
           : '<div class="empty-state">همه‌ی مطالبات اقساطی تسویه شده‌اند 🎉</div>'
       }
-      ${
-        rec.pending.length > visiblePending.length
-          ? `<div class="toolbar justify-center mt-2">
-               <button type="button" class="btn btn-sm" id="rec-pending-more">نمایش بیشتر (${faNumber(rec.pending.length - visiblePending.length)} مورد دیگر)</button>
-             </div>`
-          : ''
-      }
+      ${renderLoadMoreFooter({
+        buttonId: 'rec-pending-more',
+        shown: visiblePending.length,
+        total: rec.pending.length,
+        step: 50,
+      })}
     </div>
 
     <div class="two-col">
@@ -164,58 +186,21 @@ export function renderReceivablesTab(container, shared) {
         ${
           visibleDeposits.length
             ? viewMode === 'c'
-              ? `<div class="u-card-grid">
-                  ${visibleDeposits
-                    .map((d) =>
-                      renderEntityCard({
-                        tone: d.remaining > 0 ? 'bad' : 'ok',
-                        codeHtml: `<span class="u-code-pill">#${faOrderCode(d.code, d.orderId)}</span>`,
-                        titleHtml: esc(d.customerName),
-                        statusHtml: `<span class="pill ${d.remaining > 0 ? 'pill-bad' : 'pill-ok'}">${d.remaining > 0 ? 'مانده‌دار' : 'تسویه'}</span>`,
-                        metaItems: [
-                          d.date ? `<span>📅 ${esc(d.date)}</span>` : '',
-                          d.product ? `<span>👞 ${esc(d.product)}</span>` : '',
-                        ],
-                        financeHtml: `
-                          <div class="pay-inline-grid small">
-                            <span>کل: <strong>${esc(fmt(d.gross, masked))}</strong></span>
-                            <span>بیعانه: <strong class="ok-text">${esc(fmt(d.deposit, masked))}</strong></span>
-                            <span>مانده: <strong class="bad-text">${esc(fmt(d.remaining, masked))}</strong></span>
-                          </div>
-                        `,
-                        actionsHtml: `<button type="button" class="btn btn-sm btn-primary" data-open-prof="${esc(d.phone)}">👤 پروفایل و یادآوری</button>`,
-                      })
-                    )
-                    .join('')}
-                </div>`
+              ? `<div class="u-card-grid" id="rec-dep-list">${visibleDeposits.map(renderDepositCard).join('')}</div>`
               : `<div class="table-wrap">
                   <table class="u-list-table">
                     <thead><tr><th>سفارش</th><th>مشتری</th><th>کل سفارش</th><th>بیعانه</th><th>مانده</th><th>عملیات</th></tr></thead>
-                    <tbody>
-                      ${visibleDeposits
-                        .map(
-                          (d) => `<tr>
-                            <td>#${faOrderCode(d.code, d.orderId)}</td>
-                            <td>${esc(d.customerName)}</td>
-                            <td>${esc(fmt(d.gross, masked))}</td>
-                            <td class="ok-text">${esc(fmt(d.deposit, masked))}</td>
-                            <td class="bad-text"><strong>${esc(fmt(d.remaining, masked))}</strong></td>
-                            <td><button type="button" class="btn btn-sm" data-open-prof="${esc(d.phone)}">👤 پروفایل و یادآوری</button></td>
-                          </tr>`
-                        )
-                        .join('')}
-                    </tbody>
+                    <tbody id="rec-dep-list">${visibleDeposits.map(renderDepositRow).join('')}</tbody>
                   </table>
                 </div>`
             : '<div class="empty-state">بیعانه یا سفارش مانده‌داری ثبت نشده است.</div>'
         }
-        ${
-          rec.deposits.length > visibleDeposits.length
-            ? `<div class="toolbar justify-center mt-2">
-                 <button type="button" class="btn btn-sm" id="rec-dep-more">نمایش بیشتر (${faNumber(rec.deposits.length - visibleDeposits.length)} مورد دیگر)</button>
-               </div>`
-            : ''
-        }
+        ${renderLoadMoreFooter({
+          buttonId: 'rec-dep-more',
+          shown: visibleDeposits.length,
+          total: rec.deposits.length,
+          step: 50,
+        })}
       </div>
 
       <div class="panel">
@@ -272,14 +257,42 @@ export function renderReceivablesTab(container, shared) {
     </div>
   `;
 
-  container.querySelector('#rec-pending-more')?.addEventListener('click', () => {
-    recPendingLimit += 50;
-    renderReceivablesTab(container, shared);
+  bindProgressiveList({
+    root: container,
+    buttonSelector: '#rec-pending-more',
+    items: rec.pending,
+    initialShown: visiblePending.length,
+    step: 50,
+    onLimitChange: (n) => {
+      recPendingLimit = n;
+    },
+    onAppendSlice: (slice) => {
+      const listEl = container.querySelector('#rec-pending-list');
+      if (!listEl) return;
+      listEl.insertAdjacentHTML(
+        'beforeend',
+        slice.map(viewMode === 'c' ? renderPendingCard : renderPendingRow).join('')
+      );
+    },
   });
 
-  container.querySelector('#rec-dep-more')?.addEventListener('click', () => {
-    recDepositsLimit += 50;
-    renderReceivablesTab(container, shared);
+  bindProgressiveList({
+    root: container,
+    buttonSelector: '#rec-dep-more',
+    items: rec.deposits,
+    initialShown: visibleDeposits.length,
+    step: 50,
+    onLimitChange: (n) => {
+      recDepositsLimit = n;
+    },
+    onAppendSlice: (slice) => {
+      const listEl = container.querySelector('#rec-dep-list');
+      if (!listEl) return;
+      listEl.insertAdjacentHTML(
+        'beforeend',
+        slice.map(viewMode === 'c' ? renderDepositCard : renderDepositRow).join('')
+      );
+    },
   });
 
   container.querySelector('#rec-chk-all')?.addEventListener('change', (e) => {
@@ -288,8 +301,9 @@ export function renderReceivablesTab(container, shared) {
     });
   });
 
-  container.querySelectorAll('[data-open-prof]').forEach((btn) => {
-    btn.addEventListener('click', () => ctx.actions.openCustomerProfile?.(btn.dataset.openProf));
+  container.addEventListener('click', (ev) => {
+    const profBtn = ev.target.closest('[data-open-prof]');
+    if (profBtn) ctx.actions.openCustomerProfile?.(profBtn.dataset.openProf);
   });
 
   container.querySelector('#rec-batch-btn')?.addEventListener('click', () => {
@@ -327,8 +341,10 @@ export function renderReceivablesTab(container, shared) {
         </form>
       `,
       onMount(body, close) {
+        let submitting = false;
         body.querySelector('#rec-settle-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
+          if (submitting) return;
           const amt = Money.parseToman(body.querySelector('#st-amt').value);
           const fee = Money.parseToman(body.querySelector('#st-fee').value);
           const dt = body.querySelector('#st-date').value.trim();
@@ -336,6 +352,7 @@ export function renderReceivablesTab(container, shared) {
             showToast(amt.error || fee.error, 'bad');
             return;
           }
+          submitting = true;
           try {
             accRepo.settleBatchOrders(selectedIds, {
               settledTotal: amt.value,
@@ -346,6 +363,7 @@ export function renderReceivablesTab(container, shared) {
             showToast('تسویه گروهی با موفقیت ثبت شد.', 'ok');
             close();
           } catch (err) {
+            submitting = false;
             showToast(err.message, 'bad');
           }
         });
@@ -369,8 +387,8 @@ export function renderReceivablesTab(container, shared) {
  * ۲. تب تأمین‌کننده‌ها و حساب پرداختنی (Suppliers AP)
  * ============================================================================ */
 
-export function renderSuppliersTab(container, { state, accData, omMap, role, actor, masked, viewMode = 'r' }) {
-  const suppliers = Reports.computeSupplierLedgers(state.orders, accData, omMap);
+export function renderSuppliersTab(container, { state, accData, omMap, role, actor, masked, viewMode = 'r', supplierLedgers = null }) {
+  const suppliers = supplierLedgers || Reports.computeSupplierLedgers(state.orders, accData, omMap);
   const canEdit = hasPermission(role, 'acc.supplier');
   const totalDebt = suppliers.reduce((a, s) => a + Math.max(0, s.balance), 0);
   const warnRateBp = accData.settings.returnRateWarnBp || 1000;
@@ -469,8 +487,11 @@ export function renderSuppliersTab(container, { state, accData, omMap, role, act
         </form>
       `,
       onMount(body, close) {
+        let submitting = false;
         body.querySelector('#sup-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
+          if (submitting) return;
+          submitting = true;
           try {
             accRepo.saveSupplier({
               name: body.querySelector('#sn-name').value,
@@ -480,6 +501,7 @@ export function renderSuppliersTab(container, { state, accData, omMap, role, act
             showToast('تأمین‌کننده ثبت شد.', 'ok');
             close();
           } catch (err) {
+            submitting = false;
             showToast(err.message, 'bad');
           }
         });
@@ -546,12 +568,15 @@ export function renderSuppliersTab(container, { state, accData, omMap, role, act
         renderAllocs();
         supSel?.addEventListener('change', renderAllocs);
 
+        let submitting = false;
         body.querySelector('#sup-pay-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
+          if (submitting) return;
           const allocations = Array.from(body.querySelectorAll('.sp-al-chk:checked')).map((c) => ({
             orderId: c.value,
             amount: Number(c.dataset.buy) || 0,
           }));
+          submitting = true;
           try {
             accRepo.addPayment({
               kind: 'supplier',
@@ -566,6 +591,7 @@ export function renderSuppliersTab(container, { state, accData, omMap, role, act
             showToast('پرداخت به تأمین‌کننده ثبت و به سفارش‌ها تخصیص یافت.', 'ok');
             close();
           } catch (err) {
+            submitting = false;
             showToast(err.message, 'bad');
           }
         });
@@ -578,8 +604,8 @@ export function renderSuppliersTab(container, { state, accData, omMap, role, act
  * ۳. تب صندوق، بانک، چک‌ها و موجودی کالا (Cash, Bank, Cheques & Inventory)
  * ============================================================================ */
 
-export function renderBankChequeTab(container, { state, accData, omMap, role, actor, masked, viewMode = 'r' }) {
-  const balances = Reports.computeAccountBalances(state.orders, accData, omMap);
+export function renderBankChequeTab(container, { state, accData, omMap, role, actor, masked, viewMode = 'r', accountBalances = null }) {
+  const balances = accountBalances || Reports.computeAccountBalances(state.orders, accData, omMap);
   const cheques = (accData.cheques || []).filter((c) => !c.deletedAt);
   const inventory = accData.inventory || [];
   const canCheque = hasPermission(role, 'acc.cheque');
@@ -768,13 +794,17 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
           </form>
         `,
         onMount(body, close) {
+          let submitting = false;
           body.querySelector('#rec-acc-form')?.addEventListener('submit', (ev) => {
             ev.preventDefault();
+            if (submitting) return;
+            submitting = true;
             try {
               accRepo.reconcileAccount(acc.id, body.querySelector('#ra-actual').value, actor);
               showToast('مغایرت‌گیری ثبت شد.', 'ok');
               close();
             } catch (err) {
+              submitting = false;
               showToast(err.message, 'bad');
             }
           });
@@ -805,8 +835,11 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
         </form>
       `,
       onMount(body, close) {
+        let submitting = false;
         body.querySelector('#new-acc-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
+          if (submitting) return;
+          submitting = true;
           try {
             accRepo.saveAccount({
               name: body.querySelector('#na-name').value,
@@ -817,6 +850,7 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
             showToast('حساب جدید اضافه شد.', 'ok');
             close();
           } catch (err) {
+            submitting = false;
             showToast(err.message, 'bad');
           }
         });
@@ -855,8 +889,11 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
         </form>
       `,
       onMount(body, close) {
+        let submitting = false;
         body.querySelector('#move-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
+          if (submitting) return;
+          submitting = true;
           try {
             accRepo.addPayment({
               kind: body.querySelector('#mv-kind').value,
@@ -869,6 +906,7 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
             showToast('تراکنش حساب ثبت شد.', 'ok');
             close();
           } catch (err) {
+            submitting = false;
             showToast(err.message, 'bad');
           }
         });
@@ -900,8 +938,11 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
         </form>
       `,
       onMount(body, close) {
+        let submitting = false;
         body.querySelector('#chq-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
+          if (submitting) return;
+          submitting = true;
           try {
             accRepo.saveCheque({
               dir: body.querySelector('#cq-dir').value,
@@ -915,6 +956,7 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
             showToast('چک ثبت شد.', 'ok');
             close();
           } catch (err) {
+            submitting = false;
             showToast(err.message, 'bad');
           }
         });
@@ -940,8 +982,11 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
         </form>
       `,
       onMount(body, close) {
+        let submitting = false;
         body.querySelector('#inv-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
+          if (submitting) return;
+          submitting = true;
           try {
             accRepo.adjustInventory({
               sku: body.querySelector('#iv-sku').value,
@@ -955,6 +1000,7 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
             showToast('موجودی و بهای میانگین موزون به‌روزرسانی شد.', 'ok');
             close();
           } catch (err) {
+            submitting = false;
             showToast(err.message, 'bad');
           }
         });
@@ -967,11 +1013,27 @@ export function renderBankChequeTab(container, { state, accData, omMap, role, ac
  * ۴. تب دفتر روزنامه دوطرفه و ترازنامه آزمایشی (Ledger)
  * ============================================================================ */
 
-export function renderLedgerTab(container, { summary, accData, role, actor, masked }) {
-  const entries = Ledger.buildAutoEntries(summary, accData);
-  const tb = Ledger.computeTrialBalance(entries);
+let ledgerVisibleLimit = 50;
+
+export function renderLedgerTab(container, { summary, accData, role, actor, masked, ledgerData = null }) {
+  const entries = ledgerData?.entries || Ledger.buildAutoEntries(summary, accData);
+  const tb = ledgerData?.trialBalance || Ledger.computeTrialBalance(entries);
   const canLedger = hasPermission(role, 'acc.ledger');
   const canCsv = hasPermission(role, 'acc.csv');
+  const visibleEntries = entries.slice(0, ledgerVisibleLimit);
+
+  const renderLedgerRow = (e) => `<tr>
+    <td class="small">${esc(e.date)}</td>
+    <td><span class="pill ${e.auto ? 'pill-info' : 'pill-gold'}">${e.auto ? 'خودکار' : 'دستی'}</span></td>
+    <td>${esc(e.desc)}</td>
+    <td class="small">
+      ${(e.lines || [])
+        .map(
+          (l) => `<div>${esc(ACC_LABEL[l.account] || l.account)}: ${l.debit > 0 ? `<span class="ok-text">بد ${esc(fmt(l.debit, masked, false))}</span>` : `<span class="bad-text">بس ${esc(fmt(l.credit, masked, false))}</span>`}</div>`
+        )
+        .join('')}
+    </td>
+  </tr>`;
 
   container.innerHTML = `
     <div class="panel">
@@ -1015,29 +1077,35 @@ export function renderLedgerTab(container, { summary, accData, role, actor, mask
       <div class="table-wrap">
         <table>
           <thead><tr><th>تاریخ</th><th>نوع</th><th>شرح سند</th><th>ردیف‌های بدهکار / بستانکار</th></tr></thead>
-          <tbody>
-            ${entries
-              .slice(0, 60)
-              .map(
-                (e) => `<tr>
-                  <td class="small">${esc(e.date)}</td>
-                  <td><span class="pill ${e.auto ? 'pill-info' : 'pill-gold'}">${e.auto ? 'خودکار' : 'دستی'}</span></td>
-                  <td>${esc(e.desc)}</td>
-                  <td class="small">
-                    ${(e.lines || [])
-                      .map(
-                        (l) => `<div>${esc(ACC_LABEL[l.account] || l.account)}: ${l.debit > 0 ? `<span class="ok-text">بد ${esc(fmt(l.debit, masked, false))}</span>` : `<span class="bad-text">بس ${esc(fmt(l.credit, masked, false))}</span>`}</div>`
-                      )
-                      .join('')}
-                  </td>
-                </tr>`
-              )
-              .join('')}
+          <tbody id="ldg-entries-tbody">
+            ${visibleEntries.map(renderLedgerRow).join('')}
           </tbody>
         </table>
       </div>
+      ${renderLoadMoreFooter({
+        buttonId: 'ldg-load-more',
+        shown: visibleEntries.length,
+        total: entries.length,
+        step: 50,
+      })}
     </div>
   `;
+
+  bindProgressiveList({
+    root: container,
+    buttonSelector: '#ldg-load-more',
+    items: entries,
+    initialShown: visibleEntries.length,
+    step: 50,
+    onLimitChange: (n) => {
+      ledgerVisibleLimit = n;
+    },
+    onAppendSlice: (slice) => {
+      const tbody = container.querySelector('#ldg-entries-tbody');
+      if (!tbody) return;
+      tbody.insertAdjacentHTML('beforeend', slice.map(renderLedgerRow).join(''));
+    },
+  });
 
   container.querySelector('#ldg-manual-btn')?.addEventListener('click', () => {
     const accOpts = CHART_OF_ACCOUNTS.map((a) => `<option value="${esc(a.key)}">${esc(a.code)} · ${esc(a.label)}</option>`).join('');
@@ -1057,14 +1125,17 @@ export function renderLedgerTab(container, { summary, accData, role, actor, mask
         </form>
       `,
       onMount(body, close) {
+        let submitting = false;
         body.querySelector('#manual-jrn-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
+          if (submitting) return;
           const dAmt = Money.parseToman(body.querySelector('#mj-d-amt').value);
           const cAmt = Money.parseToman(body.querySelector('#mj-c-amt').value);
           if (!dAmt.ok || !cAmt.ok) {
             showToast(dAmt.error || cAmt.error, 'bad');
             return;
           }
+          submitting = true;
           try {
             accRepo.addManualJournal({
               date: body.querySelector('#mj-date').value,
@@ -1077,6 +1148,7 @@ export function renderLedgerTab(container, { summary, accData, role, actor, mask
             showToast('سند تراز در دفتر روزنامه ثبت شد.', 'ok');
             close();
           } catch (err) {
+            submitting = false;
             showToast(err.message, 'bad');
           }
         });
@@ -1102,18 +1174,19 @@ export function renderLedgerTab(container, { summary, accData, role, actor, mask
 
 export function renderReportsAuditTab(container, shared) {
   const { ctx, state, summary, accData, omMap, cxMap, role, masked } = shared;
-  const bySeller = Reports.groupBreakdown(summary.rows, (r) => r.order.seller || 'نامشخص');
-  const byCat = Reports.groupBreakdown(summary.rows, (r) => detectProductCategory(r.order.product));
-  const bySup = Reports.groupBreakdown(summary.rows, (r) => normalizeSupplierName(r.order.supplier));
-  const byPay = Reports.groupBreakdown(summary.rows, (r) => PAY_LABEL[r.payKey] || r.payKey);
-  const byCity = Reports.groupBreakdown(summary.rows, (r) => r.order.city || 'نامشخص');
-  const byProd = Reports.groupBreakdown(summary.rows, (r) => r.order.product || 'نامشخص').slice(0, 15);
-  const byColorSize = Reports.groupBreakdown(summary.rows, (r) => {
+  const rg = shared.reportsGroups;
+  const bySeller = rg?.bySeller || Reports.groupBreakdown(summary.rows, (r) => r.order.seller || 'نامشخص');
+  const byCat = rg?.byCat || Reports.groupBreakdown(summary.rows, (r) => detectProductCategory(r.order.product));
+  const bySup = rg?.bySup || Reports.groupBreakdown(summary.rows, (r) => normalizeSupplierName(r.order.supplier));
+  const byPay = rg?.byPay || Reports.groupBreakdown(summary.rows, (r) => PAY_LABEL[r.payKey] || r.payKey);
+  const byCity = rg?.byCity || Reports.groupBreakdown(summary.rows, (r) => r.order.city || 'نامشخص');
+  const byProd = rg?.byProd || Reports.groupBreakdown(summary.rows, (r) => r.order.product || 'نامشخص').slice(0, 15);
+  const byColorSize = rg?.byColorSize || Reports.groupBreakdown(summary.rows, (r) => {
     const cs = detectColorAndSize(r.order.product, r.order.color, r.order.size);
     return `${cs.color || 'نامشخص'} · سایز ${cs.size || '—'}`;
   }).slice(0, 15);
-  const byReturnReason = Calc.buildReturnReasonsReport(state.orders, accData, omMap);
-  const commissions = Calc.calculateSellerCommissions(summary.rows, accData.settings);
+  const byReturnReason = shared.returnReasons || Calc.buildReturnReasonsReport(state.orders, accData, omMap);
+  const commissions = rg?.commissions || Calc.calculateSellerCommissions(summary.rows, accData.settings);
   const ltvList = (shared.ltvList || Reports.computeCustomerLtv(state.orders, accData, omMap, cxMap)).slice(0, 25);
   const canAudit = hasPermission(role, 'acc.audit');
   const canCsv = hasPermission(role, 'acc.csv');

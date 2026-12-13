@@ -44,7 +44,7 @@ const layoutCss = fs.readFileSync('web/styles/layout.css', 'utf8');
 const componentsCss = fs.readFileSync('web/styles/components.css', 'utf8');
 
 test('Unified Backup & Server page (data route) contains all 6 sections in exact order with plain Persian labels', () => {
-  assert.ok(appJs.includes("data: { permission: 'today.view', title: 'پشتیبان و سرور'"));
+  assert.ok(appJs.includes("data: { permission: 'data.view', title: 'پشتیبان و سرور'"));
   assert.ok(appJs.includes("import('./modules/dataBackup.js')"));
   assert.ok(indexHtml.includes('data-route="data"'));
 
@@ -237,6 +237,9 @@ test('Backup & Server hides all admin-only sections (advanced, server backups, S
     assert.equal(viewerRoot.innerHTML.includes('id="bk-server-backup"'), false, 'viewer must not see server backup');
     assert.equal(viewerRoot.innerHTML.includes('id="bk-supabase-btn"'), false, 'viewer must not see Supabase');
     assert.equal(viewerRoot.innerHTML.includes('id="tools-full-reset-btn"'), false, 'viewer must not see full wipe');
+    assert.equal(viewerRoot.innerHTML.includes('id="bk-push-btn"'), false, 'viewer must not see push button');
+    assert.equal(viewerRoot.innerHTML.includes('id="bk-up-json"'), false, 'viewer must not see restore button');
+    assert.equal(viewerRoot.innerHTML.includes('id="legacy-mig-pick"'), false, 'viewer must not see import button');
 
     // 3. Admin DOES see all 6 sections, and section 5 (advanced) is closed by default
     sessionStore.set({

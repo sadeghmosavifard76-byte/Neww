@@ -228,6 +228,8 @@ export async function renderDataBackupView(root, ctx) {
   const isAdmin = isAuthed
     ? sessUser?.role === 'admin'
     : role.role === 'admin' || Boolean(role.isAdmin);
+  const isViewer = (isAuthed ? sessUser?.role : role.role) === 'viewer';
+  const canWrite = !isViewer;
 
   const activeOrders = state.orders.filter((o) => !o.archived);
   const activeCustomers = state.customers.filter((c) => !c.archived);
@@ -271,7 +273,7 @@ export async function renderDataBackupView(root, ctx) {
   root.innerHTML = `
     <div class="ws-link-strip" role="navigation" aria-label="بخش‌های سیستم">
       <span class="ws-link-pill is-active">💾 پشتیبان و سرور</span>
-      <button type="button" class="ws-link-pill" id="db-nav-account">⚙️ تیم و تنظیمات</button>
+      ${isAdmin ? '<button type="button" class="ws-link-pill" id="db-nav-account">⚙️ تیم و تنظیمات</button>' : ''}
     </div>
 
     <div class="tools-stack">
@@ -359,11 +361,11 @@ export async function renderDataBackupView(root, ctx) {
           <div class="small fw-bold">۱) همگام‌سازی با سرور</div>
           <p class="small muted">به‌صورت پیش‌فرض فقط تغییرات جدید دریافت می‌شوند تا همگام‌سازی سریع و کم‌حجم باشد.</p>
           <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-primary btn-lg-eq" id="bk-push-btn">⬆️ ارسال به سرور</button>
+            ${canWrite ? '<button type="button" class="btn btn-primary btn-lg-eq" id="bk-push-btn">⬆️ ارسال به سرور</button>' : ''}
             <button type="button" class="btn btn-gold btn-lg-eq" id="bk-pull-btn">⬇️ گرفتن تغییرات جدید</button>
           </div>
           <div class="tool-btn-grid-2 mt-2">
-            <button type="button" class="btn btn-lg-eq" id="bk-sync-now-btn">🔄 همگام‌سازی دوطرفه</button>
+            ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="bk-sync-now-btn">🔄 همگام‌سازی دوطرفه</button>' : ''}
             <button type="button" class="btn btn-lg-eq" id="bk-test-btn">بررسی اتصال</button>
           </div>
           ${
@@ -460,8 +462,8 @@ export async function renderDataBackupView(root, ctx) {
           <p class="small muted">پشتیبان خودکار روزانه روی دستگاه ذخیره می‌شود. هر زمان بخواهید می‌توانید فایل JSON دانلود یا بازیابی کنید.</p>
           <div class="tool-btn-grid-2">
             <button type="button" class="btn btn-primary btn-lg-eq" id="bk-dl-json">⬇️ دانلود پشتیبان کامل</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-snap-now">💾 ذخیره پشتیبان روی دستگاه</button>
-            <button type="button" class="btn btn-lg-eq" id="bk-up-json">♻️ بازگردانی از فایل پشتیبان</button>
+            ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="bk-snap-now">💾 ذخیره پشتیبان روی دستگاه</button>' : ''}
+            ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="bk-up-json">♻️ بازگردانی از فایل پشتیبان</button>' : ''}
           </div>
 
           <hr class="divider" />
@@ -476,7 +478,7 @@ export async function renderDataBackupView(root, ctx) {
                       (sp) => `
                     <div class="tool-member-row">
                       <span class="small">${esc(sp.label || sp.key)} · ${esc(new Date(sp.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
-                      <button type="button" class="btn btn-sm" data-snap-restore="${esc(sp.key)}">↩ بازگردانی</button>
+                      ${canWrite ? `<button type="button" class="btn btn-sm" data-snap-restore="${esc(sp.key)}">↩ بازگردانی</button>` : ''}
                     </div>`
                     )
                     .join('')}
@@ -527,7 +529,7 @@ export async function renderDataBackupView(root, ctx) {
                     <strong>#${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)}</strong>
                     <div class="small muted">${esc(o.product)} · ${displayJalali(o.date)} · ${formatToman(o.amount)}</div>
                   </div>
-                  <button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>
+                  ${canWrite ? `<button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>` : ''}
                 </div>`
                   )
                   .join('')
@@ -546,7 +548,7 @@ export async function renderDataBackupView(root, ctx) {
                     <strong>${esc(c.name)}</strong>
                     <div class="small muted mono">${esc(c.phone)} · ${esc(c.city || '—')}</div>
                   </div>
-                  <button type="button" class="btn btn-sm btn-primary" data-rest-cus="${esc(c.id)}">↩ بازگردانی</button>
+                  ${canWrite ? `<button type="button" class="btn btn-sm btn-primary" data-rest-cus="${esc(c.id)}">↩ بازگردانی</button>` : ''}
                 </div>`
                   )
                   .join('')
@@ -600,15 +602,19 @@ export async function renderDataBackupView(root, ctx) {
           <p class="small muted">
             سفارش‌ها، ارسال‌ها، تماس‌ها، مشتری‌ها، یادآورها و کدها را به‌صورت تکه‌تکه با تبدیل خودکار ریال به تومان وارد و به سرور ارسال می‌کند.
           </p>
-          <input type="file" id="legacy-mig-file" accept=".json,application/json" hidden />
-          <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-gold btn-lg-eq" id="legacy-mig-pick" ${migrationBusy ? 'disabled' : ''}>📂 انتخاب فایل پشتیبان</button>
-            ${
-              preMigrationSnap
-                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="legacy-mig-rollback" ${migrationBusy ? 'disabled' : ''}>↩ برگشت به قبل از ورود</button>`
-                : ''
-            }
-          </div>
+          ${
+            canWrite
+              ? `<input type="file" id="legacy-mig-file" accept=".json,application/json" hidden />
+                 <div class="tool-btn-grid-2">
+                   <button type="button" class="btn btn-gold btn-lg-eq" id="legacy-mig-pick" ${migrationBusy ? 'disabled' : ''}>📂 انتخاب فایل پشتیبان</button>
+                   ${
+                     preMigrationSnap
+                       ? `<button type="button" class="btn btn-danger btn-lg-eq" id="legacy-mig-rollback" ${migrationBusy ? 'disabled' : ''}>↩ برگشت به قبل از ورود</button>`
+                       : ''
+                   }
+                 </div>`
+              : '<p class="small muted">نقش فقط‌مشاهده اجازه وارد کردن فایل پشتیبان را ندارد.</p>'
+          }
 
           <div id="legacy-mig-progress" class="order-card mt-2" ${migrationBusy ? '' : 'hidden'}>
             <div class="order-card-top">
@@ -793,10 +799,10 @@ export async function renderDataBackupView(root, ctx) {
 
           <div class="small fw-bold">۲) ورود و خروجی اکسل (CSV)</div>
           <div class="tool-btn-grid-2 mt-1">
-            <button type="button" class="btn btn-lg-eq" id="db-import-excel">📥 ورود سفارش از اکسل</button>
+            ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="db-import-excel">📥 ورود سفارش از اکسل</button>' : ''}
             <button type="button" class="btn btn-lg-eq" id="db-export-orders-csv">📤 خروجی اکسل سفارش‌ها</button>
             <button type="button" class="btn btn-lg-eq" id="db-export-customers-csv">📤 خروجی اکسل مشتری‌ها</button>
-            <button type="button" class="btn btn-lg-eq" id="db-import-crm-btn">⬆️ ورود فایل مخاطبان CRM</button>
+            ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="db-import-crm-btn">⬆️ ورود فایل مخاطبان CRM</button>' : ''}
           </div>
         </div>
       </details>
@@ -825,14 +831,18 @@ export async function renderDataBackupView(root, ctx) {
           <p class="small muted">
             ابتدا گزارش «قبل و بعد» را نشان می‌دهد. هیچ سفارش، مشتری یا تماسی هرگز خودکار حذف نمی‌شود.
           </p>
-          <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-primary btn-lg-eq" id="hygiene-scan-btn" ${hygieneBusy ? 'disabled' : ''}>🔍 بررسی حافظه</button>
-            ${
-              preCleanupSnap
-                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="hygiene-rollback-btn" ${hygieneBusy ? 'disabled' : ''}>↩ بازگشت به قبل از پاک‌سازی</button>`
-                : ''
-            }
-          </div>
+          ${
+            canWrite
+              ? `<div class="tool-btn-grid-2">
+                   <button type="button" class="btn btn-primary btn-lg-eq" id="hygiene-scan-btn" ${hygieneBusy ? 'disabled' : ''}>🔍 بررسی حافظه</button>
+                   ${
+                     preCleanupSnap
+                       ? `<button type="button" class="btn btn-danger btn-lg-eq" id="hygiene-rollback-btn" ${hygieneBusy ? 'disabled' : ''}>↩ بازگشت به قبل از پاک‌سازی</button>`
+                       : ''
+                   }
+                 </div>`
+              : '<p class="small muted">نقش فقط‌مشاهده اجازه پاک‌سازی حافظه را ندارد.</p>'
+          }
 
           ${
             hygienePreview
@@ -966,7 +976,7 @@ export async function renderDataBackupView(root, ctx) {
                 ? '<button type="button" class="btn btn-danger btn-lg-eq" id="db-logout-btn">🚪 تغییر کاربر محلی</button>'
                 : ''
             }
-            <button type="button" class="btn btn-lg-eq" id="db-go-account-footer">⚙️ تیم و تنظیمات ←</button>
+            ${isAdmin ? '<button type="button" class="btn btn-lg-eq" id="db-go-account-footer">⚙️ تیم و تنظیمات ←</button>' : ''}
           </div>
         </div>
       </details>

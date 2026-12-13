@@ -2404,7 +2404,12 @@ export function buildDailyCallQueue(profiles) {
 
 /* ---------- جمع‌آوری آمار سلیقه‌ها و پیشنهادهای datalist (۲۵ مورد) ---------- */
 
+const TASTE_ANALYTICS_CACHE = new WeakMap();
+
 export function collectTasteAnalytics(profiles) {
+  if (Array.isArray(profiles) && TASTE_ANALYTICS_CACHE.has(profiles)) {
+    return TASTE_ANALYTICS_CACHE.get(profiles);
+  }
   const byField = {};
   for (const f of TASTE_FIELDS) {
     const counts = new Map();
@@ -2420,9 +2425,16 @@ export function collectTasteAnalytics(profiles) {
       top24Chips: sorted.slice(0, 24).map(([val, count]) => ({ val, count })),
     };
   }
-  const withTasteCount = profiles.filter((p) => p.hasTaste).length;
-  const buyerWithoutTasteCount = profiles.filter((p) => p.isBuyer && !p.hasTaste).length;
-  return { byField, withTasteCount, buyerWithoutTasteCount };
+  let withTasteCount = 0;
+  let buyerWithoutTasteCount = 0;
+  for (let i = 0; i < profiles.length; i += 1) {
+    const p = profiles[i];
+    if (p.hasTaste) withTasteCount += 1;
+    else if (p.isBuyer) buyerWithoutTasteCount += 1;
+  }
+  const result = { byField, withTasteCount, buyerWithoutTasteCount };
+  if (Array.isArray(profiles)) TASTE_ANALYTICS_CACHE.set(profiles, result);
+  return result;
 }
 
 /* ---------- اکسپورت و ایمپورت ۱۸ ستونی CRM (بخش ۱۱) ---------- */

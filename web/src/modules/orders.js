@@ -68,6 +68,12 @@ import {
   renderCallerPreviewCardHtml,
   bindCallerPreviewEvents,
 } from './phoneLookup.js';
+import {
+  SEARCH_DEBOUNCE_MS,
+  createDebouncer,
+  renderLoadMoreFooter,
+  bindProgressiveList,
+} from '../ui/lazyList.js';
 
 const BC_QUEUE_STORAGE_KEY = 'emperor_bc_queue_v1';
 
@@ -528,15 +534,14 @@ export function renderOrdersView(root, ctx) {
             ? `<div class="u-card-grid">${visible.map((o) => renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo: getTierForOrder(o), payStatus: getPayForOrder(o) })).join('')}</div>`
             : renderOrdersCompactList(visible, { canEdit, canFlag, canSms, getTierForOrder, getPayForOrder })
       }
-      ${
-        list.length > visible.length
-          ? `<div class="toolbar justify-center">
-              <button type="button" class="btn btn-primary" id="ord-load-more">
-                نمایش بیشتر (${faNumber(visible.length)} از ${faNumber(list.length)})
-              </button>
-            </div>`
-          : ''
-      }
+      ${renderLoadMoreFooter({
+        buttonId: 'ord-load-more',
+        shown: visible.length,
+        total: list.length,
+        step: PAGE_SIZE,
+        btnClass: 'btn btn-primary',
+        wrapClass: 'toolbar justify-center',
+      })}
     </section>
   `;
 
@@ -611,7 +616,7 @@ export function renderOrdersView(root, ctx) {
         next.focus();
         next.setSelectionRange(pos, pos);
       }
-    }, 200);
+    }, SEARCH_DEBOUNCE_MS);
   });
 
   root.querySelectorAll('[data-date-preset]').forEach((btn) => {
@@ -687,9 +692,39 @@ export function renderOrdersView(root, ctx) {
     renderOrdersView(root, ctx);
   });
 
-  root.querySelector('#ord-load-more')?.addEventListener('click', () => {
-    filters.limit += PAGE_SIZE;
-    renderOrdersView(root, ctx);
+  bindProgressiveList({
+    root,
+    buttonSelector: '#ord-load-more',
+    items: list,
+    initialShown: visible.length,
+    step: PAGE_SIZE,
+    onLimitChange: (nextLimit) => {
+      filters.limit = nextLimit;
+    },
+    onAppendSlice: (slice) => {
+      const area = root.querySelector('#ord-list-area');
+      if (!area) return;
+      const cardsHtml = slice
+        .map((o) =>
+          renderOrderCard(o, {
+            canEdit,
+            canFlag,
+            canSms,
+            tierInfo: getTierForOrder(o),
+            payStatus: getPayForOrder(o),
+          })
+        )
+        .join('');
+      if (viewMode === 'c') {
+        area.querySelector('.u-card-grid')?.insertAdjacentHTML('beforeend', cardsHtml);
+      } else {
+        area.querySelector('.u-list-mobile-cards')?.insertAdjacentHTML('beforeend', cardsHtml);
+        const rowsHtml = slice
+          .map((o) => renderOrderTableRow(o, { canSms, getPayForOrder }))
+          .join('');
+        area.querySelector('.u-list-desktop-table tbody')?.insertAdjacentHTML('beforeend', rowsHtml);
+      }
+    },
   });
 
   // رویدادهای کارت‌ها و ردیف‌ها: کلیک روی کارت جزئیات را باز می‌کند، کلیک روی دکمه/select نه!
@@ -879,6 +914,41 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null }) {
   `;
 }
 
+function renderOrderTableRow(o, { canSms, getPayForOrder = null }) {
+  const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
+  const pay = getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o);
+  return `<tr class="clickable-row" data-id="${esc(o.id)}">
+    <td>
+      <div class="toolbar gap-xs">
+        <strong class="u-code-pill">#${faNumber(o.oc || o.code)}</strong>
+        <strong>${esc(o.customerName)}</strong>
+      </div>
+    </td>
+    <td>
+      <div class="toolbar gap-xs">
+        <span>${esc(o.product || 'محصول ثبت‌نشده')}</span>
+        <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
+      </div>
+    </td>
+    <td>
+      <strong>${formatToman(pay.gross)}</strong>
+      ${
+        pay.hasRemaining
+          ? `<div class="toolbar gap-xs mt-1">
+              ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false })}
+            </div>`
+          : ''
+      }
+    </td>
+    <td>
+      <div class="toolbar gap-xs">
+        ${o.displayPhone ? `<a class="btn btn-sm" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>` : ''}
+        ${canSms ? `<button type="button" class="btn btn-sm btn-primary" data-ord-act="message" data-id="${esc(o.id)}">💬 پیام</button>` : ''}
+      </div>
+    </td>
+  </tr>`;
+}
+
 function renderOrdersCompactList(list, { canSms, getTierForOrder = null, getPayForOrder = null }) {
   const mobileCardsHtml = list
     .map((o) =>
@@ -906,42 +976,7 @@ function renderOrdersCompactList(list, { canSms, getTierForOrder = null, getPayF
             </tr>
           </thead>
           <tbody>
-            ${list
-              .map((o) => {
-                const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
-                const pay = getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o);
-                return `<tr class="clickable-row" data-id="${esc(o.id)}">
-                  <td>
-                    <div class="toolbar gap-xs">
-                      <strong class="u-code-pill">#${faNumber(o.oc || o.code)}</strong>
-                      <strong>${esc(o.customerName)}</strong>
-                    </div>
-                  </td>
-                  <td>
-                    <div class="toolbar gap-xs">
-                      <span>${esc(o.product || 'محصول ثبت‌نشده')}</span>
-                      <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
-                    </div>
-                  </td>
-                  <td>
-                    <strong>${formatToman(pay.gross)}</strong>
-                    ${
-                      pay.hasRemaining
-                        ? `<div class="toolbar gap-xs mt-1">
-                            ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false })}
-                          </div>`
-                        : ''
-                    }
-                  </td>
-                  <td>
-                    <div class="toolbar gap-xs">
-                      ${o.displayPhone ? `<a class="btn btn-sm" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>` : ''}
-                      ${canSms ? `<button type="button" class="btn btn-sm btn-primary" data-ord-act="message" data-id="${esc(o.id)}">💬 پیام</button>` : ''}
-                    </div>
-                  </td>
-                </tr>`;
-              })
-              .join('')}
+            ${list.map((o) => renderOrderTableRow(o, { canSms, getPayForOrder })).join('')}
           </tbody>
         </table>
       </div>
@@ -1224,10 +1259,12 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         }
       };
 
+      const codeDebouncer = createDebouncer(SEARCH_DEBOUNCE_MS);
+      const phoneDebouncer = createDebouncer(SEARCH_DEBOUNCE_MS);
       custCodeInp?.addEventListener('change', lookupByCustomerCode);
       custCodeInp?.addEventListener('input', () => {
         const clean = toLatinDigits(custCodeInp.value).replace(/\D/g, '');
-        if (clean.length >= 4) lookupByCustomerCode();
+        if (clean.length >= 4) codeDebouncer.run(lookupByCustomerCode);
       });
       body.querySelector('#of-cust-next-btn')?.addEventListener('click', () => {
         const freshCode = ctx.store.peekNextCustomerCode();
@@ -1235,7 +1272,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         renderLiveProfileForMatch(null, freshCode);
         nameInp?.focus();
       });
-      phoneInp?.addEventListener('input', lookupByPhone);
+      phoneInp?.addEventListener('input', () => phoneDebouncer.run(lookupByPhone));
 
       // رندر اولیه کارت پروفایل و نشان سطح داخل فرم سفارش
       if (matchedProfile) renderLiveProfileForMatch(matchedProfile, matchedProfile.code);
@@ -1319,8 +1356,12 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         });
       });
 
+      let orderFormSubmitting = false;
+      const isNegativeInput = (raw) => /^\s*[-−]/.test(toLatinDigits(String(raw ?? '')));
+
       formEl?.addEventListener('submit', (e) => {
         e.preventDefault();
+        if (orderFormSubmitting) return;
         const rawCustCode = toLatinDigits(custCodeInp?.value || '').replace(/\D/g, '');
         const customerCode = Number(rawCustCode);
         if (!Number.isInteger(customerCode) || customerCode < 1001) {
@@ -1332,7 +1373,25 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         const rawDate = body.querySelector('#of-date').value.trim();
         const customerName = cleanText(body.querySelector('#of-name').value, 80);
         const product = cleanText(body.querySelector('#of-product').value, 140);
-        const amount = parseAmount(body.querySelector('#of-amount').value);
+        const rawAmountStr = body.querySelector('#of-amount').value;
+        const rawDepositStr = body.querySelector('#of-deposit').value.trim();
+        const rawBuyCostStr = body.querySelector('#of-buycost').value;
+        const rawShipCostStr = body.querySelector('#of-shipcost').value;
+        if (isNegativeInput(rawAmountStr)) {
+          showToast('مبلغ سفارش نمی‌تواند منفی باشد.', 'bad');
+          body.querySelector('#of-amount')?.focus();
+          return;
+        }
+        if (rawDepositStr && isNegativeInput(rawDepositStr)) {
+          showToast('مبلغ بیعانه نمی‌تواند منفی باشد.', 'bad');
+          body.querySelector('#of-deposit')?.focus();
+          return;
+        }
+        if (isNegativeInput(rawBuyCostStr) || isNegativeInput(rawShipCostStr)) {
+          showToast('هزینه خرید یا ارسال نمی‌تواند منفی باشد.', 'bad');
+          return;
+        }
+        const amount = parseAmount(rawAmountStr);
         const postalCode = body.querySelector('#of-postal').value.trim();
 
         const valid = validateOrderInput({ date: rawDate, customerName, product, amount, postalCode });
@@ -1341,13 +1400,13 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           return;
         }
 
-        const depositInput = body.querySelector('#of-deposit').value.trim();
+        const depositInput = rawDepositStr;
         const deposit = depositInput === '' ? valid.amount : parseAmount(depositInput);
         const sups = parseSuppliersList(body.querySelector('#of-suppliers').value, state.lists.suppliers[0]);
         const address = cleanText(body.querySelector('#of-address').value, 240);
         const city = detectCityFromAddress(address, body.querySelector('#of-city').value);
-        const buyCost = parseAmount(body.querySelector('#of-buycost').value);
-        const shipCost = parseAmount(body.querySelector('#of-shipcost').value);
+        const buyCost = parseAmount(rawBuyCostStr);
+        const shipCost = parseAmount(rawShipCostStr);
         const isExchange = body.querySelector('#of-exchange').checked;
         const isDepositOnly = body.querySelector('#of-dpo').checked;
         const barcode = toLatinDigits(cleanText(body.querySelector('#of-barcode')?.value || '', 40)).replace(/\s+/g, '');
@@ -1361,6 +1420,10 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           phoneInp?.focus();
           return;
         }
+
+        orderFormSubmitting = true;
+        const submitBtn = formEl.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
 
         // ثبت سطح مشتری پیش از ذخیره سفارش برای تشخیص خودکار ارتقای سطح
         const beforeState = ctx.store.getState();

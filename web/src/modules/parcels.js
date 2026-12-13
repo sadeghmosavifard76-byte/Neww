@@ -64,6 +64,9 @@ export function renderParcelsView(root, ctx) {
   const role = ctx.store.getRoleState();
   const canSmart = can(role, 'p.smart') || can(role, 'parcels.import');
   const canImport = can(role, 'p.pickpdf') || can(role, 'p.paste') || can(role, 'parcels.import');
+  const canBarcodeQueue = can(role, 'orders.message') || can(role, 'o.sms');
+  const canPrint = can(role, 'o.print') || can(role, 'p.confirm');
+  const canPacking = can(role, 'packing.view');
 
   const { hays, linkedCount, cityBars } = getParcelsSearchData(state.parcels, state.rev);
   const q = normalizePersian(searchQuery);
@@ -82,7 +85,7 @@ export function renderParcelsView(root, ctx) {
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط با سفارش و ارسال">
       <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
-      <button type="button" class="ws-link-pill" data-ws-nav="packing">📦 صف ارسال</button>
+      ${canPacking ? '<button type="button" class="ws-link-pill" data-ws-nav="packing">📦 صف ارسال</button>' : ''}
       <button type="button" class="ws-link-pill active" data-ws-nav="parcels">📮 ارسال و پست</button>
     </div>
 
@@ -106,9 +109,9 @@ export function renderParcelsView(root, ctx) {
         <h3>📮 ارسال و پست (رسید پستی، بارکد و پیگیری)</h3>
         <div class="toolbar">
           ${renderViewToggleHtml('parcels', viewMode)}
-          <button type="button" class="btn btn-sm" id="prc-barcode-queue-btn">📣 اطلاع‌رسانی بارکدها</button>
+          ${canBarcodeQueue ? '<button type="button" class="btn btn-sm" id="prc-barcode-queue-btn">📣 اطلاع‌رسانی بارکدها</button>' : ''}
           ${canSmart ? '<button type="button" class="btn btn-sm btn-gold" id="prc-rematch-btn">🧠 تطبیق مجدد ارسال‌نشده‌ها</button>' : ''}
-          <button type="button" class="btn btn-sm" id="prc-print-btn">🖨️ چاپ برچسب پستی</button>
+          ${canPrint ? '<button type="button" class="btn btn-sm" id="prc-print-btn">🖨️ چاپ برچسب پستی</button>' : ''}
           ${canImport ? '<button type="button" class="btn btn-primary btn-sm" id="prc-import-btn">📄 ورود رسید پست (PDF / متن / CSV)</button>' : ''}
         </div>
       </div>
@@ -256,7 +259,7 @@ export function renderParcelsView(root, ctx) {
         next.focus();
         next.setSelectionRange(pos, pos);
       }
-    }, 200);
+    }, 250);
   });
   root.querySelector('#prc-load-more')?.addEventListener('click', () => {
     parcelsLimit += PARCELS_PAGE_SIZE;

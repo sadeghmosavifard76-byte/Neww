@@ -120,8 +120,14 @@ function openJalaliDatePicker(initialValue, onSelect) {
 export function attachTomanFormatter(container) {
   container.querySelectorAll('[data-toman-input]').forEach((input) => {
     const formatCurrent = () => {
-      const digits = toLatinDigits(input.value).replace(/\D/g, '');
-      input.value = digits ? Number(digits).toLocaleString('en-US') : '';
+      const latin = toLatinDigits(input.value).trim();
+      const neg = /^[-−]/.test(latin);
+      const digits = latin.replace(/\D/g, '');
+      if (!digits) {
+        input.value = neg ? '-' : '';
+        return;
+      }
+      input.value = `${neg ? '-' : ''}${Number(digits).toLocaleString('en-US')}`;
     };
     formatCurrent();
     input.addEventListener('input', formatCurrent);

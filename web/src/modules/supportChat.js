@@ -344,18 +344,30 @@ export function openSupportChatModal(ctx = null) {
     bodyEl.querySelector('#sup-cancel-new')?.addEventListener('click', cancelNew);
     bodyEl.querySelector('#sup-cancel-new-2')?.addEventListener('click', cancelNew);
 
+    let supSubmitting = false;
     bodyEl.querySelector('#sup-create-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (supSubmitting) return;
       const fd = new FormData(e.target);
       const name = cleanText(fd.get('customerName'), 80);
-      if (!name) return;
+      if (!name) {
+        showToast('نام مشتری الزامی است.', 'bad');
+        return;
+      }
+      const rawPhone = cleanText(fd.get('phone'), 30);
+      const normPhone = normalizePhone(rawPhone);
+      if (rawPhone && !/^09\d{9}$/.test(normPhone)) {
+        showToast('شماره موبایل واردشده معتبر نیست (باید ۱۱ رقم و با ۰۹ شروع شود).', 'bad');
+        return;
+      }
+      supSubmitting = true;
       const firstMsg = cleanText(fd.get('firstMsg'), 600);
       const id = uid('sup');
       store.update((s) => {
         s.supportChat.threads.unshift({
           id,
           customerName: name,
-          phone: normalizePhone(fd.get('phone')),
+          phone: normPhone,
           resolved: false,
           updatedAt: Date.now(),
           messages: firstMsg
@@ -363,6 +375,7 @@ export function openSupportChatModal(ctx = null) {
             : [],
         });
       }, `ایجاد گفتگوی پشتیبانی برای ${name}`);
+      showToast('گفتگوی پشتیبانی ایجاد شد.', 'ok');
       activeThreadId = id;
       mobileView = 'chat';
       renderModal(bodyEl, close);

@@ -262,7 +262,7 @@ const ALL_SECTION_PERMS = Object.freeze({
  */
 export const ROLE_PRESETS = Object.freeze({
   admin: {
-    label: '⭐ سرپرست / مدیر کل',
+    label: '⭐ مدیر کل',
     sections: ['o', 'p', 'w', 'priv', 'v2', 'w1'],
     permissions: ['*'],
   },
@@ -280,11 +280,12 @@ export const ROLE_PRESETS = Object.freeze({
       'acc.exp', 'acc.csv', 'acc.add', 'acc.miss', 'acc.set', 'acc.edit', 'acc.del',
       'acc.ledger', 'acc.close', 'acc.settle', 'acc.supplier', 'acc.cheque', 'acc.backup',
       // عمداً بدون acc.unlock و acc.audit طبق سیاست دسترسی
+      'data.view',
       'tools.export',
     ],
   },
   operator: {
-    label: 'اپراتور فروش و CRM',
+    label: 'کارمند فروش و پشتیبانی',
     sections: ['o', 'p', 'w', 'v2', 'w1'],
     permissions: [
       'today.view',
@@ -313,7 +314,7 @@ export const ROLE_PRESETS = Object.freeze({
     ],
   },
   viewer: {
-    label: 'مشاهده‌گر (فقط خواندن)',
+    label: 'فقط‌مشاهده',
     sections: ['o', 'p', 'v2'],
     permissions: [
       'today.view', 'orders.view', 'o.filter', 'o.unship', 'parcels.view', 'analytics.view',

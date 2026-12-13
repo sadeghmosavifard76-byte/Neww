@@ -5559,3 +5559,175 @@ body.gate-locked .main-content,body.gate-locked header,body.gate-locked nav{visi
 .boot-bar { width: min(260px, 70vw); height: 8px; margin-top: 14px; border-radius: 99px; background: rgba(245, 230, 204, 0.18); overflow: hidden; direction: rtl; }
 .boot-bar > i { display: block; height: 100%; width: 5%; border-radius: 99px; background: linear-gradient(90deg, #c5a15b, #ebcf88); transition: width 0.35s ease; }
 .boot-label { margin: 6px 0 0; font-size: 13px; color: rgba(245, 230, 204, 0.85); min-height: 1.4em; }
+
+/* Floating Widget OFF Notice Banner inside «ویجت من» */
+.hc-off-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1.5px solid color-mix(in srgb, var(--warn) 55%, var(--border));
+  background: var(--warn-soft);
+  color: var(--ink);
+}
+.hc-off-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.hc-off-copy strong {
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+.hc-off-copy span {
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+.hc-off-banner .btn {
+  min-height: 44px;
+  min-width: 96px;
+}
+
+/* Role Access Matrix Table (۴ نقش اصلی) */
+.rbac-matrix-table th,
+.rbac-matrix-table td {
+  white-space: normal;
+  min-width: 84px;
+  line-height: 1.5;
+  vertical-align: top;
+}
+.rbac-matrix-table th:first-child,
+.rbac-matrix-table td:first-child {
+  min-width: 130px;
+  font-weight: 700;
+}
+
+/* 410px Mobile Ergonomics: >=44px Tap Targets, Zero Overlap, Zero Horizontal Bleed */
+@media (max-width: 480px) {
+  html,
+  body,
+  .app-shell,
+  .main-content,
+  .view-container {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  .btn,
+  .btn-sm,
+  .btn-xs,
+  .chip,
+  .subtab-btn,
+  .ord-date-chip,
+  .hc-dtab,
+  .hc-shape-btn,
+  .tool-acc-head,
+  .ws-link-pill {
+    min-height: 44px;
+  }
+
+  .oc-mini-btn,
+  #urg-dismiss,
+  .hc-dsc-close,
+  .quick-dial-x {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .hc-sw,
+  .hc-sw-pick {
+    width: 44px;
+    height: 44px;
+  }
+
+  .panel,
+  .order-card,
+  .caller-card,
+  .tool-acc,
+  .tool-acc-body,
+  .member-card {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .order-card-top,
+  .ord-top-head,
+  .panel-header,
+  .toolbar,
+  .tool-member-row,
+  .member-card-top,
+  .hc-dbt {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .ord-top-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .order-meta {
+    grid-template-columns: 1fr;
+  }
+
+  .tool-btn-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .hc-dgrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .hc-dt {
+    min-height: 76px;
+    padding: 8px 4px;
+  }
+
+  .hc-dt-lbl {
+    font-size: 0.72rem;
+    white-space: normal;
+    word-break: break-word;
+  }
+
+  .hc-dpi-lbl {
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .kpi-card .kpi-value {
+    overflow-wrap: anywhere;
+    font-size: 1.02rem;
+  }
+
+  .tool-acc-title,
+  .tool-acc-end {
+    min-width: 0;
+  }
+
+  .tool-acc-title span:last-child {
+    white-space: normal;
+    line-height: 1.35;
+  }
+
+  .subtabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
