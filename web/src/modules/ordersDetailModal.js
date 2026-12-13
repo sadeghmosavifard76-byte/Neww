@@ -13,7 +13,7 @@
  */
 
 import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can } from '../core/security.js';
-import { faNumber, formatToman, parseAmount, displayJalali, toJalaliISO, toIntlPhone, toLatinDigits } from '../core/jalali.js';
+import { faNumber, formatToman, parseAmount, displayJalali, toJalaliISO, toLatinDigits } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
 import {
   SHIP_STATUSES,
@@ -30,6 +30,7 @@ import { RETURN_REASONS, accRepo } from '../core/accountingEngine.js';
 import { calculateOrderPaymentStatus } from '../core/paymentStatus.js';
 import { getOrderPhotos, addOrderPhoto, deleteOrderPhoto, daysUntilPhotoExpiry } from '../services/photoStore.js';
 import { copyToClipboard } from '../services/messaging.js';
+import { contactActionsHtml } from '../ui/contactActions.js';
 import { openPrintableQrLabelDialog } from '../services/qrSvg.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
 import { attachJalaliPickers, attachTomanFormatter } from '../ui/jalaliPicker.js';
@@ -108,8 +109,6 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
     ? state.orders.filter((x) => !x.archived && toCanonicalPhone(x.phone) === o.canonicalPhone)
     : [rawOrder];
   const tierInfo = calculateCustomerTier(custOrders, { omMap: crmRepo.getData().om || {} });
-  const intlPhone = toIntlPhone(o.displayPhone || o.phone);
-  const waUrl = intlPhone ? `https://wa.me/${intlPhone}` : '';
   const barcodeVal = String(o.parcel?.barcode || o.barcode || '').trim();
 
   openDialog({
@@ -226,11 +225,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         </div>
 
         <div class="toolbar">
-          ${o.displayPhone ? `<a class="btn btn-sm btn-primary" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>` : ''}
-          ${canSms ? '<button type="button" class="btn btn-sm" id="od-msg-center">💬 پیام</button>' : ''}
-          ${waUrl && canSms ? `<a class="btn btn-sm btn-gold" href="${safeUrl(waUrl)}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>` : ''}
-          <button type="button" class="btn btn-sm" data-cp="${esc(o.displayPhone || o.phone || '')}" data-cp-lbl="تلفن">📋 کپی تلفن</button>
-          <button type="button" class="btn btn-sm" data-cp="${esc(o.address || '')}" data-cp-lbl="آدرس">📋 کپی آدرس</button>
+          ${contactActionsHtml({ phone: o.displayPhone || o.phone, name: o.customerName, canMessage: canSms, address: o.address, primaryCall: true })}
+          ${canSms ? '<button type="button" class="btn btn-sm" id="od-msg-center">💬 پیام با قالب</button>' : ''}
         </div>
 
         <!-- بخش‌های فرعی تاشو (به‌طور پیش‌فرض بسته) -->

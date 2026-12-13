@@ -56,6 +56,7 @@ import { calculateCustomerTier, getTierRank, renderTierBadgeButton } from '../co
 import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
 import { attachJalaliPickers, attachTomanFormatter, playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { contactActionsHtml } from '../ui/contactActions.js';
 import {
   getSavedViewMode,
   renderViewToggleHtml,
@@ -875,11 +876,7 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null }) {
 
   const quickBtnsHtml = `
     <div class="oc-foot-acts">
-      ${
-        o.displayPhone
-          ? `<a class="oc-mini-btn" href="${safeUrl(`tel:${o.displayPhone}`)}" aria-label="تماس" title="تماس">📞</a>`
-          : ''
-      }
+      ${contactActionsHtml({ phone: o.displayPhone, name: o.customerName, canMessage: canSms, compact: true })}
       ${
         canSms
           ? `<button type="button" class="oc-mini-btn is-primary" data-ord-act="message" data-id="${esc(o.id)}" aria-label="ارسال پیام" title="پیام">💬</button>`
@@ -942,7 +939,7 @@ function renderOrderTableRow(o, { canSms, getPayForOrder = null }) {
     </td>
     <td>
       <div class="toolbar gap-xs">
-        ${o.displayPhone ? `<a class="btn btn-sm" href="${safeUrl(`tel:${o.displayPhone}`)}">📞 تماس</a>` : ''}
+        ${contactActionsHtml({ phone: o.displayPhone, name: o.customerName, canMessage: canSms, compact: true })}
         ${canSms ? `<button type="button" class="btn btn-sm btn-primary" data-ord-act="message" data-id="${esc(o.id)}">💬 پیام</button>` : ''}
       </div>
     </td>

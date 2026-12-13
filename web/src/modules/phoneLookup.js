@@ -23,6 +23,7 @@ import { ORDER_STATUSES } from '../core/store.js';
 import { renderTierBadgeButton } from '../core/tiers.js';
 import { buildMessengerUrl } from '../services/messaging.js';
 import { openDialog } from '../ui/feedback.js';
+import { contactActionsHtml } from '../ui/contactActions.js';
 
 /**
  * جستجوی هوشمند مشتری بر اساس شماره کامل، بخشی از شماره (مثلاً ۴ رقم آخر) یا نام
@@ -184,12 +185,7 @@ export function renderCallerPreviewCardHtml(
                   ? `<button type="button" class="btn btn-sm btn-soft" data-lookup-new-call="${esc(p.displayPhone)}" data-lookup-name="${esc(p.name)}">☎️ ثبت تماس</button>`
                   : ''
               }
-              <a class="btn btn-sm" href="${safeUrl(`tel:${p.displayPhone}`)}">📞 تماس</a>
-              ${
-                canMessage
-                  ? `<a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="whatsapp" data-log-body="${esc(`سلام ${p.name} عزیز 🌹`)}" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>`
-                  : ''
-              }
+              ${contactActionsHtml({ phone: p.displayPhone, name: p.name, canMessage, address: p.address || '' })}
             </div>`
           : ''
       }

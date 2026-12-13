@@ -35,6 +35,7 @@ import { accRepo, EXPENSE_CATEGORIES } from '../core/accountingEngine.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { attachTomanFormatter, attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { showToast } from '../ui/feedback.js';
+import { contactActionsHtml } from '../ui/contactActions.js';
 
 let activeProfileDialog = null;
 let activeProfilePhone = '';
@@ -314,15 +315,12 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         <button type="button" class="icon-btn prof-close-corner" id="prof-close-x" aria-label="بستن پروفایل">✕</button>
       </div>
       <div class="prof-header-actions prof-actions-two-plus">
-        <a class="btn prof-primary-act" href="${safeUrl(`tel:${p.displayPhone}`)}" title="تماس مستقیم">📞 تماس</a>
-        ${canMessage ? '<button type="button" class="btn btn-gold prof-primary-act" id="prof-msg-btn">💬 پیام</button>' : ''}
+        ${contactActionsHtml({ phone: p.displayPhone, name: p.name, canMessage, address: p.address || '', primaryCall: true })}
+        ${canMessage ? '<button type="button" class="btn btn-gold prof-primary-act" id="prof-msg-btn">💬 پیام با قالب</button>' : ''}
         <details class="prof-more-menu" id="prof-more-menu">
           <summary class="btn prof-more-btn" aria-label="عملیات بیشتر">⋯ بیشتر</summary>
           <div class="prof-more-popover">
             ${canCreateOrder ? '<button type="button" class="btn btn-sm btn-gold" id="prof-new-order">＋ سفارش جدید</button>' : ''}
-            <button type="button" class="btn btn-sm" id="prof-copy-phone">📋 کپی شماره</button>
-            ${canMessage ? `<a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="sms" href="${safeUrl(buildMessengerUrl('sms', p.displayPhone, ''))}">📩 پیامک مستقیم</a>` : ''}
-            ${canMessage ? `<a class="btn btn-sm" data-log-phone="${esc(p.displayPhone)}" data-log-name="${esc(p.name)}" data-log-channel="whatsapp" data-log-body="${esc(`سلام ${p.name} عزیز 🌹`)}" href="${safeUrl(buildMessengerUrl('whatsapp', p.displayPhone, `سلام ${p.name} عزیز 🌹`))}" target="_blank" rel="noopener noreferrer">🟢 واتساپ</a>` : ''}
           </div>
         </details>
       </div>

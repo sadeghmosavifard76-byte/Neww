@@ -41,6 +41,7 @@ import {
 import { isPrivateAccessAllowed } from './customers.js';
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
+import { contactActionsHtml } from '../ui/contactActions.js';
 import {
   getSavedViewMode,
   renderViewToggleHtml,
@@ -231,7 +232,7 @@ function renderQueueCardHtml(row) {
     highlightHtml: `<span class="small">${esc(row.reason)}</span>`,
     actionsHtml: `
       <div class="toolbar gap-xs">
-        <a class="btn btn-sm" href="${safeUrl(`tel:${formatDisplayPhone(row.phone)}`)}">📞 تماس</a>
+        ${contactActionsHtml({ phone: formatDisplayPhone(row.phone), name: row.name, canMessage: true })}
         <button type="button" class="btn btn-sm btn-gold" data-q-log="${esc(row.phone)}" data-q-name="${esc(row.name)}" data-q-topic="${esc(row.suggestedTopic)}">✍️ ثبت گزارش</button>
         <button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(row.phone)}">پروفایل</button>
       </div>
@@ -252,7 +253,7 @@ function renderQueueTableRowHtml(row) {
     <td class="col-hide-sm small">${esc(row.suggestedTopic)}</td>
     <td>
       <div class="toolbar gap-xs">
-        <a class="btn btn-sm" href="${safeUrl(`tel:${formatDisplayPhone(row.phone)}`)}">📞</a>
+        ${contactActionsHtml({ phone: formatDisplayPhone(row.phone), name: row.name, canMessage: true, compact: true })}
         <button type="button" class="btn btn-sm btn-gold" data-q-log="${esc(row.phone)}" data-q-name="${esc(row.name)}" data-q-topic="${esc(row.suggestedTopic)}">✍️</button>
         <button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(row.phone)}">پروفایل</button>
       </div>
