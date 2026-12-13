@@ -138,6 +138,36 @@ export function parseSingleReceiptText(text) {
 }
 
 /** خواندن رسید پستی با PDFX (رسید انبوه) و pdf.js (رسید تکی و متنی)؛ خروجی: خط‌های «نام | شهر | بارکد» */
+/** عکس کوچک یک ردیف رسید (برای بررسی چشمی موارد مشکوک)؛ در صورت خطا رشته‌ی خالی */
+async function renderRowSnap(doc, info) {
+  try {
+    const page = await doc.getPage(info.page);
+    const viewport = page.getViewport({ scale: 2 });
+    const [, y, , h] = info.box;
+    const pw = page.view[2] - page.view[0];
+    // تبدیل دستی مختصات PDF (مبدأ پایین-چپ) به پیکسل: viewport.transform = [a,b,c,d,e,f]
+    const t = viewport.transform;
+    const toVp = (px, py) => [t[0] * px + t[2] * py + t[4], t[1] * px + t[3] * py + t[5]];
+    const [vx1, vy1] = toVp(Number.isFinite(info.x0) ? info.x0 : 14, y - 3);
+    const [vx2, vy2] = toVp(Math.min(pw - 6, info.box[0] + info.box[2] + 6), y + h + 3);
+    const left = Math.min(vx1, vx2);
+    const top = Math.min(vy1, vy2);
+    const width = Math.max(40, Math.ceil(Math.abs(vx2 - vx1)));
+    const height = Math.max(20, Math.ceil(Math.abs(vy2 - vy1)));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx2d = canvas.getContext('2d');
+    ctx2d.fillStyle = '#fff';
+    ctx2d.fillRect(0, 0, width, height);
+    await page.render({ canvasContext: ctx2d, viewport, transform: [1, 0, 0, 1, -left, -top] }).promise;
+    return canvas.toDataURL('image/jpeg', 0.55);
+  } catch (err) {
+    console.warn('snap', err?.message || err);
+    return '';
+  }
+}
+
 async function readPostReceiptPdf(buffer) {
   const lines = [];
   let unknown = 0;
@@ -149,7 +179,15 @@ async function readPostReceiptPdf(buffer) {
     lost = r.lost.length;
     if (r.rows.some((x) => x.barcode && x.name)) {
       for (const x of r.rows) if (x.barcode) lines.push(`${x.name} | ${x.city} | ${x.barcode}`);
-      return { rawText: lines.join('\n'), unknown, lost };
+      const boxes = new Map(r.rows.filter((x) => x.barcode && x.box).map((x) => [x.barcode, { page: x.page, box: x.box, x0: x.nameX0 }]));
+      const snapCache = new Map();
+      const snap = async (barcode) => {
+        const info = boxes.get(barcode);
+        if (!info || !r.doc) return '';
+        if (!snapCache.has(barcode)) snapCache.set(barcode, renderRowSnap(r.doc, info));
+        return snapCache.get(barcode);
+      };
+      return { rawText: lines.join('\n'), unknown, lost, snap };
     }
   } catch {
     // اگر خواندن با PDFX نشد، خواندن متنی pdf.js امتحان می‌شود
@@ -188,6 +226,7 @@ export async function extractReceiptFromFile(file) {
       rawText: post.rawText,
       unknown: post.unknown,
       lost: post.lost,
+      snap: post.snap || null,
     };
   }
   return { entries: [], rawText: '', unknown: 0, lost: 0 };

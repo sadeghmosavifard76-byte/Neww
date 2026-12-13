@@ -282,8 +282,12 @@ export function openReceiptImportModal(ctx) {
   const orders = ctx.store.getState().orders.filter((o) => !o.archived);
   const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
   let stagedRows = [];
-  let reviewMode = 'all'; // 'all' | 'one'
+  let reviewMode = 'all'; // 'all' | 'one' | 'sus'
   let oneIdx = 0;
+  let snapFn = null;
+  let susList = [];
+  const viewIdxs = () => (reviewMode === 'sus' ? susList : stagedRows.map((_, i) => i));
+  const curRi = () => viewIdxs()[oneIdx] ?? 0;
 
   const enrichStagedWithSmartMatch = (rows) => {
     const asParcels = rows.map((r) => ({
@@ -345,8 +349,9 @@ export function openReceiptImportModal(ctx) {
 
       const commitApproved = () => {
         const approved = stagedRows.filter((r) => r.approved);
-        if (!approved.length) {
-          showToast('هیچ ردیفی برای ثبت انتخاب نشده است.', 'warn');
+        const rest = stagedRows.filter((r) => !r.approved);
+        if (!stagedRows.length) {
+          showToast('ردیفی برای ثبت نیست.', 'warn');
           return;
         }
         ctx.store.update((s) => {
@@ -364,6 +369,7 @@ export function openReceiptImportModal(ctx) {
                 barcode: row.barcode,
                 orderId: row.matchedOrderId || '',
                 source: 'receipt-import',
+                ...(row.snapUrl ? { snap: row.snapUrl } : {}),
               });
             }
             if (row.matchedOrderId && !usedBarcodes.has(row.barcode)) {
@@ -388,12 +394,34 @@ export function openReceiptImportModal(ctx) {
               }
             }
           }
+          // بقیه‌ی بارکدها (تأییدنشده / «مال من نیست») هم برای تطبیق بعدی ذخیره می‌شوند
+          for (const row of rest) {
+            if (!row.barcode || s.parcels.some((p) => p.barcode === row.barcode)) continue;
+            s.parcels.unshift({
+              id: uid('prc'),
+              date: row.date || toJalaliISO(),
+              name: row.cleanName || row.name,
+              originalName: row.originalName || row.name,
+              cleanName: row.cleanName || row.name,
+              readStatus: row.readStatus || 'مطمئن',
+              city: row.city,
+              barcode: row.barcode,
+              orderId: '',
+              unclaimed: true,
+              source: 'receipt-import',
+              ...(row.snapUrl ? { snap: row.snapUrl } : {}),
+            });
+          }
           // بازبررسی سفارش‌های قدیمی ارسال‌نشده با رسیدهای تازه ثبت‌شده
           const extraMatches = matchAll(s.orders, s.parcels, { eligibleSuppliers });
           applyMatch(s.orders, extraMatches);
-        }, `ثبت ${approved.length} بارکد از رسید پستی با تطبیق هوشمند`);
+          for (const m of extraMatches) {
+            const prc = s.parcels.find((x) => x.barcode === m.barcode);
+            if (prc) prc.orderId = m.orderId;
+          }
+        }, `ثبت ${approved.length} بارکد از رسید پستی با تطبیق هوشمند (+${rest.length} ذخیره برای بعد)`);
         close();
-        showToast(`${faNumber(approved.length)} بارکد پستی با موفقیت ثبت و تطبیق شد.`, 'ok');
+        showToast(`${faNumber(approved.length)} بارکد ثبت و تطبیق شد${rest.length ? ` و ${faNumber(rest.length)} بارکد دیگر برای تطبیق بعدی ذخیره شد` : ''}.`, 'ok');
       };
 
       const renderPreview = () => {
@@ -409,6 +437,7 @@ export function openReceiptImportModal(ctx) {
             <div class="chip-bar">
               <button type="button" class="chip ${reviewMode === 'all' ? 'active' : ''}" id="rcp-mode-all">همه کنار هم (${faNumber(stagedRows.length)})</button>
               <button type="button" class="chip ${reviewMode === 'one' ? 'active' : ''}" id="rcp-mode-one">بررسی یکی‌یکی</button>
+              <button type="button" class="chip ${reviewMode === 'sus' ? 'active' : ''}" id="rcp-mode-sus">⚠️ فقط مشکوک‌ها با عکس (${faNumber(stagedRows.filter((x) => x.readStatus === 'مشکوک').length)})</button>
             </div>
             <div class="toolbar">
               <button type="button" class="btn btn-sm" id="rcp-pick-sure">⭐ انتخاب مطمئن‌ها (${faNumber(matchedCount)})</button>
@@ -417,15 +446,22 @@ export function openReceiptImportModal(ctx) {
           </div>
         `;
 
-        if (reviewMode === 'one') {
-          oneIdx = Math.max(0, Math.min(oneIdx, stagedRows.length - 1));
-          const r = stagedRows[oneIdx];
-          const pct = Math.round(((oneIdx + 1) / stagedRows.length) * 100);
+        if (reviewMode === 'one' || reviewMode === 'sus') {
+          const idxs = viewIdxs();
+          if (!idxs.length) {
+            previewEl.innerHTML = `${headerBar}<p class="small muted">مورد مشکوکی نمانده است. 👌</p>`;
+            previewEl.querySelector('#rcp-mode-all')?.addEventListener('click', () => { reviewMode = 'all'; renderPreview(); });
+            previewEl.querySelector('#rcp-commit-btn')?.addEventListener('click', commitApproved);
+            return;
+          }
+          oneIdx = Math.max(0, Math.min(oneIdx, idxs.length - 1));
+          const r = stagedRows[idxs[oneIdx]];
+          const pct = Math.round(((oneIdx + 1) / idxs.length) * 100);
           previewEl.innerHTML = `
             ${headerBar}
             <div class="order-card">
               <div class="toolbar justify-between">
-                <strong>مرسوله ${faNumber(oneIdx + 1)} از ${faNumber(stagedRows.length)}</strong>
+                <strong>مرسوله ${faNumber(oneIdx + 1)} از ${faNumber(idxs.length)}</strong>
                 <div class="toolbar gap-xs">
                   <span class="pill ${r.readStatus === 'مشکوک' ? 'pill-warn' : 'pill-ok'}">${esc(r.readStatus || 'مطمئن')}</span>
                   <span class="pill ${r.matchStatus === 'shipped' ? 'pill-ok' : r.matchStatus === 'suspicious' ? 'pill-gold' : 'pill-muted'}">
@@ -434,6 +470,11 @@ export function openReceiptImportModal(ctx) {
                 </div>
               </div>
               <progress class="bar-progress ok" max="100" value="${pct}"></progress>
+              ${snapFn ? '<div class="rcp-snap-box mt-2"><img id="rcp-snap-img" alt="عکس ردیف از PDF" class="rcp-snap" hidden /><span class="small muted" id="rcp-snap-wait">در حال آماده‌سازی عکس…</span></div><div class="small muted">برای بزرگ‌کردن، روی عکس بزن.</div>' : ''}
+              <div class="grid-2 mt-2">
+                <div class="field"><label>نام گیرنده (دقیق)</label><input class="input" id="rcp-one-name" value="${esc(r.cleanName || r.name)}" /></div>
+                <div class="field"><label>شهر (دقیق)</label><input class="input" id="rcp-one-city" value="${esc(r.city)}" /></div>
+              </div>
               <div class="mt-2">
                 <strong>${esc(r.cleanName || r.name)} · ${esc(r.city)}</strong>
                 ${r.originalName && r.originalName !== (r.cleanName || r.name) ? `<div class="small muted">نام اصلی: ${esc(r.originalName)}</div>` : ''}
@@ -455,12 +496,13 @@ export function openReceiptImportModal(ctx) {
               </div>
               <div class="toolbar justify-between mt-2">
                 <div class="toolbar">
+                  <button type="button" class="btn btn-sm btn-gold" id="rcp-one-save">💾 ذخیره اصلاح</button>
                   <button type="button" class="btn btn-sm btn-primary" id="rcp-one-mine">✓ مشتری من است</button>
                   <button type="button" class="btn btn-sm btn-danger" id="rcp-one-notmine">✕ مال من نیست</button>
                 </div>
                 <div class="toolbar">
                   <button type="button" class="btn btn-sm" id="rcp-one-prev" ${oneIdx <= 0 ? 'disabled' : ''}>قبلی</button>
-                  <button type="button" class="btn btn-sm" id="rcp-one-next" ${oneIdx + 1 >= stagedRows.length ? 'disabled' : ''}>بعدی</button>
+                  <button type="button" class="btn btn-sm" id="rcp-one-next" ${oneIdx + 1 >= idxs.length ? 'disabled' : ''}>بعدی</button>
                 </div>
               </div>
             </div>
@@ -512,6 +554,51 @@ export function openReceiptImportModal(ctx) {
         });
         previewEl.querySelector('#rcp-mode-one')?.addEventListener('click', () => {
           reviewMode = 'one';
+          oneIdx = 0;
+          renderPreview();
+        });
+        previewEl.querySelector('#rcp-mode-sus')?.addEventListener('click', () => {
+          susList = stagedRows.map((x, i) => (x.readStatus === 'مشکوک' ? i : -1)).filter((i) => i >= 0);
+          reviewMode = 'sus';
+          oneIdx = 0;
+          renderPreview();
+        });
+        // عکس ردیف از PDF (فقط برای ردیف در حال بررسی)
+        if ((reviewMode === 'one' || reviewMode === 'sus') && snapFn) {
+          const cur = stagedRows[curRi()];
+          const imgEl = previewEl.querySelector('#rcp-snap-img');
+          const waitEl = previewEl.querySelector('#rcp-snap-wait');
+          if (cur && imgEl) {
+            imgEl.addEventListener('click', () => imgEl.classList.toggle('zoom'));
+            snapFn(cur.barcode).then((url) => {
+              if (!document.body.contains(imgEl)) return;
+              if (url) {
+                cur.snapUrl = url;
+                imgEl.src = url;
+                imgEl.hidden = false;
+                if (waitEl) waitEl.remove();
+              } else if (waitEl) {
+                waitEl.textContent = 'عکس این ردیف در دسترس نیست.';
+              }
+            });
+          }
+        }
+        previewEl.querySelector('#rcp-one-save')?.addEventListener('click', () => {
+          const cur = stagedRows[curRi()];
+          const nm = String(previewEl.querySelector('#rcp-one-name')?.value || '').trim();
+          const ct = String(previewEl.querySelector('#rcp-one-city')?.value || '').trim();
+          if (!nm) {
+            showToast('نام گیرنده را وارد کنید.', 'warn');
+            return;
+          }
+          cur.cleanName = nm;
+          cur.name = nm;
+          cur.city = ct;
+          cur.readStatus = 'اصلاح‌شده';
+          cur.fixed = true;
+          const [upd] = enrichStagedWithSmartMatch([cur]);
+          Object.assign(cur, upd);
+          showToast('اصلاح ذخیره شد.', 'ok');
           renderPreview();
         });
         previewEl.querySelector('#rcp-pick-sure')?.addEventListener('click', () => {
@@ -522,16 +609,16 @@ export function openReceiptImportModal(ctx) {
         });
         previewEl.querySelector('#rcp-commit-btn')?.addEventListener('click', commitApproved);
         previewEl.querySelector('#rcp-one-ord')?.addEventListener('change', (e) => {
-          stagedRows[oneIdx].matchedOrderId = e.target.value;
+          stagedRows[curRi()].matchedOrderId = e.target.value;
         });
         previewEl.querySelector('#rcp-one-mine')?.addEventListener('click', () => {
-          stagedRows[oneIdx].approved = true;
-          if (oneIdx + 1 < stagedRows.length) oneIdx += 1;
+          stagedRows[curRi()].approved = true;
+          if (oneIdx + 1 < viewIdxs().length) oneIdx += 1;
           renderPreview();
         });
         previewEl.querySelector('#rcp-one-notmine')?.addEventListener('click', () => {
-          stagedRows[oneIdx].approved = false;
-          if (oneIdx + 1 < stagedRows.length) oneIdx += 1;
+          stagedRows[curRi()].approved = false;
+          if (oneIdx + 1 < viewIdxs().length) oneIdx += 1;
           renderPreview();
         });
         previewEl.querySelector('#rcp-one-prev')?.addEventListener('click', () => {
@@ -539,7 +626,7 @@ export function openReceiptImportModal(ctx) {
           renderPreview();
         });
         previewEl.querySelector('#rcp-one-next')?.addEventListener('click', () => {
-          if (oneIdx + 1 < stagedRows.length) oneIdx += 1;
+          if (oneIdx + 1 < viewIdxs().length) oneIdx += 1;
           renderPreview();
         });
         previewEl.querySelectorAll('[data-rcp-chk]').forEach((chk) => {
@@ -559,7 +646,8 @@ export function openReceiptImportModal(ctx) {
         const file = e.target.files?.[0];
         if (!file) return;
         try {
-          const { rawText, unknown = 0, lost = 0 } = await extractReceiptFromFile(file);
+          const { rawText, unknown = 0, lost = 0, snap = null } = await extractReceiptFromFile(file);
+          snapFn = snap;
           const inputEl = body.querySelector('#rcp-input');
           if (inputEl) inputEl.value = rawText.slice(0, 8000);
           stagedRows = enrichStagedWithSmartMatch(parsePostalReceiptText(rawText, orders));

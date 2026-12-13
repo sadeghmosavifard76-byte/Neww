@@ -5731,3 +5731,6 @@ body.gate-locked .main-content,body.gate-locked header,body.gate-locked nav{visi
   }
 }
 
+.rcp-snap-box { direction: rtl; overflow-x: auto; max-width: 100%; border: 1px solid rgba(120, 80, 60, 0.25); border-radius: 8px; background: #fff; padding: 4px; }
+.rcp-snap { display: block; max-width: 100%; height: auto; cursor: zoom-in; }
+.rcp-snap.zoom { max-width: none; cursor: zoom-out; }

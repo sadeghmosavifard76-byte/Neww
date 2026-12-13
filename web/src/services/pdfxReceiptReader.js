@@ -369,6 +369,7 @@ const PDFX_IMPL = (() => {
         barcode: d ? d.code : '',
         page: r.page,
         box: [455, r.y - 4, r.bx + 90 - 455, 22],
+        nameX0: Math.max(14, Math.min(455, ...[...city, ...name].map((i) => i.x)) - 6),
         flags: [],
       };
       if (!d) o.flags.push('بارکد خوانده نشد');

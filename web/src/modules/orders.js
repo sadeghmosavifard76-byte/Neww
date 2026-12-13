@@ -35,6 +35,7 @@ import {
   parseSuppliersList,
   detectCityFromAddress,
   computeOrderDelayDays,
+  lateMatchOrder,
 } from '../core/ordersEngine.js';
 import { accRepo } from '../core/accountingEngine.js';
 import {
@@ -1461,6 +1462,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
 
         let savedOrderId = existing?.id || uid('ord');
         let resolvedCustomerCode = customerCode;
+        let lateMatchedBarcode = '';
 
         ctx.store.update((s) => {
           if (existing) {
@@ -1558,6 +1560,9 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             };
             created.tags = autoTagOrder(created, s.orders);
             s.orders.unshift(created);
+            if (lateMatchOrder(s, created, { eligibleSuppliers: ordersMetaRepo.getMatchEligibleSuppliers() })) {
+              lateMatchedBarcode = created.barcode;
+            }
             const custRec = ctx.store.ensureCustomerForOrder(created);
             if (custRec) resolvedCustomerCode = custRec.code;
 
@@ -1585,10 +1590,11 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
 
         ordersMetaRepo.ensureOrderCodes(ctx.store.getState().orders);
         ordersMetaRepo.setOm(savedOrderId, {
-          ...(existing ? {} : { ws: 'review' }),
+          ...(existing || lateMatchedBarcode ? {} : { ws: 'review' }),
           rt: isExchange ? 'x' : '',
           dpo: isDepositOnly,
         });
+        if (lateMatchedBarcode) showToast('🎯 این سفارش با یک بارکد ذخیره‌شده از رسید پستی تطبیق خورد و ارسال‌شده ثبت شد.', 'ok');
         if (notes) ordersMetaRepo.setNote(savedOrderId, { s: ordersMetaRepo.getNote(savedOrderId).s, t: notes });
         ordersMetaRepo.recordEdit(savedOrderId, actor, existing ? 'ویرایش کامل فیلدهای سفارش' : 'ثبت سفارش جدید');
 

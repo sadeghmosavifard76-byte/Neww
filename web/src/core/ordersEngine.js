@@ -1132,6 +1132,25 @@ export function applyMatch(orders = [], matches = [], { updateMeta = true } = {}
   return appliedCount;
 }
 
+/**
+ * سفارشِ تازه‌ثبت‌شده (حتی دیر) را با بارکدهای بدون‌سفارشِ ذخیره‌شده از رسیدهای قبلی تطبیق بده.
+ * state: حالت قابل‌تغییر داخل store.update. خروجی: تعداد تطبیق (۰ یا ۱).
+ */
+export function lateMatchOrder(state, order, { eligibleSuppliers = ['همراه چرم'] } = {}) {
+  if (!order || !Array.isArray(state?.parcels)) return 0;
+  const usedBarcodes = new Set((state.orders || []).map((o) => cleanText(o.parcel?.barcode || o.barcode, 40)).filter(Boolean));
+  const free = state.parcels.filter((p) => !p.orderId && p.barcode && !usedBarcodes.has(cleanText(p.barcode, 40)));
+  if (!free.length) return 0;
+  const matches = matchAll([order], free, { eligibleSuppliers });
+  if (!matches.length) return 0;
+  const n = applyMatch([order], matches);
+  for (const m of matches) {
+    const prc = state.parcels.find((p) => p.barcode === m.barcode);
+    if (prc) prc.orderId = order.id;
+  }
+  return n;
+}
+
 /* ============================================================================
  * ۴. ابزار انتقال کامل داده از فایل پشتیبان اپ مرجع (مرحله ۱۰ — نسخه کامل)
  * ============================================================================ */
