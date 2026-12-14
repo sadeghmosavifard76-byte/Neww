@@ -147,7 +147,18 @@ function resolveSafePath(baseDir, fileName) {
 function resolveSafeBackupPath(fileName) {
   const cleanName = String(fileName || '');
   if (!SAFE_BACKUP_FILENAME_RE.test(cleanName)) return null;
-  return resolveSafePath(BACKUPS_DIR, cleanName);
+  const resolved = resolveSafePath(BACKUPS_DIR, cleanName);
+  if (!resolved) return null;
+  try {
+    if (fs.existsSync(resolved)) {
+      const realBase = fs.realpathSync(BACKUPS_DIR);
+      const realTarget = fs.realpathSync(resolved);
+      if (!realTarget.startsWith(realBase + path.sep)) return null;
+    }
+  } catch {
+    return null;
+  }
+  return resolved;
 }
 
 function safeJsonParse(raw) {
@@ -156,7 +167,7 @@ function safeJsonParse(raw) {
     !raw.includes('__proto__') &&
     !raw.includes('constructor') &&
     !raw.includes('prototype') &&
-    !raw.includes('\\u00')
+    !raw.includes('\\u')
   ) {
     return JSON.parse(raw);
   }
@@ -219,6 +230,9 @@ const ROLE_CREDENTIALS = Object.freeze({
   staff: buildRoleCredential(STAFF_PASSWORD_RAW),
   viewer: buildRoleCredential(VIEWER_PASSWORD_RAW),
 });
+
+// Precomputed dummy credential for constant-time login rejection when email is unknown
+const DUMMY_LOGIN_CREDENTIAL = buildRoleCredential(`Dummy#${crypto.randomBytes(20).toString('hex')}1A`);
 
 const ADMIN_AUTH_READY = Boolean(ROLE_CREDENTIALS.admin);
 const ADMIN_PASSWORD_WEAK = Boolean(ADMIN_PASSWORD_RAW) && !ADMIN_AUTH_READY;
@@ -294,9 +308,20 @@ function loginRetryAfterSeconds(ip, email = '') {
   return Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (Date.now() - oldest)) / 1000));
 }
 function recordLoginFail(ip, email = '') {
+  const now = Date.now();
   const keys = [`ip:${ip}`, 'all'];
   if (email) keys.push(`email:${email}`);
-  for (const key of keys) loginFails.set(key, [...recentFails(key), Date.now()]);
+  for (const key of keys) loginFails.set(key, [...recentFails(key), now]);
+  if (loginFails.size > 5000) {
+    for (const [k, v] of loginFails.entries()) {
+      if (k !== 'all' && (!v.length || now - v[v.length - 1] >= LOGIN_WINDOW_MS)) loginFails.delete(k);
+    }
+    while (loginFails.size > 5000) {
+      const oldestKey = loginFails.keys().next().value;
+      if (!oldestKey || oldestKey === 'all') break;
+      loginFails.delete(oldestKey);
+    }
+  }
 }
 function clearLoginFails(ip, email = '') {
   loginFails.delete(`ip:${ip}`);
@@ -313,9 +338,9 @@ let linkGlobal = [];
 const linkRateMap = new Map();
 function checkLinkRateLimit(req) {
   const ip = clientIp(req);
-  linkGlobal = linkGlobal.filter((ts) => Date.now() - ts < 3_600_000);
-  if (linkGlobal.length >= LINK_GLOBAL_PER_HOUR) return false;
   const now = Date.now();
+  linkGlobal = linkGlobal.filter((ts) => now - ts < 3_600_000);
+  if (linkGlobal.length >= LINK_GLOBAL_PER_HOUR) return false;
   const bucket = (linkRateMap.get(ip) || []).filter((ts) => now - ts < LINK_RATE_WINDOW_MS);
   if (bucket.length >= LINK_RATE_MAX) {
     linkRateMap.set(ip, bucket);
@@ -324,6 +349,11 @@ function checkLinkRateLimit(req) {
   bucket.push(now);
   linkGlobal.push(now);
   linkRateMap.set(ip, bucket);
+  if (linkRateMap.size > 5000) {
+    for (const [k, v] of linkRateMap.entries()) {
+      if (!v.length || now - v[v.length - 1] > LINK_RATE_WINDOW_MS) linkRateMap.delete(k);
+    }
+  }
   return true;
 }
 
@@ -592,11 +622,41 @@ function base64UrlDecode(str) {
   return Buffer.from(b64, 'base64').toString('utf8');
 }
 
+const revokedTokens = new Map();
+const MAX_REVOKED_TOKENS = 10_000;
+
+function revokeTokenJti(jti, expSec) {
+  if (!jti || typeof jti !== 'string') return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  revokedTokens.set(jti, Number(expSec) || nowSec + TOKEN_TTL_SECONDS);
+  if (revokedTokens.size > MAX_REVOKED_TOKENS) {
+    for (const [k, exp] of revokedTokens.entries()) {
+      if (exp <= nowSec) revokedTokens.delete(k);
+    }
+    while (revokedTokens.size > MAX_REVOKED_TOKENS) {
+      const oldest = revokedTokens.keys().next().value;
+      if (!oldest) break;
+      revokedTokens.delete(oldest);
+    }
+  }
+}
+
+function isTokenRevoked(jti) {
+  if (!jti || !revokedTokens.has(jti)) return false;
+  const exp = revokedTokens.get(jti);
+  if (exp <= Math.floor(Date.now() / 1000)) {
+    revokedTokens.delete(jti);
+    return false;
+  }
+  return true;
+}
+
 function signToken(payload) {
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const now = Math.floor(Date.now() / 1000);
+  const jti = crypto.randomBytes(12).toString('hex');
   const body = base64UrlEncode(
-    JSON.stringify({ ...payload, iat: now, exp: now + TOKEN_TTL_SECONDS })
+    JSON.stringify({ ...payload, jti, iat: now, exp: now + TOKEN_TTL_SECONDS })
   );
   const sig = crypto
     .createHmac('sha256', JWT_SECRET)
@@ -897,41 +957,54 @@ function writeDbAtomic(nextData) {
 function readJsonBody(req, limit = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let total = 0;
+    let settled = false;
     const chunks = [];
+    const finishResolve = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
     req.on('data', (chunk) => {
+      if (settled) return;
       total += chunk.length;
       if (total > limit) {
-        reject(Object.assign(new Error('حجم درخواست بیش از حد مجاز است.'), { status: 413 }));
+        finishReject(Object.assign(new Error('حجم درخواست بیش از حد مجاز است.'), { status: 413 }));
         req.pause();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
       let raw = Buffer.concat(chunks);
       if (String(req.headers['content-encoding'] || '').toLowerCase() === 'gzip') {
         try {
           raw = zlib.gunzipSync(raw, { maxOutputLength: limit });
         } catch (e) {
           const tooBig = e && e.code === 'ERR_BUFFER_TOO_LARGE';
-          reject(Object.assign(new Error(tooBig ? 'حجم درخواست بیش از حد مجاز است.' : 'فشرده‌سازی نامعتبر است.'), { status: tooBig ? 413 : 400 }));
+          finishReject(Object.assign(new Error(tooBig ? 'حجم درخواست بیش از حد مجاز است.' : 'فشرده‌سازی نامعتبر است.'), { status: tooBig ? 413 : 400 }));
           return;
         }
       }
       const text = raw.toString('utf8').trim();
       if (!text) {
-        resolve({});
+        finishResolve({});
         return;
       }
       try {
         const parsed = safeJsonParse(text);
         if (!parsed || typeof parsed !== 'object') throw new Error('bad');
-        resolve(parsed);
+        finishResolve(parsed);
       } catch {
-        reject(Object.assign(new Error('ساختار JSON نامعتبر است.'), { status: 400 }));
+        finishReject(Object.assign(new Error('ساختار JSON نامعتبر است.'), { status: 400 }));
       }
     });
-    req.on('error', reject);
+    req.on('error', finishReject);
   });
 }
 
@@ -1022,7 +1095,22 @@ function authenticate(req) {
   if (!auth.startsWith('Bearer ')) return null;
   const user = verifyToken(auth.slice(7).trim());
   if (!user || !user.pv || user.pv !== passwordVersion(user.role)) return null;
+  if (user.jti && isTokenRevoked(user.jti)) return null;
   return user;
+}
+
+function isAllowedMutationOrigin(req) {
+  const origin = String(req.headers.origin || '').trim();
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  const host = String(req.headers.host || '').trim().toLowerCase();
+  if (!host) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
 }
 
 function cleanStr(val, max = 200) {
@@ -1040,6 +1128,15 @@ async function handleApi(req, res, pathname) {
   if (pathname !== '/api/v1/health' && !checkApiRateLimit(req)) {
     res.setHeader('Retry-After', String(Math.ceil(API_RATE_WINDOW_MS / 1000)));
     return sendJson(req, res, 429, { error: 'تعداد درخواست‌ها بیش از حد مجاز است. کمی صبر کنید.' });
+  }
+
+  if (
+    req.method !== 'GET' &&
+    req.method !== 'HEAD' &&
+    pathname !== '/api/v1/link-orders' &&
+    !isAllowedMutationOrigin(req)
+  ) {
+    return sendJson(req, res, 403, { error: 'مبدا درخواست (Origin) مجاز نیست.' });
   }
 
   if (pathname === '/api/v1/health' && req.method === 'GET') {
@@ -1077,16 +1174,27 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 429, { error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.' });
     }
 
-    let role = '';
-    if (email === ADMIN_EMAIL && verifyScryptCredential(password, ROLE_CREDENTIALS.admin)) {
-      role = 'admin';
-    } else if (ROLE_CREDENTIALS.accountant && email === ACCOUNTANT_EMAIL && verifyScryptCredential(password, ROLE_CREDENTIALS.accountant)) {
-      role = 'accountant';
-    } else if (ROLE_CREDENTIALS.staff && email === STAFF_EMAIL && verifyScryptCredential(password, ROLE_CREDENTIALS.staff)) {
-      role = 'staff';
-    } else if (ROLE_CREDENTIALS.viewer && email === VIEWER_EMAIL && verifyScryptCredential(password, ROLE_CREDENTIALS.viewer)) {
-      role = 'viewer';
+    let candidateRole = '';
+    let candidateCred = null;
+    if (email === ADMIN_EMAIL && ROLE_CREDENTIALS.admin) {
+      candidateRole = 'admin';
+      candidateCred = ROLE_CREDENTIALS.admin;
+    } else if (ROLE_CREDENTIALS.accountant && email === ACCOUNTANT_EMAIL) {
+      candidateRole = 'accountant';
+      candidateCred = ROLE_CREDENTIALS.accountant;
+    } else if (ROLE_CREDENTIALS.staff && email === STAFF_EMAIL) {
+      candidateRole = 'staff';
+      candidateCred = ROLE_CREDENTIALS.staff;
+    } else if (ROLE_CREDENTIALS.viewer && email === VIEWER_EMAIL) {
+      candidateRole = 'viewer';
+      candidateCred = ROLE_CREDENTIALS.viewer;
     }
+
+    // Constant-time scrypt execution regardless of whether the email exists
+    const verified = candidateCred
+      ? verifyScryptCredential(password, candidateCred)
+      : (verifyScryptCredential(password || 'dummy-check', DUMMY_LOGIN_CREDENTIAL), false);
+    const role = verified ? candidateRole : '';
 
     if (!role) {
       recordLoginFail(ip, email);
@@ -1101,6 +1209,15 @@ async function handleApi(req, res, pathname) {
       expiresIn: TOKEN_TTL_SECONDS,
       user,
     });
+  }
+
+  if (pathname === '/api/v1/auth/logout' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'نشست کاربری معتبر نیست.' });
+    }
+    if (user.jti) revokeTokenJti(user.jti, user.exp);
+    return sendJson(req, res, 200, { ok: true });
   }
 
   // Stage 7: Public rate-limited customer link-order submission (INSERT ONLY, never returns other orders)
@@ -1478,8 +1595,8 @@ async function handleApi(req, res, pathname) {
     let nextPublic;
     let nextPrivate;
     if (isReset) {
-      const incPub = isPlainObject(body.publicPart) ? body.publicPart : {};
-      const incPriv = isPlainObject(body.privatePart) ? body.privatePart : {};
+      const incPub = isPlainObject(body.publicPart) ? stripDangerousKeys(body.publicPart) : {};
+      const incPriv = isPlainObject(body.privatePart) ? stripDangerousKeys(body.privatePart) : {};
       const prevPub = prev.publicPart || {};
       const prevPriv = prev.privatePart || {};
       nextPublic = {
@@ -1739,6 +1856,8 @@ async function handleApi(req, res, pathname) {
 
 const STATIC_COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt', '.webmanifest']);
 const STATIC_ENTRY_CACHE = new Map();
+const MAX_STATIC_CACHE_ENTRIES = 500;
+const WEB_ROOT_REAL = fs.existsSync(WEB_ROOT) ? fs.realpathSync(WEB_ROOT) : WEB_ROOT;
 
 function getStaticEntry(filePath) {
   try {
@@ -1750,6 +1869,10 @@ function getStaticEntry(filePath) {
     const gz = raw.length > 800 ? zlib.gzipSync(raw, { level: 9 }) : null;
     const etag = `"${crypto.createHash('sha1').update(raw).digest('hex').slice(0, 20)}"`;
     const entry = { mtimeMs: st.mtimeMs, size: st.size, raw, gz, etag };
+    if (STATIC_ENTRY_CACHE.size >= MAX_STATIC_CACHE_ENTRIES) {
+      const oldestKey = STATIC_ENTRY_CACHE.keys().next().value;
+      if (oldestKey) STATIC_ENTRY_CACHE.delete(oldestKey);
+    }
     STATIC_ENTRY_CACHE.set(filePath, entry);
     return entry;
   } catch {
@@ -1774,7 +1897,7 @@ function serveStatic(req, res, pathname) {
     return;
   }
 
-  if (decoded.includes('\0') || /(^|\/)\.[^/]/.test(decoded)) {
+  if (decoded.includes('\0') || decoded.includes('\\') || /(^|[\\/])\./.test(decoded)) {
     setCommonHeaders(req, res);
     res.writeHead(403);
     res.end('Forbidden');
@@ -1797,6 +1920,22 @@ function serveStatic(req, res, pathname) {
 
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
     filePath = path.join(WEB_ROOT, 'index.html');
+  }
+
+  try {
+    const realFile = fs.realpathSync(filePath);
+    if (realFile !== WEB_ROOT_REAL && !realFile.startsWith(WEB_ROOT_REAL + path.sep)) {
+      setCommonHeaders(req, res);
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    filePath = realFile;
+  } catch {
+    setCommonHeaders(req, res);
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
   }
 
   const ext = path.extname(filePath).toLowerCase();
@@ -1846,7 +1985,7 @@ function serveStatic(req, res, pathname) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const url = new URL(req.url || '/', 'http://localhost');
     if (url.pathname.startsWith('/api/v1/')) {
       await handleApi(req, res, url.pathname);
     } else if (url.pathname.startsWith('/api/')) {
@@ -1861,6 +2000,9 @@ const server = http.createServer(async (req, res) => {
     sendJson(req, res, status, { error: safe ? err.message : 'خطای داخلی سرور' });
   }
 });
+server.headersTimeout = 15_000;
+server.keepAliveTimeout = 65_000;
+server.requestTimeout = 300_000;
 
 server.listen(PORT, HOST, () => {
   try {

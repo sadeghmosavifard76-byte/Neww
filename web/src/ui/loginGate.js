@@ -129,7 +129,15 @@ export function requireLogin() {
   });
 }
 
-export function logoutAndReload() {
-  sessionStore.clear();
+export async function logoutAndReload() {
+  try {
+    const adapter = getActiveAdapter();
+    if (adapter?.logout) {
+      await Promise.race([adapter.logout(), new Promise((r) => setTimeout(r, 700))]);
+    }
+  } catch {
+    // proceed to clear local session
+  }
+  sessionStore.clear('logout');
   window.location.reload();
 }

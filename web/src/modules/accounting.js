@@ -213,7 +213,7 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
         <div class="form-grid-2">
           <div class="field">
             <label for="of-buy">قیمت خرید کالا (تومان) *</label>
-            <input class="input ltr" id="of-buy" value="${fin.buy ?? order.accounting?.buyCost ?? ''}" placeholder="اجباری (برای هدیه صفر و تیک زیر)" />
+            <input class="input ltr" id="of-buy" value="${esc(fin.buy ?? order.accounting?.buyCost ?? '')}" placeholder="اجباری (برای هدیه صفر و تیک زیر)" />
           </div>
           <div class="field">
             <label for="of-sup">تأمین‌کننده</label>
@@ -222,9 +222,9 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
               ${suppliers.map((s) => `<option value="${esc(s.id)}" ${fin.supplierId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
             </select>
           </div>
-          <div class="field"><label for="of-ship">هزینه ارسال (تومان)</label><input class="input ltr" id="of-ship" value="${fin.ship ?? order.accounting?.shipCost ?? 0}" /></div>
-          <div class="field"><label for="of-pack">هزینه بسته‌بندی (تومان)</label><input class="input ltr" id="of-pack" value="${fin.pack ?? order.accounting?.packCost ?? 0}" /></div>
-          <div class="field"><label for="of-other">سایر هزینه‌های سفارش (تومان)</label><input class="input ltr" id="of-other" value="${fin.other ?? order.accounting?.otherCost ?? 0}" /></div>
+          <div class="field"><label for="of-ship">هزینه ارسال (تومان)</label><input class="input ltr" id="of-ship" value="${esc(fin.ship ?? order.accounting?.shipCost ?? 0)}" /></div>
+          <div class="field"><label for="of-pack">هزینه بسته‌بندی (تومان)</label><input class="input ltr" id="of-pack" value="${esc(fin.pack ?? order.accounting?.packCost ?? 0)}" /></div>
+          <div class="field"><label for="of-other">سایر هزینه‌های سفارش (تومان)</label><input class="input ltr" id="of-other" value="${esc(fin.other ?? order.accounting?.otherCost ?? 0)}" /></div>
           <div class="field"><label for="of-buydate">تاریخ خرید از تأمین‌کننده</label><input class="input ltr" id="of-buydate" value="${esc(fin.buyDate || order.date)}" /></div>
           <div class="field">
             <label for="of-pay">روش پرداخت</label>
@@ -330,7 +330,7 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
           </div>
           <div class="form-grid-2">
             <div class="field"><label for="bmb-buy">قیمت خرید (تومان) *</label><input class="input ltr" id="bmb-buy" autofocus required /></div>
-            <div class="field"><label for="bmb-ship">ارسال + بسته‌بندی (تومان)</label><input class="input ltr" id="bmb-ship" value="${accData.settings.eShip || 135000}" /></div>
+            <div class="field"><label for="bmb-ship">ارسال + بسته‌بندی (تومان)</label><input class="input ltr" id="bmb-ship" value="${esc(accData.settings.eShip || 135000)}" /></div>
             <div class="field">
               <label for="bmb-sup">تأمین‌کننده</label>
               <select class="select" id="bmb-sup">

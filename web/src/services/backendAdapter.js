@@ -444,6 +444,17 @@ export class DockerRestAdapter {
     return { ok: true, user: data.user };
   }
 
+  async logout() {
+    if (!sessionStore.getToken()) return;
+    try {
+      await this.#request('/auth/logout', { method: 'POST', keepalive: true });
+    } catch {
+      // ignore network failure during logout
+    } finally {
+      sessionStore.clear('logout');
+    }
+  }
+
   /**
    * همگام‌سازی تنبل بخش‌به‌بخش (فقط داده‌های همان صفحه را در صورت تغییر نسخه rev دریافت می‌کند)
    */

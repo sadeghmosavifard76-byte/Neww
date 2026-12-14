@@ -88,7 +88,7 @@ export function safeJsonParse(raw, fallback) {
       !raw.includes('__proto__') &&
       !raw.includes('constructor') &&
       !raw.includes('prototype') &&
-      !raw.includes('\\u00')
+      !raw.includes('\\u')
     ) {
       return JSON.parse(raw);
     }

@@ -61,15 +61,64 @@ function cleanStr(value, maxLen = 240) {
     .slice(0, maxLen);
 }
 
+function safeJsonParse(raw) {
+  return JSON.parse(raw, (key, val) => (DANGEROUS_KEYS.has(key) ? undefined : val));
+}
+
+function stripDangerousKeys(value) {
+  if (Array.isArray(value)) return value.map(stripDangerousKeys);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (DANGEROUS_KEYS.has(k)) continue;
+      out[k] = stripDangerousKeys(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+function isPrivateIpv4(ip) {
+  const parts = ip.split('.').map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
 function isPrivateOrMetadataHost(hostname) {
-  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!h) return true;
-  if (h === '169.254.169.254' || h === 'metadata.google.internal' || h === 'metadata') return true;
-  if (/^10\./.test(h)) return true;
-  if (/^192\.168\./.test(h)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
-  if (/^169\.254\./.test(h)) return true;
-  if (/^(fc|fd|fe80)/i.test(h)) return true;
+  if (
+    h === '169.254.169.254' ||
+    h === 'metadata.google.internal' ||
+    h === 'metadata' ||
+    h === '::' ||
+    h === '0:0:0:0:0:0:0:0' ||
+    h === '0:0:0:0:0:0:0:1' ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  // Block bare decimal/hex/octal IP representations
+  if (/^(?:\d+|0x[0-9a-f]+)$/i.test(h)) return true;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) return isPrivateIpv4(h);
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or Node URL normalized ::ffff:7f00:1 / ::ffff:a9fe:a9fe)
+  const mappedDotted = h.match(/^(?:0:)*::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mappedDotted) return isPrivateIpv4(mappedDotted[1]);
+  const mappedHex = h.match(/^(?:0:)*::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return isPrivateIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
+  }
+  if (/^(fc|fd|fe80|fe[89ab]|::ffff:)/i.test(h)) return true;
   return false;
 }
 
@@ -113,7 +162,11 @@ export function getSupabaseConfig(env = process.env) {
     return { configured: false, reason: 'فرمت SUPABASE_URL نامعتبر است.', keyType: 'none' };
   }
 
-  const localAllowed = isLocalhostHost(parsed.hostname);
+  const rawHost = (rawUrl.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#@]+)/i)?.[1] || '')
+    .replace(/:\d+$/, '')
+    .toLowerCase();
+  const rawIsLiteralLocalhost = rawHost === 'localhost' || rawHost === '127.0.0.1' || rawHost === '[::1]';
+  const localAllowed = rawIsLiteralLocalhost && isLocalhostHost(parsed.hostname);
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && localAllowed)) {
     return {
       configured: false,
@@ -128,7 +181,7 @@ export function getSupabaseConfig(env = process.env) {
       keyType: 'none',
     };
   }
-  if (!localAllowed && isPrivateOrMetadataHost(parsed.hostname)) {
+  if (!localAllowed && (isPrivateOrMetadataHost(parsed.hostname) || isPrivateOrMetadataHost(rawHost))) {
     return {
       configured: false,
       reason: 'آدرس Supabase نمی‌تواند به شبکه داخلی یا metadata اشاره کند.',
@@ -487,13 +540,13 @@ function tryUnpackJsonbBlob(row) {
     let val = row[k];
     if (typeof val === 'string' && (val.trim().startsWith('{') || val.trim().startsWith('['))) {
       try {
-        val = JSON.parse(val);
+        val = safeJsonParse(val);
       } catch {
         val = null;
       }
     }
     if (val && typeof val === 'object') {
-      inspectObj(val);
+      inspectObj(stripDangerousKeys(val));
     }
   }
 

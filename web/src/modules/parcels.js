@@ -470,7 +470,7 @@ export function openReceiptImportModal(ctx) {
                 </div>
               </div>
               <progress class="bar-progress ok" max="100" value="${pct}"></progress>
-              ${snapFn ? '<div class="rcp-snap-box mt-2"><img id="rcp-snap-img" alt="عکس ردیف از PDF" class="rcp-snap" hidden /><span class="small muted" id="rcp-snap-wait">در حال آماده‌سازی عکس…</span></div><div class="small muted">برای بزرگ‌کردن، روی عکس بزن.</div>' : ''}
+              ${snapFn && (r.matchedOrderId || reviewMode === 'sus') ? '<div class="rcp-snap-box mt-2"><img id="rcp-snap-img" alt="عکس ردیف از PDF" class="rcp-snap" hidden /><span class="small muted" id="rcp-snap-wait">در حال آماده‌سازی عکس…</span></div><div class="small muted">برای بزرگ‌کردن، روی عکس بزن.</div>' : ''}
               <div class="grid-2 mt-2">
                 <div class="field"><label>نام گیرنده (دقیق)</label><input class="input" id="rcp-one-name" value="${esc(r.cleanName || r.name)}" /></div>
                 <div class="field"><label>شهر (دقیق)</label><input class="input" id="rcp-one-city" value="${esc(r.city)}" /></div>
@@ -525,6 +525,7 @@ export function openReceiptImportModal(ctx) {
                       ${r.readStatus === 'مشکوک' && r.readReasons?.length ? `<div class="small muted">⚠️ ${esc(r.readReasons.join(' · '))}</div>` : ''}
                       <div class="mono ltr small">${esc(r.barcode)}</div>
                       ${r.matchReason ? `<div class="small muted">${esc(r.matchReason)}</div>` : ''}
+                      ${snapFn && r.matchedOrderId ? `<div class="rcp-snap-box mt-1"><img class="rcp-snap" data-snap-bc="${esc(r.barcode)}" alt="عکس ردیف از PDF" hidden /></div>` : ''}
                     </div>
                     <label class="small"><input type="checkbox" data-rcp-chk="${idx}" ${r.approved ? 'checked' : ''} /> تأیید</label>
                   </div>
@@ -552,6 +553,33 @@ export function openReceiptImportModal(ctx) {
           reviewMode = 'all';
           renderPreview();
         });
+        // عکس ردیف برای همه‌ی کارت‌ها؛ فقط وقتی به صفحه نزدیک شدند ساخته می‌شود تا گوشی سنگین نشود
+        if (reviewMode === 'all' && snapFn && 'IntersectionObserver' in window) {
+          const io = new IntersectionObserver(
+            (entries) => {
+              for (const en of entries) {
+                if (!en.isIntersecting) continue;
+                const box = en.target;
+                io.unobserve(box);
+                const im = box.querySelector('img[data-snap-bc]');
+                if (!im) continue;
+                const bc = im.getAttribute('data-snap-bc');
+                snapFn(bc).then((url) => {
+                  if (!url || !document.body.contains(im)) return;
+                  const row = stagedRows.find((x) => x.barcode === bc);
+                  if (row) row.snapUrl = url;
+                  im.src = url;
+                  im.hidden = false;
+                });
+              }
+            },
+            { rootMargin: '300px' }
+          );
+          previewEl.querySelectorAll('img[data-snap-bc]').forEach((im) => {
+            im.addEventListener('click', () => im.classList.toggle('zoom'));
+            io.observe(im.parentElement);
+          });
+        }
         previewEl.querySelector('#rcp-mode-one')?.addEventListener('click', () => {
           reviewMode = 'one';
           oneIdx = 0;

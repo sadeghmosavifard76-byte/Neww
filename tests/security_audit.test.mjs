@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
+import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 
@@ -18,6 +19,7 @@ import { displayJalali } from '../web/src/core/jalali.js';
 import { store } from '../web/src/core/store.js';
 import { buildOrdersTsvString } from '../web/src/services/importExport.js';
 import { buildSellerLinkUrl } from '../web/src/modules/ordersLinkModal.js';
+import { getSupabaseConfig, extractCustomersFromTables } from '../server/supabaseCustomers.mjs';
 
 function startTestServer(envOverrides = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emperor-sec-'));
@@ -585,5 +587,152 @@ test('server.mjs scrypt pre-hash auth, encrypted backups, admin-only download, p
     await srv.stop();
   }
 });
+
+test('15-stage security audit: logout token revocation, untrusted Origin block, malformed Host safety, backslash traversal block', async () => {
+  const srv = startTestServer({ ALLOWED_ORIGINS: 'https://trusted.emperor.ir' });
+  await srv.ready;
+
+  try {
+    // 1. Login & verify token works, then POST /api/v1/auth/logout immediately revokes token
+    const loginRes = await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@test.local', password: 'AdminTestPassword!99' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const { accessToken } = await loginRes.json();
+
+    const beforeLogout = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(beforeLogout.status, 200);
+
+    const logoutRes = await fetch(`${srv.baseUrl}/api/v1/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(logoutRes.status, 200);
+
+    const afterLogout = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(afterLogout.status, 401, 'Revoked token must be rejected immediately');
+
+    // 2. Fresh login + untrusted cross-origin Origin on state-changing PUT is blocked with 403
+    const login2 = await (await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@test.local', password: 'AdminTestPassword!99' }),
+    })).json();
+
+    const evilOriginPut = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${login2.accessToken}`,
+        Origin: 'https://evil.attacker.example',
+      },
+      body: JSON.stringify({ expectedRev: 1, publicPart: { orders: [] } }),
+    });
+    assert.equal(evilOriginPut.status, 403, 'Untrusted cross-origin mutation must be blocked with 403');
+
+    const trustedOriginPut = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${login2.accessToken}`,
+        Origin: 'https://trusted.emperor.ir',
+      },
+      body: JSON.stringify({ expectedRev: 1, publicPart: { orders: [] } }),
+    });
+    assert.equal(trustedOriginPut.status, 200, 'Trusted Origin mutation must succeed');
+
+    // 3. Unknown email login fails cleanly with 401 (constant-time path)
+    const unknownEmailRes = await fetch(`${srv.baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'nobody@test.local', password: 'SomePassword!99' }),
+    });
+    assert.equal(unknownEmailRes.status, 401);
+
+    // 4. Malformed Host header does not crash server with 500
+    const { port } = new URL(srv.baseUrl);
+    const badHostStatus = await new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port: Number(port),
+          path: '/api/v1/health',
+          method: 'GET',
+          headers: { Host: 'bad host:invalid:99999' },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(badHostStatus, 200, 'Malformed Host header must not trigger 500 error');
+
+    // 5. Backslash and trailing-dot static path traversal blocked with 403
+    const backslashRes = await fetch(`${srv.baseUrl}/%5c..%5cserver/server.mjs`);
+    assert.equal(backslashRes.status, 403);
+    const dotRes = await fetch(`${srv.baseUrl}/.git/config`);
+    assert.equal(dotRes.status, 403);
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('15-stage security audit: Supabase SSRF bypass blocking and unicode/JSONB prototype pollution protection', () => {
+  const blockedUrls = [
+    'https://127.0.0.2',
+    'https://0.0.0.0',
+    'https://10.0.0.5',
+    'https://172.16.0.1',
+    'https://192.168.1.10',
+    'https://100.64.0.1',
+    'https://169.254.169.254',
+    'https://[::ffff:169.254.169.254]',
+    'https://[::ffff:127.0.0.1]',
+    'https://[::ffff:10.0.0.1]',
+    'https://[::]',
+    'https://service.internal',
+    'https://printer.local',
+    'https://2130706433',
+    'https://0x7f000001',
+    'http://myshop.supabase.co',
+    'https://user:pass@myshop.supabase.co',
+  ];
+  for (const url of blockedUrls) {
+    const cfg = getSupabaseConfig({ SUPABASE_URL: url, SUPABASE_ANON_KEY: 'test-key' });
+    assert.equal(cfg.configured, false, `SSRF URL must be blocked: ${url}`);
+  }
+
+  const okCfg = getSupabaseConfig({ SUPABASE_URL: 'https://myshop.supabase.co', SUPABASE_ANON_KEY: 'test-key' });
+  assert.equal(okCfg.configured, true, 'Valid HTTPS Supabase URL must be allowed');
+
+  // Prototype pollution via JSONB string in Supabase table extraction
+  const res = extractCustomersFromTables({
+    app_state: [
+      {
+        id: 'row1',
+        data: '{"__proto__":{"supaPolluted":true},"crm":{"__proto__":{"crmPolluted":true},"989120000001":{"name":"علی تستی"}}}',
+      },
+    ],
+  });
+  assert.equal(({}).supaPolluted, undefined);
+  assert.equal(({}).crmPolluted, undefined);
+  assert.equal(res.customers.length, 1);
+
+  // Unicode-escaped __proto__ key stripped by client safeJsonParse
+  const parsed = safeJsonParse('{"\\u005f\\u005fproto\\u005f\\u005f":{"uPolluted":true},"ok":42}', {});
+  assert.equal(parsed.ok, 42);
+  assert.equal(({}).uPolluted, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed, '__proto__'), false);
+});
+
 
 

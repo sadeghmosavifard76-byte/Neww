@@ -559,7 +559,7 @@ export function renderSuppliersTab(container, { state, accData, omMap, role, act
           allocEl.innerHTML = s.unpaidOrders
             .map(
               (o) => `<label class="item-check-row toolbar justify-between">
-                <span><input type="checkbox" class="sp-al-chk" value="${esc(o.orderId)}" data-buy="${o.buy}" /> #${faOrderCode(o.code, o.orderId)} · ${esc(o.product)} (${esc(o.date)})</span>
+                <span><input type="checkbox" class="sp-al-chk" value="${esc(o.orderId)}" data-buy="${esc(o.buy)}" /> #${faOrderCode(o.code, o.orderId)} · ${esc(o.product)} (${esc(o.date)})</span>
                 <strong>${esc(fmt(o.buy, masked))}</strong>
               </label>`
             )
