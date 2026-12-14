@@ -327,20 +327,25 @@ export function openReceiptImportModal(ctx) {
     title: '📄 ورود و تطبیق هوشمند رسید پستی (PDF / CSV / متن)',
     html: `
       <div class="stack">
-        <p class="small muted">
-          فایل PDF رسید انبوه اداره پست (خوانش داخلی بدون اینترنت) یا متن رسید را وارد کنید. تطبیق دقیق (امتیاز ۱۰۰/۹۰/۸۰/۷۰/۶۰/۵۰/۴۰، یک بارکد برای یک سفارش) روی تأمین‌کننده‌های مشمول (${esc(eligibleSuppliers.join('، '))}) انجام می‌شود.
-        </p>
-        <div class="toolbar">
-          <label class="btn btn-gold btn-sm">
-            📂 انتخاب فایل رسید (PDF / CSV / TXT)
-            <input type="file" id="rcp-file" accept=".pdf,.csv,.txt" hidden />
+        <div class="rcp-hero" id="rcp-hero">
+          <label class="rcp-drop" id="rcp-drop">
+            <span class="rcp-drop-ic">📄</span>
+            <strong>PDF رسید پستی را اینجا بگذار یا انتخاب کن</strong>
+            <span class="small muted">چند فایل را می‌شود یک‌جا انتخاب کرد · بدون اینترنت خوانده می‌شود</span>
+            <input type="file" id="rcp-file" accept=".pdf,.csv,.txt" multiple hidden />
+            <span class="btn btn-gold btn-sm">📂 انتخاب فایل</span>
           </label>
-          <button type="button" class="btn btn-primary btn-sm" id="rcp-parse-btn">🔍 تحلیل و تطبیق متن زیر</button>
+          <div class="rcp-steps small muted">فایل را بده ← ردیف‌ها را با عکس ببین ← تأیید و ثبت</div>
+          <div id="rcp-summary" class="rcp-summary"></div>
         </div>
-        <div class="field">
-          <label for="rcp-input">متن رسید پستی (اختیاری — هر ردیف در یک خط)</label>
-          <textarea class="textarea" id="rcp-input" rows="4" placeholder="987654321098765432101111 مریم کاظمی اصفهان"></textarea>
-        </div>
+        <details class="rcp-text-opt">
+          <summary class="small">یا متن رسید را بچسبان (اختیاری)</summary>
+          <div class="field">
+            <textarea class="textarea" id="rcp-input" rows="4" placeholder="987654321098765432101111 مریم کاظمی اصفهان"></textarea>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="rcp-parse-btn">🔍 تحلیل و تطبیق متن</button>
+        </details>
+        <p class="small muted">تطبیق دقیق روی تأمین‌کننده‌های مشمول (${esc(eligibleSuppliers.join('، '))}) انجام می‌شود.</p>
         <div id="rcp-preview"></div>
       </div>
     `,
@@ -370,6 +375,8 @@ export function openReceiptImportModal(ctx) {
                 orderId: row.matchedOrderId || '',
                 source: 'receipt-import',
                 ...(row.snapUrl ? { snap: row.snapUrl } : {}),
+                ...(row.phone ? { phone: row.phone } : {}),
+                ...(row.cust ? { cust: row.cust } : {}),
               });
             }
             if (row.matchedOrderId && !usedBarcodes.has(row.barcode)) {
@@ -410,6 +417,8 @@ export function openReceiptImportModal(ctx) {
               unclaimed: true,
               source: 'receipt-import',
               ...(row.snapUrl ? { snap: row.snapUrl } : {}),
+                ...(row.phone ? { phone: row.phone } : {}),
+                ...(row.cust ? { cust: row.cust } : {}),
             });
           }
           // بازبررسی سفارش‌های قدیمی ارسال‌نشده با رسیدهای تازه ثبت‌شده
@@ -524,6 +533,7 @@ export function openReceiptImportModal(ctx) {
                       ${r.originalName && r.originalName !== (r.cleanName || r.name) ? `<div class="small muted">نام اصلی: ${esc(r.originalName)}</div>` : ''}
                       ${r.readStatus === 'مشکوک' && r.readReasons?.length ? `<div class="small muted">⚠️ ${esc(r.readReasons.join(' · '))}</div>` : ''}
                       <div class="mono ltr small">${esc(r.barcode)}</div>
+                      ${r.cust || r.phone ? `<div class="small muted">${r.cust ? `کد: ${esc(r.cust)}` : ''}${r.cust && r.phone ? ' · ' : ''}${r.phone ? `موبایل: <span class="ltr">${esc(r.phone)}</span>` : ''}</div>` : ''}
                       ${r.matchReason ? `<div class="small muted">${esc(r.matchReason)}</div>` : ''}
                       ${snapFn && r.matchedOrderId ? `<div class="rcp-snap-box mt-1"><img class="rcp-snap" data-snap-bc="${esc(r.barcode)}" alt="عکس ردیف از PDF" hidden /></div>` : ''}
                     </div>
@@ -670,28 +680,84 @@ export function openReceiptImportModal(ctx) {
         });
       };
 
-      body.querySelector('#rcp-file')?.addEventListener('change', async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        try {
-          const { rawText, unknown = 0, lost = 0, snap = null } = await extractReceiptFromFile(file);
-          snapFn = snap;
-          const inputEl = body.querySelector('#rcp-input');
-          if (inputEl) inputEl.value = rawText.slice(0, 8000);
-          stagedRows = enrichStagedWithSmartMatch(parsePostalReceiptText(rawText, orders));
-          oneIdx = 0;
-          showToast(
-            stagedRows.length
-              ? `${faNumber(stagedRows.length)} کد رهگیری ۲۴ رقمی استخراج و تطبیق شد.${unknown ? ` ⚠️ ${faNumber(unknown)} حرف ناشناخته در نام‌ها (با علامت � دیده می‌شود)، آن‌ها را اصلاح کنید.` : ''}${lost ? ` ⚠️ ${faNumber(lost)} بارکد چاپ‌شده ردیف نگرفت.` : ''}`
-              : 'کد رهگیری ۲۴ رقمی یافت نشد.',
-            stagedRows.length && !unknown && !lost ? 'ok' : 'warn'
-          );
-          renderPreview();
-        } catch (err) {
-          showToast(err.message || 'خطا در خواندن فایل رسید', 'bad');
+      const readFiles = async (files) => {
+        if (!files.length) return;
+        const texts = [];
+        const snaps = [];
+        const extrasAll = {};
+        let unknownSum = 0;
+        let lostSum = 0;
+        const failed = [];
+        const sumEl = body.querySelector('#rcp-summary');
+        for (let i = 0; i < files.length; i += 1) {
+          if (sumEl) sumEl.innerHTML = `<span class="pill pill-gold">در حال خواندن فایل ${faNumber(i + 1)} از ${faNumber(files.length)}…</span>`;
+          try {
+            const r = await extractReceiptFromFile(files[i]);
+            if (!r.rawText) {
+              failed.push(files[i].name);
+              continue;
+            }
+            texts.push(r.rawText);
+            if (r.snap) snaps.push(r.snap);
+            Object.assign(extrasAll, r.extras || {});
+            unknownSum += r.unknown || 0;
+            lostSum += r.lost || 0;
+          } catch (err) {
+            failed.push(files[i].name);
+          }
         }
+        snapFn = snaps.length
+          ? async (bc) => {
+              for (const f of snaps) {
+                const u = await f(bc);
+                if (u) return u;
+              }
+              return '';
+            }
+          : null;
+        const rawText = texts.join('\n');
+        const inputEl = body.querySelector('#rcp-input');
+        if (inputEl) inputEl.value = rawText.slice(0, 8000);
+        stagedRows = enrichStagedWithSmartMatch(parsePostalReceiptText(rawText, orders)).map((r) => ({
+          ...r,
+          cust: extrasAll[r.barcode]?.cust || '',
+          phone: extrasAll[r.barcode]?.phone || '',
+        }));
+        oneIdx = 0;
+        const sure = stagedRows.filter((r) => r.readStatus !== 'مشکوک').length;
+        const sus = stagedRows.length - sure;
+        const linked = stagedRows.filter((r) => r.matchedOrderId).length;
+        if (sumEl) {
+          sumEl.innerHTML = stagedRows.length
+            ? `<span class="pill pill-ok">${faNumber(stagedRows.length)} رسید</span>
+               <span class="pill pill-ok">${faNumber(sure)} مطمئن</span>
+               <span class="pill ${sus ? 'pill-warn' : 'pill-muted'}">${faNumber(sus)} مشکوک</span>
+               <span class="pill pill-gold">${faNumber(linked)} وصل به سفارش</span>
+               ${failed.length ? `<span class="pill pill-bad">خوانده نشد: ${esc(failed.join('، '))}</span>` : ''}`
+            : `<span class="pill pill-bad">رسیدی پیدا نشد${failed.length ? `: ${esc(failed.join('، '))}` : ''}. متن PDF را در بخش «متن رسید» بچسبان.</span>`;
+        }
+        showToast(
+          stagedRows.length
+            ? `${faNumber(stagedRows.length)} کد رهگیری استخراج و تطبیق شد.${unknownSum ? ` ⚠️ ${faNumber(unknownSum)} حرف ناشناخته.` : ''}${lostSum ? ` ⚠️ ${faNumber(lostSum)} بارکد چاپ‌شده ردیف نگرفت.` : ''}`
+            : 'کد رهگیری ۲۴ رقمی یافت نشد.',
+          stagedRows.length && !unknownSum && !lostSum ? 'ok' : 'warn'
+        );
+        renderPreview();
+      };
+      body.querySelector('#rcp-file')?.addEventListener('change', async (e) => {
+        const files = [...(e.target.files || [])];
         e.target.value = '';
+        await readFiles(files);
       });
+      const dropEl = body.querySelector('#rcp-drop');
+      if (dropEl) {
+        ['dragover', 'dragenter'].forEach((ev) => dropEl.addEventListener(ev, (e) => { e.preventDefault(); dropEl.classList.add('over'); }));
+        ['dragleave', 'drop'].forEach((ev) => dropEl.addEventListener(ev, () => dropEl.classList.remove('over')));
+        dropEl.addEventListener('drop', async (e) => {
+          e.preventDefault();
+          await readFiles([...(e.dataTransfer?.files || [])]);
+        });
+      }
 
       body.querySelector('#rcp-parse-btn')?.addEventListener('click', () => {
         const text = body.querySelector('#rcp-input').value;

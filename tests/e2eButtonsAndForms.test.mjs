@@ -479,6 +479,7 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
       // Postal receipt import with synthetic 24-digit barcode
       await navigateRoute(page, 'parcels');
       await page.click('#prc-import-btn');
+      await page.evaluate(() => { const d = document.querySelector('.rcp-text-opt'); if (d) d.open = true; });
       await page.waitForSelector('#rcp-input', { timeout: 5000 });
       await page.fill('#rcp-input', '1 123456789012345678901234 خریدار آزمایشی یک تهران 1404/10/12');
       await page.click('#rcp-parse-btn');

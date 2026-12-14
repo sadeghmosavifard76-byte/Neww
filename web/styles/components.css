@@ -5736,3 +5736,12 @@ body.gate-locked .main-content,body.gate-locked header,body.gate-locked nav{visi
 .rcp-snap.zoom { max-width: none; cursor: zoom-out; }
 .rcp-snap[hidden] { display: none; }
 .rcp-snap-box { min-height: 24px; }
+/* پنل رسید پستی: تمام‌صفحه و مجزا */
+dialog:has(#rcp-hero) { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
+.rcp-hero { display: grid; gap: 10px; }
+.rcp-drop { display: grid; gap: 6px; justify-items: center; text-align: center; padding: 22px 12px; border: 2px dashed rgba(197, 161, 91, 0.7); border-radius: 18px; background: linear-gradient(180deg, rgba(197, 161, 91, 0.10), rgba(197, 161, 91, 0.02)); cursor: pointer; transition: background 0.2s, border-color 0.2s; }
+.rcp-drop.over { background: rgba(197, 161, 91, 0.22); border-color: #c5a15b; }
+.rcp-drop-ic { font-size: 38px; }
+.rcp-steps { text-align: center; }
+.rcp-summary { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.rcp-text-opt summary { cursor: pointer; padding: 6px 0; }

@@ -201,7 +201,56 @@ const PDFX_IMPL = (() => {
     return best || chk(cv(parts.join(' ')));
   }
   const TITLE = /^(?:آقای|اقای|آقایی|اقایی|خانم|آقا|اقا)\s+/;
+  /* رمزگشای عمومی از خود فونت داخل PDF (نیازمند pdf-lib؛ اگر نبود، همان روش قبلی) */
+  /* رمزگشای عمومی: نقشهٔ «کد ← حرف» از cmap و GSUB خود فونت داخل PDF */
+  let GM={};
+  const CP={'€':128,'‚':130,'ƒ':131,'„':132,'…':133,'†':134,'‡':135,'ˆ':136,'‰':137,'Š':138,'‹':139,'Œ':140,'Ž':142,'‘':145,'’':146,'“':147,'”':148,'•':149,'–':150,'—':151,'˜':152,'™':153,'š':154,'›':155,'œ':156,'ž':158,'Ÿ':159};
+  function fontMap(d,cid){
+   const v=new DataView(d.buffer,d.byteOffset,d.byteLength),u=o=>v.getUint16(o),U=o=>v.getUint32(o),T={};
+   for(let i=0;i<u(4);i++){const o=12+i*16;T[String.fromCharCode(...d.subarray(o,o+4))]=U(o+8)}
+   if(T.cmap===undefined)return null;
+   const g=new Map(),codes={};
+   for(let t=0;t<u(T.cmap+2);t++){const e=T.cmap+4+t*8,pid=u(e),o=T.cmap+U(e+4),f=u(o),m=codes[pid]||(codes[pid]=new Map());
+    if(f===4){const n=u(o+6)/2;for(let k=0;k<n;k++){const end=u(o+14+k*2),st=u(o+16+n*2+k*2),dl=u(o+16+n*4+k*2),rp=o+16+n*6+k*2,ro=u(rp);
+      for(let c=st;c<=end&&c<0xFFFF;c++){let x=ro?u(rp+ro+(c-st)*2):c;if(!ro||x)x=(x+dl)&0xFFFF;if(x)m.set(c,x)}}}
+    else if(f===0){for(let c=0;c<256;c++)if(d[o+6+c])m.set(c,d[o+6+c])}
+    else if(f===6){for(let k=0;k<u(o+8);k++)m.set(u(o+6)+k,u(o+10+k*2))}}
+   const uni=codes[3]||codes[0];if(!uni)return null;
+   [...uni].sort((a,b)=>a[0]-b[0]).forEach(([c,x])=>{if(!g.has(x))g.set(x,String.fromCharCode(c).normalize('NFKC'))});
+   if(T.GSUB!==undefined){
+    const cov=o=>{const r=[];if(u(o)===1)for(let i=0;i<u(o+2);i++)r.push(u(o+4+i*2));else for(let i=0;i<u(o+2);i++){const p=o+4+i*6;for(let x=u(p);x<=u(p+2);x++)r.push(x)}return r};
+    const L=T.GSUB+u(T.GSUB+8),subs=[];
+    for(let i=0;i<u(L);i++){const l=L+u(L+2+i*2);for(let j=0;j<u(l+4);j++){let o=l+u(l+6+j*2),ty=u(l);if(ty===7){ty=u(o+2);o+=U(o+4)}subs.push([ty,o])}}
+    for(let pass=0;pass<3;pass++)for(const[ty,o]of subs){
+     if(ty===1)cov(o+u(o+2)).forEach((x,i)=>{const y=u(o)===1?(x+u(o+4))&0xFFFF:u(o+6+i*2);if(g.has(x)&&!g.has(y))g.set(y,g.get(x))});
+     else if(ty===4)cov(o+u(o+2)).forEach((first,i)=>{const set=o+u(o+6+i*2);for(let k=0;k<u(set);k++){const lg=set+u(set+2+k*2),y=u(lg),n=u(lg+2),p=[first];for(let q=0;q<n-1;q++)p.push(u(lg+4+q*2));if(!g.has(y)&&p.every(x=>g.has(x)))g.set(y,p.map(x=>g.get(x)).join(''))}})}}
+   if(cid){const h=c=>g.get(c.charCodeAt(0)-0xE000);h.arabic=[...g.values()].some(x=>/[\\u0600-\\u06FF]/.test(x));return h}
+   return c=>{const n=c.charCodeAt(0)-0xE000;if(n>=0&&n<6144)return g.get(n);const code=CP[c]??c.charCodeAt(0),x=uni.get(c.charCodeAt(0))??(codes[1]&&codes[1].get(code))??code;return g.get(x)}}
+  function puaCMap(){const h=n=>n.toString(16).padStart(4,'0'),r=[];for(let i=0;i<24;i++)r.push(`<${h(i*256)}> <${h(i*256+255)}> <${h(0xE000+i*256)}>`);
+   return'/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Adobe-Identity-UCS def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange '+r.length+' beginbfrange '+r.join(' ')+' endbfrange endcmap CMapName currentdict /CMap defineresource pop end end'}
+  async function prepare(data){GM={};let changed=false,pd;try{
+   const{PDFDocument,PDFName,PDFDict,decodePDFRawStream}=PDFLib,N=k=>PDFName.of(k);
+   pd=await PDFDocument.load(data,{ignoreEncryption:true});
+   for(const[,o]of pd.context.enumerateIndirectObjects()){
+    if(!(o instanceof PDFDict))continue;const sub=String(o.get(N('Subtype'))),cid=sub==='/Type0';if(!cid&&sub!=='/TrueType')continue;
+    try{const tu=o.lookup(N('ToUnicode'));let d=o;
+     if(cid){if(tu&&/<(0[67][0-9a-f]{2}|F[B-E][0-9a-f]{2}|E[0-9a-f]{3}|F[0-8][0-9a-f]{2})>/i.test(new TextDecoder('latin1').decode(decodePDFRawStream(tu).decode())))continue;
+      d=o.lookup(N('DescendantFonts')).lookup(0);const m=d.get(N('CIDToGIDMap'));if(m&&String(m)!=='/Identity')continue}
+     else if(tu)continue;
+     const g=decodePDFRawStream(d.lookup(N('FontDescriptor')).lookup(N('FontFile2'))).decode(),f=fontMap(g,cid);
+     if(!f||(cid&&(/CODE128/i.test(String(o.get(N('BaseFont'))))||!f.arabic)))continue;GM[(cid?'C:':'S:')+o.get(N('BaseFont')).decodeText()]=f;
+     if(cid){o.set(N('ToUnicode'),pd.context.register(pd.context.flateStream(puaCMap())));changed=true}}catch(e){console.warn('font',e)}}
+  if(changed)return await pd.save()}catch(e){GM={};console.warn('prepare',e)}return data}
+  const gmap=fo=>fo?GM[(fo.composite?'C:':'S:')+fo.name]:null;
+  /* ترتیب دیداری ← منطقی؛ عددها دوباره به ترتیب درست برمی‌گردند */
+  function logical(f,s,alt){const a=[...s].map(c=>c===' '?' ':(f(c)??alt(c)));if(!a.some(x=>/[\u0621-\u064A\u066E-\u06D3]/.test(x)))return a.join('');const o=a.reverse().join('');return o.replace(/[0-9۰-۹٠-٩]+/g,m=>[...m].reverse().join(''))}
+  const latin=s=>String(s).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  const STOP=new Set(['فروشگاه','چرم','آقای','اقای','خانم','اقایی','آقایی','فرستنده','گیرنده','پیشتاز','عادی','شرکت']);
+  const cleanName=n=>String(n||'').replace(/ي/g,'ی').replace(/ك/g,'ک').split(/\s+/).filter(t=>!STOP.has(t)).join(' ');
   async function read(lib, data) {
+    try {
+      data = await prepare(data.slice());
+    } catch (e) {}
     const doc = await lib.getDocument({ data, fontExtraProperties: true, isEvalSupported: false })
       .promise;
     const raw = [],
@@ -213,7 +262,7 @@ const PDFX_IMPL = (() => {
       dpos = new Map();
     for (let pn = 1; pn <= doc.numPages; pn++) {
       const pg = await doc.getPage(pn),
-        tc = await pg.getTextContent();
+        tc = await pg.getTextContent({ disableNormalization: true });
       await pg.getOperatorList();
       const F = {};
       const font = (n) => {
@@ -262,7 +311,7 @@ const PDFX_IMPL = (() => {
         for (const k in L) {
           const m = [...L[k].values()]
             .sort((a, b) => a.x - b.x)
-            .map((i) => i.s)
+            .map((i) => latin(fix(i.fo, i.s)).replace(/\uFFFD/g, ''))
             .join('')
             .match(/14\d\d\/\d\d\/\d\d/);
           if (m) {
@@ -271,14 +320,17 @@ const PDFX_IMPL = (() => {
           }
         }
       }
-      if (!PUA && it.some((i) => /Nazanin/i.test(i.fn) && /[\uE000-\uF8FF]/.test(i.s))) PUA = true;
+      if (!PUA && it.some((i) => !gmap(i.fo) && /Nazanin/i.test(i.fn) && /[\uE000-\uF8FF]/.test(i.s))) PUA = true;
       it.forEach((i) => {
-        if (/^\d{24}$/.test(i.s)) {
-          digits.add(i.s);
-          if (!dpos.has(i.s)) dpos.set(i.s, { page: pn, x: i.x, y: i.y });
+        const t = latin(fix(i.fo, i.s)).trim();
+        if (/^\d{24}$/.test(t)) {
+          digits.add(t);
+          if (!dpos.has(t)) dpos.set(t, { page: pn, x: i.x, y: i.y });
         }
       });
       const dec = (i, row) => {
+        const gm = gmap(i.fo);
+        if (gm) return logical(gm, i.s, () => '\uFFFD');
         let o = '';
         for (const c of [...i.s].reverse()) {
           const u = c.codePointAt(0);
@@ -363,9 +415,34 @@ const PDFX_IMPL = (() => {
           .replace(/\s+/g, ' ')
           .trim()
           .replace(TITLE, '');
+      // قواعد امپراطور: موبایل به‌جای نام، عدد چسبیده به نام = کد مشتری، پرانتز برعکس شهر، «ی» جداافتاده
+      let phone = '';
+      let nm2 = cleanName(nm).replace(/ ی(?= |$)/g, 'ی');
+      const en = latin(nm2);
+      const pm = en.match(/09(?:\s?\d){9}/);
+      if (pm) {
+        phone = pm[0].replace(/\s/g, '');
+        nm2 = (nm2.slice(0, pm.index) + ' ' + nm2.slice(pm.index + pm[0].length)).replace(/\s+/g, ' ').trim();
+      } else if (/^\d{11}$/.test(en.replace(/\s/g, ''))) {
+        const pr = [...en.replace(/\s/g, '')].reverse().join('');
+        if (pr.startsWith('09')) {
+          phone = pr;
+          nm2 = '';
+        }
+      }
+      const cust = (nm2.match(/[0-9۰-۹٠-٩]+/g) || []).map(latin).join(' ');
+      nm2 = nm2.replace(/[0-9۰-۹٠-٩]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const ct2 = ct
+        .replace(/ي/g, 'ی')
+        .replace(/ك/g, 'ک')
+        .replace(/[()]/g, (c) => (c === '(' ? ')' : '('))
+        .replace(/\s+\)/g, ')')
+        .replace(/آباد?\s*د\)/, 'آباد)');
       const o = {
-        name: nm,
-        city: ct,
+        name: nm2,
+        cust,
+        phone,
+        city: ct2,
         barcode: d ? d.code : '',
         page: r.page,
         box: [455, r.y - 4, r.bx + 90 - 455, 22],
@@ -379,6 +456,7 @@ const PDFX_IMPL = (() => {
         if (!digits.has(d.code)) o.flags.push('در فهرست چاپی نیست');
       }
       if (/\uFFFD/.test(nm + ct)) o.flags.push('حرف ناشناخته');
+      if (!nm2) o.flags.push(phone ? `نام ندارد (موبایل ${phone})` : 'نام ندارد');
       rows.push(o);
     }
     const seen = new Set(),

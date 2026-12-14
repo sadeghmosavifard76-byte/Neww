@@ -40,6 +40,52 @@ async function loadPdfjs() {
   return pdfjs;
 }
 
+/** pdf-lib برای رمزگشایی عمومی فونت‌ها (اختیاری؛ اگر بالا نیامد، روش قبلی کار می‌کند) */
+async function loadPdfLib() {
+  if (globalThis.PDFLib) return true;
+  try {
+    await new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = new URL('../../vendor/pdflib/pdf-lib.min.js', import.meta.url).href;
+      sc.onload = resolve;
+      sc.onerror = reject;
+      document.head.appendChild(sc);
+    });
+    return Boolean(globalThis.PDFLib);
+  } catch {
+    return false;
+  }
+}
+
+/** اگر بارکدها تصویر بودند: خواندن با BarcodeDetector مرورگر (اگر وجود داشته باشد) */
+async function scanImageBarcodes(pdfjs, buffer) {
+  if (typeof BarcodeDetector === 'undefined') return [];
+  const out = [];
+  try {
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer.slice(0)), isEvalSupported: false }).promise;
+    const det = new BarcodeDetector({ formats: ['code_128', 'itf', 'code_39'] });
+    const seen = new Set();
+    for (let i = 1; i <= Math.min(doc.numPages, 40); i += 1) {
+      const page = await doc.getPage(i);
+      const vp = page.getViewport({ scale: 2.5 });
+      const c = document.createElement('canvas');
+      c.width = vp.width;
+      c.height = vp.height;
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      for (const b of await det.detect(c)) {
+        const v = String(b.rawValue || '').replace(/\D/g, '');
+        if (v.length === 24 && !seen.has(v)) {
+          seen.add(v);
+          out.push(v);
+        }
+      }
+    }
+  } catch {
+    /* بدون نتیجه */
+  }
+  return out;
+}
+
 /** خواندن درست متن PDF با pdf.js (فونت‌های فارسی، ترتیب راست‌به‌چپ، ردیف‌ها) */
 export async function extractTextWithPdfJs(buffer) {
   const pdfjs = await loadPdfjs();
@@ -174,11 +220,17 @@ async function readPostReceiptPdf(buffer) {
   let lost = 0;
   try {
     const pdfjs = await loadPdfjs();
+    await loadPdfLib();
     const r = await PDFX.read(pdfjs, new Uint8Array(buffer.slice(0)));
     unknown = r.unk.length;
     lost = r.lost.length;
     if (r.rows.some((x) => x.barcode && x.name)) {
-      for (const x of r.rows) if (x.barcode) lines.push(`${x.name} | ${x.city} | ${x.barcode}`);
+      const extras = {};
+      for (const x of r.rows) {
+        if (!x.barcode) continue;
+        lines.push(`${x.name || x.phone || ''} | ${x.city} | ${x.barcode}`);
+        if (x.cust || x.phone) extras[x.barcode] = { cust: x.cust || '', phone: x.phone || '' };
+      }
       const boxes = new Map(r.rows.filter((x) => x.barcode && x.box).map((x) => [x.barcode, { page: x.page, box: x.box, x0: x.nameX0 }]));
       const snapCache = new Map();
       const snap = async (barcode) => {
@@ -187,7 +239,7 @@ async function readPostReceiptPdf(buffer) {
         if (!snapCache.has(barcode)) snapCache.set(barcode, renderRowSnap(r.doc, info));
         return snapCache.get(barcode);
       };
-      return { rawText: lines.join('\n'), unknown, lost, snap };
+      return { rawText: lines.join('\n'), unknown, lost, snap, extras };
     }
   } catch {
     // اگر خواندن با PDFX نشد، خواندن متنی pdf.js امتحان می‌شود
@@ -203,6 +255,12 @@ async function readPostReceiptPdf(buffer) {
     }
   } catch {
     // خطای خواندن pdf.js
+  }
+  try {
+    const codes = await scanImageBarcodes(await loadPdfjs(), buffer);
+    if (codes.length) return { rawText: codes.map((c) => ` |  | ${c}`).join('\n'), unknown: 0, lost: 0, imageOnly: true };
+  } catch {
+    /* ادامه */
   }
   return null;
 }
@@ -227,6 +285,8 @@ export async function extractReceiptFromFile(file) {
       unknown: post.unknown,
       lost: post.lost,
       snap: post.snap || null,
+      extras: post.extras || {},
+      imageOnly: Boolean(post.imageOnly),
     };
   }
   return { entries: [], rawText: '', unknown: 0, lost: 0 };
