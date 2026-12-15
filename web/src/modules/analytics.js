@@ -6,7 +6,7 @@ import { esc } from '../core/security.js';
 import { faNumber, formatToman, normalizePhone, displayJalali } from '../core/jalali.js';
 import { ordersMetaRepo, WORK_STATUSES, SHIP_STATUSES } from '../core/ordersEngine.js';
 import { crmRepo } from '../core/crmEngine.js';
-import { renderBarList } from '../ui/feedback.js';
+import { renderBarList, pushOverlayHistory } from '../ui/feedback.js';
 import { VersionedComputeCache, buildDataVersionKey } from '../core/versionedCache.js';
 import { createDebouncer, SEARCH_DEBOUNCE_MS } from '../ui/lazyList.js';
 
@@ -191,7 +191,8 @@ export function renderAnalyticsView(root, ctx) {
     <section class="panel pad-sm">
       <div class="panel-header">
         <h3>📊 گزارش‌ها و آمار</h3>
-        <div class="toolbar">
+        <button type="button" class="btn btn-sm mob-flt-toggle ${rangeFrom || rangeTo ? 'btn-primary' : ''}" id="an-flt-toggle" aria-expanded="false">🔍 بازه تاریخ</button>
+        <div class="toolbar mob-flt-body" id="an-flt-body">
           <input class="input ltr w-date" id="an-from" placeholder="از 1405/01/01" value="${esc(rangeFrom)}" />
           <input class="input ltr w-date" id="an-to" placeholder="تا 1405/12/29" value="${esc(rangeTo)}" />
           ${rangeFrom || rangeTo ? '<button type="button" class="btn btn-sm" id="an-reset">پاک‌سازی</button>' : '<button type="button" class="btn btn-sm" id="an-reset" hidden>پاک‌سازی</button>'}
@@ -199,10 +200,10 @@ export function renderAnalyticsView(root, ctx) {
       </div>
     </section>
 
-    <section class="kpi-grid">
+    <section class="kpi-grid acc-kpi-2x2">
       <button type="button" class="kpi-card hero-kpi" data-go="all">
         <span class="kpi-label">فروش بازه</span>
-        <strong class="kpi-value">${formatToman(grossSales)}</strong>
+        <strong class="kpi-value toman-amt">${formatToman(grossSales)}</strong>
         <span class="kpi-sub">${faNumber(validCount)} سفارش مؤثر</span>
       </button>
       <button type="button" class="kpi-card ok" data-go="ship:shipped">
@@ -217,7 +218,7 @@ export function renderAnalyticsView(root, ctx) {
       </button>
       <div class="kpi-card">
         <span class="kpi-label">فروش با سابقه تماس</span>
-        <strong class="kpi-value">${formatToman(attributedRevenue)}</strong>
+        <strong class="kpi-value toman-amt">${formatToman(attributedRevenue)}</strong>
         <span class="kpi-sub">${faNumber(attributedCount)} سفارش مرتبط</span>
       </div>
     </section>
@@ -237,7 +238,7 @@ export function renderAnalyticsView(root, ctx) {
           )
           .join('')}
       </div>
-      <div class="chip-bar">
+      <div class="chip-bar mob-scroll-chips">
         ${Object.entries(SHIP_STATUSES)
           .map(([k, meta]) => {
             const cnt = shipCounts[k] || 0;
@@ -367,6 +368,14 @@ export function renderAnalyticsView(root, ctx) {
       const target = btn.dataset.wsNav;
       if (target && target !== 'analytics') ctx.navigate(target);
     });
+  });
+
+  const anFltToggle = root.querySelector('#an-flt-toggle');
+  const anFltBody = root.querySelector('#an-flt-body');
+  anFltToggle?.addEventListener('click', () => {
+    const isOpen = anFltBody?.classList.toggle('is-open');
+    anFltToggle.setAttribute('aria-expanded', String(Boolean(isOpen)));
+    if (isOpen) pushOverlayHistory('an-flt');
   });
 
   const fromInp = root.querySelector('#an-from');

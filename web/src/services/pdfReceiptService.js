@@ -194,7 +194,7 @@ async function renderRowSnap(doc, info) {
     // تبدیل دستی مختصات PDF (مبدأ پایین-چپ) به پیکسل: viewport.transform = [a,b,c,d,e,f]
     const t = viewport.transform;
     const toVp = (px, py) => [t[0] * px + t[2] * py + t[4], t[1] * px + t[3] * py + t[5]];
-    const [vx1, vy1] = toVp(Number.isFinite(info.x0) ? info.x0 : 14, y - 3);
+    const [vx1, vy1] = toVp(Number.isFinite(info.x0) ? info.x0 : 14, y - 20);
     const [vx2, vy2] = toVp(Math.min(pw - 6, info.box[0] + info.box[2] + 6), y + h + 3);
     const left = Math.min(vx1, vx2);
     const top = Math.min(vy1, vy2);

@@ -178,17 +178,17 @@ export function renderTodayView(root, ctx) {
         : ''
     }
 
-    <section class="kpi-grid today-kpi-grid today-kpi-compact">
+    <section class="kpi-grid acc-kpi-2x2 today-kpi-grid today-kpi-compact">
       ${
         canAnalytics
           ? `<button type="button" class="kpi-card hero-kpi" data-today-act="go-analytics">
               <span class="kpi-label">فروش فعال</span>
-              <strong class="kpi-value">${formatToman(totalSales)}</strong>
+              <strong class="kpi-value toman-amt">${formatToman(totalSales)}</strong>
               <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
             </button>`
           : `<div class="kpi-card hero-kpi">
               <span class="kpi-label">فروش فعال</span>
-              <strong class="kpi-value">${formatToman(totalSales)}</strong>
+              <strong class="kpi-value toman-amt">${formatToman(totalSales)}</strong>
               <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
             </div>`
       }
@@ -198,12 +198,12 @@ export function renderTodayView(root, ctx) {
           ? `<button type="button" class="kpi-card warn" data-today-act="go-packing">
               <span class="kpi-label">ارسال‌نشده</span>
               <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
-              <span class="kpi-sub">${formatToman(unshippedTotal)}</span>
+              <span class="kpi-sub toman-amt">${formatToman(unshippedTotal)}</span>
             </button>`
           : `<div class="kpi-card warn">
               <span class="kpi-label">ارسال‌نشده</span>
               <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
-              <span class="kpi-sub">${formatToman(unshippedTotal)}</span>
+              <span class="kpi-sub toman-amt">${formatToman(unshippedTotal)}</span>
             </div>`
       }
 

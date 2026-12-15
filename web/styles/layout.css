@@ -745,7 +745,13 @@
   .user-menu-name {
     display: none;
   }
-  .brand-sub, #btn-quick-new-order {
+  .brand-sub,
+  #btn-quick-new-order,
+  #btn-phone-lookup,
+  #btn-link-orders,
+  #btn-theme-toggle,
+  #btn-support-chat,
+  #btn-team-chat {
     display: none;
   }
   .primary-nav {
@@ -753,14 +759,17 @@
   }
   .main-content {
     padding: 10px;
-    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(144px + env(safe-area-inset-bottom, 0px));
     overflow-x: clip;
   }
   .view-container {
     gap: 10px;
   }
   .app-footer {
-    padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(144px + env(safe-area-inset-bottom, 0px));
+  }
+  #um-widget {
+    display: none;
   }
   .bottom-nav {
     position: fixed;
@@ -771,12 +780,14 @@
     grid-template-columns: repeat(5, minmax(0, 1fr));
     align-items: center;
     gap: 2px;
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) 93%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     border-top: 1px solid var(--border);
     border-top-left-radius: 20px;
     border-top-right-radius: 20px;
     box-shadow: 0 -8px 26px rgba(80, 7, 25, 0.10);
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: 5px 6px calc(6px + env(safe-area-inset-bottom, 0px));
   }
   .bnav-item {
     position: relative;
@@ -787,16 +798,24 @@
     gap: 2px;
     min-height: 48px;
     min-width: 44px;
+    padding: 4px 2px;
     border: none;
     background: transparent;
     color: var(--ink-muted);
-    font-size: 1rem;
-    border-radius: 12px;
+    font-size: 1.04rem;
+    border-radius: 13px;
     transition: background var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-fast) ease;
   }
+  .bnav-item:active {
+    transform: scale(0.95);
+  }
+  .bnav-ic {
+    font-size: 1.12rem;
+    line-height: 1.15;
+  }
   .bnav-item small {
-    font-size: 0.72rem;
-    font-weight: 700;
+    font-size: 0.7rem;
+    font-weight: 800;
     line-height: 1.2;
     white-space: nowrap;
   }
@@ -808,29 +827,60 @@
     content: '';
     position: absolute;
     top: 0;
-    width: 22px;
+    width: 24px;
     height: 3px;
     border-radius: var(--radius-pill);
     background: var(--burgundy);
   }
-  /* Unified + & Menu button inside bottom-nav (replaces duplicate floating + FAB on mobile) */
+  [data-theme="dark"] .bnav-item.active::before {
+    background: var(--gold);
+  }
+  .bnav-badge {
+    position: absolute;
+    top: 2px;
+    inset-inline-start: calc(50% + 6px);
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.64rem;
+    font-weight: 800;
+    line-height: 1;
+    color: #fff;
+    background: var(--brand);
+    border: 1.5px solid var(--surface);
+    pointer-events: none;
+  }
+  .bnav-badge[hidden] {
+    display: none;
+  }
+  .bnav-badge-warn {
+    background: var(--warn);
+  }
+  .bnav-badge-bad {
+    background: var(--bad);
+  }
   .bnav-item.bnav-menu-plus {
-    gap: 3px;
+    gap: 2px;
     color: var(--burgundy);
   }
   .bnav-plus-dot {
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
+    width: 28px;
+    height: 24px;
+    border-radius: 9px;
     display: grid;
     place-items: center;
-    font-size: 1.18rem;
+    font-size: 0.96rem;
     font-weight: 800;
     line-height: 1;
     background: linear-gradient(145deg, var(--burgundy), #6d241b 60%, var(--wine));
     color: var(--warm-white);
-    border: 1.5px solid rgba(197, 161, 91, 0.78);
-    box-shadow: 0 4px 12px rgba(80, 7, 25, 0.24);
+    border: 1px solid rgba(197, 161, 91, 0.78);
+    box-shadow: 0 3px 10px rgba(80, 7, 25, 0.22);
+    transition: transform var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
   }
   .bnav-item.bnav-menu-plus:active .bnav-plus-dot {
     transform: scale(0.92);
@@ -838,21 +888,68 @@
   [data-theme="dark"] .bnav-item.bnav-menu-plus {
     color: var(--gold);
   }
-  /* Hide duplicate floating + FAB on mobile since + and Menu are unified in bottom-nav */
-  .quick-dial-wrap {
+  /* دکمه‌ی + قدیمی و نوار لینک پنهان می‌ماند؛ ویجت شناور روی گوشی نمایش داده می‌شود */
+  .quick-dial-wrap,
+  .ws-link-strip {
     display: none !important;
   }
   .toast-stack {
-    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(128px + env(safe-area-inset-bottom, 0px));
     right: 12px;
+  }
+  /* Mobile Bottom Sheet Dialog (الگوی شیت پایینی مرجع) */
+  .app-dialog.dialog-bottom-sheet {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    top: auto;
+    margin: auto 0 0 0;
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 84dvh;
+    border-radius: 24px 24px 0 0;
+    border-bottom: none;
+    box-shadow: 0 -12px 38px rgba(42, 13, 20, 0.30);
+    animation: empSheetSlideUp 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .app-dialog.dialog-bottom-sheet::backdrop {
+    background: rgba(26, 8, 13, 0.52);
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+  }
+  .app-dialog.dialog-bottom-sheet::before {
+    content: '';
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ink-muted) 38%, transparent);
+    margin: 8px auto 0;
+  }
+  .app-dialog.dialog-bottom-sheet .dialog-header {
+    padding: 6px 14px 8px;
+  }
+  .app-dialog.dialog-bottom-sheet .dialog-body {
+    max-height: calc(84dvh - 60px);
+    padding: 8px 12px calc(18px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
   }
 }
 
-@media (max-width: 520px) {
-  /* در عرض گوشی (~۴۱۰px) چت تیم و پشتیبانی در منوی «بیشتر» هستند تا هدر شلوغ نشود و همه دکمه‌ها ≥۴۴px بمانند */
-  #btn-support-chat,
-  #btn-team-chat {
-    display: none;
+@media (prefers-reduced-motion: reduce) {
+  .app-dialog.dialog-bottom-sheet {
+    animation: none;
+  }
+}
+
+@keyframes empSheetSlideUp {
+  from {
+    transform: translateY(28px);
+    opacity: 0.92;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
   }
 }
 

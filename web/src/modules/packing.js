@@ -17,7 +17,7 @@ import { accRepo } from '../core/accountingEngine.js';
 import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
 import { openPrintableQrLabelDialog } from '../services/qrSvg.js';
-import { openDialog, showToast } from '../ui/feedback.js';
+import { openDialog, showToast, pushOverlayHistory } from '../ui/feedback.js';
 import {
   getSavedViewMode,
   renderViewToggleHtml,
@@ -173,29 +173,35 @@ export function renderPackingView(root, ctx) {
       <button type="button" class="ws-link-pill" data-ws-nav="parcels">📮 ارسال و پست</button>
     </div>
 
-    <section class="panel stack">
+    <section class="panel stack pk-head-panel">
       <div class="panel-header">
         <div>
-          <h3>📦 صف بسته‌بندی و ارسال (${faNumber(allUnshipped.length)} سفارش ارسال‌نشده)</h3>
-          <p class="muted small">بسته‌بندی‌شده: ${faNumber(packedCount)} · باقی‌مانده: ${faNumber(todoCount)} (شامل همه سفارش‌های ارسال‌نشده حتی قدیمی)</p>
+          <h3>📦 صف بسته‌بندی و ارسال (${faNumber(allUnshipped.length)})</h3>
+          <p class="muted small">بسته‌بندی‌شده: ${faNumber(packedCount)} · باقی‌مانده: ${faNumber(todoCount)}</p>
         </div>
-        <div class="toolbar">
-          ${renderViewToggleHtml('packing', viewMode)}
-          <button type="button" class="btn btn-sm btn-gold" id="pk-scan-btn">📷 اسکن بارکد / QR</button>
-          <div class="chip-bar">
-            <button type="button" class="chip ${pkFl === 'all' ? 'active' : ''}" data-pkfl="all">همه (${faNumber(allUnshipped.length)})</button>
-            <button type="button" class="chip ${pkFl === 'todo' ? 'active' : ''}" data-pkfl="todo">در انتظار بسته‌بندی (${faNumber(todoCount)})</button>
-            <button type="button" class="chip ${pkFl === 'done' ? 'active' : ''}" data-pkfl="done">بسته‌بندی‌شده (${faNumber(packedCount)})</button>
+        <div class="toolbar pk-top-actions">
+          <button type="button" class="btn btn-sm btn-primary" id="pk-scan-btn">📷 اسکن بارکد</button>
+          <div class="mob-kebab-wrap">
+            <button type="button" class="btn btn-sm mob-kebab-btn" id="pk-kebab-btn" aria-label="امکانات بیشتر صف ارسال" aria-expanded="false">⋮</button>
+            <div class="mob-kebab-menu" id="pk-kebab-menu">
+              ${renderViewToggleHtml('packing', viewMode)}
+            </div>
           </div>
         </div>
       </div>
 
-      <div class="toolbar">
+      <div class="chip-bar mob-subtabs-3" role="tablist">
+        <button type="button" class="chip ${pkFl === 'all' ? 'active' : ''}" data-pkfl="all">همه (${faNumber(allUnshipped.length)})</button>
+        <button type="button" class="chip ${pkFl === 'todo' ? 'active' : ''}" data-pkfl="todo">در انتظار (${faNumber(todoCount)})</button>
+        <button type="button" class="chip ${pkFl === 'done' ? 'active' : ''}" data-pkfl="done">بسته‌بندی‌شده (${faNumber(packedCount)})</button>
+      </div>
+
+      <div class="toolbar pk-search-row">
         <input type="search" class="input search-grow" id="pk-search" placeholder="جستجو در صف بسته‌بندی (نام، محصول، شهر، کد سفارش)..." value="${esc(pkQuery)}" />
-        <div class="chip-bar">
+        <div class="chip-bar mob-scroll-chips">
           <button type="button" class="chip ${pkBy === 'date' ? 'active' : ''}" data-pkby="date">📅 تاریخ</button>
-          <button type="button" class="chip ${pkBy === 'product' ? 'active' : ''}" data-pkby="product">👞 مدل محصول</button>
-          <button type="button" class="chip ${pkBy === 'name' ? 'active' : ''}" data-pkby="name">👤 نام مشتری</button>
+          <button type="button" class="chip ${pkBy === 'product' ? 'active' : ''}" data-pkby="product">👞 محصول</button>
+          <button type="button" class="chip ${pkBy === 'name' ? 'active' : ''}" data-pkby="name">👤 مشتری</button>
           <button type="button" class="chip ${pkBy === 'city' ? 'active' : ''}" data-pkby="city">🏙️ شهر</button>
         </div>
       </div>
@@ -309,6 +315,15 @@ export function renderPackingView(root, ctx) {
     });
   });
   bindViewToggleEvents(root, 'packing', () => renderPackingView(root, ctx));
+
+  const pkKebabBtn = root.querySelector('#pk-kebab-btn');
+  const pkKebabMenu = root.querySelector('#pk-kebab-menu');
+  pkKebabBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = pkKebabMenu?.classList.toggle('is-open');
+    pkKebabBtn.setAttribute('aria-expanded', String(Boolean(isOpen)));
+    if (isOpen) pushOverlayHistory('pk-kebab');
+  });
 
   root.querySelector('#pk-scan-btn')?.addEventListener('click', () => {
     openCameraScannerModal({

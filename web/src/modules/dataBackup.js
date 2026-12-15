@@ -300,7 +300,7 @@ export async function renderDataBackupView(root, ctx) {
           </span>
         </div>
 
-        <div class="kpi-grid mt-2" id="db-status-kpis">
+        <div class="kpi-grid acc-kpi-2x2 mt-2" id="db-status-kpis">
           <div class="kpi-card ${isLocalMode || isAuthed ? 'ok' : 'warn'}">
             <span class="kpi-label">وضعیت اتصال</span>
             <strong class="kpi-value">${esc(connStatusLabel)}</strong>

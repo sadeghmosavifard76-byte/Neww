@@ -60,8 +60,11 @@ test('Stage 1: Brand logo assets, FAB + menu (all 8 actions), More sheet, and Fl
   assert.ok(appJs.includes('old-cat-head'));
   assert.ok(appJs.includes('data-more-go'));
   assert.ok(appJs.includes('#more-link-orders'));
-  assert.ok(appJs.includes('#more-widget-cfg'));
+  assert.ok(appJs.includes('#more-notes'));
+  assert.ok(appJs.includes('#more-flagged'));
+  assert.ok(appJs.includes('#more-archive'));
   assert.ok(appJs.includes('#more-theme-toggle'));
+  assert.ok(appJs.includes('#um-widget'));
 
   // Floating widget: all 12 catalog items have switch handlers in floatingWidget.js
   const fwCode = fs.readFileSync('web/src/modules/floatingWidget.js', 'utf8');

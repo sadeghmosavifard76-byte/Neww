@@ -56,7 +56,7 @@ import { crmRepo, toCanonicalPhone, buildAllCustomerProfiles } from '../core/crm
 import { calculateCustomerTier, getTierRank, renderTierBadgeButton } from '../core/tiers.js';
 import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
 import { attachJalaliPickers, attachTomanFormatter, playNotificationChime } from '../ui/jalaliPicker.js';
-import { openDialog, showToast } from '../ui/feedback.js';
+import { openDialog, showToast, pushOverlayHistory } from '../ui/feedback.js';
 import { contactActionsHtml } from '../ui/contactActions.js';
 import {
   getSavedViewMode,
@@ -342,19 +342,21 @@ export function renderOrdersView(root, ctx) {
       <div class="ord-top-head">
         <div class="ord-top-title">
           <h3>🛍️ سفارش‌ها</h3>
-          <span class="ord-top-stat">${faNumber(list.length)} سفارش · <strong>${formatCompactTomanSummary(totalAmount)}</strong></span>
+          <span class="ord-top-stat">${faNumber(list.length)} سفارش · <strong class="toman-amt">${formatCompactTomanSummary(totalAmount)}</strong></span>
         </div>
         <div class="ord-top-actions">
           ${canManual ? '<button type="button" class="btn btn-primary btn-xs" id="manualb">＋ سفارش</button>' : ''}
-          ${canImport ? '<button type="button" class="btn btn-gold btn-xs" id="ord-import-xlsx-btn">📥 اکسل</button>' : ''}
-          ${canSms ? '<button type="button" class="btn btn-xs" id="ord-barcode-queue-btn">📲 بارکد</button>' : ''}
-          <button type="button" class="btn btn-xs ${filters.showMoreMenu ? 'btn-primary' : ''}" id="ord-more-btn" aria-label="منوی بیشتر">⋯</button>
+          ${canImport ? '<button type="button" class="btn btn-gold btn-xs desk-only-btn" id="ord-import-xlsx-btn">📥 اکسل</button>' : ''}
+          ${canSms ? '<button type="button" class="btn btn-xs desk-only-btn" id="ord-barcode-queue-btn">📲 بارکد</button>' : ''}
+          <button type="button" class="btn btn-xs ${filters.showMoreMenu ? 'btn-primary' : ''}" id="ord-more-btn" aria-label="منوی بیشتر">⋮</button>
         </div>
       </div>
 
       ${
         filters.showMoreMenu
           ? `<div class="ord-more-grid">
+              ${canImport ? '<button type="button" class="ord-more-tile mob-only-tile" id="ord-mob-import-xlsx"><span>📥</span><span>ورود اکسل</span></button>' : ''}
+              ${canSms ? '<button type="button" class="ord-more-tile mob-only-tile" id="ord-mob-barcode-queue"><span>📲</span><span>صف بارکد</span></button>' : ''}
               ${canExport ? '<button type="button" class="ord-more-tile" id="ord-export-csv-btn"><span>📊</span><span>خروجی اکسل</span></button>' : ''}
               ${canCopy ? '<button type="button" class="ord-more-tile" id="ord-copy-excel-btn"><span>📋</span><span>کپی اکسل</span></button>' : ''}
               ${canExport ? '<button type="button" class="ord-more-tile" id="ord-share-btn"><span>📤</span><span>اشتراک گزارش</span></button>' : ''}
@@ -520,7 +522,7 @@ export function renderOrdersView(root, ctx) {
     <div class="ord-summary-strip">
       <div class="ord-summary-text">
         <strong>${faNumber(list.length)} سفارش</strong>
-        <span class="muted">، ${formatCompactTomanSummary(totalAmount)}</span>
+        <span class="muted toman-amt">، ${formatCompactTomanSummary(totalAmount)}</span>
       </div>
       ${renderViewToggleHtml('orders', viewMode)}
     </div>
@@ -552,10 +554,13 @@ export function renderOrdersView(root, ctx) {
   // Toolbar bindings
   root.querySelector('#manualb')?.addEventListener('click', () => openOrderFormModal(ctx));
   root.querySelector('#ord-import-xlsx-btn')?.addEventListener('click', () => openExcelImportModal(ctx));
+  root.querySelector('#ord-mob-import-xlsx')?.addEventListener('click', () => openExcelImportModal(ctx));
   root.querySelector('#ord-bulk-msg-btn')?.addEventListener('click', () => ctx.actions.openBulkMessaging?.());
   root.querySelector('#ord-barcode-queue-btn')?.addEventListener('click', () => openBarcodeQueueModal(ctx));
+  root.querySelector('#ord-mob-barcode-queue')?.addEventListener('click', () => openBarcodeQueueModal(ctx));
   root.querySelector('#ord-more-btn')?.addEventListener('click', () => {
     filters.showMoreMenu = !filters.showMoreMenu;
+    if (filters.showMoreMenu) pushOverlayHistory('ord-more');
     renderOrdersView(root, ctx);
   });
   root.querySelector('#ord-export-csv-btn')?.addEventListener('click', () => {
@@ -591,6 +596,7 @@ export function renderOrdersView(root, ctx) {
 
   root.querySelector('#advbtn')?.addEventListener('click', () => {
     filters.showAdvanced = !filters.showAdvanced;
+    if (filters.showAdvanced) pushOverlayHistory('ord-adv');
     renderOrdersView(root, ctx);
   });
   root.querySelector('#ord-flag-btn')?.addEventListener('click', () => {

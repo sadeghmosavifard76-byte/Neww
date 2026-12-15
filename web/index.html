@@ -15,8 +15,8 @@
 
   <link rel="stylesheet" href="./styles/tokens.css?v=5.3" />
   <link rel="stylesheet" href="./styles/base.css?v=5.3" />
-  <link rel="stylesheet" href="./styles/layout.css?v=5.5" />
-  <link rel="stylesheet" href="./styles/components.css?v=5.8" />
+  <link rel="stylesheet" href="./styles/layout.css?v=6.2" />
+  <link rel="stylesheet" href="./styles/components.css?v=6.2" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">رفتن به محتوای اصلی</a>
@@ -208,22 +208,24 @@
       <section class="view-container" id="view-root" aria-live="polite"></section>
     </main>
 
-    <!-- Mobile Bottom Navigation (حداکثر ۵ گزینه پرکاربرد) -->
+    <!-- Mobile Bottom Navigation (حداکثر ۵ گزینه پرکاربرد — الگوی نوار پایین مرجع) -->
     <nav class="bottom-nav" id="bottom-nav" aria-label="ناوبری سریع موبایل">
       <button type="button" class="bnav-item active" data-route="today">
-        <span>☀️</span><small>امروز</small>
+        <span class="bnav-ic" aria-hidden="true">☀️</span><small>امروز</small>
       </button>
       <button type="button" class="bnav-item" data-route="orders">
-        <span>🛍️</span><small>سفارش‌ها</small>
+        <span class="bnav-ic" aria-hidden="true">🛍️</span><small>سفارش‌ها</small>
       </button>
       <button type="button" class="bnav-item" data-route="packing">
-        <span>📦</span><small>صف ارسال</small>
+        <span class="bnav-ic" aria-hidden="true">📦</span><small>صف ارسال</small>
+        <span class="bnav-badge bnav-badge-warn" id="bnav-badge-packing" hidden>۰</span>
       </button>
       <button type="button" class="bnav-item" data-route="crm">
-        <span>💬</span><small>ارتباط</small>
+        <span class="bnav-ic" aria-hidden="true">💬</span><small>ارتباط</small>
+        <span class="bnav-badge bnav-badge-bad" id="bnav-badge-crm" hidden>۰</span>
       </button>
-      <button type="button" class="bnav-item bnav-menu-plus" id="bnav-more-btn" aria-label="بیشتر و همه بخش‌ها">
-        <span class="bnav-plus-dot" aria-hidden="true">＋</span><small>بیشتر</small>
+      <button type="button" class="bnav-item bnav-menu-plus" id="bnav-more-btn" aria-expanded="false" aria-label="بیشتر و همه بخش‌ها">
+        <span class="bnav-plus-dot" aria-hidden="true">☰</span><small>بیشتر</small>
       </button>
     </nav>
 
@@ -302,7 +304,7 @@
   <!-- Hidden File Input -->
   <input type="file" id="global-file-json" accept=".json" hidden />
 
-  <link rel="modulepreload" href="./src/app.js?v=5.8" />
+  <link rel="modulepreload" href="./src/app.js?v=6.1" />
   <link rel="modulepreload" href="./src/core/store.js" />
   <link rel="modulepreload" href="./src/core/security.js" />
   <link rel="modulepreload" href="./src/core/jalali.js" />
@@ -311,6 +313,6 @@
   <link rel="modulepreload" href="./src/services/backendAdapter.js" />
   <link rel="modulepreload" href="./src/ui/feedback.js" />
   <link rel="modulepreload" href="./src/ui/loginGate.js" />
-  <script type="module" src="./src/app.js?v=5.8"></script>
+  <script type="module" src="./src/app.js?v=6.1"></script>
 </body>
 </html>

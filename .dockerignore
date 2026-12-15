@@ -12,3 +12,5 @@ node_modules
 server/data
 .env
 local.properties
+public/assets/aistudio
+

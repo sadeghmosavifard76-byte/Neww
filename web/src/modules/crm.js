@@ -40,7 +40,7 @@ import {
 } from '../core/crmAnalytics.js';
 import { isPrivateAccessAllowed } from './customers.js';
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
-import { openDialog, showToast, renderBarList } from '../ui/feedback.js';
+import { openDialog, showToast, renderBarList, pushOverlayHistory } from '../ui/feedback.js';
 import { contactActionsHtml } from '../ui/contactActions.js';
 import {
   getSavedViewMode,
@@ -151,6 +151,13 @@ export function renderCrmView(root, ctx) {
     tabBody = renderImportTab();
   }
 
+  const CRM_MORE_TABS = [
+    { key: 'tastes', icon: '🎨', label: 'سلیقه‌ها' },
+    { key: 'sales_impact', icon: '💰', label: 'اثر تماس بر فروش' },
+    { key: 'import', icon: '📥', label: 'ورود فایل CRM' },
+  ];
+  const activeCrmMore = CRM_MORE_TABS.find((t) => t.key === crmUi.subTab) || null;
+
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط با مشتری‌ها و ارتباط">
       <button type="button" class="ws-link-pill" data-ws-nav="customers">👥 مشتری‌ها</button>
@@ -158,23 +165,40 @@ export function renderCrmView(root, ctx) {
       <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
     </div>
 
-    <section class="panel">
-      <div class="panel-header">
-        <h3>💬 ارتباط با مشتری (تماس‌ها، یادآورها و پیام‌ها)</h3>
-        <div class="toolbar">
-          <button type="button" class="btn btn-primary btn-sm" id="crm-new-call-btn">＋ ثبت تماس / یادآور</button>
-          <button type="button" class="btn btn-sm" id="crm-single-msg-btn">✉️ پیام تکی</button>
-          <button type="button" class="btn btn-gold btn-sm" id="crm-bulk-msg-btn">📨 پیام انبوه</button>
-          <button type="button" class="btn btn-sm" id="crm-support-btn">🎧 پشتیبانی</button>
+    <section class="panel crm-head-panel">
+      <div class="panel-header crm-top-row">
+        <h3>💬 ارتباط با مشتری</h3>
+        <div class="toolbar crm-top-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="crm-new-call-btn">＋ ثبت تماس</button>
+          <div class="mob-kebab-wrap">
+            <button type="button" class="btn btn-sm mob-kebab-btn" id="crm-kebab-btn" aria-label="امکانات بیشتر ارتباط" aria-expanded="false">⋮</button>
+            <div class="mob-kebab-menu" id="crm-kebab-menu">
+              <button type="button" class="btn btn-sm" id="crm-single-msg-btn">✉️ پیام تکی</button>
+              <button type="button" class="btn btn-gold btn-sm" id="crm-bulk-msg-btn">📨 پیام انبوه</button>
+              <button type="button" class="btn btn-sm" id="crm-support-btn">🎧 پشتیبانی</button>
+            </div>
+          </div>
         </div>
       </div>
-      <div class="chip-bar">
+
+      <!-- تب‌های دسکتاپ -->
+      <div class="chip-bar desk-subtabs">
         <button type="button" class="chip ${crmUi.subTab === 'calls' ? 'active' : ''}" data-ksub="calls">📞 تماس‌ها و یادآورها</button>
-        <button type="button" class="chip ${crmUi.subTab === 'tastes' ? 'active' : ''}" data-ksub="tastes">🎨 سلیقه‌ها</button>
         <button type="button" class="chip ${crmUi.subTab === 'cards' ? 'active' : ''}" data-ksub="cards">📇 مخاطبان CRM</button>
         <button type="button" class="chip ${crmUi.subTab === 'stats' ? 'active' : ''}" data-ksub="stats">📊 آمار تولد و تماس</button>
+        <button type="button" class="chip ${crmUi.subTab === 'tastes' ? 'active' : ''}" data-ksub="tastes">🎨 سلیقه‌ها</button>
         <button type="button" class="chip ${crmUi.subTab === 'sales_impact' ? 'active' : ''}" data-ksub="sales_impact">💰 اثر تماس‌ها بر فروش</button>
         <button type="button" class="chip ${crmUi.subTab === 'import' ? 'active' : ''}" data-ksub="import">📥 ورود فایل CRM / تماس</button>
+      </div>
+
+      <!-- نوار ۴ تب فشرده موبایل (تماس‌ها · مشتریان · آمار · بیشتر ▾) -->
+      <div class="mob-subtabs-4" role="tablist">
+        <button type="button" class="mob-stab ${crmUi.subTab === 'calls' ? 'active' : ''}" data-mob-ksub="calls">تماس‌ها</button>
+        <button type="button" class="mob-stab ${crmUi.subTab === 'cards' ? 'active' : ''}" data-mob-ksub="cards">مشتریان</button>
+        <button type="button" class="mob-stab ${crmUi.subTab === 'stats' ? 'active' : ''}" data-mob-ksub="stats">آمار</button>
+        <button type="button" class="mob-stab ${activeCrmMore ? 'active' : ''}" id="crm-mob-more-tabs">
+          ${activeCrmMore ? esc(activeCrmMore.label) : 'بیشتر'} ▾
+        </button>
       </div>
     </section>
 
@@ -187,13 +211,57 @@ export function renderCrmView(root, ctx) {
       if (target && target !== 'crm') ctx.navigate(target);
     });
   });
+
+  const kebabBtn = root.querySelector('#crm-kebab-btn');
+  const kebabMenu = root.querySelector('#crm-kebab-menu');
+  kebabBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = kebabMenu?.classList.toggle('is-open');
+    kebabBtn.setAttribute('aria-expanded', String(Boolean(isOpen)));
+    if (isOpen) pushOverlayHistory('crm-kebab');
+  });
+
   root.querySelector('#crm-new-call-btn')?.addEventListener('click', () => openCallFormModal(ctx));
-  root.querySelector('#crm-single-msg-btn')?.addEventListener('click', () => ctx.actions.openMessageCenter?.({}));
-  root.querySelector('#crm-bulk-msg-btn')?.addEventListener('click', () => ctx.actions.openBulkMessaging?.());
-  root.querySelector('#crm-support-btn')?.addEventListener('click', () => ctx.actions.openSupportChat?.());
-  root.querySelectorAll('[data-ksub]').forEach((btn) => {
+  root.querySelector('#crm-single-msg-btn')?.addEventListener('click', () => {
+    kebabMenu?.classList.remove('is-open');
+    ctx.actions.openMessageCenter?.({});
+  });
+  root.querySelector('#crm-bulk-msg-btn')?.addEventListener('click', () => {
+    kebabMenu?.classList.remove('is-open');
+    ctx.actions.openBulkMessaging?.();
+  });
+  root.querySelector('#crm-support-btn')?.addEventListener('click', () => {
+    kebabMenu?.classList.remove('is-open');
+    ctx.actions.openSupportChat?.();
+  });
+  root.querySelector('#crm-mob-more-tabs')?.addEventListener('click', () => {
+    openDialog({
+      title: '💬 بخش‌های دیگر ارتباط با مشتری',
+      bottomSheet: true,
+      html: `
+        <div class="old-menu-grid">
+          ${CRM_MORE_TABS.map(
+            (t) => `<button type="button" class="old-menu-tile ${crmUi.subTab === t.key ? 'is-fav-tile' : ''}" data-crm-mpick="${esc(t.key)}">
+              <span class="old-menu-ic" aria-hidden="true">${t.icon}</span>
+              <span class="old-menu-lbl">${esc(t.label)}</span>
+            </button>`
+          ).join('')}
+        </div>
+      `,
+      onMount(body, close) {
+        body.querySelectorAll('[data-crm-mpick]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            crmUi.subTab = btn.dataset.crmMpick;
+            close();
+            renderCrmView(root, ctx);
+          });
+        });
+      },
+    });
+  });
+  root.querySelectorAll('[data-ksub], [data-mob-ksub]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      crmUi.subTab = btn.dataset.ksub;
+      crmUi.subTab = btn.dataset.ksub || btn.dataset.mobKsub;
       renderCrmView(root, ctx);
     });
   });
@@ -295,7 +363,7 @@ function renderCallsDeskTab(state, queue) {
         ${renderViewToggleHtml('crm', viewMode)}
       </div>
 
-      <div class="chip-bar">
+      <div class="chip-bar mob-scroll-chips">
         <button type="button" class="chip ${crmUi.queueBucket === 'all' ? 'active' : ''}" data-qbuck="all">
           همه صف (${faNumber(allRows.length)})
         </button>
