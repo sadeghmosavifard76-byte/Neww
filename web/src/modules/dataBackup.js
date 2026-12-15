@@ -1082,20 +1082,25 @@ export async function renderDataBackupView(root, ctx) {
 
   // جایگزینی کامل داده‌ی سرور با فایل اصلاح‌شده (فقط مدیر؛ فرمت فایل خروجی سرور: publicPart/privatePart)
   root.querySelector('#bk-replace-server')?.addEventListener('click', () => {
-    const fileInput = document.getElementById('global-file-json');
-    if (!fileInput) return;
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(fileInput);
+    showToast('فایل Step12 را انتخاب کنید…', 'ok');
     fileInput.addEventListener(
       'change',
       async (ev) => {
         const file = ev.target.files?.[0];
-        fileInput.value = '';
+        setTimeout(() => fileInput.remove(), 60000);
         if (!file) return;
+        showToast('فایل خوانده می‌شود…', 'ok');
         try {
           if (file.size > 14 * 1024 * 1024) throw new Error('حجم فایل بیش از ۱۴ مگابایت است.');
           if (!sessionStore.isAuthenticated() || sessionStore.getUser()?.role !== 'admin') {
             throw new Error('فقط مدیر واردشده به سرور می‌تواند این کار را انجام دهد.');
           }
           const parsed = JSON.parse(await file.text());
+          showToast('فایل درست است؛ منتظر تأیید…', 'ok');
           const pub = parsed?.publicPart;
           const priv = parsed?.privatePart;
           if (!pub || !Array.isArray(pub.orders) || !priv || !Array.isArray(priv.customers) || !Array.isArray(priv.calls) || !priv.crmData) {
@@ -1115,6 +1120,7 @@ export async function renderDataBackupView(root, ctx) {
                   'Content-Type': 'application/json',
                   'X-Requested-With': 'EmperorLeatherApp',
                 };
+                showToast('در حال ارسال به سرور؛ صبر کنید…', 'ok');
                 await ctx.store.saveSnapshot('pre-server-replace');
                 const cur = await fetch(`${cleanBase}/sync/snapshot?sections=orders`, { headers });
                 if (!cur.ok) throw new Error(`خواندن نسخه‌ی سرور ناموفق بود (HTTP ${cur.status}).`);

@@ -1043,3 +1043,10 @@
   padding: 14px;
 }
 
+
+/* نسخه‌ی گوشی: هدر کم‌ارتفاع، بدون لوگوی تکراری */
+@media (max-width: 600px) {
+  .topbar .brand-badge,
+  .topbar .brand-sub { display: none; }
+  .topbar { padding-top: 4px; padding-bottom: 4px; min-height: 0; }
+}
