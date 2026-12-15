@@ -464,6 +464,7 @@ export async function renderDataBackupView(root, ctx) {
             <button type="button" class="btn btn-primary btn-lg-eq" id="bk-dl-json">⬇️ دانلود پشتیبان کامل</button>
             ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="bk-snap-now">💾 ذخیره پشتیبان روی دستگاه</button>' : ''}
             ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="bk-up-json">♻️ بازگردانی از فایل پشتیبان</button>' : ''}
+            ${isAdmin ? '<button type="button" class="btn btn-lg-eq" id="bk-replace-server">🛠️ جایگزینی کامل داده‌ی سرور (فایل اصلاح‌شده)</button>' : ''}
           </div>
 
           <hr class="divider" />
@@ -1077,6 +1078,69 @@ export async function renderDataBackupView(root, ctx) {
   root.querySelector('#bk-dl-json')?.addEventListener('click', () => {
     exportFullBackupJson(ctx.store.getState());
     showToast('فایل پشتیبان دانلود شد.', 'ok');
+  });
+
+  // جایگزینی کامل داده‌ی سرور با فایل اصلاح‌شده (فقط مدیر؛ فرمت فایل خروجی سرور: publicPart/privatePart)
+  root.querySelector('#bk-replace-server')?.addEventListener('click', () => {
+    const fileInput = document.getElementById('global-file-json');
+    if (!fileInput) return;
+    fileInput.addEventListener(
+      'change',
+      async (ev) => {
+        const file = ev.target.files?.[0];
+        fileInput.value = '';
+        if (!file) return;
+        try {
+          if (file.size > 14 * 1024 * 1024) throw new Error('حجم فایل بیش از ۱۴ مگابایت است.');
+          if (!sessionStore.isAuthenticated() || sessionStore.getUser()?.role !== 'admin') {
+            throw new Error('فقط مدیر واردشده به سرور می‌تواند این کار را انجام دهد.');
+          }
+          const parsed = JSON.parse(await file.text());
+          const pub = parsed?.publicPart;
+          const priv = parsed?.privatePart;
+          if (!pub || !Array.isArray(pub.orders) || !priv || !Array.isArray(priv.customers) || !Array.isArray(priv.calls) || !priv.crmData) {
+            throw new Error('این فایل، فایل کامل داده‌ی سرور نیست (publicPart/privatePart پیدا نشد).');
+          }
+          const summary = `سفارش‌ها ${faNumber(pub.orders.length)} · مشتریان ${faNumber(priv.customers.length)} · تماس‌ها ${faNumber(priv.calls.length)}`;
+          openRestoreConfirmDialog({
+            title: 'جایگزینی کامل داده‌ی سرور',
+            message: `همه‌ی داده‌ی فعلی سرور با این فایل عوض می‌شود (${summary}). یک پشتیبان روی همین دستگاه هم ذخیره می‌شود. ادامه می‌دهید؟`,
+            confirmLabel: 'بله، جایگزین کن',
+            onConfirm: async () => {
+              try {
+                const adapter = getActiveAdapter();
+                const cleanBase = String(adapter?.baseUrl || ctx.store.getState().settings.domesticBaseUrl || '/api/v1').replace(/\/+$/, '');
+                const headers = {
+                  Authorization: `Bearer ${sessionStore.getToken()}`,
+                  'Content-Type': 'application/json',
+                  'X-Requested-With': 'EmperorLeatherApp',
+                };
+                await ctx.store.saveSnapshot('pre-server-replace');
+                const cur = await fetch(`${cleanBase}/sync/snapshot?sections=orders`, { headers });
+                if (!cur.ok) throw new Error(`خواندن نسخه‌ی سرور ناموفق بود (HTTP ${cur.status}).`);
+                const expectedRev = Number((await cur.json())?.rev) || 1;
+                const put = await fetch(`${cleanBase}/sync/snapshot`, {
+                  method: 'PUT',
+                  headers,
+                  body: JSON.stringify({ reset: true, expectedRev, publicPart: pub, privatePart: priv }),
+                });
+                const pb = await put.json().catch(() => ({}));
+                if (!put.ok) throw new Error(pb?.error || `جایگزینی ناموفق بود (HTTP ${put.status}).`);
+                await adapter.pull({ forceFull: true });
+                showToast('داده‌ی سرور با فایل اصلاح‌شده جایگزین شد.', 'ok');
+                renderDataBackupView(root, ctx);
+              } catch (err) {
+                showToast(err.message, 'bad');
+              }
+            },
+          });
+        } catch (err) {
+          showToast(err.message, 'bad');
+        }
+      },
+      { once: true }
+    );
+    fileInput.click();
   });
 
   root.querySelector('#bk-up-json')?.addEventListener('click', () => {
