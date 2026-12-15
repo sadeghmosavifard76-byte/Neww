@@ -464,7 +464,7 @@ export async function renderDataBackupView(root, ctx) {
             <button type="button" class="btn btn-primary btn-lg-eq" id="bk-dl-json">⬇️ دانلود پشتیبان کامل</button>
             ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="bk-snap-now">💾 ذخیره پشتیبان روی دستگاه</button>' : ''}
             ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="bk-up-json">♻️ بازگردانی از فایل پشتیبان</button>' : ''}
-            ${isAdmin ? '<button type="button" class="btn btn-lg-eq" id="bk-replace-server">🛠️ جایگزینی کامل داده‌ی سرور (فایل اصلاح‌شده)</button>' : ''}
+            ${isAdmin ? '<label class="btn btn-lg-eq file-btn-label" for="bk-replace-file">🛠️ جایگزینی کامل داده‌ی سرور (فایل اصلاح‌شده)</label><input type="file" id="bk-replace-file" hidden />' : ''}
           </div>
 
           <hr class="divider" />
@@ -1081,17 +1081,14 @@ export async function renderDataBackupView(root, ctx) {
   });
 
   // جایگزینی کامل داده‌ی سرور با فایل اصلاح‌شده (فقط مدیر؛ فرمت فایل خروجی سرور: publicPart/privatePart)
-  root.querySelector('#bk-replace-server')?.addEventListener('click', () => {
-    const fileInput = document.createElement('input');
-    fileInput.type = 'file';
-    fileInput.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
-    document.body.appendChild(fileInput);
-    showToast('فایل Step12 را انتخاب کنید…', 'ok');
+  (() => {
+    const fileInput = root.querySelector('#bk-replace-file');
+    if (!fileInput) return;
     fileInput.addEventListener(
       'change',
       async (ev) => {
         const file = ev.target.files?.[0];
-        setTimeout(() => fileInput.remove(), 60000);
+        fileInput.value = '';
         if (!file) return;
         showToast('فایل خوانده می‌شود…', 'ok');
         try {
@@ -1144,10 +1141,8 @@ export async function renderDataBackupView(root, ctx) {
           showToast(err.message, 'bad');
         }
       },
-      { once: true }
     );
-    fileInput.click();
-  });
+  })();
 
   root.querySelector('#bk-up-json')?.addEventListener('click', () => {
     const fileInput = document.getElementById('global-file-json');
