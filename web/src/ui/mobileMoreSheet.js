@@ -117,6 +117,18 @@ export function renderMobileMoreSheet(
     bottomSheet: true,
     html: `
       <div class="old-menu-sheet ${editMode ? 'is-pin-edit' : ''}" data-more-sheet="1">
+        ${
+          !editMode
+            ? `<button type="button" class="more-global-search-row" id="more-global-search-btn">
+                <span class="more-global-search-ic" aria-hidden="true">🔍</span>
+                <span class="more-global-search-txt">
+                  <strong>جستجوی بخش‌ها و تنظیمات</strong>
+                  <small>پیدا کردن سریع هر صفحه، تب یا تنظیم</small>
+                </span>
+                <span class="more-global-search-chev" aria-hidden="true">‹</span>
+              </button>`
+            : ''
+        }
         <div class="more-fav-bar">
           <div class="more-fav-title"><span>⭐</span><strong>پرکاربردها</strong></div>
           <div class="more-fav-actions">
@@ -141,6 +153,9 @@ export function renderMobileMoreSheet(
       </div>
     `,
     onMount(body, close) {
+      body.querySelector('#more-global-search-btn')?.addEventListener('click', () => {
+        ctx.actions.openGlobalSearch?.();
+      });
       body.querySelector('#more-pin-edit-btn')?.addEventListener('click', () => {
         reopen(!editMode);
       });

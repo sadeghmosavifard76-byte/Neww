@@ -471,6 +471,12 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
  * رندر اصلی ماژول حسابداری
  * ============================================================================ */
 
+export function setAccountingSubTab(tabId = 'summary') {
+  if (SUB_TABS.some((t) => t.id === tabId)) {
+    uiState.subTab = tabId;
+  }
+}
+
 export function renderAccountingView(root, ctx) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();

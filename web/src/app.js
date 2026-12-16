@@ -73,6 +73,7 @@ const loadMobileMoreMod = () => loadModule('ui:mobileMoreSheet', () => import('.
 const loadFootPricingMod = () => loadModule('mod:footPricing', () => import('./modules/footPricingTool.js'));
 const loadTelefonchyMod = () => loadModule('mod:telefonchyCallModal', () => import('./modules/telefonchyCallModal.js'));
 const loadAppearanceModalMod = () => loadModule('ui:appearanceModal', () => import('./ui/appearanceModal.js'));
+const loadGlobalSearchMod = () => loadModule('ui:globalSearch', () => import('./ui/globalSearch.js'));
 
 let currentRoute = 'today';
 let urgentBannerDismissed = true;
@@ -120,6 +121,7 @@ const ctx = {
   store,
   toast: showToast,
   navigate,
+  loadRoute: (key) => ROUTES[key]?.load(),
   actions: {
     openOrderForm: (id, opts) =>
       runLazyAction(loadOrdersMod, (m) => m.openOrderFormModal(ctx, id, opts)),
@@ -203,6 +205,8 @@ const ctx = {
       runLazyAction(loadFootPricingMod, (m) => m.openFootPricingModal(ctx, tab || 'foot')),
     openSupabaseSync: () =>
       runLazyAction(loadSupabaseSyncMod, (m) => m.openSupabaseCustomerSyncModal(ctx)),
+    openGlobalSearch: () =>
+      runLazyAction(loadGlobalSearchMod, (m) => m.openGlobalSearchSheet(ctx)),
     rerenderCurrentView: () => renderCurrentView(),
     refreshConnectionBadge,
     applyShellPreferences,
@@ -814,6 +818,9 @@ function bindGlobalEvents() {
   } catch {
     // ignore
   }
+  document.getElementById('btn-global-search')?.addEventListener('click', () => {
+    ctx.actions.openGlobalSearch();
+  });
   document.getElementById('btn-phone-lookup')?.addEventListener('click', () => {
     if (!hasPermission(store.getRoleState(), 'customers.view')) return;
     ctx.actions.openPhoneLookup();
@@ -875,6 +882,13 @@ function bindGlobalEvents() {
     }
   });
   document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K' || e.code === 'KeyK')) {
+      const gate = document.getElementById('login-gate');
+      if (gate && !gate.hidden) return;
+      e.preventDefault();
+      ctx.actions.openGlobalSearch();
+      return;
+    }
     if (e.key === 'Escape') {
       closeUserMenu();
       document.querySelectorAll('.mob-kebab-menu.is-open').forEach((m) => m.classList.remove('is-open'));

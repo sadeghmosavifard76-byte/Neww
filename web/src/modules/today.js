@@ -268,6 +268,75 @@ function openTodayShortcutsEditor(catalog, onChanged) {
   });
 }
 
+function today3dSvgDefs() {
+  return `
+    <svg class="emp-svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="empGold3d" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#fff4c8" />
+          <stop offset="36%" stop-color="#ebd089" />
+          <stop offset="72%" stop-color="#c99f49" />
+          <stop offset="100%" stop-color="#8b621a" />
+        </linearGradient>
+        <linearGradient id="empGoldSide" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#d7ae5a" />
+          <stop offset="100%" stop-color="#7c5414" />
+        </linearGradient>
+        <linearGradient id="empBoxTop" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#f2cd91" />
+          <stop offset="100%" stop-color="#d39e54" />
+        </linearGradient>
+        <linearGradient id="empBoxFront" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#dfac63" />
+          <stop offset="100%" stop-color="#a87032" />
+        </linearGradient>
+        <linearGradient id="empBoxSide" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#bc8542" />
+          <stop offset="100%" stop-color="#8a5923" />
+        </linearGradient>
+        <linearGradient id="empExcelGreen" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#3bb66b" />
+          <stop offset="55%" stop-color="#1e8449" />
+          <stop offset="100%" stop-color="#11552e" />
+        </linearGradient>
+      </defs>
+    </svg>
+  `;
+}
+
+function today3dIcon(name) {
+  switch (name) {
+    case 'crown':
+      return '<svg class="emp-ic-3d" viewBox="0 0 28 24" aria-hidden="true"><path fill="url(#empGold3d)" stroke="#8b621a" stroke-width="0.7" d="M3 18 1.5 6.5l6.3 4.8L14 3l6.2 8.3 6.3-4.8L25 18H3Zm1 2.2h20v2.1H4v-2.1Z"/><circle cx="14" cy="2.6" r="1.5" fill="#fff4c8"/><circle cx="1.8" cy="6.2" r="1.3" fill="#fff4c8"/><circle cx="26.2" cy="6.2" r="1.3" fill="#fff4c8"/></svg>';
+    case 'wallet':
+      return '<svg class="emp-ic-3d" viewBox="0 0 36 32" aria-hidden="true"><path fill="url(#empGoldSide)" d="M7 6.5 26 2.5a2 2 0 0 1 2.3 1.5l.7 3H7V6.5Z"/><rect x="3" y="7" width="28" height="21" rx="4.5" fill="url(#empGold3d)" stroke="#7c5414" stroke-width="0.8"/><path fill="rgba(255,252,235,0.42)" d="M6 8.2h22c.8 0 1.4.4 1.4.9s-.6.9-1.4.9H6c-.8 0-1.4-.4-1.4-.9s.6-.9 1.4-.9Z"/><rect x="22" y="14" width="11" height="7" rx="3.2" fill="#f7df9d" stroke="#7c5414" stroke-width="0.9"/><circle cx="26.2" cy="17.5" r="1.8" fill="#54061a"/></svg>';
+    case 'bars':
+      return '<svg class="emp-ic-3d" viewBox="0 0 34 32" aria-hidden="true"><rect x="4" y="17" width="6.5" height="11" rx="2" fill="url(#empGold3d)" stroke="#8b621a" stroke-width="0.8"/><rect x="13.5" y="11" width="6.5" height="17" rx="2" fill="url(#empGold3d)" stroke="#8b621a" stroke-width="0.8"/><rect x="23" y="4.5" width="6.5" height="23.5" rx="2" fill="url(#empGold3d)" stroke="#8b621a" stroke-width="0.8"/></svg>';
+    case 'bubble':
+      return '<svg class="emp-ic-3d" viewBox="0 0 36 32" aria-hidden="true"><path fill="url(#empGold3d)" stroke="#8b621a" stroke-width="0.9" d="M18 4C9.7 4 3 9.2 3 15.6c0 3.3 1.8 6.2 4.7 8.3l-1.5 4.9 5.5-2.6c1.9.6 4.1 1 6.3 1 8.3 0 15-5.2 15-11.6S26.3 4 18 4Z"/><circle cx="12.5" cy="15.5" r="1.7" fill="#54061a"/><circle cx="18" cy="15.5" r="1.7" fill="#54061a"/><circle cx="23.5" cy="15.5" r="1.7" fill="#54061a"/></svg>';
+    case 'phone':
+      return '<svg class="emp-ic-3d" viewBox="0 0 32 32" aria-hidden="true"><path fill="url(#empGold3d)" stroke="#8b621a" stroke-width="0.9" d="M9.6 4.2c.8-.5 1.9-.3 2.5.4l2.7 3.3c.6.7.6 1.7 0 2.4l-1.8 2a15.3 15.3 0 0 0 6.7 6.7l2-1.8c.7-.6 1.7-.6 2.4 0l3.3 2.7c.8.6 1 1.7.4 2.5l-1.9 2.7c-.9 1.2-2.4 1.8-3.9 1.5-4.7-.9-9.5-3.9-13.2-7.6-3.7-3.7-6.7-8.5-7.6-13.2-.3-1.5.3-3 1.5-3.9l2.9-1.7Z"/></svg>';
+    case 'plus':
+      return '<svg class="emp-ic-3d" viewBox="0 0 28 28" aria-hidden="true"><path fill="#2d050f" d="M14 5.5a1.6 1.6 0 0 1 1.6 1.6v5.3h5.3a1.6 1.6 0 1 1 0 3.2h-5.3v5.3a1.6 1.6 0 1 1-3.2 0v-5.3H7.1a1.6 1.6 0 1 1 0-3.2h5.3V7.1A1.6 1.6 0 0 1 14 5.5Z"/></svg>';
+    case 'box':
+      return '<svg class="emp-ic-3d" viewBox="0 0 36 34" aria-hidden="true"><polygon points="18,3 32,10 18,17 4,10" fill="url(#empBoxTop)" stroke="#8c5a24" stroke-width="0.7"/><polygon points="4,10 18,17 18,31 4,24" fill="url(#empBoxFront)" stroke="#8c5a24" stroke-width="0.7"/><polygon points="32,10 18,17 18,31 32,24" fill="url(#empBoxSide)" stroke="#8c5a24" stroke-width="0.7"/><polygon points="11.5,6.3 25.5,13.3 22.8,14.7 8.8,7.7" fill="#fff2ce" opacity="0.75"/></svg>';
+    case 'excel':
+      return '<svg class="emp-ic-3d" viewBox="0 0 34 34" aria-hidden="true"><rect x="12" y="5" width="18" height="24" rx="2.8" fill="#186e3c" stroke="#0d4a26" stroke-width="0.8"/><path stroke="#b6ecc8" stroke-width="1.3" d="M15 11h12M15 16h12M15 21h12M21 8v18"/><rect x="4" y="7" width="16" height="20" rx="2.8" fill="url(#empExcelGreen)" stroke="#0d4a26" stroke-width="0.8"/><path fill="#fff" d="M9.1 12.2h2l1.6 3.1 1.6-3.1h2l-2.5 4.7 2.7 4.9h-2.1l-1.7-3.3-1.7 3.3H8.9l2.7-4.9-2.5-4.7Z"/></svg>';
+    case 'search':
+      return '<svg class="emp-ic-search" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="m15.5 15.5 4.8 4.8"/></svg>';
+    case 'headset':
+      return '<svg class="emp-ic-3d" viewBox="0 0 32 32" aria-hidden="true"><path fill="none" stroke="url(#empGold3d)" stroke-width="2.6" stroke-linecap="round" d="M6 16a10 10 0 0 1 20 0"/><rect x="4" y="15" width="5" height="9" rx="2.5" fill="url(#empGold3d)"/><rect x="23" y="15" width="5" height="9" rx="2.5" fill="url(#empGold3d)"/><path fill="none" stroke="url(#empGold3d)" stroke-width="2" stroke-linecap="round" d="M25 24c0 2.5-2.5 3.8-6 3.8h-2"/></svg>';
+    case 'team':
+      return '<svg class="emp-ic-3d" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="10.5" r="4.2" fill="#2b060e"/><circle cx="8.5" cy="12.8" r="3.1" fill="#2b060e" opacity="0.82"/><circle cx="25.5" cy="12.8" r="3.1" fill="#2b060e" opacity="0.82"/><path fill="#2b060e" d="M9.5 25c0-4 3.4-6.8 7.5-6.8s7.5 2.8 7.5 6.8H9.5Z"/><path fill="#2b060e" opacity="0.8" d="M3 25c0-3 2.3-5.2 5.4-5.2 1 0 1.9.2 2.7.6-1.6 1.2-2.6 2.9-2.6 4.6H3ZM22.9 20.4c.8-.4 1.7-.6 2.7-.6 3.1 0 5.4 2.2 5.4 5.2h-5.5c0-1.7-1-3.4-2.6-4.6Z"/></svg>';
+    case 'ruler':
+      return '<svg class="emp-ic-3d" viewBox="0 0 34 34" aria-hidden="true"><rect x="6" y="4" width="22" height="26" rx="4" transform="rotate(-14 17 17)" fill="url(#empGold3d)" stroke="#8b621a" stroke-width="0.8"/><path stroke="#54061a" stroke-width="1.6" stroke-linecap="round" d="M11 11.5h4M12 16h5.5M13 20.5h4"/></svg>';
+    case 'post':
+      return '<svg class="emp-ic-3d" viewBox="0 0 34 34" aria-hidden="true"><rect x="5" y="7" width="24" height="20" rx="4" fill="url(#empGold3d)" stroke="#8b621a" stroke-width="0.8"/><path fill="none" stroke="#54061a" stroke-width="1.8" stroke-linejoin="round" d="m6.5 9.5 10.5 8 10.5-8"/></svg>';
+    default:
+      return '';
+  }
+}
+
 export function renderTodayView(root, ctx) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState?.() || { permissions: ['*'], isAdmin: true };
@@ -308,21 +377,21 @@ export function renderTodayView(root, ctx) {
     ? Number(metaCounts.openTasks || 0)
     : (state.teamChat?.tasks || []).filter((t) => !t.done).length;
 
-  // فهرست کامل کلیدهای سریع قابل انتخاب و جابه‌جایی صفحه امروز
+  // فهرست کامل کلیدهای سریع قابل انتخاب و جابه‌جایی صفحه امروز (آیکون‌های سه‌بعدی طلایی/مخصوص)
   const shortcutCatalog = [
-    { key: 'new-order', icon: '＋', label: 'سفارش جدید', accent: true, ok: canCreateOrder },
-    { key: 'new-call', icon: '☎️', label: 'ثبت تماس', ok: canCrmCreate },
-    { key: 'go-packing', icon: '📦', label: `صف ارسال (${faNumber(unshippedCount)})`, ok: canPacking },
-    { key: 'foot-pricing', icon: '📏', label: 'سایز پا و قیمت', ok: true },
-    { key: 'import-excel', icon: '📥', label: 'ورود اکسل', ok: canImportExcel },
-    { key: 'import-receipt', icon: '📄', label: 'ورود رسید پست', ok: canImportReceipt },
-    { key: 'bulk-msg', icon: '📨', label: 'پیام انبوه', ok: canMsg },
-    { key: 'go-orders', icon: '🛍️', label: 'سفارش‌ها', ok: canOrders },
-    { key: 'go-parcels', icon: '📮', label: 'ارسال و پست', ok: canParcels },
-    { key: 'go-customers', icon: '👥', label: 'مشتری‌ها', ok: canCustomers },
-    { key: 'go-crm', icon: '💬', label: 'ارتباط با مشتری', ok: canCrm },
-    { key: 'go-accounting', icon: '🧮', label: 'حسابداری', ok: canAccounting },
-    { key: 'go-analytics', icon: '📊', label: 'گزارش و آمار', ok: canAnalytics },
+    { key: 'new-order', icon: '＋', svgIcon: today3dIcon('plus'), label: 'سفارش جدید', accent: true, ok: canCreateOrder },
+    { key: 'new-call', icon: '☎️', svgIcon: today3dIcon('phone'), label: 'ثبت تماس', ok: canCrmCreate },
+    { key: 'go-packing', icon: '📦', svgIcon: today3dIcon('box'), label: `صف ارسال (${faNumber(unshippedCount)})`, ok: canPacking },
+    { key: 'foot-pricing', icon: '📏', svgIcon: today3dIcon('ruler'), label: 'سایز پا و قیمت', ok: true },
+    { key: 'import-excel', icon: '📥', svgIcon: today3dIcon('excel'), label: 'ورود اکسل', ok: canImportExcel },
+    { key: 'import-receipt', icon: '📄', svgIcon: today3dIcon('post'), label: 'ورود رسید پست', ok: canImportReceipt },
+    { key: 'bulk-msg', icon: '📨', svgIcon: today3dIcon('bubble'), label: 'پیام انبوه', ok: canMsg },
+    { key: 'go-orders', icon: '🛍️', svgIcon: today3dIcon('box'), label: 'سفارش‌ها', ok: canOrders },
+    { key: 'go-parcels', icon: '📮', svgIcon: today3dIcon('post'), label: 'ارسال و پست', ok: canParcels },
+    { key: 'go-customers', icon: '👥', svgIcon: today3dIcon('team'), label: 'مشتری‌ها', ok: canCustomers },
+    { key: 'go-crm', icon: '💬', svgIcon: today3dIcon('bubble'), label: 'ارتباط با مشتری', ok: canCrm },
+    { key: 'go-accounting', icon: '🧮', svgIcon: today3dIcon('wallet'), label: 'حسابداری', ok: canAccounting },
+    { key: 'go-analytics', icon: '📊', svgIcon: today3dIcon('bars'), label: 'گزارش و آمار', ok: canAnalytics },
   ].filter((it) => it.ok);
 
   const savedOrder = loadTodayShortcuts();
@@ -334,7 +403,7 @@ export function renderTodayView(root, ctx) {
 
   const quickTiles = activeShortcuts.map(
     (it) =>
-      `<button type="button" class="quick-tile ${it.accent ? 'accent' : ''}" data-today-act="${esc(it.key)}"><span class="quick-tile-ic" aria-hidden="true">${it.icon}</span><span>${esc(it.label)}</span></button>`
+      `<button type="button" class="quick-tile ${it.accent ? 'accent' : ''}" data-today-act="${esc(it.key)}"><span class="quick-tile-ic" aria-hidden="true">${it.svgIcon || it.icon}</span><span class="quick-tile-lbl">${esc(it.label)}</span></button>`
   );
 
   const wsPills = [
@@ -345,9 +414,10 @@ export function renderTodayView(root, ctx) {
   ].filter(Boolean);
 
   root.innerHTML = `
+    ${today3dSvgDefs()}
     <section class="hero-banner today-hero today-hero-compact">
       <div class="today-hero-copy">
-        <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} 👑</h2>
+        <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} <span class="today-hero-crown" aria-hidden="true">${today3dIcon('crown')}</span></h2>
         <p>${esc(todayLongPersian())} · ${faNumber(unshippedCount)} ارسال‌نشده</p>
       </div>
       ${
@@ -361,39 +431,19 @@ export function renderTodayView(root, ctx) {
       canCustomers
         ? `<section class="today-lookup-bar" aria-label="استعلام سریع شماره مشتری">
             <div class="phone-lookup-row">
-              <input
-                type="search"
-                class="input ltr flex-1"
-                id="today-phone-lookup"
-                placeholder="🔍 استعلام شماره (0912...) یا نام مشتری..."
-                autocomplete="off"
-              />
+              <div class="today-lookup-pill">
+                <span class="today-lookup-ic" aria-hidden="true">${today3dIcon('search')}</span>
+                <input
+                  type="search"
+                  class="input ltr flex-1"
+                  id="today-phone-lookup"
+                  placeholder="استعلام شماره (0912) یا نام مشتری..."
+                  autocomplete="off"
+                />
+              </div>
               <button type="button" class="btn btn-primary btn-sm" id="today-phone-lookup-clear" hidden>پاک</button>
             </div>
             <div id="today-phone-lookup-results"></div>
-          </section>`
-        : ''
-    }
-
-    ${
-      canChat
-        ? `<section class="today-chat-strip" aria-label="چت کارشناس و گروه تیم">
-            <button type="button" class="today-chat-card is-support" id="today-open-support-chat">
-              <span class="today-chat-ic" aria-hidden="true">🎧</span>
-              <span class="today-chat-copy">
-                <strong>چت کارشناس و پشتیبانی</strong>
-                <small>پاسخگویی سریع به مشتری‌ها</small>
-              </span>
-              ${openSupport > 0 ? `<span class="today-chat-badge">${faNumber(openSupport)}</span>` : '<span class="today-chat-arrow" aria-hidden="true">‹</span>'}
-            </button>
-            <button type="button" class="today-chat-card is-team" id="today-open-team-chat">
-              <span class="today-chat-ic" aria-hidden="true">👥</span>
-              <span class="today-chat-copy">
-                <strong>چت تیم و گروه</strong>
-                <small>گفتگوی همکاران و کارها</small>
-              </span>
-              ${openTasks > 0 ? `<span class="today-chat-badge is-gold">${faNumber(openTasks)}</span>` : '<span class="today-chat-arrow" aria-hidden="true">‹</span>'}
-            </button>
           </section>`
         : ''
     }
@@ -402,37 +452,52 @@ export function renderTodayView(root, ctx) {
       ${
         canAnalytics
           ? `<button type="button" class="kpi-card hero-kpi" data-today-act="go-analytics">
-              <span class="kpi-label">فروش فعال</span>
-              <strong class="kpi-value toman-amt">${formatToman(totalSales)}</strong>
-              <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
+              <span class="kpi-ic-3d" aria-hidden="true">${today3dIcon('wallet')}</span>
+              <span class="kpi-copy-3d">
+                <span class="kpi-label">فروش فعال</span>
+                <strong class="kpi-value toman-amt">${formatToman(totalSales)}</strong>
+                <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
+              </span>
             </button>`
           : `<div class="kpi-card hero-kpi">
-              <span class="kpi-label">فروش فعال</span>
-              <strong class="kpi-value toman-amt">${formatToman(totalSales)}</strong>
-              <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
+              <span class="kpi-ic-3d" aria-hidden="true">${today3dIcon('wallet')}</span>
+              <span class="kpi-copy-3d">
+                <span class="kpi-label">فروش فعال</span>
+                <strong class="kpi-value toman-amt">${formatToman(totalSales)}</strong>
+                <span class="kpi-sub">${faNumber(activeCount)} سفارش</span>
+              </span>
             </div>`
       }
 
       ${
         canPacking
           ? `<button type="button" class="kpi-card warn" data-today-act="go-packing">
-              <span class="kpi-label">ارسال‌نشده</span>
-              <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
-              <span class="kpi-sub toman-amt">${formatToman(unshippedTotal)}</span>
+              <span class="kpi-ic-3d" aria-hidden="true">${today3dIcon('bars')}</span>
+              <span class="kpi-copy-3d">
+                <span class="kpi-label">ارسال‌نشده</span>
+                <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
+                <span class="kpi-sub toman-amt">${formatToman(unshippedTotal)}</span>
+              </span>
             </button>`
           : `<div class="kpi-card warn">
-              <span class="kpi-label">ارسال‌نشده</span>
-              <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
-              <span class="kpi-sub toman-amt">${formatToman(unshippedTotal)}</span>
+              <span class="kpi-ic-3d" aria-hidden="true">${today3dIcon('bars')}</span>
+              <span class="kpi-copy-3d">
+                <span class="kpi-label">ارسال‌نشده</span>
+                <strong class="kpi-value">${faNumber(unshippedCount)}</strong>
+                <span class="kpi-sub toman-amt">${formatToman(unshippedTotal)}</span>
+              </span>
             </div>`
       }
 
       ${
         canMsg
           ? `<button type="button" class="kpi-card info" data-today-act="notify-barcodes">
-              <span class="kpi-label">بارکد منتظر پیام</span>
-              <strong class="kpi-value">${faNumber(unnotifiedBarcodesCount)}</strong>
-              <span class="kpi-sub">صف پیامک بارکد</span>
+              <span class="kpi-ic-3d" aria-hidden="true">${today3dIcon('bubble')}</span>
+              <span class="kpi-copy-3d">
+                <span class="kpi-label">بارکد منتظر پیام</span>
+                <strong class="kpi-value">${faNumber(unnotifiedBarcodesCount)}</strong>
+                <span class="kpi-sub">صف پیامک بارکد</span>
+              </span>
             </button>`
           : ''
       }
@@ -440,9 +505,12 @@ export function renderTodayView(root, ctx) {
       ${
         canCrm
           ? `<button type="button" class="kpi-card bad" data-today-act="go-crm">
-              <span class="kpi-label">پیگیری و تماس</span>
-              <strong class="kpi-value">${faNumber(openFollowUpsCount)}</strong>
-              <span class="kpi-sub">صف تماس امروز</span>
+              <span class="kpi-ic-3d" aria-hidden="true">${today3dIcon('phone')}</span>
+              <span class="kpi-copy-3d">
+                <span class="kpi-label">پیگیری و تماس</span>
+                <strong class="kpi-value">${faNumber(openFollowUpsCount)}</strong>
+                <span class="kpi-sub">صف تماس امروز</span>
+              </span>
             </button>`
           : ''
       }
@@ -453,7 +521,7 @@ export function renderTodayView(root, ctx) {
         ? `<section class="today-shortcuts-wrap" aria-label="کلیدهای سریع قابل شخصی‌سازی">
             <div class="today-shortcuts-head">
               <strong>⚡ کلیدهای سریع من</strong>
-              <button type="button" class="btn btn-ghost btn-xs" id="today-edit-shortcuts">✏️ چینش و تغییر</button>
+              <button type="button" class="btn btn-soft btn-xs" id="today-edit-shortcuts">✏️ چینش و تغییر</button>
             </div>
             <div class="quick-tiles quick-tiles-2x2">
               ${quickTiles.join('')}
@@ -466,23 +534,6 @@ export function renderTodayView(root, ctx) {
       wsPills.length
         ? `<section class="ws-link-strip" aria-label="بخش‌های مرتبط">
             ${wsPills.join('')}
-          </section>`
-        : ''
-    }
-
-    ${
-      canCrm || canOrders || canAccounting
-        ? `<section class="panel today-list-panel mt-2" id="today-reminders-section" aria-label="یادآورها و سررسیدهای اقساط">
-            <div class="panel-header">
-              <h3>⏰ یادآورها و سررسیدهای اقساط <span class="pill pill-muted" id="today-rem-badge">...</span></h3>
-              <div class="toolbar gap-xs">
-                ${canCrmCreate || canAccounting ? '<button type="button" class="btn btn-sm btn-gold" id="today-new-rem">＋ یادآور جدید</button>' : ''}
-                ${canAccounting ? '<button type="button" class="btn btn-sm btn-soft" data-today-act="go-accounting">حسابداری</button>' : ''}
-              </div>
-            </div>
-            <div class="mt-2" id="today-reminders-body">
-              <p class="muted small">در حال بررسی سررسیدها...</p>
-            </div>
           </section>`
         : ''
     }
@@ -575,7 +626,46 @@ export function renderTodayView(root, ctx) {
           : ''
       }
     </div>
-  `;
+
+    ${
+      canChat
+        ? `<section class="today-chat-strip" aria-label="چت کارشناس و گروه تیم">
+            <button type="button" class="today-chat-card is-support" id="today-open-support-chat">
+              <span class="today-chat-ic" aria-hidden="true">${today3dIcon('headset')}</span>
+              <span class="today-chat-copy">
+                <strong>چت کارشناس و پشتیبانی</strong>
+                <small>پاسخگویی سریع به مشتری‌ها</small>
+              </span>
+              ${openSupport > 0 ? `<span class="today-chat-badge">${faNumber(openSupport)}</span>` : '<span class="today-chat-arrow" aria-hidden="true">‹</span>'}
+            </button>
+            <button type="button" class="today-chat-card is-team" id="today-open-team-chat">
+              <span class="today-chat-ic" aria-hidden="true">${today3dIcon('team')}</span>
+              <span class="today-chat-copy">
+                <strong>چت تیم و گروه</strong>
+                <small>گفتگوی همکاران و کارها</small>
+              </span>
+              ${openTasks > 0 ? `<span class="today-chat-badge is-gold">${faNumber(openTasks)}</span>` : '<span class="today-chat-arrow" aria-hidden="true">‹</span>'}
+            </button>
+          </section>`
+        : ''
+    }
+
+    ${
+      canCrm || canOrders || canAccounting
+        ? `<section class="panel today-list-panel" id="today-reminders-section" aria-label="یادآورها و سررسیدهای اقساط">
+            <div class="panel-header">
+              <h3>⏰ یادآورها و سررسیدهای اقساط <span class="pill pill-muted" id="today-rem-badge">...</span></h3>
+              <div class="toolbar gap-xs">
+                ${canCrmCreate || canAccounting ? '<button type="button" class="btn btn-sm btn-gold" id="today-new-rem">＋ یادآور جدید</button>' : ''}
+                ${canAccounting ? '<button type="button" class="btn btn-sm btn-soft" data-today-act="go-accounting">حسابداری</button>' : ''}
+              </div>
+            </div>
+            <div class="mt-2" id="today-reminders-body">
+              <p class="muted small">در حال بررسی سررسیدها...</p>
+            </div>
+          </section>`
+        : ''
+    }`;
 
   root.querySelector('#today-open-support-chat')?.addEventListener('click', () => {
     ctx.actions.openSupportChat?.();

@@ -22,9 +22,9 @@ body {
   margin: 0;
   font-family: var(--font-sans);
   background:
-    radial-gradient(circle at 88% 8%, color-mix(in srgb, var(--gold) 12%, transparent), transparent 44%),
-    radial-gradient(circle at 10% 88%, color-mix(in srgb, var(--burgundy) 7%, transparent), transparent 48%),
-    var(--bg);
+    radial-gradient(circle at 86% 6%, color-mix(in srgb, var(--gold) 15%, transparent), transparent 45%),
+    radial-gradient(circle at 12% 88%, color-mix(in srgb, var(--burgundy) 9%, transparent), transparent 52%),
+    linear-gradient(180deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 52%, var(--bg-subtle)) 56%, var(--bg-subtle) 100%);
   color: var(--ink);
   line-height: 1.65;
   min-height: 100dvh;

@@ -27,22 +27,22 @@
   --font-mono: ui-monospace, 'Cascadia Code', 'Fira Code', monospace;
 
   /* Core Brand Palette (EMPERATOR CHARM) */
-  --burgundy: #500719;
-  --wine: #750d27;
+  --burgundy: #54061a;
+  --wine: #780d28;
   --leather-red: #a52a42;
-  --leather-deep: #34030f;
-  --gold: #c5a15b;
-  --gold-bright: #ebd089;
-  --gold-deep: #967024;
-  --ivory: #f5efe6;
-  --warm-white: #fffcf8;
+  --leather-deep: #32030e;
+  --gold: #c9a14e;
+  --gold-bright: #f2d98e;
+  --gold-deep: #8c651b;
+  --ivory: #f3e6d2;
+  --warm-white: #fffdf8;
 
-  /* Semantic Surfaces (Light Theme — Clean Warm Ivory & Warm White) */
-  --bg: #f5efe6;
-  --bg-subtle: #ebe1d4;
-  --surface: #fffcf8;
-  --surface-elevated: #ffffff;
-  --surface-tint: #f8f2ea;
+  /* Semantic Surfaces (Light Theme — Warm Champagne Parchment & Sculpted Ivory Porcelain) */
+  --bg: #f3e5cf;
+  --bg-subtle: #e7d4b8;
+  --surface: #fbf3e6;
+  --surface-elevated: #fffdf9;
+  --surface-tint: #f5e6d1;
 
   /* Ink Hierarchy */
   --ink: #2a0d14;
@@ -50,15 +50,15 @@
   --ink-muted: #8a6c73;
 
   /* Interactive Brand Mapping */
-  --brand: #750d27;
-  --brand-strong: #500719;
+  --brand: #780d28;
+  --brand-strong: #54061a;
   --brand-accent: #a52a42;
-  --brand-soft: #f5e2e7;
-  --gold-soft: #f7efe0;
+  --brand-soft: #f5d8df;
+  --gold-soft: #faefd9;
 
   /* Refined Hairline Borders */
-  --border: #e5d8c8;
-  --border-strong: #d3bfa9;
+  --border: #e3ceb2;
+  --border-strong: #ceb38f;
 
   /* Semantic Status Colors */
   --ok: #1d7a52;
