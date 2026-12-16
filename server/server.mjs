@@ -255,6 +255,10 @@ const ROUTE_ROLES = Object.freeze({
   'POST:/api/v1/backups/decrypt': ['admin'],
   'GET:/api/v1/supabase/status': ['admin', 'accountant'],
   'POST:/api/v1/supabase/customers/extract': ['admin', 'accountant'],
+  'GET:/api/v1/telefonchy/call': ['admin', 'accountant', 'staff'],
+  'GET:/api/v1/telefonchy/audio': ['admin', 'accountant', 'staff'],
+  'GET:/api/v1/telefonchy/config': ['admin', 'accountant', 'staff'],
+  'PUT:/api/v1/telefonchy/config': ['admin'],
   'GET:/api/v1/delegations/record': ['admin', 'accountant', 'staff'],
   'POST:/api/v1/delegations/submit-result': ['admin', 'accountant', 'staff'],
   'POST:/api/v1/delegations/approve': ['admin', 'accountant'],
@@ -1506,6 +1510,62 @@ function pushCdrInbox(entry) {
   }
 }
 
+
+// ---------- پراکسی امن تلفنچی (جزئیات تماس و صدا؛ صدا ذخیره نمی‌شود) ----------
+const TELEFONCHY_CFG_FILE = path.join(RAW_DATA_DIR, 'telefonchy.json');
+const TELEFONCHY_BASE = 'https://panel.telefonchy.com/webservice/v1';
+const TELEFONCHY_MAX_AUDIO = 60 * 1024 * 1024;
+
+function readTelefonchyCfg() {
+  let cfg = {};
+  try {
+    cfg = JSON.parse(fs.readFileSync(TELEFONCHY_CFG_FILE, 'utf8')) || {};
+  } catch {
+    cfg = {};
+  }
+  const token = String(process.env.TELEFONCHY_TOKEN || cfg.token || '').trim();
+  return { token, serviceId: String(cfg.serviceId || process.env.TELEFONCHY_SERVICE_ID || '').trim() };
+}
+
+async function telefonchyFetch(pathAndQuery, { binary = false } = {}) {
+  const { token } = readTelefonchyCfg();
+  if (!token) throw Object.assign(new Error('توکن تلفنچی هنوز در تنظیمات سرور ذخیره نشده است.'), { status: 412 });
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch(`${TELEFONCHY_BASE}${pathAndQuery}`, { headers: { 'webservice-token': token, Accept: binary ? '*/*' : 'application/json' }, signal: ctl.signal });
+    if (!r.ok) throw Object.assign(new Error(`تلفنچی پاسخ ${r.status} داد.`), { status: r.status === 404 ? 404 : 502 });
+    if (binary) {
+      const len = Number(r.headers.get('content-length') || 0);
+      if (len > TELEFONCHY_MAX_AUDIO) throw Object.assign(new Error('فایل صوتی بیش از حد بزرگ است.'), { status: 413 });
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > TELEFONCHY_MAX_AUDIO) throw Object.assign(new Error('فایل صوتی بیش از حد بزرگ است.'), { status: 413 });
+      return { buf, type: r.headers.get('content-type') || 'audio/mpeg' };
+    }
+    return await r.json();
+  } catch (e) {
+    if (e?.name === 'AbortError') throw Object.assign(new Error('پاسخ تلفنچی دیر آمد.'), { status: 504 });
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function findDeepKey(obj, key, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 5) return '';
+  if (obj[key] !== undefined && obj[key] !== null && obj[key] !== false && obj[key] !== '') return obj[key];
+  for (const v of Object.values(obj)) {
+    const r = findDeepKey(v, key, depth + 1);
+    if (r) return r;
+  }
+  return '';
+}
+
+function cleanCallIdParam(v) {
+  const id = String(v || '').trim();
+  return /^[A-Za-z0-9._-]{3,80}$/.test(id) ? id : '';
+}
+
 async function handleApi(req, res, pathname) {
   if (req.method === 'OPTIONS') {
     setCommonHeaders(req, res);
@@ -1648,6 +1708,57 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 200, { ok: true, stored: true });
     }
     return sendJson(req, res, 405, { error: 'روش درخواست مجاز نیست.' });
+  }
+
+  if (pathname.startsWith('/api/v1/telefonchy/') && pathname !== '/api/v1/telefonchy/') {
+    const sub = pathname.slice('/api/v1/telefonchy/'.length);
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    if (!hasRouteRole(user, `${req.method}:/api/v1/telefonchy/${sub}`)) {
+      return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه این کار را ندارد.' });
+    }
+    try {
+      if (sub === 'config' && req.method === 'GET') {
+        const c = readTelefonchyCfg();
+        return sendJson(req, res, 200, { configured: Boolean(c.token), serviceId: c.serviceId });
+      }
+      if (sub === 'config' && req.method === 'PUT') {
+        const body = await readJsonBody(req, 8 * 1024);
+        const token = String(body.token || '').trim().slice(0, 200);
+        const serviceId = String(body.serviceId || '').trim().slice(0, 80);
+        const prev = readTelefonchyCfg();
+        fs.writeFileSync(TELEFONCHY_CFG_FILE, JSON.stringify({ token: token || prev.token, serviceId: serviceId || prev.serviceId }), { mode: 0o600 });
+        return sendJson(req, res, 200, { ok: true, configured: Boolean(token || prev.token) });
+      }
+      const reqUrl = new URL(req.url || '/', 'http://localhost');
+      const callId = cleanCallIdParam(reqUrl.searchParams.get('call_id'));
+      if (!callId) return sendJson(req, res, 400, { error: 'شناسه تماس نامعتبر است.' });
+      if (sub === 'call' && req.method === 'GET') {
+        const data = await telefonchyFetch(`/call?call_id=${encodeURIComponent(callId)}`);
+        return sendJson(req, res, 200, data);
+      }
+      if (sub === 'audio' && req.method === 'GET') {
+        const kind = reqUrl.searchParams.get('kind') === 'voicemail' ? 'voicemail' : 'call';
+        const detail = await telefonchyFetch(`/call?call_id=${encodeURIComponent(callId)}`);
+        const fileId = String(findDeepKey(detail, 'file_id') || '').slice(0, 120);
+        const cuid = String(findDeepKey(detail, 'cuid') || callId).slice(0, 120);
+        if (!fileId) return sendJson(req, res, 404, { error: 'برای این تماس فایل صوتی ضبط نشده است.' });
+        const q = `file_id=${encodeURIComponent(fileId)}&cuid=${encodeURIComponent(cuid)}`;
+        const audio = await telefonchyFetch(kind === 'voicemail' ? `/calls/voicemail/voice?${q}` : `/calls/record?${q}`, { binary: true });
+        setCommonHeaders(req, res);
+        res.writeHead(200, {
+          'Content-Type': /^audio\//i.test(audio.type) ? audio.type : 'audio/mpeg',
+          'Content-Length': audio.buf.length,
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+        });
+        res.end(audio.buf);
+        return;
+      }
+      return sendJson(req, res, 405, { error: 'روش درخواست مجاز نیست.' });
+    } catch (e) {
+      return sendJson(req, res, e?.status || 502, { error: e?.message || 'ارتباط با تلفنچی ناموفق بود.' });
+    }
   }
 
   if (pathname === '/api/v1/link-orders' && req.method === 'POST') {

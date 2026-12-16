@@ -840,6 +840,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                   <span class="pill ${x.missed ? 'pill-bad' : 'pill-ok'}">
                     ${x.missed ? 'بی‌پاسخ' : `${faNumber(x.durationSec || 0)} ثانیه`}
                   </span>
+                  ${x.via === 'telefonchy' ? `<span class="pill">تلفنچی</span><button type="button" class="btn btn-sm" data-tf-call="${esc(x.id)}">🎧 جزئیات و صدا</button>` : ''}
                 </div>`
                   )
                   .join('')
@@ -975,6 +976,13 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   });
 
   // دکمه‌های سریع تاریخ یادآوری
+  dialog.querySelectorAll('[data-tf-call]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const m = await import('./telefonchyCallModal.js');
+      m.openTelefonchyCallModal(btn.getAttribute('data-tf-call'));
+    });
+  });
+
   dialog.querySelectorAll('[data-rem-quick]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const days = Number(btn.dataset.remQuick);

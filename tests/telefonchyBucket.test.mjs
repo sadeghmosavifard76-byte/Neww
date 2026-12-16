@@ -23,3 +23,33 @@ test('تماس ورودی تلفنچی در دسته‌ی «ورودی از تل
   assert.deepEqual(rows, ['989121110000']);
   crmRepo.importSnapshot(snap, { merge: false });
 });
+
+test('پراکسی تلفنچی: بدون توکن ۴۱۲ و بدون ورود ۴۰۱ می‌دهد و توکن هرگز برنمی‌گردد', async () => {
+  const { spawn } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tf-'));
+  const port = 3950 + Math.floor(Math.random() * 40);
+  const child = spawn(process.execPath, ['server/server.mjs'], {
+    env: { ...process.env, DATA_DIR: dir, PORT: String(port), ADMIN_EMAIL: 'admin@test.local', ADMIN_PASSWORD: 'AdminSecret!2026', JWT_SECRET: 'x'.repeat(32), CDR_WEBHOOK_SECRET: '' },
+    stdio: 'ignore',
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1500));
+    const base = `http://127.0.0.1:${port}/api/v1`;
+    assert.equal((await fetch(`${base}/telefonchy/call?call_id=abc.123`)).status, 401);
+    const login = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'EmperorLeatherApp' }, body: JSON.stringify({ email: 'admin@test.local', password: 'AdminSecret!2026' }) });
+    const { accessToken: token } = await login.json();
+    const H = { Authorization: `Bearer ${token}`, 'X-Requested-With': 'EmperorLeatherApp' };
+    assert.equal((await fetch(`${base}/telefonchy/call?call_id=abc.123`, { headers: H })).status, 412);
+    assert.equal((await fetch(`${base}/telefonchy/call?call_id=../x`, { headers: H })).status, 400);
+    const put = await fetch(`${base}/telefonchy/config`, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: 'SECRET-TOKEN-VALUE' }) });
+    assert.equal(put.status, 200);
+    const cfg = await (await fetch(`${base}/telefonchy/config`, { headers: H })).text();
+    assert.ok(!cfg.includes('SECRET-TOKEN-VALUE'));
+    assert.ok(cfg.includes('"configured":true'));
+  } finally {
+    child.kill();
+  }
+});
