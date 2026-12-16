@@ -54,6 +54,10 @@ export function openTelefonchyCallModal(callId, { title = 'جزئیات تماس
                 <div class="stack mt-1">
                   <input class="input ltr" id="tf-token" type="password" autocomplete="off" placeholder="webservice-token را اینجا بگذارید" />
                   <button type="button" class="btn btn-sm btn-primary" id="tf-save">ذخیره روی سرور</button>
+                  <label class="small fw-bold" for="tf-ops">👤 اپراتورها (هر خط: شماره و نام)</label>
+                  <textarea class="input ltr" id="tf-ops" rows="4" placeholder="09123456789 منصوری"></textarea>
+                  <p class="small muted">تماسی که این شماره جواب بدهد به نام او ثبت می‌شود. بقیه‌ی تماس‌ها به نام «منصوری» می‌رود.</p>
+                  <button type="button" class="btn btn-sm btn-primary" id="tf-ops-save">ذخیره‌ی اپراتورها</button>
                   <p class="small muted">توکن فقط روی سرور نگه‌داری می‌شود و هرگز به گوشی‌ها برنمی‌گردد.</p>
                 </div></details>`
             : ''
@@ -114,6 +118,31 @@ export function openTelefonchyCallModal(callId, { title = 'جزئیات تماس
         .catch((e) => {
           stateEl.textContent = e.message;
         });
+
+      apiJson('/telefonchy/config')
+        .then((c) => {
+          const ta = body.querySelector('#tf-ops');
+          if (ta) ta.value = Object.entries(c.operators || {}).map(([k, v]) => `${k} ${v}`).join('\n');
+        })
+        .catch(() => {});
+      body.querySelector('#tf-ops-save')?.addEventListener('click', async () => {
+        const operators = {};
+        for (const line of String(body.querySelector('#tf-ops')?.value || '').split('\n')) {
+          const m = line.trim().match(/^([+\d\s‪‏-]+?)\s+(\S.*)$/);
+          const num = m ? m[1].replace(/\D/g, '') : '';
+          if (num.length >= 10) operators[num] = m[2].trim();
+        }
+        try {
+          await apiJson('/telefonchy/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ operators }),
+          });
+          showToast('اپراتورها ذخیره شد.', 'ok');
+        } catch (e) {
+          showToast(e.message, 'bad');
+        }
+      });
 
       body.querySelector('#tf-save')?.addEventListener('click', async () => {
         const token = body.querySelector('#tf-token')?.value.trim();
