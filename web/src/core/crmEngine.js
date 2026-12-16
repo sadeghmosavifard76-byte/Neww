@@ -164,6 +164,7 @@ export function normalizePbxCallRecord(c) {
   if (extPhone) out.extPhone = extPhone;
   if (c.legacy !== undefined) out.legacy = c.legacy;
   if (c.via === 'telefonchy') out.via = 'telefonchy';
+  if (typeof c.op === 'string' && c.op) out.op = c.op.slice(0, 60);
   return out;
 }
 
@@ -273,6 +274,12 @@ function jalaliToOrdinalDays(iso) {
   if (ORDINAL_DAYS_CACHE.size > 10000) ORDINAL_DAYS_CACHE.clear();
   ORDINAL_DAYS_CACHE.set(key, res);
   return res;
+}
+
+/** اپراتور تماس خط: ثبت‌شده روی تماس، وگرنه پیش‌فرض (فعلاً همه‌ی تماس‌ها را «منصوری» انجام می‌دهد). */
+export const DEFAULT_PBX_OPERATOR = 'منصوری';
+export function pbxCallOperator(call) {
+  return (call && call.op) || DEFAULT_PBX_OPERATOR;
 }
 
 export function daysBetweenJalali(fromIso, toIso = toJalaliISO()) {

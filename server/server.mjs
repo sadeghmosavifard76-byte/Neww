@@ -1535,7 +1535,23 @@ function cdrToPbxCall(payload) {
   };
 }
 
+function resolveCdrOperator(ownNumber) {
+  let cfg = {};
+  try {
+    cfg = JSON.parse(fs.readFileSync(TELEFONCHY_CFG_FILE, 'utf8')) || {};
+  } catch {
+    cfg = {};
+  }
+  const map = cfg.operators && typeof cfg.operators === 'object' ? cfg.operators : {};
+  const last10 = (v) => cdrPhoneDigits(v).slice(-10);
+  for (const [k, v] of Object.entries(map)) {
+    if (last10(k) && last10(k) === last10(ownNumber)) return String(v).slice(0, 60);
+  }
+  return String(cfg.defaultOperator || 'منصوری').slice(0, 60);
+}
+
 function ingestCdrCall(call) {
+  call.op = resolveCdrOperator(call.extPhone);
   const db = readDb();
   const priv = db.privatePart || {};
   const crmData = priv.crmData && typeof priv.crmData === 'object' ? priv.crmData : {};
@@ -1579,7 +1595,7 @@ function readTelefonchyCfg() {
     cfg = {};
   }
   const token = String(process.env.TELEFONCHY_TOKEN || cfg.token || '').trim();
-  return { token, serviceId: String(cfg.serviceId || process.env.TELEFONCHY_SERVICE_ID || '').trim() };
+  return { token, serviceId: String(cfg.serviceId || process.env.TELEFONCHY_SERVICE_ID || '').trim(), operators: cfg.operators || {}, defaultOperator: String(cfg.defaultOperator || 'منصوری') };
 }
 
 async function telefonchyFetch(pathAndQuery, { binary = false } = {}) {
@@ -1926,14 +1942,24 @@ async function handleApi(req, res, pathname) {
     try {
       if (sub === 'config' && req.method === 'GET') {
         const c = readTelefonchyCfg();
-        return sendJson(req, res, 200, { configured: Boolean(c.token), serviceId: c.serviceId });
+        return sendJson(req, res, 200, { configured: Boolean(c.token), serviceId: c.serviceId, operators: c.operators, defaultOperator: c.defaultOperator });
       }
       if (sub === 'config' && req.method === 'PUT') {
         const body = await readJsonBody(req, 8 * 1024);
         const token = String(body.token || '').trim().slice(0, 200);
         const serviceId = String(body.serviceId || '').trim().slice(0, 80);
         const prev = readTelefonchyCfg();
-        fs.writeFileSync(TELEFONCHY_CFG_FILE, JSON.stringify({ token: token || prev.token, serviceId: serviceId || prev.serviceId }), { mode: 0o600 });
+        let operators = prev.operators;
+        if (body.operators && typeof body.operators === 'object') {
+          operators = {};
+          for (const [k, v] of Object.entries(body.operators).slice(0, 40)) {
+            const key = cdrPhoneDigits(k).slice(0, 20);
+            const name = String(v || '').trim().slice(0, 60);
+            if (key && name) operators[key] = name;
+          }
+        }
+        const defaultOperator = body.defaultOperator ? String(body.defaultOperator).trim().slice(0, 60) : prev.defaultOperator;
+        fs.writeFileSync(TELEFONCHY_CFG_FILE, JSON.stringify({ token: token || prev.token, serviceId: serviceId || prev.serviceId, operators, defaultOperator }), { mode: 0o600 });
         return sendJson(req, res, 200, { ok: true, configured: Boolean(token || prev.token) });
       }
       const reqUrl = new URL(req.url || '/', 'http://localhost');
