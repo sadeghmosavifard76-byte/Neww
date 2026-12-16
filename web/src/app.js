@@ -71,6 +71,7 @@ const loadOrdersEngineMod = () => loadModule('core:ordersEngine', () => import('
 const loadLoginGateMod = () => loadModule('ui:loginGate', () => import('./ui/loginGate.js'));
 const loadMobileMoreMod = () => loadModule('ui:mobileMoreSheet', () => import('./ui/mobileMoreSheet.js'));
 const loadFootPricingMod = () => loadModule('mod:footPricing', () => import('./modules/footPricingTool.js'));
+const loadTelefonchyMod = () => loadModule('mod:telefonchyCallModal', () => import('./modules/telefonchyCallModal.js'));
 const loadAppearanceModalMod = () => loadModule('ui:appearanceModal', () => import('./ui/appearanceModal.js'));
 
 let currentRoute = 'today';
@@ -195,6 +196,7 @@ const ctx = {
     },
     openWidgetSettings: (tab) =>
       runLazyAction(loadFloatingWidgetMod, (m) => m.openMyWidgetSettings(tab || 'icons')),
+    openTelefonchySettings: () => runLazyAction(loadTelefonchyMod, (m) => m.openTelefonchySettings()),
     openAppearanceModal: () =>
       runLazyAction(loadAppearanceModalMod, (m) => m.openAppearanceModal(ctx)),
     openFootPricing: (tab) =>
@@ -708,6 +710,7 @@ function openMobileMoreSheet() {
     { key: 'data', grp: 'settings', route: 'data', ok: hasRoute('data'), icon: '💾', title: 'پشتیبان و سرور', attr: 'data-more-go="data"' },
     { key: 'tools', grp: 'settings', route: 'tools', ok: hasRoute('tools'), icon: '⚙️', title: 'تیم و تنظیمات', attr: 'data-more-go="tools"' },
     { key: 'widget-cfg', grp: 'settings', ok: true, icon: '✨', title: 'ویجت من', id: 'more-widget-cfg', sel: '#more-widget-cfg' },
+    { key: 'telefonchy', grp: 'settings', ok: role.role === 'admin' || Boolean(role.isAdmin), icon: '📞', title: 'تنظیمات تلفنچی', id: 'more-telefonchy', sel: '#more-telefonchy' },
     { key: 'appearance', grp: 'settings', ok: true, icon: '🎨', title: 'رنگ و تم برنامه', id: 'more-appearance', sel: '#more-appearance' },
     ...(typeof window !== 'undefined' && typeof window.EmperorAndroid?.openServerSettings === 'function'
       ? [{ key: 'android-server', grp: 'settings', ok: true, icon: '📡', title: 'تنظیمات سرور اپ', id: 'more-android-server', sel: '#more-android-server' }]

@@ -39,6 +39,10 @@ async function apiJson(path, init = {}) {
   return data;
 }
 
+export function openTelefonchySettings() {
+  openTelefonchyCallModal('', { title: '📞 تنظیمات تلفنچی' });
+}
+
 export function openTelefonchyCallModal(callId, { title = 'جزئیات تماس تلفنچی' } = {}) {
   const isAdmin = sessionStore.getUser?.()?.role === 'admin';
   openDialog({
@@ -50,7 +54,7 @@ export function openTelefonchyCallModal(callId, { title = 'جزئیات تماس
         <div id="tf-details" class="stack"></div>
         ${
           isAdmin
-            ? `<details class="tool-acc"><summary class="small fw-bold">⚙️ توکن تلفنچی (فقط مدیر)</summary>
+            ? `<details class="tool-acc" ${callId ? '' : 'open'}><summary class="small fw-bold">⚙️ توکن تلفنچی (فقط مدیر)</summary>
                 <div class="stack mt-1">
                   <input class="input ltr" id="tf-token" type="password" autocomplete="off" placeholder="webservice-token را اینجا بگذارید" />
                   <button type="button" class="btn btn-sm btn-primary" id="tf-save">ذخیره روی سرور</button>
@@ -68,6 +72,7 @@ export function openTelefonchyCallModal(callId, { title = 'جزئیات تماس
       const audioEl = body.querySelector('#tf-audio');
       const detEl = body.querySelector('#tf-details');
       const q = encodeURIComponent(callId);
+      const hasCall = Boolean(callId);
 
       const playBtn = (kind, label) => {
         const b = document.createElement('button');
@@ -102,11 +107,16 @@ export function openTelefonchyCallModal(callId, { title = 'جزئیات تماس
         });
         audioEl.appendChild(b);
       };
-      playBtn('call', '🎧 پخش صدای مکالمه');
-      playBtn('voicemail', '📼 پخش صندوق صوتی');
+      if (hasCall) {
+        playBtn('call', '🎧 پخش صدای مکالمه');
+        playBtn('voicemail', '📼 پخش صندوق صوتی');
+      } else {
+        stateEl.textContent = 'توکن و اپراتورهای تلفنچی را از اینجا تنظیم کنید.';
+      }
 
-      apiJson(`/telefonchy/call?call_id=${q}`)
+      (hasCall ? apiJson(`/telefonchy/call?call_id=${q}`) : Promise.resolve(null))
         .then((data) => {
+          if (!data) return;
           stateEl.textContent = '';
           const rows = flatten(data);
           detEl.innerHTML = rows.length

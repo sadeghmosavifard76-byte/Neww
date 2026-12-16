@@ -223,6 +223,10 @@ export function renderMobileMoreSheet(
         close();
         ctx.actions.openWidgetSettings('icons');
       });
+      body.querySelector('#more-telefonchy')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openTelefonchySettings?.();
+      });
       body.querySelector('#more-appearance')?.addEventListener('click', () => {
         close();
         ctx.actions.openAppearanceModal?.();
