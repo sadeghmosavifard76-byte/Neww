@@ -1129,6 +1129,22 @@ export async function renderDataBackupView(root, ctx) {
                 });
                 const pb = await put.json().catch(() => ({}));
                 if (!put.ok) throw new Error(pb?.error || `جایگزینی ناموفق بود (HTTP ${put.status}).`);
+                // داده‌ی قدیمیِ همین دستگاه پاک می‌شود تا با داده‌ی تازه قاطی نشود
+                ctx.store.update(
+                  (st) => {
+                    st.orders = [];
+                    st.parcels = [];
+                    st.linkOrders = [];
+                    st.customers = [];
+                    st.calls = [];
+                    st.legacyArchive = { importedAt: 0, sources: [], buckets: {} };
+                  },
+                  'پاک‌سازی داده‌ی محلی پس از جایگزینی سرور',
+                  ['orders', 'parcels', 'linkOrders', 'customers', 'calls', 'legacyArchive']
+                );
+                crmRepo.importSnapshot({ crm: {}, rem: [], cx: {}, om: {}, cd: {}, codes: { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 }, pbxCalls: [] }, { merge: false });
+                ordersMetaRepo.importSnapshot({ notes: {}, flags: {}, edits: {}, om: {}, pk: {}, codes: { orderCodes: {}, nextOc: 1001 } }, { merge: false });
+                await ctx.store.flushPersistence?.();
                 await adapter.pull({ forceFull: true });
                 showToast('داده‌ی سرور با فایل اصلاح‌شده جایگزین شد.', 'ok');
                 renderDataBackupView(root, ctx);
