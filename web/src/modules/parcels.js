@@ -21,6 +21,8 @@ import {
   renderEntityCard,
 } from '../ui/listCards.js';
 import { syncLinkOrderBack } from './ordersLinkModal.js';
+import { getCarrierById } from '../core/carriers.js';
+import { buildCarrierOptionsHtml, renderCarrierBadgeHtml, renderTrackingButtonHtml } from '../ui/carrierUi.js';
 
 const PARCELS_PAGE_SIZE = 50;
 let searchQuery = '';
@@ -142,11 +144,12 @@ export function renderParcelsView(root, ctx) {
               viewMode === 'c'
                 ? `<div class="u-card-grid">
                     ${visibleParcels
-                      .map((p) =>
-                        renderEntityCard({
+                      .map((p) => {
+                        const cId = p.carrierId || 'post';
+                        return renderEntityCard({
                           tone: p.orderId ? 'ok' : 'warn',
                           titleHtml: esc(p.name),
-                          statusHtml: `<span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل به سفارش' : 'آزاد'}</span>`,
+                          statusHtml: `<div class="toolbar gap-xs">${renderCarrierBadgeHtml(cId, state.settings?.carriers)}<span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل به سفارش' : 'آزاد'}</span></div>`,
                           metaItems: [
                             `<span>📍 ${esc(p.city || 'نامشخص')}</span>`,
                             `<span>📅 ${displayJalali(p.date)}</span>`,
@@ -154,12 +157,12 @@ export function renderParcelsView(root, ctx) {
                           highlightHtml: `<span class="mono ltr fw-bold">📦 ${esc(p.barcode)}</span>`,
                           actionsHtml: `
                             <div class="toolbar gap-xs">
-                              <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(p.barcode)}`)}" target="_blank" rel="noopener noreferrer">پیگیری در پست ↗</a>
+                              ${renderTrackingButtonHtml(cId, p.barcode, state.settings?.carriers, { cls: 'btn btn-sm btn-primary' })}
                               ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">مشاهده سفارش</button>` : ''}
                             </div>
                           `,
-                        })
-                      )
+                        });
+                      })
                       .join('')}
                   </div>`
                 : `<div class="table-wrap">
@@ -175,23 +178,24 @@ export function renderParcelsView(root, ctx) {
                       </thead>
                       <tbody>
                         ${visibleParcels
-                          .map(
-                            (p) => `<tr>
+                          .map((p) => {
+                            const cId = p.carrierId || 'post';
+                            return `<tr>
                               <td>
                                 <strong>${esc(p.name)}</strong>
                                 <div class="small muted show-sm-only">${esc(p.city || '—')} · ${displayJalali(p.date)}</div>
                               </td>
                               <td class="col-hide-sm small muted">${esc(p.city || '—')} · ${displayJalali(p.date)}</td>
-                              <td class="mono ltr small">${esc(p.barcode)}</td>
+                              <td class="mono ltr small">${esc(p.barcode)} <span class="small muted">(${esc(getCarrierById(cId, state.settings?.carriers).shortLabel)})</span></td>
                               <td><span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل' : 'آزاد'}</span></td>
                               <td>
                                 <div class="toolbar gap-xs">
-                                  <a class="btn btn-sm btn-primary" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(p.barcode)}`)}" target="_blank" rel="noopener noreferrer">پست ↗</a>
+                                  ${renderTrackingButtonHtml(cId, p.barcode, state.settings?.carriers, { cls: 'btn btn-sm btn-primary', compact: true })}
                                   ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">سفارش</button>` : ''}
                                 </div>
                               </td>
-                            </tr>`
-                          )
+                            </tr>`;
+                          })
                           .join('')}
                       </tbody>
                     </table>
@@ -363,14 +367,22 @@ export function openReceiptImportModal(ctx) {
           </div>
           <button type="button" class="btn btn-primary btn-sm" id="rcp-parse-btn">🔍 تحلیل و تطبیق متن</button>
         </details>
+        <div class="field">
+          <label for="rcp-carrier">شرکت ارسال این رسید</label>
+          <select class="select" id="rcp-carrier">
+            ${buildCarrierOptionsHtml('post', ctx.store.getState()?.settings?.carriers)}
+          </select>
+        </div>
         <p class="small muted">تطبیق دقیق روی تأمین‌کننده‌های مشمول (${esc(eligibleSuppliers.join('، '))}) انجام می‌شود.</p>
         <div id="rcp-preview"></div>
       </div>
     `,
     onMount(body, close) {
       const previewEl = body.querySelector('#rcp-preview');
+      const rcpCarrierEl = body.querySelector('#rcp-carrier');
 
       const commitApproved = () => {
+        const chosenCarrierId = rcpCarrierEl?.value || 'post';
         const approved = stagedRows.filter((r) => r.approved);
         const rest = stagedRows.filter((r) => !r.approved);
         if (!stagedRows.length) {
@@ -390,6 +402,7 @@ export function openReceiptImportModal(ctx) {
                 readStatus: row.readStatus || 'مطمئن',
                 city: row.city,
                 barcode: row.barcode,
+                carrierId: chosenCarrierId,
                 orderId: row.matchedOrderId || '',
                 source: 'receipt-import',
                 ...(row.snapUrl ? { snap: row.snapUrl } : {}),
@@ -403,6 +416,7 @@ export function openReceiptImportModal(ctx) {
                 usedBarcodes.add(row.barcode);
                 const nextShip = row.matchStatus === 'suspicious' ? 'suspicious' : 'shipped';
                 ord.barcode = row.barcode;
+                ord.carrierId = chosenCarrierId;
                 ord.shipStatus = nextShip;
                 ord.status = nextShip === 'shipped' ? 'shipped' : ord.status;
                 ord.match_reason = row.matchReason || 'تطبیق رسید پستی';
@@ -412,6 +426,7 @@ export function openReceiptImportModal(ctx) {
                   city: row.city,
                   date: row.date || toJalaliISO(),
                   barcode: row.barcode,
+                  carrierId: chosenCarrierId,
                 };
                 ord.updatedAt = Date.now();
                 if (nextShip === 'shipped') ordersMetaRepo.setOm(ord.id, { ws: 'sent' });
@@ -447,6 +462,30 @@ export function openReceiptImportModal(ctx) {
             if (prc) prc.orderId = m.orderId;
           }
         }, `ثبت ${approved.length} بارکد از رسید پستی با تطبیق هوشمند (+${rest.length} ذخیره برای بعد)`);
+        // گام ۶: ثبت بارکد روی سفارش‌ها، بدهی خط تأمین‌کننده را به‌صورت خودکار و یک‌باره قابل تسویه (due) می‌کند
+        const latestOrders = ctx.store.getState().orders || [];
+        const actorName = ctx.store.getState().settings?.operatorName || 'کاربر';
+        const shippedMatched = latestOrders.filter(
+          (o) => o && (o.parcel?.barcode || o.barcode) && (approved.some((r) => r.matchedOrderId === o.id) || o.shipStatus === 'shipped')
+        );
+        if (shippedMatched.length) {
+          import('../core/accountingEngine.js')
+            .then(({ accRepo }) => {
+              for (const ord of shippedMatched) {
+                try {
+                  accRepo.registerOrderBarcodeDelivery(ord.id, {
+                    barcode: ord.parcel?.barcode || ord.barcode,
+                    shippedDate: ord.parcel?.date || toJalaliISO(),
+                    order: ord,
+                    actor: actorName,
+                  });
+                } catch {
+                  // خطای قفل دوره یا سفارش غیرتأمین‌کننده‌ای نباید ثبت بارکد را متوقف کند
+                }
+              }
+            })
+            .catch(() => {});
+        }
         close();
         showToast(`${faNumber(approved.length)} بارکد ثبت و تطبیق شد${rest.length ? ` و ${faNumber(rest.length)} بارکد دیگر برای تطبیق بعدی ذخیره شد` : ''}.`, 'ok');
       };

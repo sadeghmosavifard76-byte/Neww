@@ -2,10 +2,10 @@
  * مرکز پیام یکپارچه (پیامک، واتساپ، تلگرام، بله، ایتا) + ارسال نوبتی انبوه
  */
 
-import { safeUrl } from '../core/security.js';
+import { safeUrl, uid } from '../core/security.js';
 import { toIntlPhone, formatToman, faNumber, toJalaliISO } from '../core/jalali.js';
 import { store } from '../core/store.js';
-import { uid } from '../core/security.js';
+import { getCarrierById, buildTrackingUrl, resolveOrderCarrierId } from '../core/carriers.js';
 
 function toCanonicalPhone(raw) {
   const intl = toIntlPhone(raw);
@@ -37,6 +37,13 @@ export function renderTemplate(templateBody, context = {}) {
   const points = context.points ?? '۰';
   const nextGap = context.nextGap || '—';
 
+  const customCarriers = context.carriers || store.getState()?.settings?.carriers || null;
+  const carrierId = context.carrierId || resolveOrderCarrierId(context);
+  const carrierObj = getCarrierById(carrierId, customCarriers);
+  const carrierName = context.carrier || carrierObj.label || 'پست جمهوری اسلامی';
+  const trackInfo = context.barcode ? buildTrackingUrl(carrierId, context.barcode, customCarriers) : null;
+  const trackUrl = context.trackUrl || trackInfo?.url || '—';
+
   const vars = {
     '{name}': name,
     '{نام}': name,
@@ -46,6 +53,10 @@ export function renderTemplate(templateBody, context = {}) {
     '{محصول}': product,
     '{barcode}': barcode,
     '{بارکد}': barcode,
+    '{carrier}': carrierName,
+    '{شرکت}': carrierName,
+    '{trackUrl}': trackUrl,
+    '{لینک}': trackUrl,
     '{amount}': amount,
     '{مبلغ}': amount,
     '{city}': city,

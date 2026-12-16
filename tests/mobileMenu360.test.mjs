@@ -1,9 +1,9 @@
 /**
  * تست خودکار موبایل ۳۶۰ پیکسل (360×780 RTL) با Playwright:
- * - ناوبری موبایل (۵ دکمه پایین، ۲ قرص شناور تماس/سفارش، هدر خلوت، حذف نوارهای تکراری و ویجت کناری)
- * - شیت پایینی فشرده و پین‌پذیر «بیشتر» (۳ ستونه + پرکاربردها + گروه‌های جمع‌شونده + دکمه بازگشت)
- * - بازطراحی کامل حسابداری موبایل (هدر تک‌خطی، ۵ تب چسبان + بیشتر، KPI دو در دو، شیت فیلتر و ⋮، بدون اسکرول افقی در همه ۹ تب)
- * - خلوت‌سازی CRM، مشتری‌ها، سفارش‌ها و ارسال و پست در عرض ۳۶۰ پیکسل
+ * - ناوبری موبایل (۵ دکمه پایین، بازگشت ویجت شناور کناری، حذف قرص‌های شناور تماس/سفارش، هدر خلوت)
+ * - چت کارشناس و چت گروهی در صفحه امروز + شورت‌کات‌های قابل تغییر و جابجایی + ابزار اندازه‌گیری پا و قیمت
+ * - شیت پایینی فشرده و پین‌پذیر «بیشتر» (۳ ستونه + پرکاربردها + ویجت شناور + صدای تعاملی + دکمه بازگشت)
+ * - بازطراحی کامل حسابداری موبایل و منوهای کشویی صف/فیلتر در CRM، مشتری‌ها و سفارش‌ها در عرض ۳۶۰ پیکسل
  * - بررسی نقش فقط‌مشاهده (viewer) در موبایل
  */
 
@@ -181,8 +181,9 @@ test(
 
       await loginAs(page, baseUrl, 'admin');
 
-      // Seed one synthetic order + one synthetic expense so lists, cards, and accounting KPIs render real numbers
-      await page.evaluate(() => document.getElementById('btn-quick-new-order')?.click());
+      // Seed one synthetic order via Today's shortcut button so lists, cards, and accounting KPIs render real numbers
+      await page.waitForSelector('[data-today-act="new-order"]', { state: 'visible', timeout: 6000 });
+      await page.click('[data-today-act="new-order"]');
       await page.waitForSelector('#order-form', { timeout: 6000 });
       await page.fill('#of-name', 'آزمایش موبایل');
       await page.fill('#of-phone', '09120009988');
@@ -191,7 +192,8 @@ test(
       await page.click('#order-form button[type="submit"]');
       await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 6000 });
 
-      await t.test('1) Mobile 360px shell: decluttered topbar, 5-button bottom nav (>=44px), floating widget visible, no mini pills', async () => {
+      await t.test('1) Mobile 360px shell: restored floating widget, Today chats, customizable shortcuts & foot/pricing tool', async () => {
+        await page.waitForSelector('.hc-dial', { state: 'visible', timeout: 8000 });
         const metrics = await page.evaluate(() => {
           const vis = (sel) => {
             const el = document.querySelector(sel);
@@ -210,7 +212,11 @@ test(
             topbarBellVisible: vis('#btn-alerts-bell'),
             quickDialHidden: !vis('#quick-dial-wrap'),
             floatingWidgetVisible: vis('.hc-dial'),
-            miniPillsGone: !document.querySelector('#mob-fab-call') && !document.querySelector('#mob-fab-order'),
+            fabCallRemoved: !vis('#mob-fab-call'),
+            fabOrderRemoved: !vis('#mob-fab-order'),
+            supportChatVisible: vis('#today-open-support-chat'),
+            teamChatVisible: vis('#today-open-team-chat'),
+            shortcutsEditVisible: vis('#today-edit-shortcuts'),
             bnavCount: bnavBtns.length,
             bnavMinHeight: Math.min(...bnavHeights),
           };
@@ -222,10 +228,42 @@ test(
         assert.equal(metrics.topbarUserVisible, true);
         assert.equal(metrics.topbarBellVisible, true);
         assert.equal(metrics.quickDialHidden, true);
-        assert.equal(metrics.floatingWidgetVisible, true);
-        assert.equal(metrics.miniPillsGone, true);
+        assert.equal(metrics.floatingWidgetVisible, true, 'Floating side widget (.hc-dial) must be visible on mobile');
+        assert.equal(metrics.fabCallRemoved, true, 'Old #mob-fab-call pill must be removed');
+        assert.equal(metrics.fabOrderRemoved, true, 'Old #mob-fab-order pill must be removed');
+        assert.equal(metrics.supportChatVisible, true, 'Expert/Support chat card must be visible on Today');
+        assert.equal(metrics.teamChatVisible, true, 'Team/Group chat card must be visible on Today');
+        assert.equal(metrics.shortcutsEditVisible, true, 'Today shortcuts customizer button must be visible');
         assert.equal(metrics.bnavCount, 5);
         assert.ok(metrics.bnavMinHeight >= 44, `Bottom nav height ${metrics.bnavMinHeight} < 44px`);
+        await assertNoHorizontalOverflow(page, 'today:home');
+
+        // Floating widget opens radial menu and browser Back closes it cleanly
+        await page.click('.hc-dial');
+        await page.waitForSelector('.hc-dial-ov.on', { timeout: 5000 });
+        await page.goBack();
+        await page.waitForFunction(() => !document.querySelector('.hc-dial-ov.on'), { timeout: 5000 });
+
+        // Customize & reorder Today shortcuts and confirm persistence
+        await page.click('#today-edit-shortcuts');
+        await page.waitForSelector('#app-dialog[open].dialog-bottom-sheet .today-sc-editor', { timeout: 5000 });
+        await page.locator('#app-dialog [data-tsc-down]').first().click();
+        await page.click('#tsc-done');
+        await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 5000 });
+        const savedSc = await page.evaluate(() => JSON.parse(localStorage.getItem('emperor_today_shortcuts_v1') || '[]'));
+        assert.ok(Array.isArray(savedSc) && savedSc.length >= 2, 'Custom Today shortcuts must persist in localStorage');
+
+        // Foot-size measurement & pricing calculator tool opens from Today shortcut and calculates properly
+        await page.click('[data-today-act="foot-pricing"]');
+        await page.waitForSelector('#app-dialog[open] #fp-len-num', { timeout: 6000 });
+        await page.fill('#fp-len-num', '27');
+        const euText = await page.locator('#fp-eu-out').textContent();
+        assert.ok(euText && euText.trim().length > 0, 'Foot size EU result must render');
+        await page.click('#app-dialog [data-fp-tab="pricing"]');
+        await page.waitForSelector('#app-dialog #fp-final-price', { timeout: 5000 });
+        await assertNoHorizontalOverflow(page, 'foot-pricing-tool');
+        await page.click('#dialog-close-btn');
+        await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 5000 });
       });
 
       await t.test('2) Compact 3-column pin-able More bottom-sheet & browser Back closes dialog first', async () => {
@@ -239,6 +277,8 @@ test(
           const accCount = dlg?.querySelectorAll('details.more-group-acc').length || 0;
           const pinBtnH = Math.round(dlg?.querySelector('#more-pin-edit-btn')?.getBoundingClientRect().height || 0);
           const hasWidgetCfg = Boolean(dlg?.querySelector('#more-widget-cfg'));
+          const hasFootPricing = Boolean(dlg?.querySelector('#more-foot-pricing'));
+          const hasSoundToggle = Boolean(dlg?.querySelector('#more-sound-toggle'));
           const hasDupNewOrder = Boolean(dlg?.querySelector('[data-more-dial="new-order"]'));
           const hasDupNewCall = Boolean(dlg?.querySelector('[data-more-dial="new-call"]'));
           const hasNotes = Boolean(dlg?.querySelector('#more-notes'));
@@ -252,6 +292,8 @@ test(
             accCount,
             pinBtnH,
             hasWidgetCfg,
+            hasFootPricing,
+            hasSoundToggle,
             hasDupNewOrder,
             hasDupNewCall,
             hasNotes,
@@ -265,12 +307,14 @@ test(
         assert.equal(sheetCheck.favCount, 5, 'Expected 5 default pinned favorites');
         assert.ok(sheetCheck.accCount >= 2, 'Expected collapsible groups');
         assert.ok(sheetCheck.pinBtnH >= 44, `Pin edit button height ${sheetCheck.pinBtnH} < 44px`);
-        assert.equal(sheetCheck.hasWidgetCfg, false, 'Mobile More sheet must not include widget-cfg');
-        assert.equal(sheetCheck.hasDupNewOrder, false, 'More sheet must not duplicate new-order FAB');
-        assert.equal(sheetCheck.hasDupNewCall, false, 'More sheet must not duplicate new-call FAB');
-        assert.equal(sheetCheck.hasNotes, true, 'Notes shortcut migrated from side widget must exist');
-        assert.equal(sheetCheck.hasFlagged, true, 'Flagged shortcut migrated from side widget must exist');
-        assert.equal(sheetCheck.hasArchive, true, 'Archive shortcut migrated from side widget must exist');
+        assert.equal(sheetCheck.hasWidgetCfg, true, 'Mobile More sheet must include restored widget-cfg');
+        assert.equal(sheetCheck.hasFootPricing, true, 'Mobile More sheet must include foot-pricing calculator');
+        assert.equal(sheetCheck.hasSoundToggle, true, 'Mobile More sheet must include UI sound toggle');
+        assert.equal(sheetCheck.hasDupNewOrder, false, 'More sheet must not duplicate new-order');
+        assert.equal(sheetCheck.hasDupNewCall, false, 'More sheet must not duplicate new-call');
+        assert.equal(sheetCheck.hasNotes, true, 'Notes shortcut must exist');
+        assert.equal(sheetCheck.hasFlagged, true, 'Flagged shortcut must exist');
+        assert.equal(sheetCheck.hasArchive, true, 'Archive shortcut must exist');
         assert.equal(sheetCheck.bnavPackBadgeVisible, true, 'Live packing badge must show seeded unshipped order');
 
         // Enter pin edit mode and pin "parcels", then verify reset button height >= 44px
@@ -436,11 +480,21 @@ test(
           kebabH: Math.round(document.querySelector('#crm-kebab-btn')?.getBoundingClientRect().height || 0),
           tabCount: document.querySelectorAll('.mob-subtabs-4 .mob-stab').length,
           bodyTop: Math.round(document.querySelector('#crm-tab-body')?.getBoundingClientRect().top || 9999),
+          queueDropdownVisible: Boolean(
+            document.querySelector('#crm-queue-select') &&
+              getComputedStyle(document.querySelector('#crm-queue-select')).display !== 'none'
+          ),
         }));
         assert.ok(crmMetrics.newCallH >= 44, `CRM primary button height ${crmMetrics.newCallH} < 44px`);
         assert.ok(crmMetrics.kebabH >= 44, `CRM kebab height ${crmMetrics.kebabH} < 44px`);
         assert.equal(crmMetrics.tabCount, 4);
+        assert.equal(crmMetrics.queueDropdownVisible, true, 'CRM mobile queue dropdown (#crm-queue-select) must be visible');
         assert.ok(crmMetrics.bodyTop < 600, `CRM content should be visible on first screen (top=${crmMetrics.bodyTop})`);
+
+        // Switching CRM queue bucket via dropdown works cleanly
+        await page.selectOption('#crm-queue-select', 'reminder');
+        await page.waitForTimeout(100);
+        await assertNoHorizontalOverflow(page, 'crm:calls:reminder');
 
         await page.click('#crm-kebab-btn');
         assert.equal(await page.locator('#crm-kebab-menu.is-open').isVisible(), true);
@@ -456,7 +510,7 @@ test(
         await page.waitForTimeout(120);
         await assertNoHorizontalOverflow(page, 'crm:tastes');
 
-        // Customers: 1 primary button + kebab, compact shortcut strip, collapsible filter, 4-tab bar + More
+        // Customers: 1 primary button + kebab, mobile dropdowns for queue jump & segments, 4-tab bar + More
         await navMobileRoute(page, 'customers');
         await assertNoHorizontalOverflow(page, 'customers:list');
         const cusMetrics = await page.evaluate(() => ({
@@ -464,10 +518,15 @@ test(
           kebabH: Math.round(document.querySelector('#cus-kebab-btn')?.getBoundingClientRect().height || 0),
           fltH: Math.round(document.querySelector('#cus-flt-toggle')?.getBoundingClientRect().height || 0),
           listTop: Math.round(document.querySelector('#cus-list-container')?.getBoundingClientRect().top || 9999),
+          segDropdownVisible: Boolean(
+            document.querySelector('#cus-seg-select') &&
+              getComputedStyle(document.querySelector('#cus-seg-select')).display !== 'none'
+          ),
         }));
         assert.ok(cusMetrics.addBtnH >= 44, `Customers primary button height ${cusMetrics.addBtnH} < 44px`);
         assert.ok(cusMetrics.kebabH >= 44, `Customers kebab height ${cusMetrics.kebabH} < 44px`);
         assert.ok(cusMetrics.fltH >= 44, `Customers filter toggle height ${cusMetrics.fltH} < 44px`);
+        assert.equal(cusMetrics.segDropdownVisible, true, 'Customers segment dropdown (#cus-seg-select) must be visible on mobile');
         assert.ok(cusMetrics.listTop < 740, `Customers cards must be visible on first screen (top=${cusMetrics.listTop})`);
 
         await page.click('#cus-kebab-btn');
@@ -482,16 +541,26 @@ test(
         await page.waitForTimeout(120);
         await assertNoHorizontalOverflow(page, 'customers:report');
 
-        // Orders: 1 primary button (>=44px), kebab opens more-grid & Back closes it first
+        // Orders: 1 primary button (>=44px), mobile status & date dropdowns, kebab opens more-grid & Back closes it first
         await navMobileRoute(page, 'orders');
         await assertNoHorizontalOverflow(page, 'orders');
         const ordMetrics = await page.evaluate(() => ({
           manualH: Math.round(document.querySelector('#manualb')?.getBoundingClientRect().height || 0),
           moreH: Math.round(document.querySelector('#ord-more-btn')?.getBoundingClientRect().height || 0),
           listTop: Math.round(document.querySelector('#ord-list-area')?.getBoundingClientRect().top || 9999),
+          wfDropdownVisible: Boolean(
+            document.querySelector('#ord-mob-wf-select') &&
+              getComputedStyle(document.querySelector('#ord-mob-wf-select')).display !== 'none'
+          ),
+          dateDropdownVisible: Boolean(
+            document.querySelector('#ord-mob-date-select') &&
+              getComputedStyle(document.querySelector('#ord-mob-date-select')).display !== 'none'
+          ),
         }));
         assert.ok(ordMetrics.manualH >= 44, `Orders primary button height ${ordMetrics.manualH} < 44px`);
         assert.ok(ordMetrics.moreH >= 44, `Orders more button height ${ordMetrics.moreH} < 44px`);
+        assert.equal(ordMetrics.wfDropdownVisible, true, 'Orders workflow status dropdown must be visible on mobile');
+        assert.equal(ordMetrics.dateDropdownVisible, true, 'Orders date range dropdown must be visible on mobile');
         assert.ok(ordMetrics.listTop < 700, `Orders list must be visible on first screen (top=${ordMetrics.listTop})`);
         assert.equal(await page.locator('#ord-import-xlsx-btn').isVisible(), false);
         await page.click('#ord-more-btn');
@@ -551,7 +620,7 @@ test(
         }
       });
 
-      await t.test('5) Viewer RBAC on 360px hides quick-create FABs and restricted More menu destinations', async () => {
+      await t.test('5) Viewer RBAC on 360px hides quick-create shortcuts, chat cards, and restricted More destinations', async () => {
         const viewerCtx = await browser.newContext({
           viewport: { width: 360, height: 780 },
           hasTouch: true,
@@ -561,6 +630,9 @@ test(
         vPage.on('pageerror', (err) => pageErrors.push(err.message));
 
         await loginAs(vPage, baseUrl, 'viewer');
+        assert.equal(await vPage.locator('[data-today-act="new-order"]').count(), 0, 'Viewer must NOT see new-order shortcut');
+        assert.equal(await vPage.locator('#today-open-support-chat').count(), 0, 'Viewer must NOT see support chat card');
+        assert.equal(await vPage.locator('#today-open-team-chat').count(), 0, 'Viewer must NOT see team chat card');
 
         await openMoreSheet(vPage);
         for (const forbidden of ['accounting', 'customers', 'data', 'tools']) {

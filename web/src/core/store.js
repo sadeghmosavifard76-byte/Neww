@@ -75,8 +75,8 @@ function createDefaultTemplates() {
   return [
     {
       id: 'tpl_barcode',
-      title: 'اطلاع‌رسانی کد رهگیری پست',
-      body: 'سلام {name} عزیز 🌹\nسفارش شما ({code}) از «امپراطور چرم» با پست پیشتاز ارسال شد.\nکد رهگیری ۲۴ رقمی:\n{barcode}\nپیگیری مستقیم:\nhttps://tracking.post.ir/?id={barcode}',
+      title: 'اطلاع‌رسانی کد رهگیری ارسال',
+      body: 'سلام {name} عزیز 🌹\nسفارش شما ({code}) از «امپراطور چرم» با «{carrier}» ارسال شد.\nکد رهگیری:\n{barcode}\nلینک پیگیری:\n{trackUrl}',
     },
     {
       id: 'tpl_confirm',

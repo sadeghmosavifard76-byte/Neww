@@ -215,9 +215,23 @@ export function renderMobileMoreSheet(
         }
         ctx.actions.openOrdersFiltered?.({ showArchived: true });
       });
+      body.querySelector('#more-foot-pricing')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openFootPricing?.('foot');
+      });
       body.querySelector('#more-widget-cfg')?.addEventListener('click', () => {
         close();
         ctx.actions.openWidgetSettings('icons');
+      });
+      body.querySelector('#more-sound-toggle')?.addEventListener('click', async () => {
+        try {
+          const mod = await import('./soundFx.js');
+          const next = mod.toggleSoundEnabled();
+          showToast(next ? '🔊 صدای تعاملی دکمه‌ها و منوها روشن شد.' : '🔇 صدای دکمه‌ها خاموش شد.', 'ok');
+        } catch {
+          // ignore
+        }
+        close();
       });
       body.querySelector('#more-theme-toggle')?.addEventListener('click', () => {
         store.update((s) => {

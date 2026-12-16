@@ -759,17 +759,14 @@
   }
   .main-content {
     padding: 10px;
-    padding-bottom: calc(144px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
     overflow-x: clip;
   }
   .view-container {
     gap: 10px;
   }
   .app-footer {
-    padding-bottom: calc(144px + env(safe-area-inset-bottom, 0px));
-  }
-  #um-widget {
-    display: none;
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   }
   .bottom-nav {
     position: fixed;
@@ -888,13 +885,14 @@
   [data-theme="dark"] .bnav-item.bnav-menu-plus {
     color: var(--gold);
   }
-  /* دکمه‌ی + قدیمی و نوار لینک پنهان می‌ماند؛ ویجت شناور روی گوشی نمایش داده می‌شود */
+  /* Remove mobile mini call/order pills — user restored the customizable floating side widget (.hc-dial) */
+  .mob-mini-fabs,
   .quick-dial-wrap,
   .ws-link-strip {
     display: none !important;
   }
   .toast-stack {
-    bottom: calc(128px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
     right: 12px;
   }
   /* Mobile Bottom Sheet Dialog (الگوی شیت پایینی مرجع) */
@@ -939,6 +937,12 @@
 @media (prefers-reduced-motion: reduce) {
   .app-dialog.dialog-bottom-sheet {
     animation: none;
+  }
+}
+
+@media (min-width: 781px) {
+  .mob-mini-fabs {
+    display: none !important;
   }
 }
 
@@ -1043,10 +1047,3 @@
   padding: 14px;
 }
 
-
-/* نسخه‌ی گوشی: هدر کم‌ارتفاع، بدون لوگوی تکراری */
-@media (max-width: 600px) {
-  .topbar .brand-badge,
-  .topbar .brand-sub { display: none; }
-  .topbar { padding-top: 4px; padding-bottom: 4px; min-height: 0; }
-}

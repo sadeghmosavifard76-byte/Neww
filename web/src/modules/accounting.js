@@ -32,6 +32,10 @@ import {
   EXPENSE_CATEGORIES,
   RETURN_REASONS,
   PRODUCT_CATEGORIES,
+  DEFAULT_ACCOUNT_CHANNELS,
+  SETTLE_CYCLES,
+  Fees,
+  getLatestScheduleFeeBp,
 } from '../core/accountingEngine.js';
 import {
   renderReceivablesTab,
@@ -1078,6 +1082,10 @@ function renderSummaryTab(container, shared) {
   const displayFinalProfit = uiState.deductCommission
     ? summary.finalProfit - periodSellerComm
     : summary.finalProfit;
+  const canApproveDelegations = Boolean(role?.isAdmin || role?.role === 'admin' || hasPermission(role, 'acc.edit'));
+  const pendingDelegations = canApproveDelegations ? accRepo.listPendingDelegatedApprovals() : { pendingSubmissions: [], pendingAccessApprovals: [] };
+  const pendingSubCount = pendingDelegations.pendingSubmissions.length;
+  const pendingAccCount = pendingDelegations.pendingAccessApprovals.length;
 
   container.innerHTML = `
     <!-- سربرگ چاپ A4 -->
@@ -1118,6 +1126,49 @@ function renderSummaryTab(container, shared) {
         </label>
       </div>
     </div>
+
+    ${
+      pendingSubCount > 0 || pendingAccCount > 0
+        ? `<div class="panel pad-sm no-print stack gap-xs" id="acc-delegation-approvals-panel">
+             <div class="toolbar justify-between">
+               <strong>⏳ تاییدیه‌های منتظر حسابدار (${faNumber(pendingSubCount + pendingAccCount)})</strong>
+               <span class="pill pill-warn">${faNumber(pendingSubCount)} رسید/نتیجه · ${faNumber(pendingAccCount)} درخواست دسترسی</span>
+             </div>
+             ${pendingDelegations.pendingAccessApprovals
+               .map(
+                 (d) => `<div class="toolbar justify-between small rem-due-card is-warn">
+                   <div class="min-w-0">
+                     <strong>🔑 درخواست دسترسی موقت: ${esc(d.title || d.scope?.refId)}</strong>
+                     <div class="muted">همکار: ${esc(d.assigneeName || d.assigneeId)} · پیشنهاد از: ${esc(d.grantedBy)}</div>
+                   </div>
+                   <div class="toolbar gap-xs">
+                     <button type="button" class="btn btn-xs btn-primary" data-acc-del-activate="${esc(d.id)}">✓ تأیید دسترسی</button>
+                     <button type="button" class="btn btn-xs btn-danger" data-acc-del-revoke="${esc(d.id)}">✕ رد</button>
+                   </div>
+                 </div>`
+               )
+               .join('')}
+             ${pendingDelegations.pendingSubmissions
+               .map((d) => {
+                 const sub = d.pendingSubmission;
+                 return `<div class="toolbar justify-between small rem-due-card is-info">
+                   <div class="min-w-0">
+                     <strong>🧾 نتیجه ثبت‌شده: ${esc(d.title || d.scope?.refId)}</strong>
+                     <div class="muted">
+                       همکار: ${esc(sub.submittedBy)}
+                       ${sub.amount > 0 ? ` · مبلغ: <strong>${esc(fmt(sub.amount, masked))}</strong>` : ''}
+                       ${sub.note ? ` · ${esc(sub.note)}` : ''}
+                     </div>
+                   </div>
+                   <div class="toolbar gap-xs">
+                     <button type="button" class="btn btn-xs btn-primary" data-acc-del-review="${esc(d.id)}">🧾 بررسی و تأیید حسابدار</button>
+                   </div>
+                 </div>`;
+               })
+               .join('')}
+           </div>`
+        : ''
+    }
 
     <div class="tools-stack analytics-acc-stack">
       <details class="tool-acc">
@@ -1342,6 +1393,43 @@ function renderSummaryTab(container, shared) {
       </details>
     </div>
   `;
+
+  container.querySelectorAll('[data-acc-del-activate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      try {
+        accRepo.approveDelegation(btn.dataset.accDelActivate, { roleState: role, actor });
+        showToast('دسترسی موقت واگذاری فعال شد.', 'ok');
+      } catch (err) {
+        showToast(err?.message || 'خطا در فعال‌سازی', 'bad');
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-acc-del-revoke]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      try {
+        accRepo.revokeDelegation(btn.dataset.accDelRevoke, { roleState: role, actor, reason: 'رد درخواست دسترسی' });
+        showToast('درخواست واگذاری رد شد.', 'info');
+      } catch (err) {
+        showToast(err?.message || 'خطا در لغو', 'bad');
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-acc-del-review]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = (accData.delegations || []).find((x) => x.id === btn.dataset.accDelReview);
+      if (!target) return;
+      import('./delegationModal.js')
+        .then((m) =>
+          m.openDelegationReviewModal({
+            delegation: target,
+            store: ctx.store,
+          })
+        )
+        .catch(() => showToast('خطا در باز کردن پنجره بررسی.', 'bad'));
+    });
+  });
 
   container.querySelector('#sum-deduct-comm')?.addEventListener('change', (e) => {
     uiState.deductCommission = e.target.checked;
@@ -2058,63 +2146,163 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
 }
 
 /* ============================================================================
- * زیرتب ۹: تنظیمات حسابداری (بیس‌پوینت) + پشتیبان امضادار/رمزدار
+ * زیرتب ۹: تنظیمات حسابداری (حساب‌های پیش‌فرض + کارمزدهای بازه‌ای + نرخ‌ها + پشتیبان)
  * ============================================================================ */
 
-function renderSettingsTab(container, { ctx, accData, summary, role, actor }) {
+let selectedFeePlatformKey = 'snap';
+
+function renderSettingsTab(container, { ctx, state, accData, omMap, summary, role, actor, masked }) {
   const s = accData.settings;
   const canSet = hasPermission(role, 'acc.set');
   const canBackup = hasPermission(role, 'acc.backup');
+  const activeAccounts = (accData.accounts || []).filter((a) => a && !a.deletedAt && a.active !== false);
+  const activePlatforms = (accData.platformConfigs || []).filter((p) => p && !p.deletedAt);
+  if (!activePlatforms.some((p) => p.key === selectedFeePlatformKey) && activePlatforms.length) {
+    selectedFeePlatformKey = activePlatforms[0].key;
+  }
+  const activePlat = activePlatforms.find((p) => p.key === selectedFeePlatformKey) || activePlatforms[0] || null;
+  const currentSchedule = Array.isArray(activePlat?.feeSchedule) ? activePlat.feeSchedule : [];
+  const ordersList = state?.orders || [];
+  const rangeCounts = activePlat
+    ? Fees.countOrdersByRange(ordersList, omMap, activePlat.key, currentSchedule)
+    : { counts: new Map(), unmatchedCount: 0 };
+
   const customSellersText = Object.entries(s.commission?.bySeller || {})
     .map(([k, bp]) => `${k}:${Money.bpToPct(bp)}`)
     .join('\n');
 
+  const renderAccOptions = (selectedId) =>
+    activeAccounts
+      .map(
+        (a) =>
+          `<option value="${esc(a.id)}" ${selectedId === a.id ? 'selected' : ''}>${esc(a.name)}${a.last4 ? ` (****${faNumber(a.last4)})` : ''}</option>`
+      )
+      .join('');
+
+  const cycleLabel = (c) => (c === 'monthly' ? 'ماهانه' : c === 'both' ? 'هفتگی و ماهانه' : 'هفتگی');
+
   container.innerHTML = `
+    <div class="panel">
+      <div class="panel-header">
+        <h3>📅 جدول کارمزدهای بازه‌ای پلتفرم‌ها و پوز</h3>
+        <div class="toolbar">
+          ${canSet ? '<button type="button" class="btn btn-sm" id="acc-add-plat-btn">＋ پلتفرم قسطی جدید</button>' : ''}
+          ${canSet && activePlat ? '<button type="button" class="btn btn-primary btn-sm" id="acc-add-fee-range-btn">＋ افزودن بازه کارمزد</button>' : ''}
+        </div>
+      </div>
+
+      <div class="toolbar mb-2">
+        ${activePlatforms
+          .map(
+            (p) => `<button type="button" class="btn btn-sm ${p.key === activePlat?.key ? 'btn-primary' : ''}" data-fee-plat="${esc(p.key)}">
+              ${esc(p.label)} (${Money.formatPctFromBp(getLatestScheduleFeeBp(p.feeSchedule, p.feeBp))})
+            </button>`
+          )
+          .join('')}
+      </div>
+
+      ${
+        activePlat
+          ? `
+            <div class="small muted mb-2">
+              پلتفرم/کانال: <strong>${esc(activePlat.label)}</strong>
+              · چرخه تسویه: <strong>${esc(cycleLabel(activePlat.settleCycle))}</strong>
+              · کارمزد هر سفارش بر اساس <strong>تاریخ فروش سفارش</strong> محاسبه می‌شود.
+              ${rangeCounts.unmatchedCount > 0 ? ` · <span class="warn-text">⚠️ ${faNumber(rangeCounts.unmatchedCount)} سفارش خارج از بازه‌های تعریف‌شده (تخمینی)</span>` : ''}
+            </div>
+            ${
+              isMobileViewport()
+                ? currentSchedule.length
+                  ? `<div class="u-card-grid">
+                      ${currentSchedule
+                        .map((r) => {
+                          const cnt = rangeCounts.counts.get(r.id) || 0;
+                          return renderEntityCard({
+                            tone: r.toDate ? 'muted' : 'info',
+                            titleHtml: `<span class="ltr">${esc(r.fromDate)}</span> تا ${r.toDate ? `<span class="ltr">${esc(r.toDate)}</span>` : 'اکنون'}`,
+                            statusHtml: `<span class="pill ${r.toDate ? 'pill-muted' : 'pill-info'}">${r.toDate ? 'بسته‌شده' : 'باز تا اکنون'}</span>`,
+                            metaItems: [
+                              `<span>📦 ${faNumber(cnt)} سفارش</span>`,
+                              r.note ? `<span>📝 ${esc(r.note)}</span>` : '',
+                            ],
+                            financeHtml: `<strong>${Money.formatPctFromBp(r.feeBp)}</strong>`,
+                            actionsHtml: canSet
+                              ? `<div class="toolbar gap-xs">
+                                   <button type="button" class="btn btn-sm" data-fee-edit="${esc(r.id)}">✏️ ویرایش</button>
+                                   ${currentSchedule.length > 1 ? `<button type="button" class="btn btn-sm btn-danger" data-fee-del="${esc(r.id)}">🗑️ حذف</button>` : ''}
+                                 </div>`
+                              : '',
+                          });
+                        })
+                        .join('')}
+                    </div>`
+                  : '<div class="empty-state">بازه‌ای ثبت نشده است.</div>'
+                : `<div class="table-wrap acc-desk-table">
+                    <table class="u-list-table">
+                      <thead>
+                        <tr>
+                          <th>از تاریخ (شمسی)</th>
+                          <th>تا تاریخ</th>
+                          <th>نرخ کارمزد</th>
+                          <th>سفارش مشمول</th>
+                          <th>یادداشت</th>
+                          ${canSet ? '<th>عملیات</th>' : ''}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${
+                          currentSchedule.length
+                            ? currentSchedule
+                                .map((r) => {
+                                  const cnt = rangeCounts.counts.get(r.id) || 0;
+                                  return `<tr>
+                                    <td class="ltr">${esc(r.fromDate)}</td>
+                                    <td class="ltr">${r.toDate ? esc(r.toDate) : '<span class="pill pill-info">باز تا اکنون</span>'}</td>
+                                    <td><strong>${Money.formatPctFromBp(r.feeBp)}</strong></td>
+                                    <td><span class="pill pill-muted">${faNumber(cnt)} سفارش</span></td>
+                                    <td class="small muted">${esc(r.note || '—')}</td>
+                                    ${
+                                      canSet
+                                        ? `<td>
+                                             <div class="toolbar">
+                                               <button type="button" class="btn btn-sm" data-fee-edit="${esc(r.id)}">✏️</button>
+                                               ${currentSchedule.length > 1 ? `<button type="button" class="btn btn-sm" data-fee-del="${esc(r.id)}">🗑️</button>` : ''}
+                                             </div>
+                                           </td>`
+                                        : ''
+                                    }
+                                  </tr>`;
+                                })
+                                .join('')
+                            : '<tr><td colspan="6" class="empty-state">بازه‌ای ثبت نشده است.</td></tr>'
+                        }
+                      </tbody>
+                    </table>
+                  </div>`
+            }
+          `
+          : '<div class="empty-state">پلتفرمی تعریف نشده است.</div>'
+      }
+    </div>
+
     <div class="two-col">
       <div class="panel">
         <div class="panel-header">
-          <h3>⚙️ تنظیمات مالی و نرخ‌ها (ذخیره دقیق به بیس‌پوینت)</h3>
-          <span class="pill pill-info">بهای خرید خودکار فعلی: ${Money.formatPctFromBp(summary.autoApproxBp)}</span>
+          <h3>🏦 حساب‌های پیش‌فرض هر کانال</h3>
+          <span class="pill pill-info">بدون هاردکد</span>
         </div>
-        <form id="acc-set-form" class="view-container gap-sm">
+        <form id="acc-defacc-form" class="view-container gap-sm">
           <div class="form-grid-2">
-            <div class="field"><label for="as-snap">کمیسیون اسنپ‌پی (٪)</label><input class="input ltr" id="as-snap" value="${Money.bpToPct(s.pct.snap)}" /></div>
-            <div class="field"><label for="as-digi">کمیسیون دیجی‌پی (٪)</label><input class="input ltr" id="as-digi" value="${Money.bpToPct(s.pct.digi)}" /></div>
-            <div class="field"><label for="as-torob">کمیسیون ترب‌پی (٪)</label><input class="input ltr" id="as-torob" value="${Money.bpToPct(s.pct.torob)}" /></div>
-            <div class="field"><label for="as-cash">کارمزد نقد / کارت / درگاه (٪)</label><input class="input ltr" id="as-cash" value="${Money.bpToPct(s.pct.cash)}" /></div>
-            <div class="field"><label for="as-other">کمیسیون سایر (٪)</label><input class="input ltr" id="as-other" value="${Money.bpToPct(s.pct.other)}" /></div>
-            <div class="field"><label for="as-vat">ارزش افزوده جداگانه (٪ · اختیاری)</label><input class="input ltr" id="as-vat" value="${Money.bpToPct(s.pct.vat)}" /></div>
-            <div class="field"><label for="as-tax">مالیات حدودی (٪)</label><input class="input ltr" id="as-tax" value="${Money.bpToPct(s.pct.tax)}" /></div>
-            <div class="field">
-              <label for="as-taxon">مبنای مالیات</label>
-              <select class="select" id="as-taxon">
-                <option value="profit" ${s.taxOn === 'profit' ? 'selected' : ''}>بر مبنای سود</option>
-                <option value="sales" ${s.taxOn === 'sales' ? 'selected' : ''}>بر مبنای مبلغ فروش</option>
-              </select>
-            </div>
-            <div class="field"><label for="as-bp">بهای خرید تقریبی (٪ · ۰ = خودکار از ≥۱۰ سفارش)</label><input class="input ltr" id="as-bp" value="${Money.bpToPct(s.bpApprox)}" /></div>
-            <div class="field"><label for="as-eship">ارسال + بسته‌بندی تقریبی هر سفارش (تومان)</label><input class="input ltr" id="as-eship" value="${s.eShip || 0}" /></div>
-            <div class="field"><label for="as-comm">پورسانت پیش‌فرض فروشنده (٪)</label><input class="input ltr" id="as-comm" value="${Money.bpToPct(s.commission?.defaultBp ?? 500)}" /></div>
-            <div class="field">
-              <label for="as-common">مبنای پورسانت</label>
-              <select class="select" id="as-common">
-                <option value="sales" ${s.commissionOn === 'sales' ? 'selected' : ''}>بر مبنای فروش خالص</option>
-                <option value="profit" ${s.commissionOn === 'profit' ? 'selected' : ''}>بر مبنای سود</option>
-              </select>
-            </div>
-            <div class="field"><label for="as-cfloor">کف پورسانت ماهانه (تومان)</label><input class="input ltr" id="as-cfloor" value="${s.commission?.floor || 0}" /></div>
-            <div class="field"><label for="as-ccap">سقف پورسانت ماهانه (تومان · ۰=نامحدود)</label><input class="input ltr" id="as-ccap" value="${s.commission?.cap || 0}" /></div>
-            <div class="field"><label for="as-minm">حداقل حاشیه سود مجاز هشدار (٪)</label><input class="input ltr" id="as-minm" value="${Money.bpToPct(s.minMarginBp ?? 1800)}" /></div>
-            <div class="field"><label for="as-fystart">شروع سال مالی (ماه/روز)</label><input class="input ltr" id="as-fystart" value="${esc(s.fyStart || '01/01')}" /></div>
-            <div class="field"><label for="as-idle">قفل خودکار بی‌کاری حسابداری (دقیقه · ۰=خاموش)</label><input class="input ltr" id="as-idle" value="${s.idleLockMinutes ?? 15}" /></div>
+            ${DEFAULT_ACCOUNT_CHANNELS.map(
+              (ch) => `<div class="field">
+                <label for="defacc-${esc(ch.key)}">${esc(ch.label)}</label>
+                <select class="select" id="defacc-${esc(ch.key)}">
+                  ${renderAccOptions(s.defaultAccounts?.[ch.key] || '')}
+                </select>
+              </div>`
+            ).join('')}
           </div>
-
-          <div class="field">
-            <label for="as-byseller">پورسانت اختصاصی هر فروشنده (هر خط: نام:درصد — مثال: فرشته:6)</label>
-            <textarea class="textarea" id="as-byseller" rows="2">${esc(customSellersText)}</textarea>
-          </div>
-
-          ${canSet ? '<div class="toolbar justify-end"><button type="submit" class="btn btn-primary">ذخیره تنظیمات مالی</button></div>' : '<div class="small muted">مجوز تغییر تنظیمات (acc.set) ندارید.</div>'}
+          ${canSet ? '<div class="toolbar justify-end"><button type="submit" class="btn btn-primary btn-sm">ذخیره حساب‌های پیش‌فرض</button></div>' : ''}
         </form>
       </div>
 
@@ -2122,7 +2310,7 @@ function renderSettingsTab(container, { ctx, accData, summary, role, actor }) {
         <div class="panel-header"><h3>💾 پشتیبان‌گیری و بازیابی حسابداری</h3></div>
         <div class="view-container gap-sm">
           <p class="small muted">
-            پشتیبان‌گیری امضادار و رمزگذاری‌شده حسابداری همراه با سایر پشتیبان‌ها در بخش <strong>«پشتیبان و سرور»</strong> قرار دارد.
+            پشتیبان‌گیری امضادار و رمزگذاری‌شده حسابداری (نسخه ۶ شامل حساب‌ها، جدول کارمزدها و دفتر نقدی) در بخش <strong>«پشتیبان و سرور»</strong> قرار دارد.
           </p>
           ${
             canBackup
@@ -2132,16 +2320,281 @@ function renderSettingsTab(container, { ctx, accData, summary, role, actor }) {
         </div>
       </div>
     </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <h3>⚙️ تنظیمات مالی و نرخ‌های عمومی (ذخیره دقیق به بیس‌پوینت)</h3>
+        <span class="pill pill-info">بهای خرید خودکار فعلی: ${Money.formatPctFromBp(summary.autoApproxBp)}</span>
+      </div>
+      <form id="acc-set-form" class="view-container gap-sm">
+        <div class="form-grid-2">
+          <div class="field"><label for="as-other">کمیسیون سایر کانال‌ها (٪)</label><input class="input ltr" id="as-other" value="${Money.bpToPct(s.pct.other)}" /></div>
+          <div class="field"><label for="as-vat">ارزش افزوده جداگانه (٪ · اختیاری)</label><input class="input ltr" id="as-vat" value="${Money.bpToPct(s.pct.vat)}" /></div>
+          <div class="field"><label for="as-tax">مالیات حدودی (٪)</label><input class="input ltr" id="as-tax" value="${Money.bpToPct(s.pct.tax)}" /></div>
+          <div class="field">
+            <label for="as-taxon">مبنای مالیات</label>
+            <select class="select" id="as-taxon">
+              <option value="profit" ${s.taxOn === 'profit' ? 'selected' : ''}>بر مبنای سود</option>
+              <option value="sales" ${s.taxOn === 'sales' ? 'selected' : ''}>بر مبنای مبلغ فروش</option>
+            </select>
+          </div>
+          <div class="field"><label for="as-bp">بهای خرید تقریبی (٪ · ۰ = خودکار از ≥۱۰ سفارش)</label><input class="input ltr" id="as-bp" value="${Money.bpToPct(s.bpApprox)}" /></div>
+          <div class="field"><label for="as-eship">ارسال + بسته‌بندی تقریبی هر سفارش (تومان)</label><input class="input ltr" id="as-eship" value="${s.eShip || 0}" /></div>
+          <div class="field"><label for="as-comm">پورسانت پیش‌فرض فروشنده (٪)</label><input class="input ltr" id="as-comm" value="${Money.bpToPct(s.commission?.defaultBp ?? 500)}" /></div>
+          <div class="field">
+            <label for="as-common">مبنای پورسانت</label>
+            <select class="select" id="as-common">
+              <option value="sales" ${s.commissionOn === 'sales' ? 'selected' : ''}>بر مبنای فروش خالص</option>
+              <option value="profit" ${s.commissionOn === 'profit' ? 'selected' : ''}>بر مبنای سود</option>
+            </select>
+          </div>
+          <div class="field"><label for="as-cfloor">کف پورسانت ماهانه (تومان)</label><input class="input ltr" id="as-cfloor" value="${s.commission?.floor || 0}" /></div>
+          <div class="field"><label for="as-ccap">سقف پورسانت ماهانه (تومان · ۰=نامحدود)</label><input class="input ltr" id="as-ccap" value="${s.commission?.cap || 0}" /></div>
+          <div class="field"><label for="as-minm">حداقل حاشیه سود مجاز هشدار (٪)</label><input class="input ltr" id="as-minm" value="${Money.bpToPct(s.minMarginBp ?? 1800)}" /></div>
+          <div class="field"><label for="as-fystart">شروع سال مالی (ماه/روز)</label><input class="input ltr" id="as-fystart" value="${esc(s.fyStart || '01/01')}" /></div>
+          <div class="field"><label for="as-idle">قفل خودکار بی‌کاری حسابداری (دقیقه · ۰=خاموش)</label><input class="input ltr" id="as-idle" value="${s.idleLockMinutes ?? 15}" /></div>
+        </div>
+
+        <div class="field">
+          <label for="as-byseller">پورسانت اختصاصی هر فروشنده (هر خط: نام:درصد — مثال: فرشته:6)</label>
+          <textarea class="textarea" id="as-byseller" rows="2">${esc(customSellersText)}</textarea>
+        </div>
+
+        ${canSet ? '<div class="toolbar justify-end"><button type="submit" class="btn btn-primary">ذخیره تنظیمات مالی</button></div>' : '<div class="small muted">مجوز تغییر تنظیمات (acc.set) ندارید.</div>'}
+      </form>
+    </div>
   `;
 
+  container.querySelectorAll('[data-fee-plat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedFeePlatformKey = btn.dataset.feePlat || 'snap';
+      renderSettingsTab(container, { ctx, state, accData, omMap, summary, role, actor, masked });
+    });
+  });
+
+  const openFeeRangeDialog = (editingRange = null) => {
+    if (!activePlat) return;
+    const isEdit = Boolean(editingRange);
+    openDialog({
+      title: isEdit ? `ویرایش بازه کارمزد · ${activePlat.label}` : `افزودن بازه کارمزد · ${activePlat.label}`,
+      bottomSheet: true,
+      html: `
+        <form id="fee-range-form" class="view-container gap-sm">
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="fr-from">از تاریخ (شمسی) *</label>
+              <input class="input ltr" id="fr-from" value="${esc(editingRange?.fromDate || toJalaliISO())}" placeholder="1405/06/01" required />
+            </div>
+            <div class="field">
+              <label for="fr-to">تا تاریخ (شمسی · خالی = باز تا اکنون)</label>
+              <input class="input ltr" id="fr-to" value="${esc(editingRange?.toDate || '')}" placeholder="مثلاً 1405/05/31" />
+            </div>
+            <div class="field">
+              <label for="fr-pct">نرخ کارمزد (درصد، مثلاً 11 یا 9.5) *</label>
+              <input class="input ltr" id="fr-pct" value="${editingRange ? Money.bpToPct(editingRange.feeBp) : Money.bpToPct(activePlat.feeBp)}" required />
+            </div>
+            <div class="field">
+              <label for="fr-note">توضیح / دلیل تغییر</label>
+              <input class="input" id="fr-note" value="${esc(editingRange?.note || '')}" placeholder="مثلاً قرارداد جدید فصل پاییز" />
+            </div>
+          </div>
+          <div id="fr-impact-preview" class="small muted">در حال محاسبه پیش‌نمایش اثر تغییر...</div>
+          <div class="toolbar justify-end">
+            <button type="submit" class="btn btn-primary">${isEdit ? 'ذخیره تغییرات بازه' : 'افزودن و ذخیره بازه'}</button>
+          </div>
+        </form>
+      `,
+      onMount(body, close) {
+        const previewBox = body.querySelector('#fr-impact-preview');
+        const buildCandidate = () => {
+          const pctRes = Money.pctToBp(body.querySelector('#fr-pct').value);
+          if (!pctRes.ok) return { ok: false, error: pctRes.error };
+          const row = {
+            id: editingRange?.id || `fs_${activePlat.key}_${Date.now()}`,
+            fromDate: body.querySelector('#fr-from').value.trim(),
+            toDate: body.querySelector('#fr-to').value.trim() || null,
+            feeBp: pctRes.value,
+            note: body.querySelector('#fr-note').value.trim(),
+          };
+          const nextSchedule = isEdit
+            ? currentSchedule.map((r) => (r.id === editingRange.id ? row : r))
+            : [...currentSchedule, row];
+          const valid = Fees.validateFeeSchedule(nextSchedule);
+          if (!valid.ok) return { ok: false, error: valid.error };
+          return { ok: true, schedule: valid.value };
+        };
+
+        const refreshPreview = () => {
+          if (!previewBox) return;
+          const cand = buildCandidate();
+          if (!cand.ok) {
+            previewBox.innerHTML = `<span class="bad-text">⚠️ ${esc(cand.error)}</span>`;
+            return;
+          }
+          const closedHits = Fees.findClosedMonthsIntersectingChange(currentSchedule, cand.schedule, accData.periods);
+          const impact = Calc.previewFeeScheduleImpact(ordersList, accData, omMap, activePlat.key, cand.schedule);
+          const fmtSigned = (v) => `${v > 0 ? '+' : ''}${Money.format(v, { masked })}`;
+          previewBox.innerHTML = `
+            <div>
+              <strong>پیش‌نمایش اثر پیش از ذخیره:</strong>
+              مشمول <strong>${faNumber(impact.affectedOrdersCount)}</strong> سفارش (${faNumber(impact.changedOrdersCount)} سفارش تغییر می‌کند)
+              · تغییر کمیسیون: <strong class="toman-amt">${esc(fmtSigned(impact.commissionDelta))}</strong>
+              · تغییر سود: <strong class="toman-amt ${impact.profitDelta >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmtSigned(impact.profitDelta))}</strong>
+              ${activePlat.isInstallment !== false ? `· تغییر مطالبات: <strong class="toman-amt">${esc(fmtSigned(impact.receivableDelta))}</strong>` : ''}
+            </div>
+            ${
+              closedHits.length
+                ? `<div class="warn-text mt-1">🔒 توجه: این تغییر با ماه بسته‌شده‌ی ${esc(closedHits.join('، '))} تداخل دارد و نیازمند مجوز بازگشایی دوره است.</div>`
+                : ''
+            }
+          `;
+        };
+
+        ['#fr-from', '#fr-to', '#fr-pct'].forEach((sel) => {
+          body.querySelector(sel)?.addEventListener('input', refreshPreview);
+        });
+        refreshPreview();
+
+        let submitting = false;
+        body.querySelector('#fee-range-form')?.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          if (submitting) return;
+          const cand = buildCandidate();
+          if (!cand.ok) {
+            showToast(cand.error, 'bad');
+            return;
+          }
+          submitting = true;
+          try {
+            accRepo.savePlatformFeeSchedule(activePlat.key, cand.schedule, {
+              expectedVersion: activePlat.version,
+              actor,
+              role,
+            });
+            showToast('جدول کارمزد با موفقیت ذخیره شد.', 'ok');
+            close();
+          } catch (err) {
+            submitting = false;
+            showToast(err.message, 'bad');
+          }
+        });
+      },
+    });
+  };
+
   if (canSet) {
+    container.querySelector('#acc-add-fee-range-btn')?.addEventListener('click', () => openFeeRangeDialog(null));
+
+    container.querySelectorAll('[data-fee-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hit = currentSchedule.find((r) => r.id === btn.dataset.feeEdit);
+        if (hit) openFeeRangeDialog(hit);
+      });
+    });
+
+    container.querySelectorAll('[data-fee-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!activePlat || currentSchedule.length <= 1) return;
+        const targetRange = currentSchedule.find((r) => r.id === btn.dataset.feeDel);
+        if (!targetRange) return;
+        const nextSchedule = currentSchedule.filter((r) => r.id !== targetRange.id);
+        const impact = Calc.previewFeeScheduleImpact(ordersList, accData, omMap, activePlat.key, nextSchedule);
+        openDialog({
+          title: `حذف بازه کارمزد · ${activePlat.label}`,
+          bottomSheet: true,
+          html: `
+            <form id="fee-del-confirm-form" class="view-container gap-sm">
+              <div class="small">آیا بازه <strong>${esc(targetRange.fromDate)}</strong> تا <strong>${esc(targetRange.toDate || 'اکنون')}</strong> (${Money.formatPctFromBp(targetRange.feeBp)}) حذف شود؟</div>
+              <div class="small muted">اثر بر سود: <strong class="toman-amt">${esc(Money.format(impact.profitDelta, { masked }))}</strong> · تعداد سفارش‌های متأثر: <strong>${faNumber(impact.changedOrdersCount)}</strong></div>
+              <div class="toolbar justify-end"><button type="submit" class="btn btn-primary">تأیید و حذف بازه</button></div>
+            </form>
+          `,
+          onMount(body, close) {
+            body.querySelector('#fee-del-confirm-form')?.addEventListener('submit', (ev) => {
+              ev.preventDefault();
+              try {
+                accRepo.savePlatformFeeSchedule(activePlat.key, nextSchedule, {
+                  expectedVersion: activePlat.version,
+                  actor,
+                  role,
+                });
+                showToast('بازه کارمزد حذف شد.', 'ok');
+                close();
+              } catch (err) {
+                showToast(err.message, 'bad');
+              }
+            });
+          },
+        });
+      });
+    });
+
+    container.querySelector('#acc-add-plat-btn')?.addEventListener('click', () => {
+      openDialog({
+        title: 'افزودن پلتفرم اقساطی جدید',
+        bottomSheet: true,
+        html: `
+          <form id="new-plat-form" class="view-container gap-sm">
+            <div class="form-grid-2">
+              <div class="field"><label for="np-key">کلید انگلیسی (مثال: azki / tara) *</label><input class="input ltr" id="np-key" placeholder="azki" required /></div>
+              <div class="field"><label for="np-label">نام نمایشی پلتفرم *</label><input class="input" id="np-label" placeholder="ازکی‌وام" required /></div>
+              <div class="field"><label for="np-fee">کارمزد فعلی (درصد) *</label><input class="input ltr" id="np-fee" value="8" required /></div>
+              <div class="field">
+                <label for="np-cycle">چرخه تسویه</label>
+                <select class="select" id="np-cycle">
+                  ${SETTLE_CYCLES.map((c) => `<option value="${esc(c)}">${esc(cycleLabel(c))}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="np-acc">حساب مقصد پیش‌فرض</label>
+                <select class="select" id="np-acc">${renderAccOptions('')}</select>
+              </div>
+            </div>
+            <div class="toolbar justify-end"><button type="submit" class="btn btn-primary">ذخیره پلتفرم جدید</button></div>
+          </form>
+        `,
+        onMount(body, close) {
+          body.querySelector('#new-plat-form')?.addEventListener('submit', (ev) => {
+            ev.preventDefault();
+            const feeRes = Money.pctToBp(body.querySelector('#np-fee').value);
+            if (!feeRes.ok) return showToast(feeRes.error, 'bad');
+            try {
+              const saved = accRepo.savePlatformConfig(
+                {
+                  key: body.querySelector('#np-key').value.trim(),
+                  label: body.querySelector('#np-label').value.trim(),
+                  feeBp: feeRes.value,
+                  settleCycle: body.querySelector('#np-cycle').value,
+                  defaultAccountId: body.querySelector('#np-acc').value,
+                  isInstallment: true,
+                },
+                { actor, role }
+              );
+              selectedFeePlatformKey = saved.key;
+              showToast(`پلتفرم «${saved.label}» اضافه شد.`, 'ok');
+              close();
+            } catch (err) {
+              showToast(err.message, 'bad');
+            }
+          });
+        },
+      });
+    });
+
+    container.querySelector('#acc-defacc-form')?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const defaultAccounts = {};
+      for (const ch of DEFAULT_ACCOUNT_CHANNELS) {
+        const val = container.querySelector(`#defacc-${ch.key}`)?.value || '';
+        if (val) defaultAccounts[ch.key] = val;
+      }
+      accRepo.updateSettings({ defaultAccounts }, actor);
+      showToast('حساب‌های پیش‌فرض کانال‌ها ذخیره شد.', 'ok');
+    });
+
     container.querySelector('#acc-set-form')?.addEventListener('submit', (ev) => {
       ev.preventDefault();
       const pctKeys = [
-        ['snap', '#as-snap'],
-        ['digi', '#as-digi'],
-        ['torob', '#as-torob'],
-        ['cash', '#as-cash'],
         ['other', '#as-other'],
         ['vat', '#as-vat'],
         ['tax', '#as-tax'],

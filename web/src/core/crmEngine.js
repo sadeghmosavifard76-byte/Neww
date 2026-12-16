@@ -324,8 +324,11 @@ const PAYMENT_FAST_MAP = Object.freeze({
   cash: 'cash',
   card: 'cash',
   gateway: 'cash',
+  snap: 'snappay',
   snappay: 'snappay',
+  digi: 'digipay',
   digipay: 'digipay',
+  torob: 'torobpay',
   torobpay: 'torobpay',
 });
 const PAYMENT_DETECT_CACHE = new Map();
@@ -341,7 +344,7 @@ export function detectPaymentMethod(text, fallback = 'unset') {
     const norm = normalizePersian(text);
     let res;
     if (!norm) res = fallback;
-    else if (norm.includes('اسنپ') || norm.includes('snapp')) res = 'snappay';
+    else if (norm.includes('اسنپ') || norm.includes('snapp') || /\bsnap\b/.test(norm)) res = 'snappay';
     else if (norm.includes('دیجی') || norm.includes('digi')) res = 'digipay';
     else if (norm.includes('ترب') || norm.includes('torob')) res = 'torobpay';
     else if (norm.includes('نقد') || norm.includes('کارت') || norm.includes('پوز') || norm.includes('درگاه') || norm === 'card' || norm === 'cash' || norm === 'gateway') res = 'cash';
@@ -352,7 +355,7 @@ export function detectPaymentMethod(text, fallback = 'unset') {
   }
   const norm = normalizePersian(text);
   if (!norm) return fallback;
-  if (norm.includes('اسنپ') || norm.includes('snapp')) return 'snappay';
+  if (norm.includes('اسنپ') || norm.includes('snapp') || /\bsnap\b/.test(norm)) return 'snappay';
   if (norm.includes('دیجی') || norm.includes('digi')) return 'digipay';
   if (norm.includes('ترب') || norm.includes('torob')) return 'torobpay';
   if (norm.includes('نقد') || norm.includes('کارت') || norm.includes('پوز') || norm.includes('درگاه') || norm === 'card' || norm === 'cash' || norm === 'gateway') {
@@ -1228,6 +1231,7 @@ function profilesKey(appState) {
     (appState.customers || []).length,
     (appState.calls || []).length,
     appState?.settings?.lapsedBuyerDays,
+    appState?.accounting?.version || 0,
     crmRepo.version,
     toJalaliISO(),
   ].join('|');
@@ -1459,6 +1463,8 @@ const ZERO_PAYMENT_TOTALS = Object.freeze({
   totalRemaining: 0,
   openBalanceOrdersCount: 0,
   openBalanceOrders: EMPTY_ARR,
+  totalPlatformReceivable: 0,
+  platformPendingOrdersCount: 0,
   settlementStatus: 'none',
   settlementLabel: 'بدون سفارش',
   settlementTone: 'muted',
@@ -1522,6 +1528,7 @@ function mapDominantKey(map) {
 
 function buildAllCustomerProfilesUncached(appState) {
   const data = crmRepo.getData();
+  const accounting = appState?.accounting || null;
   const rawOrders = appState.orders || EMPTY_ARR;
   const orders = [];
   for (let i = 0; i < rawOrders.length; i += 1) {
@@ -1697,6 +1704,8 @@ function buildAllCustomerProfilesUncached(appState) {
     let totalDeposit = 0;
     let totalPaid = 0;
     let totalRemaining = 0;
+    let totalPlatformReceivable = 0;
+    let platformPendingOrdersCount = 0;
     let openBalanceOrdersCount = 0;
     let openBalanceOrders = EMPTY_ARR;
 
@@ -1763,8 +1772,14 @@ function buildAllCustomerProfilesUncached(appState) {
             : { payment: payMethod, type, orderCost: ordCost, cancelled: isCancelled })
         : { ...om, payment: payMethod, type, orderCost: ordCost, cancelled: isCancelled };
       const stableCode = orderCodesMap[o.id] || o.code || 1001;
+      const ordFinRec = accounting?.orderFin?.[o.id] || null;
+      const isSimpleCashOrUnset =
+        !ordFinRec &&
+        (payMethod === 'unset' || payMethod === 'cash' || payMethod === 'other') &&
+        (!o.paymentMethod || o.paymentMethod === 'cash' || o.paymentMethod === 'other' || o.paymentMethod === 'unset');
       const payment =
         om === EMPTY_OBJ &&
+        isSimpleCashOrUnset &&
         !isCancelled &&
         o.status !== 'canceled' &&
         type === 'none' &&
@@ -1783,6 +1798,12 @@ function buildAllCustomerProfilesUncached(appState) {
               cancelled: false,
               hasDeposit: false,
               hasRemaining: false,
+              isPlatform: false,
+              platformKey: '',
+              platformLabel: '',
+              platformFee: 0,
+              platformNetExpected: 0,
+              platformReceivable: 0,
               status: 'settled',
               label: 'تسویه‌شده',
               tone: 'ok',
@@ -1798,7 +1819,10 @@ function buildAllCustomerProfilesUncached(appState) {
         exchangeSummary,
         unshipped: !isCancelled && (o.status === 'pending' || o.status === 'packing'),
       };
-      const resolvedPay = payment || calculateOrderPaymentStatus(summaryOrd, omMerged);
+      const payOpts = accounting?.platformConfigs || accounting?.settings
+        ? { platformConfigs: accounting?.platformConfigs || null, settings: accounting?.settings || null }
+        : null;
+      const resolvedPay = payment || calculateOrderPaymentStatus(summaryOrd, omMerged, ordFinRec, payOpts);
       if (!payment) summaryOrd.payment = resolvedPay;
       orderSummaries[oi] = summaryOrd;
       if (!isCancelled) nonCancelOrders.push(summaryOrd);
@@ -1807,6 +1831,8 @@ function buildAllCustomerProfilesUncached(appState) {
         totalDeposit += resolvedPay.deposit;
         totalPaid += resolvedPay.paid;
         totalRemaining += resolvedPay.remaining;
+        totalPlatformReceivable += resolvedPay.platformReceivable || 0;
+        if (resolvedPay.status === 'platform_pending') platformPendingOrdersCount += 1;
         if (resolvedPay.hasRemaining) {
           openBalanceOrdersCount += 1;
           if (openBalanceOrders === EMPTY_ARR) openBalanceOrders = [];
@@ -1838,6 +1864,8 @@ function buildAllCustomerProfilesUncached(appState) {
             totalRemaining,
             openBalanceOrdersCount,
             openBalanceOrders,
+            totalPlatformReceivable,
+            platformPendingOrdersCount,
             settlementStatus,
             settlementLabel:
               settlementStatus === 'partial'

@@ -3,10 +3,33 @@
  *
  * تمام ماژول‌ها (حسابداری، CRM / پروفایل مشتری، لیست سفارش‌ها، جزئیات سفارش، بسته‌بندی)
  * باید این محاسبات را منحصراً از توابع همین فایل بخوانند تا هیچ اختلاف عددی رخ ندهد.
+ *
+ * قانون قطعی گام ۳ (نسخه ۶):
+ * - وقتی payChannel سفارش یکی از پلتفرم‌های اقساطی (اسنپ‌پی، دیجی‌پی، ترب‌پی یا هر پلتفرم
+ *   تعریف‌شده در platformConfigs با isInstallment=true) است، مشتری **بدهکار نیست**:
+ *   remaining (مانده مشتری) = ۰ و طلب ما از پلتفرم است (platformReceivable = خالص فروش − کارمزد).
+ * - مشتری فقط وقتی بدهکار است که سفارش depositOnly یا بیعانه‌ی مانده‌دار غیرپلتفرمی دارد.
  */
 
 import { esc } from './security.js';
 import { formatToman, faNumber } from './jalali.js';
+import {
+  normalizeChannelKey,
+  getInstallmentPlatformKeys,
+  Fees,
+} from './accountingModelV6.js';
+
+const DEFAULT_PLATFORM_LABELS = Object.freeze({
+  snap: 'اسنپ‌پی',
+  digi: 'دیجی‌پی',
+  torob: 'ترب‌پی',
+});
+
+const DEFAULT_PLATFORM_FEE_BP = Object.freeze({
+  snap: 1100,
+  digi: 550,
+  torob: 400,
+});
 
 /**
  * استخراج مبلغ کل سفارش به تومان (پشتیبانی یکپارچه از ریال و تومان)
@@ -35,19 +58,53 @@ function orderDepositToman(order) {
 }
 
 /**
- * محاسبه دقیق و یکپارچه بیعانه، مبلغ پرداخت‌شده، مانده و وضعیت تسویه برای یک سفارش
+ * تشخیص کانال پلتفرمی یک سفارش و بازیابی برچسب فارسی و نرخ کارمزد آن
+ */
+function resolvePlatformContext(order, om, orderFin, options) {
+  const rawChannel = String(orderFin?.payChannel || om?.payment || order?.paymentMethod || '').trim();
+  if (!rawChannel || rawChannel === 'unset') {
+    return { isInstallment: false, platformKey: '', platformLabel: '', feeBp: 0 };
+  }
+  const key = normalizeChannelKey(rawChannel);
+  const platformConfigs = Array.isArray(options?.platformConfigs) ? options.platformConfigs : null;
+  const installmentKeys = platformConfigs
+    ? new Set(getInstallmentPlatformKeys({ platformConfigs }))
+    : new Set(['snap', 'digi', 'torob']);
+
+  if (!installmentKeys.has(key)) {
+    return { isInstallment: false, platformKey: '', platformLabel: '', feeBp: 0 };
+  }
+
+  const cfg = platformConfigs?.find((p) => p && !p.deletedAt && normalizeChannelKey(p.key) === key) || null;
+  const platformLabel = cfg?.label || DEFAULT_PLATFORM_LABELS[key] || key;
+
+  let feeBp = DEFAULT_PLATFORM_FEE_BP[key] ?? 0;
+  if (platformConfigs || options?.settings) {
+    const resolved = Fees.resolveFeeBp(key, order?.date || '', platformConfigs, options?.settings || null);
+    if (resolved && Number.isFinite(resolved.feeBp)) {
+      feeBp = resolved.feeBp;
+    }
+  }
+
+  return { isInstallment: true, platformKey: key, platformLabel, feeBp };
+}
+
+/**
+ * محاسبه دقیق و یکپارچه بیعانه، مبلغ پرداخت‌شده، مانده مشتری، طلب از پلتفرم و وضعیت تسویه برای یک سفارش
  *
  * قوانین قطعی:
  * 1. اگر سفارش کنسل شده باشد: قابل پرداخت = ۰، مانده = ۰، وضعیت = کنسل‌شده
  * 2. اگر سفارش مرجوعی/تعویض داشته باشد: مبلغ قابل پرداخت پس از کسر برگشتی/اختلاف تعویض محاسبه می‌شود
- * 3. اگر بیعانه > ۰ و کمتر از مبلغ قابل پرداخت باشد (حتی اگر تیک «فقط بیعانه» نخورده باشد!):
+ * 3. اگر تیک «فقط بیعانه» خورده باشد (depositOnly): مشتری بدهکار مانده‌ی بیعانه است
+ * 4. اگر سفارش از طریق پلتفرم اقساطی (اسنپ‌پی/دیجی‌پی/ترب‌پی/سایر پلتفرم‌های قسطی) ثبت شده باشد:
+ *    - مشتری بدهکار نیست (`remaining = 0`, `hasRemaining = false`)
+ *    - طلب از پلتفرم: `platformReceivable = payable - platformFee` (اگر تسویه نشده باشد)
+ *    - وضعیت: `platform_pending` («طلب از پلتفرم») یا `platform_settled` («تسویه‌شده با پلتفرم»)
+ * 5. در سفارش‌های غیرپلتفرمی اگر بیعانه > ۰ و کمتر از مبلغ قابل پرداخت باشد (حتی بدون تیک depositOnly):
  *    پرداخت‌شده = بیعانه، مانده = قابل پرداخت - بیعانه، وضعیت = بیعانه · مانده‌دار
- * 4. اگر تیک «فقط بیعانه» خورده و بیعانه = ۰ باشد:
- *    پرداخت‌شده = ۰، مانده = کل مبلغ قابل پرداخت، وضعیت = در انتظار پرداخت
- * 5. در سایر حالت‌ها (تسویه کامل یا سفارش نقدی بدون مانده):
- *    پرداخت‌شده = قابل پرداخت، مانده = ۰، وضعیت = تسویه‌شده
+ * 6. در سایر حالت‌ها (نقدی/تسویه کامل): پرداخت‌شده = قابل پرداخت، مانده = ۰، وضعیت = تسویه‌شده
  */
-export function calculateOrderPaymentStatus(order, om = {}, orderFin = null) {
+export function calculateOrderPaymentStatus(order, om = {}, orderFin = null, options = null) {
   const gross = orderGrossToman(order);
   const deposit = orderDepositToman(order);
   const cancelled = Boolean(
@@ -82,12 +139,35 @@ export function calculateOrderPaymentStatus(order, om = {}, orderFin = null) {
 
   const payable = cancelled ? 0 : Math.max(0, gross - returnAmount);
   const finSettled = orderFin?.settleStatus === 'settled';
+  const platCtx = resolvePlatformContext(order, om, orderFin, options);
+  const installmentsList = Array.isArray(orderFin?.installments) ? orderFin.installments : [];
+  const paidInstallmentsTotal = installmentsList.reduce((sum, inst) => {
+    if (!inst || inst.status === 'cancelled') return sum;
+    const paidAmt = inst.paidAmount !== undefined && inst.paidAmount !== null
+      ? Math.max(0, Math.round(Number(inst.paidAmount) || 0))
+      : inst.status === 'paid'
+        ? Math.max(0, Math.round(Number(inst.amount) || 0))
+        : 0;
+    return sum + paidAmt;
+  }, 0);
+  const openInstallmentsCount = installmentsList.filter((inst) => {
+    if (!inst || inst.status === 'cancelled' || inst.status === 'paid') return false;
+    const totalAmt = Math.max(0, Math.round(Number(inst.amount) || 0));
+    const paidAmt = Math.max(0, Math.round(Number(inst.paidAmount || 0)));
+    return totalAmt - paidAmt > 0;
+  }).length;
 
   let paid = 0;
   let remaining = 0;
   let status = 'settled';
   let label = 'تسویه‌شده';
   let tone = 'ok';
+  let isPlatform = false;
+  let platformKey = '';
+  let platformLabel = '';
+  let platformFee = 0;
+  let platformNetExpected = 0;
+  let platformReceivable = 0;
 
   if (cancelled) {
     paid = 0;
@@ -102,7 +182,7 @@ export function calculateOrderPaymentStatus(order, om = {}, orderFin = null) {
     label = 'تسویه‌شده';
     tone = 'ok';
   } else if (depositOnly) {
-    paid = Math.min(payable, Math.max(0, deposit));
+    paid = Math.min(payable, Math.max(0, deposit) + paidInstallmentsTotal);
     remaining = Math.max(0, payable - paid);
     if (remaining === 0) {
       status = 'settled';
@@ -117,15 +197,54 @@ export function calculateOrderPaymentStatus(order, om = {}, orderFin = null) {
       label = 'در انتظار پرداخت';
       tone = 'bad';
     }
-  } else if (deposit > 0 && deposit < payable && !finSettled) {
-    // سفارش دارای بیعانه جزئی: مانده دقیقاً اختلاف مبلغ قابل پرداخت و بیعانه است
-    paid = deposit;
-    remaining = payable - deposit;
+  } else if (platCtx.isInstallment) {
+    // سفارش پلتفرمی (اسنپ‌پی/دیجی‌پی/ترب‌پی/...): مشتری بدهکار نیست؛ طلب ما از پلتفرم است
+    isPlatform = true;
+    platformKey = platCtx.platformKey;
+    platformLabel = platCtx.platformLabel;
+
+    const realSaleFee =
+      options?.platformSale &&
+      !options.platformSale.deletedAt &&
+      options.platformSale.matchStatus !== 'ignored' &&
+      Number.isFinite(Number(options.platformSale.feeAmount))
+        ? Math.max(0, Math.round(Number(options.platformSale.feeAmount)))
+        : null;
+    const finRealFee =
+      finSettled && Number(orderFin?.realFee) > 0
+        ? Math.max(0, Math.round(Number(orderFin.realFee)))
+        : null;
+
+    platformFee =
+      realSaleFee !== null
+        ? realSaleFee
+        : finRealFee !== null
+          ? finRealFee
+          : Math.round((payable * platCtx.feeBp) / 10000);
+    platformNetExpected = Math.max(0, payable - platformFee);
+
+    paid = payable;
+    remaining = 0;
+    if (finSettled) {
+      status = 'platform_settled';
+      label = `تسویه‌شده (${platformLabel})`;
+      tone = 'ok';
+      platformReceivable = 0;
+    } else {
+      status = 'platform_pending';
+      label = `طلب از ${platformLabel}`;
+      tone = 'info';
+      platformReceivable = platformNetExpected;
+    }
+  } else if (deposit > 0 && deposit + paidInstallmentsTotal < payable && !finSettled) {
+    // سفارش دارای بیعانه جزئی: مانده دقیقاً اختلاف مبلغ قابل پرداخت و مجموع بیعانه + اقساط پرداختی است
+    paid = Math.min(payable, deposit + paidInstallmentsTotal);
+    remaining = Math.max(0, payable - paid);
     status = 'partial';
     label = 'بیعانه · مانده‌دار';
     tone = 'warn';
   } else {
-    // پرداخت کامل (یا تسویه‌شده در حسابداری، یا سفارش بدون فیلد بیعانه جداگانه)
+    // پرداخت کامل (یا تسویه‌شده در حسابداری، یا سفارش نقدی بدون فیلد بیعانه جداگانه)
     paid = payable;
     remaining = 0;
     status = 'settled';
@@ -139,11 +258,20 @@ export function calculateOrderPaymentStatus(order, om = {}, orderFin = null) {
     deposit,
     paid,
     remaining,
+    paidInstallmentsTotal,
+    installmentsCount: installmentsList.length,
+    openInstallmentsCount,
     returnAmount,
     depositOnly,
     cancelled,
     hasDeposit: deposit > 0,
     hasRemaining: remaining > 0,
+    isPlatform,
+    platformKey,
+    platformLabel,
+    platformFee,
+    platformNetExpected,
+    platformReceivable,
     status,
     label,
     tone,
@@ -151,13 +279,15 @@ export function calculateOrderPaymentStatus(order, om = {}, orderFin = null) {
 }
 
 /**
- * تجمیع وضعیت پرداخت، بیعانه و مانده در سطح کل سفارش‌های یک مشتری
+ * تجمیع وضعیت پرداخت، بیعانه، مانده مشتری و طلب پلتفرمی در سطح کل سفارش‌های یک مشتری
  */
-export function calculateCustomerPaymentTotals(orders = [], omMap = {}, orderFinMap = {}) {
+export function calculateCustomerPaymentTotals(orders = [], omMap = {}, orderFinMap = {}, options = null) {
   let totalPayable = 0;
   let totalDeposit = 0;
   let totalPaid = 0;
   let totalRemaining = 0;
+  let totalPlatformReceivable = 0;
+  let platformPendingOrdersCount = 0;
   let openBalanceOrdersCount = 0;
   const openBalanceOrders = [];
 
@@ -165,12 +295,16 @@ export function calculateCustomerPaymentTotals(orders = [], omMap = {}, orderFin
     if (!o || o.archived) continue;
     const om = omMap[o.id] || o.om || {};
     const fin = orderFinMap[o.id] || null;
-    const pay = calculateOrderPaymentStatus(o, om, fin);
+    const pay = calculateOrderPaymentStatus(o, om, fin, options);
     if (pay.cancelled) continue;
     totalPayable += pay.payable;
     totalDeposit += pay.deposit;
     totalPaid += pay.paid;
     totalRemaining += pay.remaining;
+    if (pay.platformReceivable > 0) {
+      totalPlatformReceivable += pay.platformReceivable;
+      platformPendingOrdersCount += 1;
+    }
     if (pay.hasRemaining) {
       openBalanceOrdersCount += 1;
       openBalanceOrders.push({
@@ -212,6 +346,8 @@ export function calculateCustomerPaymentTotals(orders = [], omMap = {}, orderFin
     totalDeposit,
     totalPaid,
     totalRemaining,
+    totalPlatformReceivable,
+    platformPendingOrdersCount,
     openBalanceOrdersCount,
     openBalanceOrders,
     settlementStatus,
@@ -221,7 +357,7 @@ export function calculateCustomerPaymentTotals(orders = [], omMap = {}, orderFin
 }
 
 /**
- * تولید HTML یکدست برای نمایش وضعیت تسویه، بیعانه و مانده در کارت‌ها و جداول
+ * تولید HTML یکدست برای نمایش وضعیت تسویه، بیعانه، مانده و طلب پلتفرمی در کارت‌ها و جداول
  */
 export function renderPaymentStatusPillsHtml(pay, { compact = false, showWhenSettled = true } = {}) {
   if (!pay) return '';
@@ -230,6 +366,25 @@ export function renderPaymentStatusPillsHtml(pay, { compact = false, showWhenSet
   if (pay.cancelled) {
     if (showWhenSettled) {
       parts.push('<span class="pill pill-bad">کنسل‌شده</span>');
+    }
+    return parts.join(' ');
+  }
+
+  if (pay.status === 'platform_pending') {
+    const platName = pay.platformLabel || 'پلتفرم';
+    parts.push(`<span class="pill pill-info">🏦 طلب از ${esc(platName)}</span>`);
+    if (!compact && pay.platformReceivable > 0) {
+      parts.push(
+        `<span class="pill pill-muted">خالص طلب: ${formatToman(pay.platformReceivable)}</span>`
+      );
+    }
+    return parts.join(' ');
+  }
+
+  if (pay.status === 'platform_settled') {
+    if (showWhenSettled) {
+      const platName = pay.platformLabel || 'پلتفرم';
+      parts.push(`<span class="pill pill-ok">✓ تسویه‌شده (${esc(platName)})</span>`);
     }
     return parts.join(' ');
   }

@@ -13,10 +13,10 @@
   <link rel="icon" type="image/png" href="./assets/emperor-favicon.png" />
   <link rel="apple-touch-icon" href="./assets/emperor-apple-touch-icon.png" />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=5.3" />
-  <link rel="stylesheet" href="./styles/base.css?v=5.3" />
-  <link rel="stylesheet" href="./styles/layout.css?v=6.2" />
-  <link rel="stylesheet" href="./styles/components.css?v=6.2" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=7.0" />
+  <link rel="stylesheet" href="./styles/base.css?v=7.0" />
+  <link rel="stylesheet" href="./styles/layout.css?v=7.0" />
+  <link rel="stylesheet" href="./styles/components.css?v=7.0" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">رفتن به محتوای اصلی</a>
@@ -156,6 +156,7 @@
       <button type="button" class="nav-item active" data-route="today" data-nav-group="today">
         <span class="nav-ic" aria-hidden="true">☀️</span>
         <span>امروز</span>
+        <span class="nav-count warn" id="nav-count-today" hidden>۰</span>
       </button>
       <span class="nav-group-sep" data-sep-for="orders" aria-hidden="true"></span>
       <button type="button" class="nav-item" data-route="orders" data-nav-group="orders">
@@ -228,6 +229,8 @@
         <span class="bnav-plus-dot" aria-hidden="true">☰</span><small>بیشتر</small>
       </button>
     </nav>
+
+    <!-- ویجت شناور کناری (قابل جابه‌جایی و شخصی‌سازی) توسط floatingWidget.js مدیریت می‌شود -->
 
     <!-- Footer -->
     <footer class="app-footer">
@@ -304,7 +307,7 @@
   <!-- Hidden File Input -->
   <input type="file" id="global-file-json" accept=".json" hidden />
 
-  <link rel="modulepreload" href="./src/app.js?v=6.1" />
+  <link rel="modulepreload" href="./src/app.js?v=7.0" />
   <link rel="modulepreload" href="./src/core/store.js" />
   <link rel="modulepreload" href="./src/core/security.js" />
   <link rel="modulepreload" href="./src/core/jalali.js" />
@@ -313,6 +316,6 @@
   <link rel="modulepreload" href="./src/services/backendAdapter.js" />
   <link rel="modulepreload" href="./src/ui/feedback.js" />
   <link rel="modulepreload" href="./src/ui/loginGate.js" />
-  <script type="module" src="./src/app.js?v=6.1"></script>
+  <script type="module" src="./src/app.js?v=7.0"></script>
 </body>
 </html>

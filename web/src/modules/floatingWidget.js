@@ -12,6 +12,7 @@
 
 import { esc, safeJsonParse, can } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
+import { pushOverlayHistory } from '../ui/feedback.js';
 
 const STORAGE_SEL = 'hc_dial';
 const STORAGE_CFG = 'hc_dial_cfg';
@@ -471,7 +472,8 @@ export function initFloatingWidget(ctx) {
         ctx.actions.openOrdersFiltered({ onlyFlagged: true });
         break;
       case 'pricing':
-        ctx.navigate('accounting');
+        if (ctx.actions.openFootPricing) ctx.actions.openFootPricing('pricing');
+        else ctx.navigate('accounting');
         break;
       case 'addfile':
         ctx.actions.openExcelImport();
@@ -563,6 +565,7 @@ export function initFloatingWidget(ctx) {
     btn.setAttribute('aria-expanded', 'true');
     overlay.setAttribute('aria-hidden', 'false');
     updateHandleGlyph();
+    pushOverlayHistory('widget-radial');
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         overlay.classList.add('on');
@@ -902,6 +905,7 @@ export function initFloatingWidget(ctx) {
       sheetOpen = true;
       renderSheet();
       sheet.classList.add('on');
+      pushOverlayHistory('widget-sheet');
     } else {
       sheetOpen = false;
       sheet.classList.remove('on');
@@ -1030,4 +1034,8 @@ export function initFloatingWidget(ctx) {
   };
 
   return controller;
+}
+
+export function closeFloatingWidget() {
+  controller?.closeAll?.();
 }

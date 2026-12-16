@@ -41,20 +41,31 @@ async function loadPdfjs() {
 }
 
 /** pdf-lib برای رمزگشایی عمومی فونت‌ها (اختیاری؛ اگر بالا نیامد، روش قبلی کار می‌کند) */
+let pdfLibLoadPromise = null;
+
 async function loadPdfLib() {
   if (globalThis.PDFLib) return true;
-  try {
-    await new Promise((resolve, reject) => {
-      const sc = document.createElement('script');
-      sc.src = new URL('../../vendor/pdflib/pdf-lib.min.js', import.meta.url).href;
-      sc.onload = resolve;
-      sc.onerror = reject;
-      document.head.appendChild(sc);
-    });
-    return Boolean(globalThis.PDFLib);
-  } catch {
-    return false;
-  }
+  if (pdfLibLoadPromise) return pdfLibLoadPromise;
+  pdfLibLoadPromise = (async () => {
+    try {
+      const targetUrl = new URL('../../vendor/pdflib/pdf-lib.min.js', import.meta.url);
+      if (typeof window !== 'undefined' && targetUrl.origin !== window.location.origin) {
+        return false;
+      }
+      await new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = targetUrl.href;
+        sc.onload = resolve;
+        sc.onerror = reject;
+        document.head.appendChild(sc);
+      });
+      return Boolean(globalThis.PDFLib);
+    } catch {
+      pdfLibLoadPromise = null;
+      return false;
+    }
+  })();
+  return pdfLibLoadPromise;
 }
 
 /** اگر بارکدها تصویر بودند: خواندن با BarcodeDetector مرورگر (اگر وجود داشته باشد) */

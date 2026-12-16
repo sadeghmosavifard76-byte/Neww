@@ -87,9 +87,13 @@ function openInAppConfirmDialog(title, message, onConfirm) {
     </div>
   `;
   const finish = () => {
-    dlg.close();
+    if (dlg.open) dlg.close();
     dlg.remove();
   };
+  dlg.addEventListener('close', () => dlg.remove(), { once: true });
+  dlg.addEventListener('click', (e) => {
+    if (e.target === dlg) finish();
+  });
   dlg.querySelectorAll('[data-cf-no]').forEach((b) => b.addEventListener('click', finish));
   dlg.querySelector('[data-cf-yes]')?.addEventListener('click', () => {
     finish();

@@ -213,7 +213,17 @@ export function computeOrderDelayDays(orderDate, parcelDate) {
 /**
  * اعتبارسنجی ورودی فرم ثبت/ویرایش سفارش
  */
-export function validateOrderInput({ date, customerName, product, amount, postalCode = '', postal_code = '', barcode = '' }) {
+export function validateOrderInput({
+  date,
+  customerName,
+  product,
+  amount,
+  postalCode = '',
+  postal_code = '',
+  barcode = '',
+  carrierId = 'post',
+  carriers = null,
+}) {
   const cleanDate = toLatinDigits(String(date || '')).trim().replace(/-/g, '/');
   if (!/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(cleanDate)) {
     return { ok: false, error: 'تاریخ سفارش باید به فرمت شمسی YYYY/MM/DD باشد (مثلاً 1405/09/20).' };
@@ -236,11 +246,19 @@ export function validateOrderInput({ date, customerName, product, amount, postal
   if (cleanPostal && cleanPostal.length !== 10) {
     return { ok: false, error: 'کدپستی ایران باید دقیقاً ۱۰ رقم باشد (یا خالی بگذارید).' };
   }
-  const cleanBarcode = toLatinDigits(String(barcode || '')).replace(/\D/g, '');
+  const resolvedCarrier = cleanText(carrierId || 'post', 40) || 'post';
+  const cleanBarcode =
+    resolvedCarrier === 'post'
+      ? toLatinDigits(String(barcode || '')).replace(/\D/g, '')
+      : normalizeOrderTrackCodeLocal(barcode, resolvedCarrier);
   const barcodeWarning =
-    cleanBarcode && cleanBarcode.length !== 24
-      ? `هشدار: بارکد واردشده ${cleanBarcode.length} رقم است (استاندارد پست ۲۴ رقم است).`
-      : '';
+    !cleanBarcode
+      ? ''
+      : resolvedCarrier === 'post'
+        ? cleanBarcode.length !== 24
+          ? `هشدار: بارکد واردشده ${cleanBarcode.length} رقم است (استاندارد پست ۲۴ رقم است).`
+          : ''
+        : validateOrderCarrierCodeLocal(resolvedCarrier, cleanBarcode, carriers);
   const normalizedDate = `${cleanDate.split('/')[0]}/${String(mo).padStart(2, '0')}/${String(da).padStart(2, '0')}`;
   return {
     ok: true,
@@ -248,12 +266,14 @@ export function validateOrderInput({ date, customerName, product, amount, postal
     amount: Math.round(numAmount),
     postalCode: cleanPostal,
     barcode: cleanBarcode,
+    carrierId: resolvedCarrier,
     barcodeWarning,
     normalized: {
       date: normalizedDate,
       amount: Math.round(numAmount),
       postal_code: cleanPostal,
       barcode: cleanBarcode,
+      carrierId: resolvedCarrier,
     },
   };
 }
@@ -2907,26 +2927,95 @@ export function computeOrdersImportSummary(orders = []) {
   };
 }
 
+const BUILTIN_CARRIER_RULES = Object.freeze({
+  post: { pattern: /^\d{24}$/, label: 'پست', hint: '۲۴ رقم عددی (پست پیشتاز)' },
+  tipax: { pattern: /^[A-Za-z0-9-]{6,32}$/, label: 'تیپاکس', hint: 'کد رهگیری یا شماره قرارداد تیپاکس' },
+  chapar: { pattern: /^\d{8,20}$/, label: 'چاپار', hint: 'شماره بارنامه ۱۴ رقمی چاپار' },
+  mahex: { pattern: /^[A-Za-z0-9-]{6,25}$/, label: 'ماهکس', hint: 'شماره بارنامه ماهکس' },
+  snapbox: { pattern: null, label: 'اسنپ‌باکس', hint: '' },
+  other: { pattern: null, label: 'باربری', hint: '' },
+});
+
+function normalizeOrderTrackCodeLocal(rawCode, carrierId = 'post') {
+  let s = toLatinDigits(String(rawCode ?? '')).replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s);
+      const q =
+        u.searchParams.get('id') ||
+        u.searchParams.get('code') ||
+        u.searchParams.get('tracking') ||
+        u.searchParams.get('barcode') ||
+        u.searchParams.get('waybill');
+      if (q) s = q.trim();
+    } catch {
+      // ignore URL parse failure
+    }
+  }
+  const cleaned = s.replace(/[^\w-]/g, '').trim();
+  if (carrierId === 'post') return cleaned.replace(/\D/g, '') || cleaned;
+  return cleaned;
+}
+
+function validateOrderCarrierCodeLocal(carrierId, cleanCode, carriers = null) {
+  if (!cleanCode) return '';
+  const custom = Array.isArray(carriers) ? carriers.find((c) => c?.id === carrierId) : null;
+  const def = BUILTIN_CARRIER_RULES[carrierId];
+  const rawPattern = custom?.codePattern ?? null;
+  let re = def?.pattern || null;
+  if (rawPattern) {
+    try {
+      re = new RegExp(rawPattern);
+    } catch {
+      re = def?.pattern || null;
+    }
+  }
+  if (re && !re.test(cleanCode)) {
+    const lbl = custom?.shortLabel || custom?.label || def?.label || carrierId;
+    const hint = custom?.codeHint || def?.hint || '';
+    return `فرمت معمول ${lbl}${hint ? ` (${hint})` : ''} با مقدار فعلی متفاوت است؛ در صورت اطمینان قابل ثبت است.`;
+  }
+  return '';
+}
+
 /**
- * بررسی ایمن کد رهگیری پیش از ثبت دستی در جزئیات سفارش (مرحله ۵)
+ * بررسی ایمن کد رهگیری پیش از ثبت دستی در جزئیات سفارش (مرحله ۵ + گام ۱۲ چندپیکی)
  */
-export function checkManualBarcodeDuplicate(orders, currentOrderId, rawBarcode) {
-  const bc = toLatinDigits(String(rawBarcode || '')).replace(/\D/g, '');
-  if (!bc) return { ok: true, barcode: '', warning: '' };
-  const clash = orders.find(
-    (o) => o.id !== currentOrderId && !isOrderArchived(o) && cleanText(o.parcel?.barcode || o.barcode, 40) === bc
-  );
+export function checkManualBarcodeDuplicate(orders, currentOrderId, rawBarcode, { carrierId = 'post', carriers = null } = {}) {
+  const resolvedCarrier = cleanText(carrierId || 'post', 40) || 'post';
+  const bc =
+    resolvedCarrier === 'post'
+      ? toLatinDigits(String(rawBarcode || '')).replace(/\D/g, '')
+      : normalizeOrderTrackCodeLocal(rawBarcode, resolvedCarrier);
+  if (!bc) return { ok: true, barcode: '', warning: '', carrierId: resolvedCarrier };
+  const clash = orders.find((o) => {
+    if (o.id === currentOrderId || isOrderArchived(o)) return false;
+    const oCarrier = String(o.parcel?.carrierId || o.carrierId || 'post').trim() || 'post';
+    const existingBc = normalizeOrderTrackCodeLocal(o.parcel?.barcode || o.barcode, oCarrier);
+    return existingBc && existingBc.toLowerCase() === bc.toLowerCase();
+  });
   if (clash) {
     return {
       ok: false,
       barcode: bc,
+      carrierId: resolvedCarrier,
       error: `بارکد تکراری! این کد رهگیری قبلاً روی سفارش #${ordersMetaRepo.getOrderCode(clash) || clash.code} (${clash.customerName}) ثبت شده است.`,
     };
   }
-  const std = validateIranPostBarcode(bc);
+  if (resolvedCarrier === 'post') {
+    const std = validateIranPostBarcode(bc);
+    return {
+      ok: true,
+      barcode: bc,
+      carrierId: resolvedCarrier,
+      warning: std.valid ? '' : std.reason,
+    };
+  }
   return {
     ok: true,
     barcode: bc,
-    warning: std.valid ? '' : std.reason,
+    carrierId: resolvedCarrier,
+    warning: validateOrderCarrierCodeLocal(resolvedCarrier, bc, carriers),
   };
 }

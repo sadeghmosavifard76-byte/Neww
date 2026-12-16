@@ -6,6 +6,7 @@
 import { esc } from '../core/security.js';
 import { faNumber, displayJalali } from '../core/jalali.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { resolveOrderCarrierId, getTrackingHref, getCarrierById } from '../core/carriers.js';
 
 const GF_EXP = new Uint8Array(512);
 const GF_LOG = new Uint8Array(256);
@@ -380,11 +381,15 @@ export function renderQrSvg(text, { size = 180, quietZone = 4, label = '' } = {}
 }
 
 /**
- * ساخت لینک یا شناسه مناسب برای QR سفارش (لینک رهگیری پست یا کد سفارش)
+ * ساخت لینک یا شناسه مناسب برای QR سفارش (لینک رهگیری شرکت ارسال یا کد سفارش)
  */
-export function getOrderQrPayload(order) {
+export function getOrderQrPayload(order, customCarriers = null) {
   const bc = String(order?.parcel?.barcode || order?.barcode || '').trim();
-  if (bc) return `https://tracking.post.ir/?id=${encodeURIComponent(bc)}`;
+  if (bc) {
+    const cId = resolveOrderCarrierId(order);
+    const href = getTrackingHref(cId, bc, customCarriers);
+    return href || bc;
+  }
   const code = order?.oc || order?.code || order?.id || '0';
   return `EMP-ORD-${code}`;
 }
@@ -392,11 +397,13 @@ export function getOrderQrPayload(order) {
 /**
  * دیالوگ نمایش و چاپ برچسب QR سفارش (قابل چاپ روی لیبل یا A5)
  */
-export function openPrintableQrLabelDialog(order) {
+export function openPrintableQrLabelDialog(order, customCarriers = null) {
   if (!order) return;
   const oc = order.oc || order.code || '—';
   const bc = String(order.parcel?.barcode || order.barcode || '').trim();
-  const qrPayload = getOrderQrPayload(order);
+  const cId = resolveOrderCarrierId(order);
+  const carrierObj = getCarrierById(cId, customCarriers);
+  const qrPayload = getOrderQrPayload(order, customCarriers);
   const svgMarkup = renderQrSvg(qrPayload, { size: 176, label: `برچسب QR سفارش ${oc}` });
 
   openDialog({
@@ -417,7 +424,7 @@ export function openPrintableQrLabelDialog(order) {
             <span><strong>شهر:</strong> ${esc(order.city || '—')}</span>
             <span><strong>کدپستی:</strong> <span class="ltr mono">${esc(order.postal_code || '—')}</span></span>
             <span><strong>محصول:</strong> ${esc(order.product || '—')} (${esc(order.color || '—')} / ${esc(order.size || '—')})</span>
-            ${bc ? `<span><strong>بارکد پستی:</strong> <span class="ltr mono">${esc(bc)}</span></span>` : ''}
+            ${bc ? `<span><strong>کد رهگیری (${esc(carrierObj.shortLabel || carrierObj.label)}):</strong> <span class="ltr mono">${esc(bc)}</span></span>` : ''}
           </div>
           <div class="small muted"><strong>آدرس:</strong> ${esc(order.address || 'ثبت نشده')}</div>
           <div class="small muted ltr mono">${esc(qrPayload)}</div>
@@ -498,7 +505,7 @@ export function openPrintableQrLabelDialog(order) {
         addRow('شهر / کدپستی', `${order.city || '—'} · ${order.postal_code || '—'}`);
         addRow('آدرس', order.address || '—');
         addRow('محصول', `${order.product || '—'} (${order.color || '—'} / ${order.size || '—'})`);
-        if (bc) addRow('بارکد پست', bc, true);
+        if (bc) addRow(`کد رهگیری (${carrierObj.shortLabel || carrierObj.label})`, bc, true);
 
         doc.body.appendChild(lbl);
         win.focus();

@@ -15,6 +15,8 @@ import { faNumber } from '../core/jalali.js';
 import { ordersMetaRepo } from '../core/ordersEngine.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { accRepo } from '../core/accountingEngine.js';
+import { getCarriersList, validateTrackingTemplate, isBuiltInCarrierId } from '../core/carriers.js';
 
 const openToolCards = new Set(['perms']);
 let pendingScrollCard = '';
@@ -847,20 +849,32 @@ export async function renderToolsView(root, ctx) {
           </p>
 
           <div class="member-card-list">
-            ${usersList
-              .map((u) => {
-                const isSelf = isSameOperatorUser(u, state);
-                const rKey = normalizeRoleKey(u.roleKey);
-                const isMemberAdmin = rKey === 'admin';
-                const hasPriv = Boolean(
-                  u.canViewPrivate ||
-                    (Array.isArray(u.sections) && u.sections.includes('priv')) ||
-                    isMemberAdmin
-                );
-                const secCount = countUserActiveSections(u);
-                const jobLabel = getUserJobLabel(u);
+            ${(() => {
+              const allDelegations = Array.isArray(accRepo.getData()?.delegations) ? accRepo.getData().delegations : [];
+              return usersList
+                .map((u) => {
+                  const isSelf = isSameOperatorUser(u, state);
+                  const rKey = normalizeRoleKey(u.roleKey);
+                  const isMemberAdmin = rKey === 'admin';
+                  const hasPriv = Boolean(
+                    u.canViewPrivate ||
+                      (Array.isArray(u.sections) && u.sections.includes('priv')) ||
+                      isMemberAdmin
+                  );
+                  const secCount = countUserActiveSections(u);
+                  const jobLabel = getUserJobLabel(u);
+                  const activeDelCount = allDelegations.filter((d) => {
+                    if (!d || (d.status !== 'active' && d.status !== 'pending_activation')) return false;
+                    const uEmail = String(u.email || '').trim().toLowerCase();
+                    const uName = String(u.name || '').trim().toLowerCase();
+                    return (
+                      (u.id && d.assigneeId === u.id) ||
+                      (uEmail && String(d.assigneeEmail || '').trim().toLowerCase() === uEmail) ||
+                      (uName && String(d.assigneeName || '').trim().toLowerCase() === uName)
+                    );
+                  }).length;
 
-                return `
+                  return `
                   <article class="member-card ${u.active === false ? 'is-inactive' : ''}">
                     <div class="member-card-top">
                       <div class="member-info">
@@ -880,6 +894,7 @@ export async function renderToolsView(root, ctx) {
                             : `
                               <span class="pill pill-muted">${faNumber(secCount)} بخش</span>
                               <span class="pill ${hasPriv ? 'pill-gold' : 'pill-muted'}">${hasPriv ? '🔒 خصوصی' : '🌐 فقط عمومی'}</span>
+                              ${activeDelCount > 0 ? `<span class="pill pill-info">👥 ${faNumber(activeDelCount)} تفویض فعال</span>` : ''}
                             `
                         }
                       </div>
@@ -891,8 +906,9 @@ export async function renderToolsView(root, ctx) {
                         : ''
                     }
                   </article>`;
-              })
-              .join('')}
+                })
+                .join('');
+            })()}
           </div>
 
           ${
@@ -1133,6 +1149,83 @@ export async function renderToolsView(root, ctx) {
           </div>
         </div>
       </details>
+
+      <!-- ۱۱. شرکت‌های ارسال و لینک رهگیری -->
+      ${(() => {
+        const carriersAll = getCarriersList(state.settings?.carriers);
+        const enabledCnt = carriersAll.filter((c) => c.enabled !== false).length;
+        return `
+      <details class="tool-acc" data-tool-card="carriers" ${isOpen('carriers') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🚚</span>
+            <span>شرکت‌های ارسال و لینک رهگیری</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${faNumber(enabledCnt)} شرکت فعال</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body">
+          <p class="small muted">
+            لینک رهگیری مستقیم هر شرکت ارسال را مدیریت کنید. برای شرکت‌هایی که لینک مستقیم با کد ندارند، هنگام باز کردن صفحه رهگیری کد به‌صورت خودکار کپی می‌شود.
+          </p>
+          <div class="stack gap-xs" id="carrier-list-box">
+            ${carriersAll
+              .map(
+                (c) => `
+              <div class="carrier-row-item">
+                <div class="stack gap-xs">
+                  <strong>${esc(c.icon || '🚚')} ${esc(c.label)} <span class="small muted">(${esc(c.shortLabel || c.id)})</span></strong>
+                  <div class="small muted ltr">${c.trackUrlTemplate ? esc(c.trackUrlTemplate) : 'فقط کپی کد رهگیری (بدون لینک)'}</div>
+                </div>
+                <div class="toolbar gap-xs">
+                  <label class="tool-toggle">
+                    <span>فعال</span>
+                    <input type="checkbox" data-carrier-toggle="${esc(c.id)}" ${c.enabled !== false ? 'checked' : ''} ${isAdmin ? '' : 'disabled'} />
+                  </label>
+                  ${
+                    isAdmin && !isBuiltInCarrierId(c.id)
+                      ? `<button type="button" class="btn btn-sm btn-danger" data-carrier-del="${esc(c.id)}">حذف</button>`
+                      : ''
+                  }
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>
+          ${
+            isAdmin
+              ? `<form id="carrier-add-form" class="panel pad-sm stack gap-xs mt-2">
+                  <strong class="small">＋ افزودن شرکت ارسال جدید</strong>
+                  <div class="form-grid-2">
+                    <div class="field">
+                      <label for="car-label">نام شرکت *</label>
+                      <input class="input" id="car-label" required placeholder="مثلاً باکس‌پست" />
+                    </div>
+                    <div class="field">
+                      <label for="car-icon">آیکون (اختیاری)</label>
+                      <input class="input" id="car-icon" maxlength="6" placeholder="🚚" value="🚚" />
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="car-tpl">الگوی لینک رهگیری (حتماً با https://؛ از {code} استفاده کنید)</label>
+                    <input class="input ltr" id="car-tpl" placeholder="https://example.ir/track?code={code}" />
+                  </div>
+                  <div class="field">
+                    <label for="car-hint">راهنمای فرمت کد (اختیاری)</label>
+                    <input class="input" id="car-hint" placeholder="مثلاً کد ۱۰ رقمی عددی" />
+                  </div>
+                  <div class="toolbar justify-between">
+                    <button type="button" class="btn btn-sm" id="carrier-reset-btn">↺ بازگردانی پیش‌فرض</button>
+                    <button type="submit" class="btn btn-primary btn-sm">＋ افزودن شرکت</button>
+                  </div>
+                </form>`
+              : ''
+          }
+        </div>
+      </details>`;
+      })()}
 
       <!-- لینک ساده به صفحه واحد پشتیبان و سرور -->
       <div class="panel">
@@ -1376,5 +1469,84 @@ export async function renderToolsView(root, ctx) {
   // باز کردن تنظیمات ویجت من از بخش تیم و تنظیمات
   root.querySelector('#open-widget-settings-btn')?.addEventListener('click', () => {
     ctx.actions.openWidgetSettings?.();
+  });
+
+  // شرکت‌های ارسال و لینک رهگیری (گام ۱۲)
+  root.querySelectorAll('[data-carrier-toggle]').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      if (!isAdmin) return;
+      const cid = chk.dataset.carrierToggle;
+      ctx.store.update((s) => {
+        if (!s.settings) s.settings = {};
+        const merged = getCarriersList(s.settings.carriers).map((c) =>
+          c.id === cid ? { ...c, enabled: chk.checked } : c
+        );
+        s.settings.carriers = merged;
+      }, `تغییر وضعیت شرکت ارسال (${cid})`);
+      showToast('وضعیت شرکت ارسال ذخیره شد.', 'ok');
+    });
+  });
+
+  root.querySelectorAll('[data-carrier-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!isAdmin) return;
+      const cid = btn.dataset.carrierDel;
+      if (isBuiltInCarrierId(cid)) return;
+      ctx.store.update((s) => {
+        if (!s.settings) s.settings = {};
+        s.settings.carriers = (Array.isArray(s.settings.carriers) ? s.settings.carriers : []).filter(
+          (c) => c.id !== cid
+        );
+      }, `حذف شرکت ارسال سفارشی (${cid})`);
+      showToast('شرکت ارسال حذف شد.', 'ok');
+      renderToolsView(root, ctx);
+    });
+  });
+
+  root.querySelector('#carrier-reset-btn')?.addEventListener('click', () => {
+    if (!isAdmin) return;
+    ctx.store.update((s) => {
+      if (!s.settings) s.settings = {};
+      s.settings.carriers = [];
+    }, 'بازگردانی شرکت‌های ارسال به حالت پیش‌فرض');
+    showToast('لیست شرکت‌های ارسال به حالت پیش‌فرض برگشت.', 'ok');
+    renderToolsView(root, ctx);
+  });
+
+  root.querySelector('#carrier-add-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const label = cleanText(root.querySelector('#car-label')?.value || '', 60);
+    const icon = cleanText(root.querySelector('#car-icon')?.value || '🚚', 6) || '🚚';
+    const rawTpl = String(root.querySelector('#car-tpl')?.value || '').trim();
+    const codeHint = cleanText(root.querySelector('#car-hint')?.value || '', 100);
+    if (!label) {
+      showToast('نام شرکت ارسال الزامی است.', 'bad');
+      return;
+    }
+    const tplCheck = validateTrackingTemplate(rawTpl);
+    if (!tplCheck.ok) {
+      showToast(tplCheck.error, 'bad');
+      return;
+    }
+    const newId = uid('car');
+    ctx.store.update((s) => {
+      if (!s.settings) s.settings = {};
+      const list = Array.isArray(s.settings.carriers) ? [...s.settings.carriers] : [];
+      list.push({
+        id: newId,
+        label,
+        shortLabel: label,
+        icon,
+        trackUrlTemplate: tplCheck.template,
+        codeHint: codeHint || 'کد رهگیری مرسوله',
+        enabled: true,
+        builtIn: false,
+      });
+      s.settings.carriers = list;
+    }, `افزودن شرکت ارسال جدید: ${label}`);
+    showToast(`شرکت ارسال «${label}» اضافه شد ✔`, 'ok');
+    openToolCards.add('carriers');
+    renderToolsView(root, ctx);
   });
 }

@@ -255,7 +255,282 @@ const ROUTE_ROLES = Object.freeze({
   'POST:/api/v1/backups/decrypt': ['admin'],
   'GET:/api/v1/supabase/status': ['admin', 'accountant'],
   'POST:/api/v1/supabase/customers/extract': ['admin', 'accountant'],
+  'GET:/api/v1/delegations/record': ['admin', 'accountant', 'staff'],
+  'POST:/api/v1/delegations/submit-result': ['admin', 'accountant', 'staff'],
+  'POST:/api/v1/delegations/approve': ['admin', 'accountant'],
+  'POST:/api/v1/delegations/revoke': ['admin', 'accountant'],
 });
+
+const DELEGATION_ALLOWED_ACTIONS_SRV = new Set([
+  'view_contact',
+  'record_followup',
+  'record_payment_receipt',
+  'view_order_summary',
+  'confirm_supplier_dispatch',
+]);
+
+const DELEGATION_HIGH_PRIV_BLACKLIST_SRV = new Set([
+  '*',
+  'priv.view',
+  'acc.bank',
+  'acc.ledger',
+  'acc.audit',
+  'acc.close',
+  'acc.unlock',
+  'acc.set',
+  'acc.edit',
+  'acc.del',
+  'acc.settle',
+  'acc.supplier',
+  'acc.cheque',
+  'acc.backup',
+  'accounting.edit',
+  'accounting.view',
+  'admin.roles',
+  'view_buy_price',
+  'view_profit',
+  'view_bank_balance',
+  'direct_ledger_write',
+]);
+
+function normalizeDelegationToken(v) {
+  return String(v ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064A\u0649]/g, 'ی')
+    .replace(/\u0643/g, 'ک')
+    .replace(/\u200c/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
+function userMatchesDelegation(user, d) {
+  if (!user || !d) return false;
+  const userTokens = new Set(
+    [user.id, user.email, user.name, user.role].map(normalizeDelegationToken).filter(Boolean)
+  );
+  const assignTokens = [d.assigneeId, d.assigneeName, d.assigneeEmail]
+    .map(normalizeDelegationToken)
+    .filter(Boolean);
+  return assignTokens.some((tok) => userTokens.has(tok));
+}
+
+function isDelegationActiveForUser(d, user, requiredAction = '', ref = null, now = Date.now()) {
+  if (!d || typeof d !== 'object' || d.deletedAt) return false;
+  if (d.status !== 'active') return false;
+  const exp = Number(d.expiresAt || 0);
+  if (exp > 0 && exp <= now) return false;
+  if (!userMatchesDelegation(user, d)) return false;
+  const scope = d.scope;
+  if (!scope || !scope.refType || !scope.refId || !Array.isArray(scope.actions)) return false;
+  const actions = scope.actions.filter((a) => !DELEGATION_HIGH_PRIV_BLACKLIST_SRV.has(a) && DELEGATION_ALLOWED_ACTIONS_SRV.has(a));
+  if (!actions.length) return false;
+  if (requiredAction) {
+    if (DELEGATION_HIGH_PRIV_BLACKLIST_SRV.has(requiredAction) || !actions.includes(requiredAction)) return false;
+  }
+  if (ref && (String(scope.refType) !== String(ref.refType || '') || String(scope.refId) !== String(ref.refId || ''))) {
+    return false;
+  }
+  return true;
+}
+
+function sanitizeDelegatedRecordServer(record, refType = '') {
+  if (!record || typeof record !== 'object') return null;
+  const type = String(refType || '').trim();
+  if (type === 'installment' || type === 'order_installment') {
+    const amount = Math.max(0, Math.round(Number(record.amount || 0)));
+    const paidAmount = Math.max(0, Math.round(Number(record.paidAmount || 0)));
+    return {
+      id: String(record.id || record.installmentId || ''),
+      refType: type,
+      refId: String(record.refId || record.id || ''),
+      orderId: String(record.orderId || ''),
+      orderCode: String(record.orderCode || record.code || ''),
+      installmentId: String(record.installmentId || record.id || ''),
+      title: String(record.title || ''),
+      customerName: String(record.customerName || ''),
+      customerPhone: String(record.customerPhone || record.phone || ''),
+      dueDate: String(record.dueDate || record.dueAt || ''),
+      amount,
+      paidAmount,
+      remaining: Math.max(0, amount - paidAmount),
+      status: String(record.status || 'pending'),
+      note: String(record.note || ''),
+    };
+  }
+  if (type === 'reminder') {
+    return {
+      id: String(record.id || ''),
+      type: String(record.type || 'follow_up'),
+      title: String(record.title || ''),
+      dueAt: String(record.dueAt || ''),
+      orderId: String(record.orderId || ''),
+      orderCode: String(record.orderCode || ''),
+      customerName: String(record.customerName || ''),
+      customerPhone: String(record.customerPhone || ''),
+      amount: Math.max(0, Math.round(Number(record.amount || 0))),
+      remaining: Math.max(0, Math.round(Number(record.remaining || 0))),
+      status: String(record.status || 'open'),
+      note: String(record.note || ''),
+      followUps: Array.isArray(record.followUps) ? record.followUps.slice(0, 10) : [],
+    };
+  }
+  if (type === 'order') {
+    const amount = Math.max(0, Math.round(Number(record.amount ?? record.amountToman ?? 0)));
+    const deposit = Math.max(0, Math.round(Number(record.deposit ?? 0)));
+    return {
+      id: String(record.id || ''),
+      code: record.oc || record.code || '',
+      date: String(record.date || ''),
+      customerName: String(record.customerName || ''),
+      phone: String(record.displayPhone || record.phone || ''),
+      city: String(record.city || ''),
+      product: String(record.product || ''),
+      color: String(record.color || ''),
+      size: String(record.size || ''),
+      amount,
+      deposit,
+      remaining: Math.max(0, amount - deposit),
+      status: String(record.status || ''),
+      carrierId: String(record.carrierId || record.parcel?.carrierId || 'post'),
+      barcode: String(record.parcel?.barcode || record.barcode || ''),
+      notes: String(record.notes || ''),
+    };
+  }
+  if (type === 'supplier_dispatch') {
+    return {
+      id: String(record.id || ''),
+      supplierId: String(record.supplierId || ''),
+      supplierName: String(record.supplierName || ''),
+      sentAt: String(record.sentAt || ''),
+      deliveryMode: String(record.deliveryMode || ''),
+      status: String(record.status || ''),
+      itemCount: Array.isArray(record.lineIds) ? record.lineIds.length : Number(record.itemCount || 0),
+      note: String(record.note || ''),
+    };
+  }
+  return { id: String(record.id || ''), note: String(record.note || '') };
+}
+
+function findScopedRecordForServer(db, d) {
+  const refType = String(d?.scope?.refType || '');
+  const refId = String(d?.scope?.refId || '');
+  const acc = db?.privatePart?.accData || {};
+  const orders = Array.isArray(db?.publicPart?.orders) ? db.publicPart.orders : [];
+  if (refType === 'installment' || refType === 'order_installment') {
+    const parts = refId.includes(':') ? refId.split(':') : [d.orderId || '', refId];
+    const orderId = String(d.orderId || parts[0] || '');
+    const instId = String(d.installmentId || parts[1] || refId);
+    const fin = acc.orderFin?.[orderId];
+    const orderObj = orders.find((o) => String(o?.id) === orderId) || null;
+    const finInstList = Array.isArray(fin?.installments)
+      ? fin.installments
+      : Array.isArray(fin?.paymentPlan?.installments)
+        ? fin.paymentPlan.installments
+        : [];
+    const inst = finInstList.find((x) => x.id === instId) || null;
+    if (inst) {
+      return sanitizeDelegatedRecordServer(
+        {
+          ...inst,
+          refType,
+          refId,
+          orderId,
+          orderCode: orderObj?.oc || orderObj?.code || '',
+          installmentId: inst.id,
+          customerName: orderObj?.customerName || d.title || '',
+          customerPhone: orderObj?.displayPhone || orderObj?.phone || '',
+          title: d.title || '',
+        },
+        refType
+      );
+    }
+    if (orderObj) {
+      return sanitizeDelegatedRecordServer(
+        {
+          id: instId,
+          refType,
+          refId,
+          orderId,
+          orderCode: orderObj.oc || orderObj.code || '',
+          installmentId: instId,
+          customerName: orderObj.customerName || '',
+          customerPhone: orderObj.displayPhone || orderObj.phone || '',
+          title: d.title || '',
+          amount: Number(orderObj.amount ?? 0),
+          paidAmount: Number(orderObj.deposit ?? 0),
+          dueDate: d.dueDate || orderObj.date || '',
+        },
+        refType
+      );
+    }
+    return null;
+  }
+  if (refType === 'reminder') {
+    const rem = (acc.reminders || []).find((r) => r && !r.deletedAt && (r.id === refId || r.sourceAutoId === refId));
+    return rem ? sanitizeDelegatedRecordServer(rem, 'reminder') : null;
+  }
+  if (refType === 'order') {
+    const ord = orders.find((o) => o && (String(o.id) === refId || String(o.oc || o.code) === refId));
+    return ord ? sanitizeDelegatedRecordServer(ord, 'order') : null;
+  }
+  if (refType === 'supplier_dispatch') {
+    const disp = (acc.supplierDispatches || []).find((s) => s && !s.deletedAt && s.id === refId);
+    return disp ? sanitizeDelegatedRecordServer(disp, 'supplier_dispatch') : null;
+  }
+  return null;
+}
+
+function buildScopedPrivatePartForUser(db, user, now = Date.now()) {
+  if (!user || user.role !== 'staff') return {};
+  const acc = db?.privatePart?.accData;
+  if (!acc || !Array.isArray(acc.delegations)) return {};
+  const activeDels = acc.delegations.filter((d) => isDelegationActiveForUser(d, user, '', null, now));
+  if (!activeDels.length) return {};
+
+  const scopedOrderFin = {};
+  const scopedReminders = [];
+  const seenRemIds = new Set();
+
+  for (const d of activeDels) {
+    const rType = String(d.scope?.refType || '');
+    const rId = String(d.scope?.refId || '');
+    if (rType === 'installment' || rType === 'order_installment') {
+      const parts = rId.includes(':') ? rId.split(':') : [d.orderId || '', rId];
+      const orderId = String(d.orderId || parts[0] || '');
+      const instId = String(d.installmentId || parts[1] || rId);
+      const fin = acc.orderFin?.[orderId];
+      const finInstList = Array.isArray(fin?.installments)
+        ? fin.installments
+        : Array.isArray(fin?.paymentPlan?.installments)
+          ? fin.paymentPlan.installments
+          : null;
+      if (fin && Array.isArray(finInstList)) {
+        const inst = finInstList.find((x) => x.id === instId);
+        if (inst) {
+          const prevEntry = scopedOrderFin[orderId] || { orderId, installments: [] };
+          if (!prevEntry.installments.some((x) => x.id === inst.id)) {
+            prevEntry.installments.push(sanitizeDelegatedRecordServer({ ...inst, orderId, installmentId: inst.id }, rType));
+          }
+          scopedOrderFin[orderId] = prevEntry;
+        }
+      }
+    } else if (rType === 'reminder') {
+      const rem = (acc.reminders || []).find((r) => r && !r.deletedAt && (r.id === rId || r.sourceAutoId === rId));
+      if (rem && !seenRemIds.has(rem.id)) {
+        seenRemIds.add(rem.id);
+        scopedReminders.push(sanitizeDelegatedRecordServer(rem, 'reminder'));
+      }
+    }
+  }
+
+  return {
+    accData: {
+      delegations: activeDels,
+      orderFin: scopedOrderFin,
+      reminders: scopedReminders,
+    },
+  };
+}
 
 function canAccessPrivate(user) {
   return Boolean(user && (user.role === 'admin' || user.role === 'accountant'));
@@ -554,6 +829,32 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
 
   if (nextAcc && typeof nextAcc === 'object') {
     const safeAcc = { ...nextAcc };
+
+    const accV6ArrayKeys = [
+      'platformConfigs',
+      'platformSales',
+      'settlements',
+      'cashTxns',
+      'supplierPurchases',
+      'supplierDispatches',
+      'discountBatches',
+      'reminders',
+      'delegations',
+    ];
+    if (prevAcc && typeof prevAcc === 'object') {
+      for (const k of accV6ArrayKeys) {
+        if (delta && Array.isArray(prevAcc[k]) && Array.isArray(safeAcc[k])) {
+          safeAcc[k] = mergeRowsByIdDelta(prevAcc[k], safeAcc[k]);
+        } else if (safeAcc[k] === undefined && Array.isArray(prevAcc[k])) {
+          safeAcc[k] = prevAcc[k];
+        } else if (user.role !== 'admin' && Array.isArray(prevAcc[k]) && Array.isArray(safeAcc[k])) {
+          safeAcc[k] = keepMissingRows(prevAcc[k], safeAcc[k]);
+        }
+      }
+      if (safeAcc.schemaVersion === undefined && prevAcc.schemaVersion !== undefined) {
+        safeAcc.schemaVersion = prevAcc.schemaVersion;
+      }
+    }
 
     // Append-only accounting audit log enforcement
     const prevAudit = Array.isArray(prevAcc?.audit) ? prevAcc.audit : [];
@@ -1537,7 +1838,7 @@ async function handleApi(req, res, pathname) {
       'Content-Disposition': `attachment; filename="${requestedName}"`,
       'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
     });
-    fs.createReadStream(targetPath).pipe(res);
+    streamFileSafely(targetPath, res);
     return;
   }
 
@@ -1621,12 +1922,14 @@ async function handleApi(req, res, pathname) {
     };
 
     const allowPrivate = canAccessPrivate(user);
+    const scopedPriv = !allowPrivate ? buildScopedPrivatePartForUser(db, user) : {};
+    const hasScopedPriv = !allowPrivate && Boolean(scopedPriv?.accData?.delegations?.length);
     const roleScope = allowPrivate ? 'priv' : 'pub';
     const fullPub = db.publicPart || {};
-    const fullPriv = allowPrivate ? db.privatePart || {} : {};
+    const fullPriv = allowPrivate ? db.privatePart || {} : scopedPriv;
 
     if (!requestedSections || !requestedSections.length) {
-      const fullCacheKey = !sinceUpdatedAt ? `${currentRev}:${roleScope}:*` : '';
+      const fullCacheKey = !sinceUpdatedAt && !hasScopedPriv ? `${currentRev}:${roleScope}:*` : '';
       if (fullCacheKey && syncResponseCache.has(fullCacheKey)) {
         return sendJson(req, res, 200, null, { cacheKey: fullCacheKey });
       }
@@ -1654,7 +1957,7 @@ async function handleApi(req, res, pathname) {
     }
 
     const sortedSecKey = Array.from(new Set(requestedSections)).sort().join(',');
-    const secCacheKey = !sinceUpdatedAt ? `${currentRev}:${roleScope}:${sortedSecKey}` : '';
+    const secCacheKey = !sinceUpdatedAt && !hasScopedPriv ? `${currentRev}:${roleScope}:${sortedSecKey}` : '';
     if (secCacheKey && syncResponseCache.has(secCacheKey)) {
       return sendJson(req, res, 200, null, { cacheKey: secCacheKey });
     }
@@ -1666,7 +1969,7 @@ async function handleApi(req, res, pathname) {
       if (PUBLIC_SYNC_SECTIONS.has(sec) && sec in fullPub) {
         publicPart[sec] = filterSectionValue(sec, fullPub[sec]);
         servedSections.push(sec);
-      } else if (PRIVATE_SYNC_SECTIONS.has(sec) && allowPrivate && sec in fullPriv) {
+      } else if (PRIVATE_SYNC_SECTIONS.has(sec) && (allowPrivate || (hasScopedPriv && sec === 'accData')) && sec in fullPriv) {
         privatePart[sec] = filterSectionValue(sec, fullPriv[sec]);
         servedSections.push(sec);
       }
@@ -1978,6 +2281,294 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  if (pathname === '/api/v1/delegations/record' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    if (!hasRouteRole(user, 'GET:/api/v1/delegations/record')) {
+      return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه مشاهده رکورد واگذاری را ندارد.' });
+    }
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const delegationId = String(reqUrl.searchParams.get('delegationId') || '').trim();
+    const refType = String(reqUrl.searchParams.get('refType') || '').trim();
+    const refId = String(reqUrl.searchParams.get('refId') || '').trim();
+    const db = readDb();
+    const delegations = Array.isArray(db?.privatePart?.accData?.delegations) ? db.privatePart.accData.delegations : [];
+    const d = delegationId
+      ? delegations.find((x) => x && !x.deletedAt && x.id === delegationId)
+      : delegations.find(
+          (x) =>
+            x &&
+            !x.deletedAt &&
+            String(x.scope?.refType || '') === refType &&
+            String(x.scope?.refId || '') === refId &&
+            (canAccessPrivate(user) || isDelegationActiveForUser(x, user, '', { refType, refId }))
+        );
+    if (!d) {
+      return sendJson(req, res, 403, { error: 'واگذاری معتبر برای این رکورد وجود ندارد.' });
+    }
+    const isPriv = canAccessPrivate(user);
+    if (!isPriv) {
+      const refCheck = refType && refId ? { refType, refId } : null;
+      if (!isDelegationActiveForUser(d, user, '', refCheck)) {
+        return sendJson(req, res, 403, { error: 'دسترسی موقت این کار منقضی، لغو یا خارج از محدوده مجاز است.' });
+      }
+    }
+    const record = findScopedRecordForServer(db, d);
+    if (!record) {
+      return sendJson(req, res, 404, { error: 'رکورد متصل به واگذاری یافت نشد.' });
+    }
+    return sendJson(req, res, 200, { ok: true, delegation: d, record });
+  }
+
+  if (pathname === '/api/v1/delegations/submit-result' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    if (!hasRouteRole(user, 'POST:/api/v1/delegations/submit-result')) {
+      return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه ثبت نتیجه واگذاری را ندارد.' });
+    }
+    const body = await readJsonBody(req);
+    if (!body || typeof body !== 'object') {
+      return sendJson(req, res, 400, { error: 'بدنه درخواست نامعتبر است.' });
+    }
+    // جلوگیری از دستکاری مستقیم مالی/حسابداری یا تأیید خودکار از سمت همکار
+    for (const forbidden of ['cashTxns', 'accounts', 'journal', 'buy', 'profit', 'approved', 'approvalStatus']) {
+      if (forbidden in body && body[forbidden] !== undefined && body[forbidden] !== 'pending_accountant') {
+        return sendJson(req, res, 403, { error: 'تغییر مستقیم اسناد مالی یا تأیید حسابداری توسط همکار مجاز نیست.' });
+      }
+    }
+    const delegationId = String(body.delegationId || '').trim();
+    if (!delegationId) return sendJson(req, res, 400, { error: 'شناسه واگذاری الزامی است.' });
+
+    const prev = readDb();
+    const prevPriv = prev.privatePart || {};
+    const accData = prevPriv.accData && typeof prevPriv.accData === 'object' ? { ...prevPriv.accData } : {};
+    const delegations = Array.isArray(accData.delegations) ? [...accData.delegations] : [];
+    const idx = delegations.findIndex((x) => x && !x.deletedAt && x.id === delegationId);
+    if (idx < 0) {
+      return sendJson(req, res, 403, { error: 'واگذاری معتبر یافت نشد.' });
+    }
+    const cur = delegations[idx];
+    const reqType = String(body.resultType || 'followup').trim();
+    const reqAction =
+      reqType === 'payment_receipt'
+        ? 'record_payment_receipt'
+        : cur.scope?.refType === 'supplier_dispatch' && reqType === 'supplier_dispatch'
+          ? 'confirm_supplier_dispatch'
+          : 'record_followup';
+
+    const refCheck =
+      body.refType && body.refId ? { refType: String(body.refType), refId: String(body.refId) } : null;
+
+    if (!canAccessPrivate(user) && !isDelegationActiveForUser(cur, user, reqAction, refCheck)) {
+      return sendJson(req, res, 403, { error: 'این واگذاری منقضی یا لغو شده یا مجوز ثبت این عملیات برای شما فعال نیست.' });
+    }
+
+    const amountVal = Math.max(0, Math.round(Number(body.amount || 0)));
+    const noteVal = String(body.note || '').trim().slice(0, 300);
+    const receiptTextVal = String(body.receiptText || '').trim().slice(0, 400);
+    const receiptImageIdVal = String(body.receiptImageId || '').trim().slice(0, 120);
+    if (reqAction === 'record_payment_receipt' && amountVal <= 0 && !receiptTextVal && !receiptImageIdVal) {
+      return sendJson(req, res, 400, { error: 'ثبت مبلغ یا مشخصات رسید پرداخت الزامی است.' });
+    }
+    if (reqAction !== 'record_payment_receipt' && !noteVal && !receiptImageIdVal) {
+      return sendJson(req, res, 400, { error: 'ثبت شرح نتیجه پیگیری الزامی است.' });
+    }
+
+    const now = Date.now();
+    const submission = {
+      id: `sub_${crypto.randomBytes(6).toString('hex')}`,
+      type: reqType.slice(0, 40),
+      action: reqAction,
+      amount: amountVal,
+      paidAt: String(body.paidAt || '').trim().slice(0, 20),
+      accountHint: String(body.accountHint || '').trim().slice(0, 80),
+      receiptImageId: receiptImageIdVal,
+      receiptText: receiptTextVal,
+      note: noteVal,
+      nextDate: String(body.nextDate || '').trim().slice(0, 20),
+      submittedBy: user.email,
+      submittedAt: now,
+      approvalStatus: 'pending_accountant',
+      reviewedBy: '',
+      reviewedAt: 0,
+      rejectReason: '',
+    };
+
+    const nextDel = {
+      ...cur,
+      pendingSubmission: submission,
+      resultNote: noteVal,
+      resultType: submission.type,
+      version: (cur.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: user.email,
+    };
+    delegations[idx] = nextDel;
+    accData.delegations = delegations;
+    const prevAudit = Array.isArray(accData.audit) ? accData.audit : [];
+    accData.audit = [
+      {
+        id: `aud_del_${crypto.randomBytes(6).toString('hex')}`,
+        at: now,
+        by: user.email,
+        action: 'submit_delegated_result',
+        entity: 'delegation',
+        entityId: nextDel.id,
+        after: { submissionId: submission.id, approvalStatus: 'pending_accountant', amount: amountVal },
+      },
+      ...prevAudit,
+    ].slice(0, 5000);
+
+    const next = {
+      ...prev,
+      privatePart: { ...prevPriv, accData },
+      rev: (prev.rev || 1) + 1,
+      updatedAt: now,
+      updatedBy: user.email,
+    };
+    writeDbAtomic(next);
+    return sendJson(req, res, 200, { ok: true, delegation: nextDel, rev: next.rev });
+  }
+
+  if (pathname === '/api/v1/delegations/approve' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    if (!hasRouteRole(user, 'POST:/api/v1/delegations/approve')) {
+      return sendJson(req, res, 403, { error: 'فقط مدیر یا حسابدار مجاز به تأیید واگذاری است.' });
+    }
+    const body = await readJsonBody(req);
+    const delegationId = String(body?.delegationId || '').trim();
+    const mode = String(body?.mode || 'submission').trim();
+    if (!delegationId) return sendJson(req, res, 400, { error: 'شناسه واگذاری الزامی است.' });
+
+    const prev = readDb();
+    const prevPriv = prev.privatePart || {};
+    const accData = prevPriv.accData && typeof prevPriv.accData === 'object' ? { ...prevPriv.accData } : {};
+    const delegations = Array.isArray(accData.delegations) ? [...accData.delegations] : [];
+    const idx = delegations.findIndex((x) => x && !x.deletedAt && x.id === delegationId);
+    if (idx < 0) return sendJson(req, res, 404, { error: 'واگذاری یافت نشد.' });
+
+    const cur = delegations[idx];
+    const now = Date.now();
+    let nextDel;
+    if (mode === 'access') {
+      const ttlHours = Math.max(1, Math.min(720, Number(body?.ttlHours || 72) || 72));
+      nextDel = {
+        ...cur,
+        status: 'active',
+        expiresAt: cur.expiresAt > now && !body?.ttlHours ? cur.expiresAt : now + ttlHours * 3_600_000,
+        approvedBy: user.email,
+        approvedAt: now,
+        version: (cur.version || 0) + 1,
+        updatedAt: now,
+        updatedBy: user.email,
+      };
+    } else {
+      const sub = cur.pendingSubmission;
+      if (!sub || sub.approvalStatus !== 'pending_accountant') {
+        return sendJson(req, res, 400, { error: 'نتیجه منتظر تأییدی برای این واگذاری وجود ندارد.' });
+      }
+      const approveDecision = body?.decision === 'reject' ? 'rejected' : 'approved';
+      nextDel = {
+        ...cur,
+        status: approveDecision === 'approved' ? 'completed' : cur.status,
+        completedAt: approveDecision === 'approved' ? now : cur.completedAt || 0,
+        pendingSubmission: {
+          ...sub,
+          approvalStatus: approveDecision,
+          reviewedBy: user.email,
+          reviewedAt: now,
+          rejectReason: approveDecision === 'rejected' ? String(body?.reason || '').trim().slice(0, 200) : '',
+        },
+        version: (cur.version || 0) + 1,
+        updatedAt: now,
+        updatedBy: user.email,
+      };
+    }
+
+    delegations[idx] = nextDel;
+    accData.delegations = delegations;
+    const prevAudit = Array.isArray(accData.audit) ? accData.audit : [];
+    accData.audit = [
+      {
+        id: `aud_del_${crypto.randomBytes(6).toString('hex')}`,
+        at: now,
+        by: user.email,
+        action: mode === 'access' ? 'approve_delegation' : 'review_delegated_submission',
+        entity: 'delegation',
+        entityId: nextDel.id,
+        after: { status: nextDel.status, approvalStatus: nextDel.pendingSubmission?.approvalStatus || '' },
+      },
+      ...prevAudit,
+    ].slice(0, 5000);
+
+    const next = {
+      ...prev,
+      privatePart: { ...prevPriv, accData },
+      rev: (prev.rev || 1) + 1,
+      updatedAt: now,
+      updatedBy: user.email,
+    };
+    writeDbAtomic(next);
+    return sendJson(req, res, 200, { ok: true, delegation: nextDel, rev: next.rev });
+  }
+
+  if (pathname === '/api/v1/delegations/revoke' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    if (!hasRouteRole(user, 'POST:/api/v1/delegations/revoke')) {
+      return sendJson(req, res, 403, { error: 'فقط مدیر یا حسابدار مجاز به لغو واگذاری است.' });
+    }
+    const body = await readJsonBody(req);
+    const delegationId = String(body?.delegationId || '').trim();
+    if (!delegationId) return sendJson(req, res, 400, { error: 'شناسه واگذاری الزامی است.' });
+
+    const prev = readDb();
+    const prevPriv = prev.privatePart || {};
+    const accData = prevPriv.accData && typeof prevPriv.accData === 'object' ? { ...prevPriv.accData } : {};
+    const delegations = Array.isArray(accData.delegations) ? [...accData.delegations] : [];
+    const idx = delegations.findIndex((x) => x && !x.deletedAt && x.id === delegationId);
+    if (idx < 0) return sendJson(req, res, 404, { error: 'واگذاری یافت نشد.' });
+
+    const cur = delegations[idx];
+    const now = Date.now();
+    const nextDel = {
+      ...cur,
+      status: 'revoked',
+      revokedBy: user.email,
+      revokedAt: now,
+      revokeReason: String(body?.reason || 'لغو دستی').trim().slice(0, 200),
+      version: (cur.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: user.email,
+    };
+    delegations[idx] = nextDel;
+    accData.delegations = delegations;
+    const prevAudit = Array.isArray(accData.audit) ? accData.audit : [];
+    accData.audit = [
+      {
+        id: `aud_del_${crypto.randomBytes(6).toString('hex')}`,
+        at: now,
+        by: user.email,
+        action: 'revoke_delegation',
+        entity: 'delegation',
+        entityId: nextDel.id,
+        after: { status: 'revoked', reason: nextDel.revokeReason },
+      },
+      ...prevAudit,
+    ].slice(0, 5000);
+
+    const next = {
+      ...prev,
+      privatePart: { ...prevPriv, accData },
+      rev: (prev.rev || 1) + 1,
+      updatedAt: now,
+      updatedBy: user.email,
+    };
+    writeDbAtomic(next);
+    return sendJson(req, res, 200, { ok: true, delegation: nextDel, rev: next.rev });
+  }
+
   return sendJson(req, res, 404, { error: 'مسیر API یافت نشد.' });
 }
 
@@ -2107,7 +2698,23 @@ function serveStatic(req, res, pathname) {
     res.end();
     return;
   }
-  fs.createReadStream(filePath).pipe(res);
+  streamFileSafely(filePath, res);
+}
+
+function streamFileSafely(filePath, res) {
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  });
+  res.on('close', () => {
+    if (!stream.destroyed) stream.destroy();
+  });
+  stream.pipe(res);
 }
 
 const server = http.createServer(async (req, res) => {

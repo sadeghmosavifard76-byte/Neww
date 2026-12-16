@@ -70,6 +70,7 @@ const loadAccEngineMod = () => loadModule('core:accountingEngine', () => import(
 const loadOrdersEngineMod = () => loadModule('core:ordersEngine', () => import('./core/ordersEngine.js'));
 const loadLoginGateMod = () => loadModule('ui:loginGate', () => import('./ui/loginGate.js'));
 const loadMobileMoreMod = () => loadModule('ui:mobileMoreSheet', () => import('./ui/mobileMoreSheet.js'));
+const loadFootPricingMod = () => loadModule('mod:footPricing', () => import('./modules/footPricingTool.js'));
 
 let currentRoute = 'today';
 let urgentBannerDismissed = true;
@@ -193,6 +194,8 @@ const ctx = {
     },
     openWidgetSettings: (tab) =>
       runLazyAction(loadFloatingWidgetMod, (m) => m.openMyWidgetSettings(tab || 'icons')),
+    openFootPricing: (tab) =>
+      runLazyAction(loadFootPricingMod, (m) => m.openFootPricingModal(ctx, tab || 'foot')),
     openSupabaseSync: () =>
       runLazyAction(loadSupabaseSyncMod, (m) => m.openSupabaseCustomerSyncModal(ctx)),
     rerenderCurrentView: () => renderCurrentView(),
@@ -448,6 +451,11 @@ function updateHeaderAndBadges() {
   if (widgetMod?.syncFloatingWidgetBadge) {
     widgetMod.syncFloatingWidgetBadge();
   }
+
+  const todayMod = moduleCache.get('mod:today');
+  if (todayMod?.syncTodayReminderBadgeAndNotify && moduleCache.has('core:accountingEngine')) {
+    todayMod.syncTodayReminderBadgeAndNotify(ctx, { notifyOnce: false });
+  }
 }
 
 async function refreshConnectionBadge() {
@@ -674,9 +682,12 @@ function openMobileMoreSheet() {
     { key: 'support-chat', grp: 'customers', ok: canDial('support-chat'), icon: '🎧', title: 'پشتیبانی', attr: 'data-more-dial="support-chat"', badge: openSupport },
     { key: 'team-chat', grp: 'customers', ok: canDial('team-chat'), icon: '💬', title: 'چت تیم', attr: 'data-more-dial="team-chat"', badge: openTasks },
     { key: 'accounting', grp: 'finance', route: 'accounting', ok: hasRoute('accounting'), icon: '🧮', title: 'حسابداری', attr: 'data-more-go="accounting"' },
+    { key: 'foot-pricing', grp: 'finance', ok: true, icon: '📏', title: 'سایز پا و قیمت', id: 'more-foot-pricing', sel: '#more-foot-pricing' },
     { key: 'analytics', grp: 'finance', route: 'analytics', ok: hasRoute('analytics'), icon: '📊', title: 'گزارش و آمار', attr: 'data-more-go="analytics"' },
     { key: 'data', grp: 'settings', route: 'data', ok: hasRoute('data'), icon: '💾', title: 'پشتیبان و سرور', attr: 'data-more-go="data"' },
     { key: 'tools', grp: 'settings', route: 'tools', ok: hasRoute('tools'), icon: '⚙️', title: 'تیم و تنظیمات', attr: 'data-more-go="tools"' },
+    { key: 'widget-cfg', grp: 'settings', ok: true, icon: '✨', title: 'ویجت من', id: 'more-widget-cfg', sel: '#more-widget-cfg' },
+    { key: 'sound', grp: 'settings', ok: true, icon: window.localStorage?.getItem('emperor_ui_sound_v1') === '0' ? '🔇' : '🔊', title: 'صدای دکمه‌ها', id: 'more-sound-toggle', sel: '#more-sound-toggle' },
     { key: 'theme', grp: 'settings', ok: true, icon: isDark ? '☀️' : '🌙', title: isDark ? 'حالت روشن' : 'حالت تاریک', id: 'more-theme-toggle', sel: '#more-theme-toggle' },
   ];
   const groups = [
@@ -708,8 +719,12 @@ function bindGlobalEvents() {
 
   document.getElementById('bnav-more-btn')?.addEventListener('click', () => openMobileMoreSheet());
 
-  // دکمه بازگشت مرورگر/موبایل: ابتدا پنجره/شیت/منو/پنل باز را می‌بندد، سپس به صفحه قبلی برمی‌گردد
+  // دکمه بازگشت مرورگر/موبایل: ابتدا ویجت/پنجره/شیت/منو/پنل باز را می‌بندد، سپس به صفحه قبلی برمی‌گردد
   window.addEventListener('popstate', (e) => {
+    if (document.querySelector('.hc-dial-ov.on, .hc-dsh.on')) {
+      moduleCache.get('mod:floatingWidget')?.closeFloatingWidget?.();
+      return;
+    }
     const dlg = document.getElementById('app-dialog');
     if (dlg && dlg.open) {
       closeDialog({ fromPopState: true });
@@ -1018,6 +1033,12 @@ async function bootstrap() {
     import('./core/tiers.js').then((m) => m.bindGlobalTierBadgeHandler()).catch(() => {});
     loadFloatingWidgetMod()
       .then((m) => m.initFloatingWidget(ctx))
+      .catch(() => {});
+    import('./ui/soundFx.js')
+      .then((m) => m.installGlobalUiSounds())
+      .catch(() => {});
+    ROUTES.today.load()
+      .then((m) => m.syncTodayReminderBadgeAndNotify?.(ctx, { notifyOnce: true }))
       .catch(() => {});
   }, 1500);
 

@@ -9,8 +9,10 @@
 import { uid, cleanText, safeImageDataUrl } from '../core/security.js';
 
 const DB_NAME = 'EmperorLeatherPhotosV4';
+const DB_VERSION = 2;
 const STORE_ORDER_PHOTOS = 'order_photos';
 const STORE_PROMO_PHOTOS = 'promo_photos';
+const STORE_RECEIPT_PHOTOS = 'receipt_photos';
 const RETENTION_DAYS = 90;
 const MAX_PHOTOS_PER_ORDER = 8;
 const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB
@@ -22,7 +24,7 @@ function openPhotoDb() {
       reject(new Error('مرورگر از IndexedDB پشتیبانی نمی‌کند.'));
       return;
     }
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_ORDER_PHOTOS)) {
@@ -31,6 +33,9 @@ function openPhotoDb() {
       }
       if (!db.objectStoreNames.contains(STORE_PROMO_PHOTOS)) {
         db.createObjectStore(STORE_PROMO_PHOTOS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_RECEIPT_PHOTOS)) {
+        db.createObjectStore(STORE_RECEIPT_PHOTOS, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -230,3 +235,51 @@ export async function copyDataUrlImageToClipboard(dataUrl) {
     return false;
   }
 }
+
+/**
+ * ذخیره فشرده‌ی عکس رسید مالی/تسویه/تحویل در IndexedDB (فقط JPG/PNG/WebP — بدون SVG)
+ */
+export async function saveReceiptPhoto(file, meta = {}) {
+  const dataUrl = await compressImageFile(file);
+  const record = {
+    id: uid('rcp'),
+    kind: cleanText(meta?.kind || 'receipt', 40),
+    caption: cleanText(meta?.caption || file?.name?.replace(/\.\w+$/, '') || 'رسید', 120),
+    dataUrl,
+    createdAt: Date.now(),
+  };
+  const db = await openPhotoDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_RECEIPT_PHOTOS, 'readwrite');
+    tx.objectStore(STORE_RECEIPT_PHOTOS).put(record);
+    tx.oncomplete = () => resolve(record);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getReceiptPhoto(id) {
+  if (!id) return null;
+  try {
+    const db = await openPhotoDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_RECEIPT_PHOTOS, 'readonly');
+      const req = tx.objectStore(STORE_RECEIPT_PHOTOS).get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteReceiptPhoto(id) {
+  if (!id) return false;
+  const db = await openPhotoDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_RECEIPT_PHOTOS, 'readwrite');
+    tx.objectStore(STORE_RECEIPT_PHOTOS).delete(id);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+

@@ -24,6 +24,8 @@ import {
   bindViewToggleEvents,
   renderEntityCard,
 } from '../ui/listCards.js';
+import { extractTrackingCodeFromUrl, guessCarrierByCode } from '../core/carriers.js';
+import { buildCarrierOptionsHtml } from '../ui/carrierUi.js';
 
 const PACKING_PAGE_SIZE = 50;
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
@@ -34,11 +36,19 @@ let pkSearchTimer = null;
 const pkOpen = new Map(); // وضعیت باز/بسته هر گروه
 
 function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
+  const customCarriers = ctx.store.getState()?.settings?.carriers || [];
+  const defaultCarrier = guessCarrierByCode(scannedCode) || ctx.store.getState()?.settings?.lastCarrierId || 'post';
   openDialog({
     title: `📷 ثبت بارکد اسکن‌شده (${scannedCode})`,
     html: `
       <div class="stack">
-        <p class="small muted">بارکد <strong class="mono ltr">${esc(scannedCode)}</strong> در سفارش‌های فعلی پیدا نشد. برای ثبت سریع آن روی یکی از سفارش‌های صف بسته‌بندی کلیک کنید:</p>
+        <p class="small muted">بارکد <strong class="mono ltr">${esc(scannedCode)}</strong> در سفارش‌های فعلی پیدا نشد. شرکت ارسال را مشخص کرده و روی یکی از سفارش‌های صف بسته‌بندی بزنید:</p>
+        <div class="field">
+          <label for="pk-assign-carrier">شرکت ارسال</label>
+          <select class="select" id="pk-assign-carrier">
+            ${buildCarrierOptionsHtml(defaultCarrier, customCarriers)}
+          </select>
+        </div>
         <div class="scroll-y-md stack">
           ${
             candidates.length
@@ -68,11 +78,13 @@ function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
           const id = btn.dataset.assignOrd;
           const today = toJalaliISO();
           const actor = ctx.store.getState().settings.operatorName || 'کاربر';
+          const carrierId = body.querySelector('#pk-assign-carrier')?.value || defaultCarrier || 'post';
           ctx.store.update((s) => {
             const target = s.orders.find((x) => x.id === id);
             if (!target) return;
             const prevBc = target.parcel?.barcode || target.barcode || '—';
             target.barcode = scannedCode;
+            target.carrierId = carrierId;
             target.status = 'shipped';
             target.shipStatus = 'shipped';
             target.delay = computeOrderDelayDays(target.date, today);
@@ -82,6 +94,7 @@ function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
               city: target.city || '',
               date: today,
               barcode: scannedCode,
+              carrierId,
             };
             if (!Array.isArray(target.history)) target.history = [];
             target.history.unshift({
@@ -93,8 +106,28 @@ function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
               to: scannedCode,
             });
             target.updatedAt = Date.now();
+            if (!s.parcels.some((p) => p.barcode === scannedCode)) {
+              s.parcels.unshift({
+                id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                date: today,
+                name: target.customerName,
+                city: target.city || '',
+                barcode: scannedCode,
+                carrierId,
+                orderId: target.id,
+                source: 'packing-scan',
+              });
+            }
+            if (!s.settings) s.settings = {};
+            s.settings.lastCarrierId = carrierId;
           }, `ثبت بارکد اسکن‌شده (${scannedCode}) در بسته‌بندی`);
           ordersMetaRepo.setOm(id, { ws: 'sent' });
+          const assignedOrd = ctx.store.getState().orders.find((x) => x.id === id);
+          if (assignedOrd) {
+            import('../core/accountingEngine.js')
+              .then(({ accRepo }) => accRepo.registerOrderBarcodeDelivery(assignedOrd.id, { barcode: scannedCode, shippedDate: today, order: assignedOrd, actor }))
+              .catch(() => {});
+          }
           close();
           showToast('بارکد اسکن‌شده روی سفارش ثبت و وضعیت «ارسال‌شده» شد ✔', 'ok');
         });
@@ -225,7 +258,11 @@ export function renderPackingView(root, ctx) {
                 ? `<div class="u-card-grid">
                     ${items
                       .map((o) => {
-                        const pay = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null);
+                        const accSnap = accRepo.getData();
+                        const pay = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null, {
+                          platformConfigs: accSnap.platformConfigs || null,
+                          settings: accSnap.settings || null,
+                        });
                         return renderEntityCard({
                           tone: o.packed ? 'ok' : pay.hasRemaining ? 'bad' : 'warn',
                           classes: o.packed ? 'is-flagged' : '',
@@ -238,9 +275,10 @@ export function renderPackingView(root, ctx) {
                             `<span>📅 ${displayJalali(o.date)}</span>`,
                           ],
                           highlightHtml: `<span>👞 ${esc(o.product)} <span class="small muted">(${esc(o.color || '—')} / ${esc(o.size || '—')})</span></span>`,
-                          financeHtml: pay.hasRemaining
-                            ? `<div class="toolbar gap-xs">${renderPaymentStatusPillsHtml(pay, { compact: false, showWhenSettled: false })}</div>`
-                            : '',
+                          financeHtml:
+                            pay.hasRemaining || pay.status === 'platform_pending'
+                              ? `<div class="toolbar gap-xs">${renderPaymentStatusPillsHtml(pay, { compact: false, showWhenSettled: false })}</div>`
+                              : '',
                           stripHtml: `<div class="small muted">📮 ${esc(o.address || 'آدرس ثبت نشده')}</div>`,
                           actionsHtml: `
                             <div class="toolbar gap-xs">
@@ -266,7 +304,11 @@ export function renderPackingView(root, ctx) {
                       <tbody>
                         ${items
                           .map((o) => {
-                            const pay = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null);
+                            const accSnap = accRepo.getData();
+                            const pay = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null, {
+                              platformConfigs: accSnap.platformConfigs || null,
+                              settings: accSnap.settings || null,
+                            });
                             return `<tr>
                               <td><input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="بسته‌بندی" /></td>
                               <td>
@@ -327,9 +369,9 @@ export function renderPackingView(root, ctx) {
 
   root.querySelector('#pk-scan-btn')?.addEventListener('click', () => {
     openCameraScannerModal({
-      title: '📷 اسکن بارکد پستی یا QR سفارش در بسته‌بندی',
+      title: '📷 اسکن بارکد مرسوله یا QR سفارش در بسته‌بندی',
       onDetected: (rawCode) => {
-        const cleanCode = rawCode.replace(/^https?:\/\/tracking\.post\.ir\/\?id=/i, '').trim();
+        const cleanCode = extractTrackingCodeFromUrl(rawCode);
         const ordCode = cleanCode.replace(/^EMP-ORD-/i, '').trim();
         const enrichedAll = ctx.store.getState().orders.map((o) => ordersMetaRepo.enrichOrder(o));
         const matched = enrichedAll.find(
@@ -418,7 +460,7 @@ export function renderPackingView(root, ctx) {
   root.querySelectorAll('[data-pk-qr]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const ord = queue.find((x) => x.id === btn.dataset.pkQr);
-      if (ord) openPrintableQrLabelDialog(ord);
+      if (ord) openPrintableQrLabelDialog(ord, ctx.store.getState()?.settings?.carriers || []);
     });
   });
 }

@@ -26,17 +26,21 @@ export function downloadBlob(filename, content, mimeType = 'text/plain;charset=u
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+import { getCarrierById, resolveOrderCarrierId } from '../core/carriers.js';
+
 /**
- * ستون‌های استاندارد خروجی سفارش‌ها (مطابق جدول HD سامانه مرجع)
+ * ستون‌های استاندارد خروجی سفارش‌ها (مطابق جدول HD سامانه مرجع + شرکت ارسال)
  */
 const ORDER_EXPORT_HEADERS = Object.freeze([
   'کد سفارش', 'کد مشتری', 'تاریخ', 'نام مشتری', 'موبایل', 'شهر', 'کدپستی', 'آدرس',
   'محصول', 'رنگ', 'سایز', 'مبلغ (تومان)', 'بیعانه (تومان)',
   'روش پرداخت', 'فروشنده', 'تأمین‌کننده', 'وضعیت ارسال', 'وضعیت کاری',
-  'کد رهگیری پست', 'تاریخ ارسال', 'تأخیر (روز)', 'برچسب‌ها', 'یادداشت',
+  'شرکت ارسال', 'کد رهگیری پست', 'تاریخ ارسال', 'تأخیر (روز)', 'برچسب‌ها', 'یادداشت',
 ]);
 
 function orderToExportRow(o) {
+  const carrierId = resolveOrderCarrierId(o);
+  const carrier = getCarrierById(carrierId);
   return [
     o.oc || o.code || '',
     o.cc || '',
@@ -56,6 +60,7 @@ function orderToExportRow(o) {
     Array.isArray(o.sups) && o.sups.length ? o.sups.join(' + ') : o.supplier || '',
     o.shipStatus || ORDER_STATUSES[o.status]?.label || o.status || '',
     o.ws || '',
+    carrier?.label || 'پست جمهوری اسلامی',
     o.parcel?.barcode || o.barcode || '',
     o.parcel?.date || '',
     o.delay ?? '',

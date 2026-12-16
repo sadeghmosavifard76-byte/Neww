@@ -363,7 +363,17 @@ function renderCallsDeskTab(state, queue) {
         ${renderViewToggleHtml('crm', viewMode)}
       </div>
 
-      <div class="chip-bar mob-scroll-chips">
+      <div class="mob-dropdown-bar">
+        <label class="mob-dropdown-lbl" for="crm-queue-select">📋 دسته صف تماس:</label>
+        <select class="select mob-dropdown-select" id="crm-queue-select" aria-label="انتخاب دسته صف تماس">
+          <option value="all" ${crmUi.queueBucket === 'all' ? 'selected' : ''}>همه صف (${faNumber(allRows.length)})</option>
+          ${QUEUE_META.map(
+            (m) => `<option value="${esc(m.key)}" ${crmUi.queueBucket === m.key ? 'selected' : ''}>${esc(m.label)} (${faNumber((queue[m.key] || []).length)})</option>`
+          ).join('')}
+        </select>
+      </div>
+
+      <div class="chip-bar mob-scroll-chips desk-only-chips">
         <button type="button" class="chip ${crmUi.queueBucket === 'all' ? 'active' : ''}" data-qbuck="all">
           همه صف (${faNumber(allRows.length)})
         </button>
@@ -488,7 +498,19 @@ function renderTastesTab(profiles, tasteStats) {
         </select>
       </div>
 
-      <div class="chip-bar">
+      <div class="mob-dropdown-bar">
+        <label class="mob-dropdown-lbl" for="crm-taste-val-select">🎨 مقدار سلیقه:</label>
+        <select class="select mob-dropdown-select" id="crm-taste-val-select" aria-label="انتخاب مقدار سلیقه">
+          <option value="" ${!crmUi.tasteSelectedVal && !crmUi.tasteOnlyWithout ? 'selected' : ''}>همه مقادیر</option>
+          ${chips
+            .map(
+              (ch) => `<option value="${esc(ch.val)}" ${crmUi.tasteSelectedVal === ch.val && !crmUi.tasteOnlyWithout ? 'selected' : ''}>${esc(ch.val)} (${faNumber(ch.count)})</option>`
+            )
+            .join('')}
+        </select>
+      </div>
+
+      <div class="chip-bar desk-only-chips">
         <button type="button" class="chip ${!crmUi.tasteSelectedVal && !crmUi.tasteOnlyWithout ? 'active' : ''}" data-tval="">همه مقادیر</button>
         ${chips
           .map(
@@ -820,6 +842,18 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCtx = nul
       onRegisterCallback: (preset) => openCallFormModal(ctx, preset),
     });
   }
+
+  root.querySelector('#crm-queue-select')?.addEventListener('change', (e) => {
+    crmUi.queueBucket = e.target.value || 'all';
+    crmUi.queueLimit = CRM_PAGE_SIZE;
+    renderCrmView(root, ctx);
+  });
+  root.querySelector('#crm-taste-val-select')?.addEventListener('change', (e) => {
+    crmUi.tasteOnlyWithout = false;
+    crmUi.tasteSelectedVal = e.target.value || '';
+    crmUi.tastesLimit = CRM_PAGE_SIZE;
+    renderCrmView(root, ctx);
+  });
 
   root.querySelectorAll('[data-qbuck]').forEach((btn) => {
     btn.addEventListener('click', () => {

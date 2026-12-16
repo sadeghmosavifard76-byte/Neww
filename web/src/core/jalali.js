@@ -226,3 +226,4 @@ export function jalaliToGregorian(jy, jm, jd) {
   }
   return [gy, gm, gd];
 }
+

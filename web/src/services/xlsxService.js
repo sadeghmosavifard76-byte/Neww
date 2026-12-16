@@ -10,6 +10,7 @@
 
 import { cleanText, sanitizeCsvCell, uid } from '../core/security.js';
 import { normalizePhone, parseAmount, toJalaliISO, normalizePersian } from '../core/jalali.js';
+import { normalizeTrackingCode, guessCarrierByCode } from '../core/carriers.js';
 import { downloadBlob } from './importExport.js';
 
 /**
@@ -236,8 +237,23 @@ export function mapRowsToDraftOrders(rows, defaults = {}) {
   const colSeller = findCol(['فروشنده', 'اپراتور', 'seller']);
   const colSupplier = findCol(['تامین', 'تأمین', 'تولیدی', 'supplier']);
   const colDate = findCol(['تاریخ', 'date']);
-  const colBarcode = findCol(['بارکد', 'رهگیری', 'پست', 'barcode']);
+  const colCarrier = findCol(['شرکت ارسال', 'پیک', 'حمل', 'باربری', 'carrier', 'courier']);
+  const colBarcode = findCol(['بارکد', 'رهگیری', 'پست', 'barcode', 'tracking']);
   const colNotes = findCol(['یادداشت', 'توضیح', 'note']);
+
+  const mapCarrierCellToId = (rawCarrier, rawBc) => {
+    const cNorm = normalizePersian(rawCarrier);
+    if (cNorm) {
+      if (cNorm.includes('تیپاکس') || cNorm.includes('tipax')) return 'tipax';
+      if (cNorm.includes('چاپار') || cNorm.includes('chapar')) return 'chapar';
+      if (cNorm.includes('ماهکس') || cNorm.includes('mahex')) return 'mahex';
+      if (cNorm.includes('اسنپ') || cNorm.includes('snap')) return 'snapbox';
+      if (cNorm.includes('پست') || cNorm.includes('post')) return 'post';
+      if (cNorm.includes('باربری') || cNorm.includes('سایر') || cNorm.includes('other')) return 'other';
+    }
+    const guessed = guessCarrierByCode(rawBc);
+    return guessed || 'post';
+  };
 
   const drafts = [];
   for (let i = 1; i < rows.length; i += 1) {
@@ -251,6 +267,13 @@ export function mapRowsToDraftOrders(rows, defaults = {}) {
     const amount = parseAmount(get(colAmount >= 0 ? colAmount : 4, '0'));
     const depositRaw = colDeposit >= 0 ? get(colDeposit) : '';
     const deposit = depositRaw ? parseAmount(depositRaw) : amount;
+    const rawCarrierCell = colCarrier >= 0 ? get(colCarrier) : '';
+    const rawBarcodeCell = get(colBarcode);
+    const carrierId = mapCarrierCellToId(rawCarrierCell, rawBarcodeCell);
+    const barcode =
+      carrierId === 'post' && !/[A-Za-z]/.test(rawBarcodeCell)
+        ? rawBarcodeCell.replace(/\D/g, '').slice(0, 24)
+        : normalizeTrackingCode(rawBarcodeCell, carrierId).slice(0, 40);
 
     drafts.push({
       id: uid('imp'),
@@ -267,7 +290,8 @@ export function mapRowsToDraftOrders(rows, defaults = {}) {
       deposit,
       seller: get(colSeller) || defaults.seller || '',
       supplier: get(colSupplier) || defaults.supplier || '',
-      barcode: get(colBarcode).replace(/\D/g, '').slice(0, 24),
+      carrierId,
+      barcode,
       notes: get(colNotes),
     });
   }
@@ -362,12 +386,12 @@ export function mapRowsToPbxCalls(rows, defaultOperator = 'اپراتور خط')
 export function downloadSampleOrdersTemplate() {
   const headers = [
     'نام مشتری', 'موبایل', 'شهر', 'آدرس', 'محصول', 'رنگ', 'سایز',
-    'مبلغ', 'بیعانه', 'فروشنده', 'تأمین‌کننده', 'تاریخ', 'بارکد', 'یادداشت',
+    'مبلغ', 'بیعانه', 'فروشنده', 'تأمین‌کننده', 'تاریخ', 'شرکت ارسال', 'بارکد', 'یادداشت',
   ];
   const sample = [
     'علی محمدی', '09121112233', 'تهران', 'تهران، ونک، خیابان ملاصدرا',
     'کفش آکسفورد چرم گاوی', 'مشکی', '42', '4950000', '4950000',
-    'فرشته', 'کارگاه مرکزی', toJalaliISO(), '', 'نمونه قابل ویرایش',
+    'فرشته', 'کارگاه مرکزی', toJalaliISO(), 'پست جمهوری اسلامی', '', 'نمونه قابل ویرایش',
   ];
   const csv =
     '\uFEFF' +

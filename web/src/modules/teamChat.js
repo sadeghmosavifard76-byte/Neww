@@ -9,9 +9,107 @@
  */
 
 import { esc, cleanText, uid, can } from '../core/security.js';
+import { DELEGATION_ACTION_LABELS } from '../core/delegationSecurity.js';
 import { faNumber, normalizePersian } from '../core/jalali.js';
 import { playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+
+let _accEnginePromise = null;
+let _accEngineMod = null;
+let _delModalMod = null;
+
+function ensureDelegationModules(onReady) {
+  if (_accEngineMod && _delModalMod) return;
+  if (!_accEnginePromise) {
+    _accEnginePromise = Promise.all([
+      import('../core/accountingEngine.js'),
+      import('./delegationModal.js'),
+    ])
+      .then(([accMod, delMod]) => {
+        _accEngineMod = accMod;
+        _delModalMod = delMod;
+        try {
+          accMod.accRepo.expireDueDelegations();
+        } catch {
+          /* ignore */
+        }
+        onReady?.();
+      })
+      .catch(() => {
+        _accEnginePromise = null;
+      });
+  }
+}
+
+function getLiveDelegationsMap() {
+  try {
+    const list = _accEngineMod?.accRepo?.getData()?.delegations || [];
+    return new Map(list.filter((d) => d?.id && !d.deletedAt).map((d) => [d.id, d]));
+  } catch {
+    return new Map();
+  }
+}
+
+function renderDelegationBubbleCardHtml(card, delivMap, isPrivActor) {
+  if (!card || card.type !== 'delegation' || !card.delegationId) return '';
+  const live = delivMap.get(card.delegationId);
+  const status = live?.status || card.status || 'active';
+  const exp = Number(live?.expiresAt ?? card.expiresAt ?? 0);
+  const now = Date.now();
+  const effStatus = (status === 'active' || status === 'pending_approval') && exp > 0 && exp <= now ? 'expired' : status;
+  const stMetaMap = _delModalMod?.DELEGATION_STATUS_META || {
+    pending_approval: { label: '⏳ در انتظار تأیید مدیر', cls: 'pill-warn' },
+    active: { label: '🟢 فعال', cls: 'pill-ok' },
+    revoked: { label: '🚫 لغوشده', cls: 'pill-bad' },
+    expired: { label: '⌛ منقضی‌شده', cls: 'pill-muted' },
+    completed: { label: '✅ تکمیل‌شده', cls: 'pill-info' },
+  };
+  const stMeta = stMetaMap[effStatus] || { label: effStatus, cls: 'pill-muted' };
+  const remTxt = live && _delModalMod?.formatDelegationRemaining
+    ? _delModalMod.formatDelegationRemaining(live, now)
+    : exp > now
+      ? `${faNumber(Math.max(1, Math.ceil((exp - now) / 3_600_000)))} ساعت مانده`
+      : effStatus === 'expired'
+        ? 'منقضی‌شده'
+        : '';
+  const scopeActions = Array.isArray(live?.scope?.actions) ? live.scope.actions : (Array.isArray(card.actions) ? card.actions : []);
+  const actionLabels = scopeActions.map((a) => DELEGATION_ACTION_LABELS[a] || a).join('، ');
+  const sub = live?.pendingSubmission;
+  const isActive = effStatus === 'active';
+  const isPendingAcc = effStatus === 'pending_approval';
+  const hasPendingSub = sub?.approvalStatus === 'pending_accountant';
+
+  return `
+    <div class="tc-task-card-bubble stack gap-xs">
+      <div class="toolbar justify-between">
+        <span class="pill ${esc(stMeta.cls)}">${esc(stMeta.label)}</span>
+        ${remTxt ? `<span class="small muted">${esc(remTxt)}</span>` : ''}
+      </div>
+      ${card.dueDate ? `<div class="small muted">📅 سررسید: ${faNumber(card.dueDate)}</div>` : ''}
+      ${actionLabels ? `<div class="small muted">🔐 مجوزها: ${esc(actionLabels)}</div>` : ''}
+      ${
+        sub
+          ? `<div class="small ${sub.approvalStatus === 'pending_accountant' ? 'warn-text' : sub.approvalStatus === 'approved' ? 'ok-text' : 'bad-text'}">
+               ${
+                 sub.approvalStatus === 'pending_accountant'
+                   ? `⏳ نتیجه ثبت‌شده (${esc(sub.submittedBy)}) در انتظار تأیید حسابدار است.`
+                   : sub.approvalStatus === 'approved'
+                     ? `✅ توسط ${esc(sub.reviewedBy || 'حسابدار')} تأیید نهایی شد.`
+                     : `✕ رد شده: ${esc(sub.rejectReason || '')}`
+               }
+             </div>`
+          : ''
+      }
+      <div class="tc-card-actions toolbar gap-xs">
+        ${isActive ? `<button type="button" class="btn btn-xs" data-del-open="${esc(card.delegationId)}">📂 باز کردن رکورد</button>` : ''}
+        ${isActive ? `<button type="button" class="btn btn-xs btn-primary" data-del-submit="${esc(card.delegationId)}">📝 ثبت نتیجه / رسید</button>` : ''}
+        ${isPrivActor && isPendingAcc ? `<button type="button" class="btn btn-xs btn-gold" data-del-approve-acc="${esc(card.delegationId)}">✓ تأیید دسترسی</button>` : ''}
+        ${isPrivActor && hasPendingSub ? `<button type="button" class="btn btn-xs btn-gold" data-del-review="${esc(card.delegationId)}">🧾 بررسی و تأیید نتیجه</button>` : ''}
+        ${isPrivActor && (isActive || isPendingAcc) ? `<button type="button" class="btn btn-xs btn-danger" data-del-revoke="${esc(card.delegationId)}">🚫 لغو فوری</button>` : ''}
+      </div>
+    </div>
+  `;
+}
 
 const CHANNEL_CATEGORIES = Object.freeze([
   { key: 'عمومی', label: 'عمومی' },
@@ -76,7 +174,20 @@ export function openTeamChatModal(ctx, initialTab = '') {
     const state = ctx.store.getState();
     const role = ctx.store.getRoleState();
     const isAdmin = Boolean(role?.isAdmin || role?.role === 'admin' || can(role, 'admin.roles'));
+    const isPrivActor = Boolean(isAdmin || can(role, 'acc.edit'));
     const me = (state.settings.operatorName || 'کاربر').trim();
+
+    ensureDelegationModules(() => {
+      if (bodyEl.isConnected) renderInto(bodyEl, close);
+    });
+    if (_accEngineMod) {
+      try {
+        _accEngineMod.accRepo.expireDueDelegations();
+      } catch {
+        /* ignore */
+      }
+    }
+    const delivMap = getLiveDelegationsMap();
 
     const tc = state.teamChat || {};
     const channels = ensureChannelsList(tc.channels);
@@ -361,6 +472,7 @@ export function openTeamChatModal(ctx, initialTab = '') {
                               <span>${esc(formatMsgTime(m.createdAt))}</span>
                             </div>
                             <div class="fs-bubble-text">${esc(m.body)}</div>
+                            ${renderDelegationBubbleCardHtml(m.card, delivMap, isPrivActor)}
                           </div>
                         `;
                       })
@@ -408,6 +520,7 @@ export function openTeamChatModal(ctx, initialTab = '') {
 
       const renderTaskCard = (t) => {
         const canDelete = isAdmin || t.kind !== 'assigned';
+        const delObj = t.delegationId ? delivMap.get(t.delegationId) : null;
         return `
           <div class="fs-task-card ${t.done ? 'is-done' : ''}">
             <label class="fs-task-check-wrap">
@@ -420,7 +533,9 @@ export function openTeamChatModal(ctx, initialTab = '') {
                   ${t.reminderTime ? `<span class="pill pill-warn ltr">⏰ ${faNumber(t.reminderTime)}</span>` : ''}
                   ${t.assignee ? `<span class="pill pill-muted">👤 ${esc(t.assignee)}</span>` : ''}
                   ${t.kind === 'assigned' && t.assignedBy ? `<span class="pill pill-brand">از طرف ${esc(t.assignedBy)}</span>` : ''}
+                  ${delObj ? `<span class="pill pill-gold">🔐 دسترسی محدود</span>` : ''}
                 </span>
+                ${t.delegationId ? renderDelegationBubbleCardHtml({ type: 'delegation', delegationId: t.delegationId, dueDate: t.dueDate }, delivMap, isPrivActor) : ''}
               </span>
             </label>
             ${
@@ -763,6 +878,87 @@ export function openTeamChatModal(ctx, initialTab = '') {
         });
         showToast('وظیفه حذف شد.', 'ok');
         renderInto(bodyEl, close);
+      });
+    });
+
+    const loadDelMods = async () => {
+      const [accMod, delMod] = await Promise.all([
+        _accEngineMod ? Promise.resolve(_accEngineMod) : import('../core/accountingEngine.js'),
+        _delModalMod ? Promise.resolve(_delModalMod) : import('./delegationModal.js'),
+      ]);
+      _accEngineMod = accMod;
+      _delModalMod = delMod;
+      return { accMod, delMod };
+    };
+
+    bodyEl.querySelectorAll('[data-del-open]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const { accMod, delMod } = await loadDelMods();
+        const del = (accMod.accRepo.getData()?.delegations || []).find((d) => d.id === btn.dataset.delOpen);
+        if (!del) {
+          showToast('رکورد واگذاری یافت نشد.', 'bad');
+          return;
+        }
+        delMod.openDelegatedRecordViewerModal({
+          delegation: del,
+          store: ctx.store,
+          onUpdated: () => renderInto(bodyEl, close),
+        });
+      });
+    });
+
+    bodyEl.querySelectorAll('[data-del-submit]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const { accMod, delMod } = await loadDelMods();
+        const del = (accMod.accRepo.getData()?.delegations || []).find((d) => d.id === btn.dataset.delSubmit);
+        if (!del) {
+          showToast('رکورد واگذاری یافت نشد.', 'bad');
+          return;
+        }
+        delMod.openDelegatedSubmitResultModal({
+          delegation: del,
+          store: ctx.store,
+          onSubmitted: () => renderInto(bodyEl, close),
+        });
+      });
+    });
+
+    bodyEl.querySelectorAll('[data-del-approve-acc]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const { accMod } = await loadDelMods();
+          accMod.accRepo.approveDelegation(btn.dataset.delApproveAcc, { roleState: role, actor: me });
+          showToast('دسترسی موقت واگذاری تأیید و فعال شد.', 'ok');
+          renderInto(bodyEl, close);
+        } catch (err) {
+          showToast(err?.message || 'خطا در تأیید دسترسی', 'bad');
+        }
+      });
+    });
+
+    bodyEl.querySelectorAll('[data-del-review]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const { accMod, delMod } = await loadDelMods();
+        const del = (accMod.accRepo.getData()?.delegations || []).find((d) => d.id === btn.dataset.delReview);
+        if (!del) return;
+        delMod.openDelegationReviewModal({
+          delegation: del,
+          store: ctx.store,
+          onReviewed: () => renderInto(bodyEl, close),
+        });
+      });
+    });
+
+    bodyEl.querySelectorAll('[data-del-revoke]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const { accMod } = await loadDelMods();
+          accMod.accRepo.revokeDelegation(btn.dataset.delRevoke, { roleState: role, actor: me, reason: 'لغو فوری از چت تیمی' });
+          showToast('دسترسی موقت لغو شد.', 'info');
+          renderInto(bodyEl, close);
+        } catch (err) {
+          showToast(err?.message || 'خطا در لغو دسترسی', 'bad');
+        }
       });
     });
   };

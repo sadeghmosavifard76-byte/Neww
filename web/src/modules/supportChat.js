@@ -14,6 +14,7 @@ import { faNumber, normalizePhone, formatToman } from '../core/jalali.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { resolveOrderCarrierId, getCarrierById, getTrackingHref } from '../core/carriers.js';
 
 const SMART_REPLIES = [
   {
@@ -25,8 +26,8 @@ const SMART_REPLIES = [
     text: 'برای دوام چندساله چرم طبیعی، هر ۲ تا ۳ هفته یک‌بار با دستمال نرم گردگیری کرده و از واکس بی‌رنگ یا کرم تغذیه‌کننده چرم استفاده کنید و از حرارت مستقیم بخاری دور نگه دارید.',
   },
   {
-    label: '📮 پیگیری پستی',
-    text: 'سفارش شما تحویل پست پیشتاز شده است و معمولاً ظرف ۲ تا ۴ روز کاری به دست شما می‌رسد. کد رهگیری ۲۴ رقمی در سایت tracking.post.ir قابل مشاهده است.',
+    label: '📮 پیگیری ارسال',
+    text: 'سفارش شما تحویل شرکت ارسال شده است و معمولاً ظرف ۲ تا ۴ روز کاری به دست شما می‌رسد. کد رهگیری و لینک پیگیری مرسوله برای شما ارسال شده است.',
   },
   {
     label: '🔄 تعویض سایز',
@@ -410,8 +411,12 @@ export function openSupportChatModal(ctx = null) {
         const o = relatedOrders.find((x) => x.id === btn.dataset.supInsertOrder);
         const input = bodyEl.querySelector('#sup-input');
         if (!o || !input) return;
+        const customCarriers = store.getState()?.settings?.carriers;
+        const cId = resolveOrderCarrierId(o);
+        const carrierObj = getCarrierById(cId, customCarriers);
+        const trackUrl = o.barcode ? getTrackingHref(cId, o.barcode, customCarriers) : '';
         const info = o.barcode
-          ? `سفارش #${faNumber(o.code)} (${o.product}) با کد رهگیری ${o.barcode} ارسال شده است.`
+          ? `سفارش #${faNumber(o.code)} (${o.product}) با «${carrierObj.label}» ارسال شده است.\nکد رهگیری: ${o.barcode}${trackUrl ? `\nپیگیری: ${trackUrl}` : ''}`
           : `سفارش #${faNumber(o.code)} (${o.product}) ثبت شده و در مرحله آماده‌سازی است.`;
         input.value = input.value ? `${input.value}\n${info}` : info;
         input.focus();

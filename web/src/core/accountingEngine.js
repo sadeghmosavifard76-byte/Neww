@@ -12,13 +12,134 @@
  * - accRepo     : مخزن با UUID، قفل دوره، حذف نرم + سطل بازیافت، همزمانی نسخه‌ای، لاگ ممیزی فقط‌افزودنی و Undo
  */
 
-import { cleanText, safeJsonParse, sanitizeCsvCell, sha256Hex, hasPermission } from './security.js';
+import {
+  cleanText,
+  safeJsonParse,
+  sanitizeCsvCell,
+  sha256Hex,
+  hasPermission,
+} from './security.js';
+import {
+  DELEGATION_ALLOWED_ACTIONS,
+  DELEGATION_ACTION_LABELS,
+  DELEGATION_HIGH_PRIV_BLACKLIST,
+  canDelegated,
+  sanitizeDelegatedRecordForAssignee,
+  normalizeIdentityToken,
+} from './delegationSecurity.js';
 import { toLatinDigits, faNumber, faOrderCode, toJalaliISO, normalizePersian, jalaliToGregorian } from './jalali.js';
 import { crmRepo, orderAmountToman, detectPaymentMethod, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone, detectColorAndSize } from './crmEngine.js';
 import { calculateOrderPaymentStatus } from './paymentStatus.js';
+import { Reconcile } from './platformReconcile.js';
+import { SupplierDelivery } from './supplierDelivery.js';
+import {
+  SupplierDispatch,
+  DISPATCH_STATUSES,
+  DISPATCH_TO_US_SUBMODES,
+  findAlreadyDispatchedLineConflicts,
+} from './supplierDispatch.js';
+import {
+  PlatformDiscounts,
+  computeDiscountBatchSignature,
+} from './platformDiscounts.js';
+import {
+  Reminders,
+  parseStrictJalali,
+  addJalaliDays as addJalaliDaysExact,
+} from './reminders.js';
 import { buildDataVersionKey } from './versionedCache.js';
+import {
+  ACC_SCHEMA_VERSION,
+  ACCOUNT_KINDS,
+  ACCOUNT_KIND_LABELS,
+  IRANIAN_BANK_PRESETS,
+  DEFAULT_ACCOUNT_CHANNELS,
+  V6_ARRAY_ENTITY_KEYS,
+  CASH_TXN_SOURCE_TYPES,
+  SETTLE_CYCLES,
+  MATCH_STATUSES,
+  SUPPLIER_PAYABLE_STATUSES,
+  FULFILLMENT_STATUSES,
+  SOURCING_MODES,
+  DELIVERY_STATES,
+  buildCashTxnIdempotencyKey,
+  resolveDefaultAccountId,
+  resolveChannelAccountId,
+  resolvePlatformDefaultAccountId,
+  getInstallmentPlatformKeys,
+  normalizeChannelKey,
+  validateStrictIntToman,
+  validateStrictBp,
+  Fees,
+  getLatestScheduleFeeBp,
+  createDefaultPlatformConfigs,
+  normalizeOrderFinV6,
+  upsertIdempotentCashTxn,
+  migrateAccData,
+  computeBalancesFromCashTxns,
+  computeReceivableBatches,
+} from './accountingModelV6.js';
 
-const ACC_STORAGE_KEY = 'emperor_acc_v5';
+export {
+  ACC_SCHEMA_VERSION,
+  ACCOUNT_KINDS,
+  ACCOUNT_KIND_LABELS,
+  IRANIAN_BANK_PRESETS,
+  DEFAULT_ACCOUNT_CHANNELS,
+  V6_ARRAY_ENTITY_KEYS,
+  CASH_TXN_SOURCE_TYPES,
+  SETTLE_CYCLES,
+  MATCH_STATUSES,
+  SUPPLIER_PAYABLE_STATUSES,
+  FULFILLMENT_STATUSES,
+  SOURCING_MODES,
+  DELIVERY_STATES,
+  buildCashTxnIdempotencyKey,
+  resolveDefaultAccountId,
+  resolveChannelAccountId,
+  resolvePlatformDefaultAccountId,
+  getInstallmentPlatformKeys,
+  normalizeChannelKey,
+  validateStrictIntToman,
+  validateStrictBp,
+  Fees,
+  getLatestScheduleFeeBp,
+  createDefaultPlatformConfigs,
+  normalizeOrderFinV6,
+  migrateAccData,
+  computeBalancesFromCashTxns,
+  computeReceivableBatches,
+  Reconcile,
+  SupplierDelivery,
+  SupplierDispatch,
+  PlatformDiscounts,
+  Reminders,
+  DELEGATION_ALLOWED_ACTIONS,
+  DELEGATION_ACTION_LABELS,
+  DELEGATION_HIGH_PRIV_BLACKLIST,
+  canDelegated,
+  sanitizeDelegatedRecordForAssignee,
+};
+
+export const Delegations = Object.freeze({
+  ALLOWED_ACTIONS: DELEGATION_ALLOWED_ACTIONS,
+  ACTION_LABELS: DELEGATION_ACTION_LABELS,
+  HIGH_PRIV_BLACKLIST: DELEGATION_HIGH_PRIV_BLACKLIST,
+  canDelegated,
+  sanitizeRecord: sanitizeDelegatedRecordForAssignee,
+  isExpired(d, now = Date.now()) {
+    const exp = Number(d?.expiresAt || 0);
+    return exp > 0 && exp <= now;
+  },
+  remainingHours(d, now = Date.now()) {
+    const exp = Number(d?.expiresAt || 0);
+    if (!exp || exp <= now) return 0;
+    return Math.max(1, Math.ceil((exp - now) / 3_600_000));
+  },
+});
+
+const ACC_LEGACY_STORAGE_KEY_V5 = 'emperor_acc_v5';
+const ACC_STORAGE_KEY = 'emperor_acc_v6';
 const MAX_SAFE_TOMAN = 50_000_000_000; // سقف منطقی ۵۰ میلیارد تومان برای هر ردیف
 const MAX_RECEIPT_BYTES = 1_500_000; // ۱.۵ مگابایت
 
@@ -70,6 +191,7 @@ export const CHART_OF_ACCOUNTS = Object.freeze([
   { code: '201', key: 'payable_supplier', label: 'بدهی به تأمین‌کنندگان', type: 'liability' },
   { code: '202', key: 'deposits', label: 'پیش‌دریافت و بیعانه مشتریان', type: 'liability' },
   { code: '203', key: 'cheque_out', label: 'اسناد پرداختنی (چک‌ها)', type: 'liability' },
+  { code: '204', key: 'tax_payable', label: 'مالیات پرداختنی', type: 'liability' },
   { code: '301', key: 'equity', label: 'سرمایه مالک', type: 'equity' },
   { code: '302', key: 'drawings', label: 'برداشت شخصی مالک', type: 'equity' },
   { code: '401', key: 'sales', label: 'درآمد فروش کالا', type: 'revenue' },
@@ -380,6 +502,258 @@ export const Validator = Object.freeze({
     if (detected === 'cash') return 'cash';
     return 'other';
   },
+
+  validateStrictIntToman,
+  validateStrictBp,
+
+  validatePlatformConfig(input) {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'اطلاعات پلتفرم نامعتبر است.' };
+    const key = normalizeChannelKey(input.key);
+    if (!key || !/^[a-z0-9_-]{2,32}$/.test(key)) return { ok: false, error: 'کلید پلتفرم معتبر نیست.' };
+    const label = cleanText(input.label, 60);
+    if (!label) return { ok: false, error: 'نام نمایشی پلتفرم الزامی است.' };
+    const feeCheck = validateStrictBp(input.feeBp, { fieldLabel: 'کارمزد پلتفرم' });
+    if (!feeCheck.ok) return feeCheck;
+    const settleCycle = SETTLE_CYCLES.includes(input.settleCycle) ? input.settleCycle : 'weekly';
+    return { ok: true, value: { key, label, feeBp: feeCheck.value, settleCycle } };
+  },
+
+  validatePlatformSale(input) {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'ردیف فروش پلتفرم نامعتبر است.' };
+    const platform = normalizeChannelKey(input.platform);
+    const ref = cleanText(input.platformOrderRef, 120);
+    if (!ref) return { ok: false, error: 'کد سفارش/رهگیری پلتفرم الزامی است.' };
+    const parsedDate = Dates.parseJalali(input.saleDate);
+    if (!parsedDate) return { ok: false, error: 'تاریخ فروش شمسی پلتفرم معتبر نیست.' };
+    const gross = validateStrictIntToman(input.grossAmount, { allowZero: false, fieldLabel: 'مبلغ ناخالص فروش پلتفرم' });
+    if (!gross.ok) return gross;
+    const fee = validateStrictIntToman(input.feeAmount ?? 0, { allowZero: true, fieldLabel: 'کارمزد پلتفرم' });
+    if (!fee.ok) return fee;
+    if (fee.value > gross.value) return { ok: false, error: 'کارمزد پلتفرم نمی‌تواند بیشتر از مبلغ فروش باشد.' };
+    const netRaw = input.netAmount !== undefined && input.netAmount !== null && input.netAmount !== ''
+      ? input.netAmount
+      : gross.value - fee.value;
+    const net = validateStrictIntToman(netRaw, { allowZero: true, fieldLabel: 'مبلغ خالص پلتفرم' });
+    if (!net.ok) return net;
+    const matchStatus = MATCH_STATUSES.includes(input.matchStatus) ? input.matchStatus : 'unmatched';
+    return {
+      ok: true,
+      value: {
+        platform,
+        platformOrderRef: ref,
+        saleDate: parsedDate.iso,
+        grossAmount: gross.value,
+        feeAmount: fee.value,
+        netAmount: net.value,
+        matchStatus,
+      },
+    };
+  },
+
+  validateSettlement(input) {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'اطلاعات تسویه پلتفرم نامعتبر است.' };
+    const platform = normalizeChannelKey(input.platform);
+    const kind = ['weekly', 'monthly', 'manual'].includes(input.kind) ? input.kind : 'manual';
+    const parsedDate = Dates.parseJalali(input.receivedDate);
+    if (!parsedDate) return { ok: false, error: 'تاریخ دریافت تسویه معتبر نیست.' };
+    const amt = validateStrictIntToman(input.amount, { allowZero: false, fieldLabel: 'مبلغ تسویه' });
+    if (!amt.ok) return amt;
+    const allocations = Array.isArray(input.allocations) ? input.allocations : [];
+    let allocSum = 0;
+    const cleanAllocs = [];
+    for (const a of allocations) {
+      const aAmt = validateStrictIntToman(a?.amount, { allowZero: false, fieldLabel: 'مبلغ تخصیص تسویه' });
+      if (!aAmt.ok) return aAmt;
+      allocSum += aAmt.value;
+      cleanAllocs.push({
+        platformSaleId: cleanText(a?.platformSaleId || '', 80) || null,
+        orderId: cleanText(a?.orderId || '', 80) || null,
+        amount: aAmt.value,
+      });
+    }
+    if (allocSum > amt.value) {
+      return { ok: false, error: 'مجموع تخصیص‌های تسویه نمی‌تواند بیشتر از مبلغ کل واریزی باشد.' };
+    }
+    return {
+      ok: true,
+      value: {
+        platform,
+        kind,
+        receivedDate: parsedDate.iso,
+        amount: amt.value,
+        allocations: cleanAllocs,
+        unallocatedAmount: amt.value - allocSum,
+      },
+    };
+  },
+
+  validateCashTxn(input) {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'اطلاعات تراکنش حساب نامعتبر است.' };
+    const accountId = cleanText(input.accountId, 60);
+    if (!accountId) return { ok: false, error: 'حساب مقصد/مبدأ تراکنش الزامی است.' };
+    const direction = input.direction === 'in' || input.direction === 'out' ? input.direction : '';
+    if (!direction) return { ok: false, error: 'جهت تراکنش باید ورودی (in) یا خروجی (out) باشد.' };
+    const parsedDate = Dates.parseJalali(input.date);
+    if (!parsedDate) return { ok: false, error: 'تاریخ شمسی تراکنش معتبر نیست.' };
+    const amt = validateStrictIntToman(input.amount, { allowZero: false, fieldLabel: 'مبلغ تراکنش' });
+    if (!amt.ok) return amt;
+    const srcType = CASH_TXN_SOURCE_TYPES.includes(input.source?.type) ? input.source.type : 'manual';
+    const srcId = cleanText(input.source?.id || '', 120);
+    const status = input.status === 'draft' ? 'draft' : 'confirmed';
+    return {
+      ok: true,
+      value: {
+        accountId,
+        direction,
+        amount: amt.value,
+        date: parsedDate.iso,
+        source: { type: srcType, id: srcId },
+        status,
+      },
+    };
+  },
+
+  validateSupplierPurchase(input) {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'اطلاعات خرید انبار نامعتبر است.' };
+    const parsedDate = Dates.parseJalali(input.date);
+    if (!parsedDate) return { ok: false, error: 'تاریخ خرید انبار معتبر نیست.' };
+    if (!Array.isArray(input.items) || input.items.length === 0) {
+      return { ok: false, error: 'حداقل یک قلم کالا برای خرید انبار الزامی است.' };
+    }
+    const items = [];
+    let total = 0;
+    for (const it of input.items) {
+      const name = cleanText(it?.name, 100);
+      if (!name) return { ok: false, error: 'نام کالا در ردیف خرید انبار الزامی است.' };
+      const qtyCheck = validateStrictIntToman(it?.qty, { allowZero: false, max: 1_000_000, fieldLabel: 'تعداد کالا' });
+      if (!qtyCheck.ok) return qtyCheck;
+      const costCheck = validateStrictIntToman(it?.unitCost, { allowZero: false, fieldLabel: 'قیمت واحد خرید' });
+      if (!costCheck.ok) return costCheck;
+      const lineTotal = qtyCheck.value * costCheck.value;
+      if (!Number.isSafeInteger(lineTotal) || lineTotal > MAX_SAFE_TOMAN) {
+        return { ok: false, error: 'جمع ردیف خرید از سقف مجاز بیشتر است.' };
+      }
+      total += lineTotal;
+      items.push({
+        warehouseItemId: cleanText(it?.warehouseItemId || '', 60) || null,
+        sku: cleanText(it?.sku || '', 40),
+        name,
+        color: cleanText(it?.color || '', 40),
+        size: cleanText(it?.size || '', 20),
+        qty: qtyCheck.value,
+        unitCost: costCheck.value,
+      });
+    }
+    if (total > MAX_SAFE_TOMAN) return { ok: false, error: 'جمع کل خرید انبار از سقف مجاز بیشتر است.' };
+    return { ok: true, value: { date: parsedDate.iso, items, total } };
+  },
+
+  validateSupplierDispatch(input) {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'اطلاعات لیست ارسال تأمین‌کننده نامعتبر است.' };
+    const supplierId = cleanText(input.supplierId, 80);
+    if (!supplierId) return { ok: false, error: 'انتخاب تأمین‌کننده الزامی است.' };
+    const orderIds = Array.isArray(input.orderIds)
+      ? Array.from(new Set(input.orderIds.map((x) => cleanText(x, 80)).filter(Boolean)))
+      : [];
+    const lineIds = Array.isArray(input.lineIds)
+      ? Array.from(new Set(input.lineIds.map((x) => cleanText(x, 80)).filter(Boolean)))
+      : [];
+    if (!orderIds.length && !lineIds.length) {
+      return { ok: false, error: 'حداقل یک سفارش یا ردیف کالا برای ارسال به تأمین‌کننده لازم است.' };
+    }
+    const mode = input.mode === 'detailed' ? 'detailed' : 'summary';
+    const deliveryMode = input.deliveryMode === 'to_us' ? 'to_us' : 'supplier_ships';
+    const toUsSubMode = DISPATCH_TO_US_SUBMODES.includes(input.toUsSubMode)
+      ? input.toUsSubMode
+      : 'warehouse_dropoff';
+    const includeCustomerPii = mode === 'detailed' && Boolean(input.includeCustomerPii);
+    const rawPii = input.customerPiiFields && typeof input.customerPiiFields === 'object' ? input.customerPiiFields : {};
+    const customerPiiFields = {
+      name: includeCustomerPii && rawPii.name !== false,
+      city: includeCustomerPii && rawPii.city !== false,
+      address: includeCustomerPii && Boolean(rawPii.address),
+      postalCode: includeCustomerPii && Boolean(rawPii.postalCode),
+      phone: includeCustomerPii && Boolean(rawPii.phone),
+    };
+    const includeBuyPrice = Boolean(input.includeBuyPrice);
+    const carrierId = cleanText(input.carrierId || '', 40);
+    const trackingCode = cleanText(toLatinDigits(String(input.trackingCode || '')).trim(), 80);
+    const overrideDuplicateReason = cleanText(input.overrideDuplicateReason || input.overrideReason || '', 240);
+    return {
+      ok: true,
+      value: {
+        supplierId,
+        orderIds,
+        lineIds,
+        mode,
+        deliveryMode,
+        toUsSubMode,
+        includeCustomerPii,
+        customerPiiFields,
+        includeBuyPrice,
+        carrierId,
+        trackingCode,
+        overrideDuplicateReason,
+      },
+    };
+  },
+
+  validateDiscountBatch(input) {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'اطلاعات دسته تخفیف پلتفرم نامعتبر است.' };
+    const platform = normalizeChannelKey(input.platform);
+    const totalCheck = validateStrictIntToman(input.totalAmount, { allowZero: false, fieldLabel: 'مبلغ کل تخفیف' });
+    if (!totalCheck.ok) return totalCheck;
+    if (input.fromDate && !Dates.isValidJalaliDate(input.fromDate)) {
+      return { ok: false, error: 'تاریخ شروع بازه تخفیف معتبر نیست.' };
+    }
+    if (input.toDate && !Dates.isValidJalaliDate(input.toDate)) {
+      return { ok: false, error: 'تاریخ پایان بازه تخفیف معتبر نیست.' };
+    }
+    const adjustments = Array.isArray(input.adjustments) ? input.adjustments : [];
+    for (const adj of adjustments) {
+      const aCheck = validateStrictIntToman(adj?.amount, { allowZero: false, fieldLabel: 'مبلغ تخفیف سفارش' });
+      if (!aCheck.ok) return aCheck;
+    }
+    return { ok: true, value: { platform, totalAmount: totalCheck.value } };
+  },
+
+  validateReminder(input) {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'اطلاعات یادآور نامعتبر است.' };
+    const title = cleanText(input.title, 140);
+    if (!title) return { ok: false, error: 'عنوان یادآور الزامی است.' };
+    const parsedDue = Dates.parseJalali(input.dueAt);
+    if (!parsedDue) return { ok: false, error: 'تاریخ سررسید یادآور معتبر نیست.' };
+    const allowedTypes = ['installment', 'supplier_settle', 'platform_settlement', 'cheque_due', 'follow_up', 'custom'];
+    const type = allowedTypes.includes(input.type) ? input.type : 'custom';
+    return { ok: true, value: { title, dueAt: parsedDue.iso, type } };
+  },
+
+  validateDelegation(input) {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'اطلاعات واگذاری نامعتبر است.' };
+    const assigneeId = cleanText(input.assigneeId, 80);
+    if (!assigneeId) return { ok: false, error: 'انتخاب همکار برای واگذاری الزامی است.' };
+    const refType = cleanText(input.scope?.refType, 40);
+    const refId = cleanText(input.scope?.refId, 80);
+    if (!refType || !refId) return { ok: false, error: 'محدوده رکورد واگذاری (refType و refId) الزامی است.' };
+    const allowedRefTypes = new Set(['installment', 'order_installment', 'reminder', 'order', 'supplier_dispatch']);
+    if (!allowedRefTypes.has(refType)) {
+      return { ok: false, error: 'نوع رکورد واگذاری پشتیبانی نمی‌شود.' };
+    }
+    const rawScopeActions = input.scope?.actions;
+    const rawActions = Array.isArray(rawScopeActions)
+      ? rawScopeActions.map((a) => cleanText(a, 40)).filter(Boolean)
+      : [];
+    if (!rawActions.length) return { ok: false, error: 'حداقل یک اکشن مجاز برای واگذاری الزامی است.' };
+    const blacklist = new Set(DELEGATION_HIGH_PRIV_BLACKLIST);
+    const whitelist = new Set(DELEGATION_ALLOWED_ACTIONS);
+    for (const a of rawActions) {
+      if (blacklist.has(a) || !whitelist.has(a)) {
+        return { ok: false, error: `اکشن «${a}» خارج از محدوده مجاز تفویض کار است.` };
+      }
+    }
+    const actions = Array.from(new Set(rawActions));
+    return { ok: true, value: { assigneeId, scope: { refType, refId, actions } } };
+  },
 });
 
 /* ============================================================================
@@ -388,10 +762,10 @@ export const Validator = Object.freeze({
 
 export function createDefaultSettings() {
   return {
-    v: 5,
+    v: ACC_SCHEMA_VERSION,
     fyStart: '01/01',
     pct: {
-      snap: 600,   // ۶٪
+      snap: 1100,  // ۱۱٪ (پیش‌فرض نسخه ۶)
       digi: 550,   // ۵.۵٪
       torob: 400,  // ۴٪
       cash: 100,   // ۱٪ کارمزد درگاه/پوز
@@ -412,6 +786,14 @@ export function createDefaultSettings() {
     minMarginBp: 1800,       // حداقل حاشیه سود مجاز ۱۸٪ برای هشدار
     returnRateWarnBp: 1000,  // آستانه هشدار نرخ مرجوعی ۱۰٪
     idleLockMinutes: 15,     // قفل خودکار بی‌کاری بخش حسابداری (۰ = خاموش)
+    defaultAccounts: {
+      cash: '',
+      snap: '',
+      digi: '',
+      torob: '',
+      supplier: '',
+      expense: '',
+    },
     categoryBudgets: {
       ads: 8000000,
       pay: 18000000,
@@ -426,8 +808,8 @@ function createSeedAccountingData() {
   const curYm = today.slice(0, 7);
   const prevYm = Dates.shiftYM(curYm, -1);
 
-  return {
-    schemaVersion: 5,
+  const seedRaw = {
+    schemaVersion: ACC_SCHEMA_VERSION,
     settings: createDefaultSettings(),
     orderFin: {
       ord_1000: {
@@ -511,7 +893,7 @@ function createSeedAccountingData() {
         date: `${curYm}/02`,
         note: 'خرید جعبه کادویی چرم و ساک دستی ماهانه',
         payMethod: 'cash',
-        accountId: 'acc_bank_main',
+        accountId: 'acc_seed_bank',
         receiptImg: '',
         recur: { every: 'monthly', until: '', skip: [] },
         deletedAt: null,
@@ -526,7 +908,7 @@ function createSeedAccountingData() {
         date: `${curYm}/05`,
         note: 'کمپین تبلیغات اینستاگرام فصل پاییز',
         payMethod: 'cash',
-        accountId: 'acc_bank_main',
+        accountId: 'acc_seed_bank',
         receiptImg: '',
         recur: { every: 'none', until: '', skip: [] },
         deletedAt: null,
@@ -541,9 +923,9 @@ function createSeedAccountingData() {
       { id: 'sup_mashhad', name: 'تأمین مشهد', phone: '09151110003', openingBalance: 1800000, deletedAt: null, version: 1 },
     ],
     accounts: [
-      { id: 'acc_cash', name: 'صندوق نقدی فروشگاه', kind: 'cash', last4: '', openingBalance: 4500000, reconciledBalance: null, reconciledAt: '' },
-      { id: 'acc_bank_main', name: 'کارت اصلی فروش (ملت)', kind: 'bank', last4: '4821', openingBalance: 24000000, reconciledBalance: null, reconciledAt: '' },
-      { id: 'acc_wallet_snap', name: 'کیف پول اسنپ‌پی', kind: 'wallet', last4: '', openingBalance: 0, reconciledBalance: null, reconciledAt: '' },
+      { id: 'acc_seed_cash', name: 'صندوق نقدی فروشگاه', kind: 'cash', bankName: '', last4: '', ownerName: 'فروشگاه', openingBalance: 4500000, openingDate: `${prevYm}/01`, currency: 'toman', active: true, sortOrder: 10, note: '', reconciledBalance: null, reconciledAt: '' },
+      { id: 'acc_seed_bank', name: 'کارت اصلی فروش (ملت)', kind: 'bank', bankName: 'ملت', last4: '4821', ownerName: 'فروشگاه', openingBalance: 24000000, openingDate: `${prevYm}/01`, currency: 'toman', active: true, sortOrder: 20, note: '', reconciledBalance: null, reconciledAt: '' },
+      { id: 'acc_seed_wallet', name: 'کیف پول اسنپ‌پی', kind: 'platform_wallet', bankName: '', last4: '', ownerName: 'فروشگاه', openingBalance: 0, openingDate: `${prevYm}/01`, currency: 'toman', active: true, sortOrder: 30, note: '', reconciledBalance: null, reconciledAt: '' },
     ],
     payments: [], // { id, kind:'supplier|owner_draw|owner_invest|transfer|petty', from, to, supplierId, amount, date, method, note, allocations:[{orderId,amount}], deletedAt, version }
     cheques: [
@@ -575,12 +957,13 @@ function createSeedAccountingData() {
         by: 'سیستم',
         action: 'init',
         entity: 'accounting',
-        entityId: 'v5',
+        entityId: 'v6',
         before: null,
-        after: { version: 5 },
+        after: { version: ACC_SCHEMA_VERSION },
       },
     ],
   };
+  return migrateAccData(seedRaw, { defaultSettings: createDefaultSettings() });
 }
 
 /* ============================================================================
@@ -615,14 +998,14 @@ export const Calc = Object.freeze({
   },
 
   /**
-   * فرمول دقیق سود یک سفارش (مطابق بخش ۴-۳)
+   * فرمول دقیق سود یک سفارش (مطابق بخش ۴-۳ و گام ۲ کارمزدهای بازه‌ای)
    * تمام خروجی‌ها عدد صحیح تومان هستند تا مجموع ردیف‌ها دقیقاً برابر سود کل باشد.
    */
-  calculateOrderFinancial(order, settings, orderFin, om = EMPTY_ACC_OM, autoApproxBp = 5500) {
+  calculateOrderFinancial(order, settings, orderFin, om = EMPTY_ACC_OM, autoApproxBp = 5500, extraCtx = null) {
     const gross = Money.roundMoney(orderAmountToman(order));
     const cancelled = Boolean(om.cancelled || order.status === 'cancelled' || order.status === 'canceled');
     const depositOnly = Boolean(om.depositOnly);
-    const payKey = Validator.normalizePayMethod(om.payment || order.paymentMethod);
+    const payKey = normalizeChannelKey(orderFin?.payChannel || om.payment || order.paymentMethod);
 
     // مرجوعی یا تعویض دقیقاً طبق بخش ۴-۳ (و پشتیبانی از مرجوعی‌های جزئی ثبت‌شده روی order.returns)
     let returnAmount = 0;
@@ -642,7 +1025,19 @@ export const Calc = Object.freeze({
       }
     }
 
-    const payStatus = calculateOrderPaymentStatus(order, om, orderFin);
+    // گام ۲ و ۳: یافتن ردیف واقعی platformSales (در صورت تطبیق) قبل از محاسبه وضعیت پرداخت
+    let matchedSale = null;
+    if (extraCtx?.platformSalesByOrderId instanceof Map) {
+      matchedSale = extraCtx.platformSalesByOrderId.get(order.id) || null;
+    } else if (Array.isArray(extraCtx?.platformSales)) {
+      matchedSale = extraCtx.platformSales.find((ps) => ps && !ps.deletedAt && ps.matchedOrderId === order.id && ps.matchStatus !== 'ignored') || null;
+    }
+
+    const payStatus = calculateOrderPaymentStatus(order, om, orderFin, {
+      platformConfigs: extraCtx?.platformConfigs || null,
+      settings,
+      platformSale: matchedSale,
+    });
     const depositToman = payStatus.deposit;
 
     if (cancelled) {
@@ -654,6 +1049,12 @@ export const Calc = Object.freeze({
         depositOnly: false,
         missingBuy: false,
         isEstimated: false,
+        isEstimatedFee: false,
+        feeWarning: '',
+        feeBp: 0,
+        scheduleFee: 0,
+        realFeeUsed: false,
+        feeVariance: 0,
         gross: 0,
         cancelledGross: gross,
         returnAmount: 0,
@@ -663,6 +1064,9 @@ export const Calc = Object.freeze({
         remainingDeposit: 0,
         paymentStatus: payStatus,
         commission: 0,
+        baseCommission: 0,
+        platformDiscount: 0,
+        priorPeriodDiscount: 0,
         buy: 0,
         ship: 0,
         pack: 0,
@@ -687,6 +1091,12 @@ export const Calc = Object.freeze({
         depositOnly: true,
         missingBuy: false,
         isEstimated: false,
+        isEstimatedFee: false,
+        feeWarning: '',
+        feeBp: 0,
+        scheduleFee: 0,
+        realFeeUsed: false,
+        feeVariance: 0,
         gross,
         cancelledGross: 0,
         returnAmount: 0,
@@ -696,6 +1106,9 @@ export const Calc = Object.freeze({
         remainingDeposit: payStatus.remaining,
         paymentStatus: payStatus,
         commission: 0,
+        baseCommission: 0,
+        platformDiscount: 0,
+        priorPeriodDiscount: 0,
         buy: 0,
         ship: 0,
         pack: 0,
@@ -712,8 +1125,20 @@ export const Calc = Object.freeze({
     }
 
     const netSales = gross - returnAmount;
-    const payBp = Number(settings?.pct?.[payKey] ?? 0);
-    const commission = Money.applyBp(netSales, payBp);
+    // گام ۲: خواندن کارمزد از جدول بازه‌ای بر اساس تاریخ فروش سفارش (نه تاریخ امروز/تسویه)
+    const feeResolved = Fees.resolveFeeBp(payKey, order.date, extraCtx?.platformConfigs || null, settings);
+    const payBp = feeResolved.feeBp;
+    const scheduleFee = Money.applyBp(netSales, payBp);
+
+    // گام ۲ و ۳: کارمزد واقعی ردیف platformSales (در صورت تطبیق) بر کارمزد بازه‌ای مقدم است
+    const hasRealPlatformFee = Boolean(matchedSale && Number.isFinite(Number(matchedSale.feeAmount)) && Number(matchedSale.feeAmount) >= 0);
+    const baseCommission = hasRealPlatformFee ? Money.roundMoney(matchedSale.feeAmount) : scheduleFee;
+    const platformDiscount = Math.max(0, Money.roundMoney(orderFin?.platformDiscount || 0));
+    const priorPeriodDiscount = Math.max(0, Money.roundMoney(orderFin?.priorPeriodDiscount || 0));
+    const commission = baseCommission - platformDiscount;
+    const feeVariance = hasRealPlatformFee ? baseCommission - scheduleFee : 0;
+    const isEstimatedFee = hasRealPlatformFee ? false : Boolean(feeResolved.isEstimatedFee);
+    const feeWarning = hasRealPlatformFee ? '' : (feeResolved.warning || '');
 
     const hasFinRecord = Boolean(orderFin && orderFin.buy !== undefined && orderFin.buy !== null);
     const rawBuy = hasFinRecord ? Money.roundMoney(orderFin.buy) : Money.roundMoney(order.accounting?.buyCost ?? 0);
@@ -755,6 +1180,12 @@ export const Calc = Object.freeze({
       depositOnly: false,
       missingBuy,
       isEstimated,
+      isEstimatedFee,
+      feeWarning,
+      feeBp: payBp,
+      scheduleFee,
+      realFeeUsed: hasRealPlatformFee,
+      feeVariance,
       gross,
       cancelledGross: 0,
       returnAmount,
@@ -764,6 +1195,9 @@ export const Calc = Object.freeze({
       remainingDeposit: payStatus.remaining,
       paymentStatus: payStatus,
       commission,
+      baseCommission,
+      platformDiscount,
+      priorPeriodDiscount,
       buy,
       ship,
       pack,
@@ -776,6 +1210,86 @@ export const Calc = Object.freeze({
       marginBp,
       fin: orderFin || null,
       om,
+    };
+  },
+
+  /** پیش‌نمایش اثر تغییر جدول بازه‌ای کارمزد یک پلتفرم/کانال روی سود و مطالبات قبل از ذخیره (گام ۲) */
+  previewFeeScheduleImpact(orders, accData, omMap, platformKey, candidateSchedule) {
+    const key = normalizeChannelKey(platformKey);
+    const activeOrders = (orders || []).filter((o) => o && !o.archived);
+    const autoBp = Calc.computeAutoApproxBuyBp(activeOrders, accData?.orderFin, omMap);
+    const psMap = new Map();
+    for (const ps of accData?.platformSales || []) {
+      if (ps && !ps.deletedAt && ps.matchedOrderId && ps.matchStatus !== 'ignored') {
+        psMap.set(ps.matchedOrderId, ps);
+      }
+    }
+    const oldCfgs = accData?.platformConfigs || [];
+    const candidateCfgs = oldCfgs.map((c) =>
+      c && !c.deletedAt && normalizeChannelKey(c.key) === key
+        ? { ...c, feeSchedule: candidateSchedule, feeBp: getLatestScheduleFeeBp(candidateSchedule, c.feeBp) }
+        : c
+    );
+    if (!candidateCfgs.some((c) => c && !c.deletedAt && normalizeChannelKey(c.key) === key)) {
+      candidateCfgs.push({
+        id: `preview_${key}`,
+        key,
+        label: key,
+        feeSchedule: candidateSchedule,
+        feeBp: getLatestScheduleFeeBp(candidateSchedule, 0),
+        deletedAt: null,
+      });
+    }
+
+    let affectedOrdersCount = 0;
+    let changedOrdersCount = 0;
+    let oldCommission = 0;
+    let newCommission = 0;
+    let oldProfit = 0;
+    let newProfit = 0;
+    let oldReceivable = 0;
+    let newReceivable = 0;
+    const isInstallment = getInstallmentPlatformKeys(accData).includes(key);
+
+    for (const o of activeOrders) {
+      const om = omMap?.[o.id] || EMPTY_ACC_OM;
+      const fin = accData?.orderFin?.[o.id] || EMPTY_ACC_FIN;
+      const oKey = normalizeChannelKey(fin.payChannel || om.payment || o.paymentMethod);
+      if (oKey !== key) continue;
+      const before = Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp, {
+        platformConfigs: oldCfgs,
+        platformSalesByOrderId: psMap,
+      });
+      if (before.cancelled || before.depositOnly) continue;
+      const after = Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp, {
+        platformConfigs: candidateCfgs,
+        platformSalesByOrderId: psMap,
+      });
+      affectedOrdersCount += 1;
+      if (before.commission !== after.commission) changedOrdersCount += 1;
+      oldCommission += before.commission;
+      newCommission += after.commission;
+      oldProfit += before.profit;
+      newProfit += after.profit;
+      if (isInstallment) {
+        oldReceivable += Math.max(0, before.netSales - before.commission);
+        newReceivable += Math.max(0, after.netSales - after.commission);
+      }
+    }
+
+    return {
+      platformKey: key,
+      affectedOrdersCount,
+      changedOrdersCount,
+      oldCommission,
+      newCommission,
+      commissionDelta: newCommission - oldCommission,
+      oldProfit,
+      newProfit,
+      profitDelta: newProfit - oldProfit,
+      oldReceivable,
+      newReceivable,
+      receivableDelta: newReceivable - oldReceivable,
     };
   },
 
@@ -941,6 +1455,18 @@ export const Calc = Object.freeze({
     let exchangeCount = 0;
 
     const finByOrderId = _precomputed?.finByOrderId || null;
+    const calcExtraCtx = !finByOrderId
+      ? {
+          platformConfigs: accData?.platformConfigs || null,
+          platformSalesByOrderId: (() => {
+            const m = new Map();
+            for (const ps of accData?.platformSales || []) {
+              if (ps && !ps.deletedAt && ps.matchedOrderId && ps.matchStatus !== 'ignored') m.set(ps.matchedOrderId, ps);
+            }
+            return m;
+          })(),
+        }
+      : null;
     for (let i = 0; i < candidateOrders.length; i += 1) {
       const o = candidateOrders[i];
       if (!skipDateCheck) {
@@ -955,7 +1481,7 @@ export const Calc = Object.freeze({
         const supId = fin?.supplierId || '';
         if (supName !== filters.supplier && supId !== filters.supplier) continue;
       }
-      const r = finByOrderId?.get(o.id) || Calc.calculateOrderFinancial(o, accData.settings, fin, omMap?.[o.id] || {}, autoApproxBp);
+      const r = finByOrderId?.get(o.id) || Calc.calculateOrderFinancial(o, accData.settings, fin, omMap?.[o.id] || {}, autoApproxBp, calcExtraCtx);
       if (filters.payMethod && r.payKey !== filters.payMethod) continue;
 
       rows.push(r);
@@ -993,11 +1519,23 @@ export const Calc = Object.freeze({
 
     const expExpanded = Calc.expandExpensesForRange(accData.expenses, startIso, endIso);
     const cxCosts = Calc.sumCustomerCostsInRange(cxMap, startIso, endIso);
-    const finalProfit = ordersProfit - expExpanded.total - cxCosts.total;
+    const openDiscountsTotal = rows.reduce((s, r) => s + Math.max(0, Money.roundMoney(r.platformDiscount || 0)), 0);
+    let priorPeriodDiscountsTotal = 0;
+    for (const batch of accData.discountBatches || []) {
+      if (!batch || batch.deletedAt || batch.status !== 'applied' || !batch.isPriorPeriodAdjustment) continue;
+      if (filters.payMethod && normalizeChannelKey(batch.platform) !== normalizeChannelKey(filters.payMethod)) continue;
+      const adjDate = batch.adjustmentDate || batch.effectiveDate || '';
+      if (adjDate && Dates.isDateInRange(adjDate, startIso, endIso)) {
+        priorPeriodDiscountsTotal += Money.roundMoney(batch.totalAmount || 0);
+      }
+    }
+    const effectiveOrdersProfit = ordersProfit + priorPeriodDiscountsTotal;
+    const finalProfit = effectiveOrdersProfit - expExpanded.total - cxCosts.total;
+    const adjustedTotalCommission = totalCommission - priorPeriodDiscountsTotal;
     const marginBp = netSales > 0 ? Math.round((finalProfit / netSales) * 10000) : 0;
 
     // نقطه سربه‌سر (Break-even): هزینه‌های ثابت ÷ نسبت حاشیه ناخالص
-    const contributionMargin = netSales - totalCommission - totalBuy - totalShipPack - totalOtherOrderCosts;
+    const contributionMargin = netSales - adjustedTotalCommission - totalBuy - totalShipPack - totalOtherOrderCosts;
     const contributionRatio = netSales > 0 ? contributionMargin / netSales : 0;
     const fixedCosts = expExpanded.total + cxCosts.total;
     const breakEvenSales = contributionRatio > 0.01 ? Money.roundMoney(fixedCosts / contributionRatio) : 0;
@@ -1011,7 +1549,7 @@ export const Calc = Object.freeze({
     if (todayP && rangeStartP && todayP.ym === rangeStartP.ym && todayP.d > 0) {
       const monthTotalDays = Dates.daysInMonth(todayP.y, todayP.m);
       forecastSales = Money.roundMoney((netSales / todayP.d) * monthTotalDays);
-      forecastProfit = Money.roundMoney((ordersProfit / todayP.d) * monthTotalDays) - fixedCosts;
+      forecastProfit = Money.roundMoney((effectiveOrdersProfit / todayP.d) * monthTotalDays) - fixedCosts;
     }
 
     return {
@@ -1024,13 +1562,13 @@ export const Calc = Object.freeze({
       grossSales,
       totalReturns,
       netSales,
-      totalCommission,
+      totalCommission: adjustedTotalCommission,
       totalBuy,
       totalShipPack,
       totalOtherOrderCosts,
       totalTax,
       totalVat,
-      ordersProfit,
+      ordersProfit: effectiveOrdersProfit,
       confirmedProfit,
       estimatedProfit,
       estimatedCount,
@@ -1046,6 +1584,8 @@ export const Calc = Object.freeze({
       expenseItems: expExpanded.items,
       customerCostsTotal: cxCosts.total,
       customerCostsByPhone: cxCosts.byCustomer,
+      platformDiscountsTotal: openDiscountsTotal + priorPeriodDiscountsTotal,
+      priorPeriodDiscountsTotal,
       finalProfit,
       marginBp,
       breakEvenSales,
@@ -1349,47 +1889,429 @@ export const Ledger = Object.freeze({
     return { ok: true, debit, credit };
   },
 
-  /** تولید خودکار سندهای دوطرفه از سفارش‌ها، هزینه‌ها و پرداخت‌ها (همیشه تراز) */
+  /**
+   * محاسبه‌ی خالص تراکنش‌های نقدی (`cashTxns`) متناظر با یک سفارش (گام ۵)
+   * - فروش نقدی/کارتی/پوز/هوایی: ورودی به حساب انتخابی (یا حساب پیش‌فرض کانال cash)؛
+   *   کارمزد پوز طبق `settings.posFeeMode` به‌صورت خالص ('net') یا خروجی جدا ('separate').
+   * - بیعانه‌ی مشتری: ورودی با source.type='deposit' (پیش‌دریافت 202 تا زمان تسویه).
+   * - فروش پلتفرمی (اسنپ/دیجی/ترب): هیچ cash_sale تولید نمی‌کند؛ پول فقط با تأیید تسویه (گام ۴) وارد حساب می‌شود.
+   * - مرجوعی با بازپرداخت نقدی: خروجی با source.type='refund'.
+   * - سفارش کنسل‌شده یا آرشیو: هیچ تراکنش فعالی ندارد (تراکنش‌های قبلی برگشت می‌خورند).
+   */
+  computeOrderCashTxns(order, accData, omMap = {}, { actor = 'سیستم', now = Date.now(), platformSalesByOrderId = null } = {}) {
+    if (!order || !order.id || order.archived) return [];
+    const om = omMap?.[order.id] || {};
+    const fin = accData?.orderFin?.[order.id] || {};
+    if (om.cancelled || order.status === 'cancelled' || order.status === 'canceled') return [];
+
+    const installmentKeys = new Set(getInstallmentPlatformKeys(accData));
+    const r = Calc.calculateOrderFinancial(order, accData?.settings || createDefaultSettings(), fin, om, 5500, {
+      platformConfigs: accData?.platformConfigs || null,
+      platformSalesByOrderId: platformSalesByOrderId || undefined,
+      platformSales: platformSalesByOrderId ? null : (accData?.platformSales || null),
+    });
+    if (r.cancelled) return [];
+
+    const oDate = Dates.parseJalali(order.date)?.iso || toJalaliISO();
+    const cashAccId = cleanText(fin.cashAccountId || resolveChannelAccountId(accData, 'cash'), 60);
+    if (!cashAccId) return [];
+
+    const codeLabel = `#${faOrderCode(order.code, order.id)}`;
+    const desired = [];
+
+    const makeTxn = (type, direction, amount, accountId, note, extra = {}) => ({
+      accountId,
+      direction,
+      amount: Money.roundMoney(amount),
+      date: extra.date || oDate,
+      source: { type, id: order.id },
+      idempotencyKey: buildCashTxnIdempotencyKey({ type, id: order.id }),
+      note: cleanText(note, 240),
+      receiptImageId: cleanText(extra.receiptImageId || '', 120),
+      receiptText: cleanText(extra.receiptText || '', 500),
+      status: 'confirmed',
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    });
+
+    const isPlatformSale = installmentKeys.has(r.payKey);
+
+    // ۱) بیعانه‌ی صرف (سفارش هنوز تسویه نشده)
+    if (r.depositOnly) {
+      if (r.depositToman > 0) {
+        desired.push(
+          makeTxn('deposit', 'in', r.depositToman, cashAccId, `دریافت بیعانه سفارش ${codeLabel} (${order.customerName || 'مشتری'})`, {
+            receiptImageId: fin.depositReceiptImageId || '',
+            receiptText: fin.depositReceiptText || '',
+          })
+        );
+      }
+      return desired;
+    }
+
+    // ۲) فروش پلتفرمی (اسنپ/دیجی/ترب): ورود نقد فقط با تأیید تسویه پلتفرم، نه در لحظه فروش
+    if (isPlatformSale) {
+      return desired;
+    }
+
+    // ۳) فروش نقدی / کارت / پوز / فروش هوایی (بدون انبار یا تأمین‌کننده)
+    const posFeeMode = accData?.settings?.posFeeMode === 'separate' ? 'separate' : 'net';
+    const depositPaid = Math.min(r.gross, Math.max(0, Money.roundMoney(r.depositToman || 0)));
+    const remainingOpen = Math.max(0, Money.roundMoney(r.remainingDeposit || 0));
+    const explicitRefund = Math.max(0, Money.roundMoney(fin.cashRefundAmount || 0));
+    const returnRefund = explicitRefund > 0 ? explicitRefund : Math.max(0, Money.roundMoney(r.returnAmount || 0));
+
+    // اگر مشتری بیعانه داده و هنوز مانده دارد، فقط بیعانه وارد حساب شده است
+    if (depositPaid > 0 && remainingOpen > 0) {
+      desired.push(
+        makeTxn('deposit', 'in', depositPaid, cashAccId, `بیعانه سفارش ${codeLabel} (${order.customerName || 'مشتری'})`, {
+          receiptImageId: fin.depositReceiptImageId || '',
+          receiptText: fin.depositReceiptText || '',
+        })
+      );
+      return desired;
+    }
+
+    // اگر بیعانه داده و بقیه‌اش هم تسویه شده، بیعانه + مانده هر دو ثبت می‌شوند
+    if (depositPaid > 0) {
+      desired.push(
+        makeTxn('deposit', 'in', depositPaid, cashAccId, `بیعانه سفارش ${codeLabel} (${order.customerName || 'مشتری'})`, {
+          receiptImageId: fin.depositReceiptImageId || '',
+          receiptText: fin.depositReceiptText || '',
+        })
+      );
+    }
+
+    const cashBaseGross = Math.max(0, r.gross - depositPaid);
+    if (posFeeMode === 'separate') {
+      if (cashBaseGross > 0) {
+        desired.push(makeTxn('cash_sale', 'in', cashBaseGross, cashAccId, `فروش نقدی/کارت سفارش ${codeLabel} — ${order.product || ''}`));
+      }
+      if (r.commission > 0) {
+        desired.push(makeTxn('pos_fee', 'out', r.commission, cashAccId, `کارمزد پوز/شاپرک سفارش ${codeLabel}`));
+      }
+    } else {
+      const netCashIn = Math.max(0, cashBaseGross - r.commission);
+      if (netCashIn > 0) {
+        desired.push(makeTxn('cash_sale', 'in', netCashIn, cashAccId, `فروش نقدی/کارت سفارش ${codeLabel} — ${order.product || ''}`));
+      }
+    }
+
+    // ۴) بازپرداخت نقدی مرجوعی (خروجی جداگانه از حساب تا گردش دقیق دیده شود)
+    if (returnRefund > 0) {
+      const refAccId = cleanText(fin.cashRefundAccountId || cashAccId, 60);
+      desired.push(
+        makeTxn('refund', 'out', returnRefund, refAccId, `بازپرداخت نقدی مرجوعی سفارش ${codeLabel}`, {
+          date: Dates.parseJalali(fin.refundDate)?.iso || oDate,
+        })
+      );
+    }
+
+    return desired;
+  },
+
+  /**
+   * بازسازی ایدمپوتنت تراکنش‌های نقدی یک سفارش (reverse + re-post، هرگز تکراری نمی‌سازد) — گام ۵ بند ۱
+   */
+  rebuildCashTxnsForOrder(orderId, { order = null, accData = null, omMap = {}, actor = 'سیستم', now = Date.now() } = {}) {
+    const cleanOid = cleanText(orderId || order?.id || '', 80);
+    const list = Array.isArray(accData?.cashTxns) ? accData.cashTxns.map((t) => ({ ...t })) : [];
+    if (!cleanOid) return { cashTxns: list, changed: false, reversedCount: 0, postedCount: 0 };
+
+    const orderSourceTypes = new Set(['cash_sale', 'deposit', 'pos_fee', 'refund']);
+    const desired = order ? Ledger.computeOrderCashTxns(order, accData, omMap, { actor, now }) : [];
+    const desiredByKey = new Map(desired.map((d) => [d.idempotencyKey, d]));
+
+    let changed = false;
+    let reversedCount = 0;
+    let postedCount = 0;
+    const matchedKeys = new Set();
+
+    for (let i = 0; i < list.length; i += 1) {
+      const t = list[i];
+      if (!t || !t.source || !orderSourceTypes.has(t.source.type) || t.source.id !== cleanOid) continue;
+      const key = t.idempotencyKey || buildCashTxnIdempotencyKey(t.source);
+      const want = desiredByKey.get(key);
+
+      if (!want) {
+        if (!t.deletedAt) {
+          list[i] = {
+            ...t,
+            deletedAt: now,
+            status: 'reversed',
+            version: (t.version || 1) + 1,
+            updatedAt: now,
+            updatedBy: cleanText(actor, 60),
+          };
+          changed = true;
+          reversedCount += 1;
+        }
+        continue;
+      }
+
+      matchedKeys.add(key);
+      const isIdentical =
+        !t.deletedAt &&
+        t.status === 'confirmed' &&
+        t.accountId === want.accountId &&
+        t.direction === want.direction &&
+        Money.roundMoney(t.amount) === Money.roundMoney(want.amount) &&
+        t.date === want.date &&
+        t.receiptImageId === want.receiptImageId &&
+        t.receiptText === want.receiptText;
+
+      if (!isIdentical) {
+        // اگر قبلاً فعال بوده و مبلغ/حساب/تاریخ عوض شده، اصلاح بدون تکرار انجام می‌شود
+        if (!t.deletedAt) reversedCount += 1;
+        list[i] = {
+          ...t,
+          ...want,
+          id: t.id,
+          createdAt: t.createdAt || now,
+          deletedAt: null,
+          status: 'confirmed',
+          version: (t.version || 1) + 1,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+        };
+        changed = true;
+        postedCount += 1;
+      }
+    }
+
+    for (const want of desired) {
+      if (matchedKeys.has(want.idempotencyKey)) continue;
+      list.unshift({
+        ...want,
+        id: newUuid(),
+      });
+      changed = true;
+      postedCount += 1;
+    }
+
+    return { cashTxns: list, changed, reversedCount, postedCount };
+  },
+
+  /**
+   * تولید خودکار سندهای دوطرفه از سفارش‌ها، تحویل‌های تأمین‌کننده، تسویه‌ها، هزینه‌ها و cashTxns (همیشه تراز)
+   *
+   * قوانین کلیدی نسخه ۶ (گام‌های ۳، ۴، ۵ و ۶):
+   * - حساب 103 (مطالبات پلتفرم‌ها) === Reports.computeReceivables.totals.netPlatformBalance
+   * - مجموع حساب‌های 101 + 102 (صندوق + بانک) === مجموع موجودی محاسبه‌شده حساب‌ها از cashTxns
+   * - مانده بستانکار حساب 201 (بدهی تأمین‌کنندگان) === مجموع مانده قابل تسویه همه‌ی تأمین‌کنندگان
+   * - بهای تمام‌شده تأمین‌کننده فقط در لحظه تحویل/بارکد شناسایی می‌شود (Delivery-Triggered COGS Recognition)؛
+   *   ثبت سفارش از تأمین‌کننده تا پیش از تحویل تعهد غیرسندی است و حساب 201 را بستانکار نمی‌کند.
+   */
   buildAutoEntries(summary, accData) {
     const entries = [];
+    const installmentKeys = new Set(getInstallmentPlatformKeys(accData));
+    const accKindMap = new Map((accData?.accounts || []).map((a) => [a.id, a.kind]));
+    const ledgerCashOrBank = (accId) => (accKindMap.get(accId) === 'cash' ? 'cash' : 'bank');
+
+    // ایندکس تراکنش‌های نقدی فعال بر اساس کلید ایدمپوتنسی برای تطابق ۱۰۰٪ دفتر کل (101+102) با cashTxns
+    const activeCashTxns = (accData?.cashTxns || []).filter((t) => t && !t.deletedAt && t.status === 'confirmed');
+    const cashTxnByKey = new Map();
+    for (const t of activeCashTxns) {
+      const k = t.idempotencyKey || buildCashTxnIdempotencyKey(t.source);
+      if (k && !cashTxnByKey.has(k)) cashTxnByKey.set(k, t);
+    }
+
+    // ۰) سند مانده اولیه حساب‌های نقدی/بانکی (برای تراز کامل 101+102 با موجودی واقعی حساب‌ها)
+    for (const acc of (accData?.accounts || []).filter((a) => a && !a.deletedAt)) {
+      const openBal = Money.roundMoney(acc.openingBalance || 0);
+      if (openBal === 0) continue;
+      const openDate = Dates.parseJalali(acc.openingDate)?.iso || summary.startIso || toJalaliISO();
+      if (summary.endIso && openDate > summary.endIso) continue;
+      const lAcc = ledgerCashOrBank(acc.id);
+      entries.push({
+        id: `auto_open_acc_${acc.id}`,
+        date: openDate,
+        desc: `مانده اولیه حساب «${acc.name}»`,
+        auto: true,
+        ref: { type: 'opening_account', id: acc.id },
+        lines:
+          openBal > 0
+            ? [
+                { account: lAcc, debit: openBal, credit: 0 },
+                { account: 'equity', debit: 0, credit: openBal },
+              ]
+            : [
+                { account: 'equity', debit: Math.abs(openBal), credit: 0 },
+                { account: lAcc, debit: 0, credit: Math.abs(openBal) },
+              ],
+      });
+    }
+
+    // ۰-ب) سند مانده اولیه تأمین‌کنندگان (تطابق 201 با مانده قابل تسویه)
+    for (const sup of (accData?.suppliers || []).filter((s) => s && !s.deletedAt)) {
+      const openBal = Money.roundMoney(sup.openingBalance || 0);
+      if (openBal === 0) continue;
+      entries.push({
+        id: `auto_open_sup_${sup.id}`,
+        date: summary.startIso || toJalaliISO(),
+        desc: `مانده بدهی اولیه تأمین‌کننده «${sup.name}»`,
+        auto: true,
+        ref: { type: 'opening_supplier', id: sup.id },
+        lines:
+          openBal > 0
+            ? [
+                { account: 'equity', debit: openBal, credit: 0 },
+                { account: 'payable_supplier', debit: 0, credit: openBal },
+              ]
+            : [
+                { account: 'payable_supplier', debit: Math.abs(openBal), credit: 0 },
+                { account: 'equity', debit: 0, credit: Math.abs(openBal) },
+              ],
+      });
+    }
+
+    // شناسه‌ی سفارش‌هایی که از طریق تسویه‌های تأییدشده‌ی v6 پوشش داده شده‌اند
+    const confirmedSettlements = (accData?.settlements || []).filter((s) => s && !s.deletedAt && s.status === 'confirmed');
+    const v6AllocatedOrderIds = new Set();
+    for (const st of confirmedSettlements) {
+      for (const al of st.allocations || []) {
+        if (al?.orderId) v6AllocatedOrderIds.add(al.orderId);
+      }
+    }
+
+    const activeDeliveries = (accData?.supplierDeliveries || []).filter((d) => d && !d.deletedAt);
+    const activeSupplierPayments = (accData?.payments || []).filter((p) => p && !p.deletedAt && p.kind === 'supplier');
+    const paidOrderIdsViaPayments = new Set();
+    for (const p of activeSupplierPayments) {
+      for (const al of p.allocations || []) {
+        if (al?.orderId) paidOrderIdsViaPayments.add(al.orderId);
+      }
+    }
+
+    const defaultCashLedger = ledgerCashOrBank(resolveChannelAccountId(accData, 'cash'));
+    const bookedCashTxnKeys = new Set();
 
     for (const r of summary.rows) {
       if (r.cancelled) continue;
+
+      const depTxn = cashTxnByKey.get(`deposit:${r.orderId}`);
+      const cashSaleTxn = cashTxnByKey.get(`cash_sale:${r.orderId}`);
+      const posFeeTxn = cashTxnByKey.get(`pos_fee:${r.orderId}`);
+      const refundTxn = cashTxnByKey.get(`refund:${r.orderId}`);
+
       if (r.depositOnly) {
-        if (r.depositToman > 0) {
+        const depAmt = depTxn ? Money.roundMoney(depTxn.amount) : r.depositToman;
+        if (depAmt > 0) {
+          if (depTxn) bookedCashTxnKeys.add(depTxn.idempotencyKey || `deposit:${r.orderId}`);
           entries.push({
             id: `auto_dep_${r.orderId}`,
-            date: r.order.date,
+            date: depTxn?.date || r.order.date,
             desc: `دریافت بیعانه سفارش #${r.order.code || r.orderId} (${r.order.customerName})`,
             auto: true,
             ref: { type: 'deposit', id: r.orderId },
             lines: [
-              { account: 'bank', debit: r.depositToman, credit: 0 },
-              { account: 'deposits', debit: 0, credit: r.depositToman },
+              { account: depTxn ? ledgerCashOrBank(depTxn.accountId) : defaultCashLedger, debit: depAmt, credit: 0 },
+              { account: 'deposits', debit: 0, credit: depAmt },
             ],
           });
         }
         continue;
       }
 
-      const debitAcc = INSTALLMENT_PLATFORMS.includes(r.payKey) && r.fin?.settleStatus !== 'settled'
-        ? 'receivable_platform'
-        : 'bank';
+      const isPlatformSale = installmentKeys.has(r.payKey);
       const lines = [];
-      const netReceivable = Math.max(0, r.netSales - r.commission);
-      if (netReceivable > 0) lines.push({ account: debitAcc, debit: netReceivable, credit: 0 });
-      if (r.commission > 0) lines.push({ account: 'commission', debit: r.commission, credit: 0 });
-      if (r.returnAmount > 0) lines.push({ account: 'returns', debit: r.returnAmount, credit: 0 });
-      const totalCreditSales = netReceivable + r.commission + Math.max(0, r.returnAmount);
-      if (totalCreditSales > 0) lines.push({ account: 'sales', debit: 0, credit: totalCreditSales });
 
-      if (r.totalCosts > 0) {
-        lines.push({ account: 'cogs', debit: r.totalCosts, credit: 0 });
-        lines.push({ account: r.fin?.supplierPaid ? 'bank' : 'payable_supplier', debit: 0, credit: r.totalCosts });
+      if (isPlatformSale) {
+        // فروش پلتفرمی همیشه بدهکار 103 (مطالبات پلتفرم‌ها) + بدهکار 502 (کمیسیون پایه قبل تخفیف) و بستانکار 401 (فروش)
+        const baseComm = Math.max(0, Money.roundMoney(r.baseCommission ?? r.commission));
+        const netReceivable = Math.max(0, r.netSales - baseComm);
+        if (netReceivable > 0) lines.push({ account: 'receivable_platform', debit: netReceivable, credit: 0 });
+        if (baseComm > 0) lines.push({ account: 'commission', debit: baseComm, credit: 0 });
+        if (r.returnAmount > 0) lines.push({ account: 'returns', debit: r.returnAmount, credit: 0 });
+        const totalCreditSales = netReceivable + baseComm + Math.max(0, r.returnAmount);
+        if (totalCreditSales > 0) lines.push({ account: 'sales', debit: 0, credit: totalCreditSales });
+      } else {
+        // فروش نقدی/کارتی/پوز/هوایی: اگر cashTxn واقعی ثبت شده دقیقاً از حساب همان تراکنش ثبت شود
+        const hasCashTxnsForOrder = Boolean(cashSaleTxn || depTxn || posFeeTxn || refundTxn);
+        if (hasCashTxnsForOrder) {
+          let debitTotal = 0;
+          let creditTotal = 0;
+          if (depTxn) {
+            bookedCashTxnKeys.add(depTxn.idempotencyKey || `deposit:${r.orderId}`);
+            const amt = Money.roundMoney(depTxn.amount);
+            lines.push({ account: ledgerCashOrBank(depTxn.accountId), debit: amt, credit: 0 });
+            debitTotal += amt;
+          }
+          if (cashSaleTxn) {
+            bookedCashTxnKeys.add(cashSaleTxn.idempotencyKey || `cash_sale:${r.orderId}`);
+            const amt = Money.roundMoney(cashSaleTxn.amount);
+            lines.push({ account: ledgerCashOrBank(cashSaleTxn.accountId), debit: amt, credit: 0 });
+            debitTotal += amt;
+          }
+          if (posFeeTxn) {
+            bookedCashTxnKeys.add(posFeeTxn.idempotencyKey || `pos_fee:${r.orderId}`);
+            const amt = Money.roundMoney(posFeeTxn.amount);
+            lines.push({ account: 'commission', debit: amt, credit: 0 });
+            lines.push({ account: ledgerCashOrBank(posFeeTxn.accountId), debit: 0, credit: amt });
+            debitTotal += amt;
+            creditTotal += amt;
+          } else if (r.commission > 0) {
+            lines.push({ account: 'commission', debit: r.commission, credit: 0 });
+            debitTotal += r.commission;
+          }
+          if (refundTxn) {
+            bookedCashTxnKeys.add(refundTxn.idempotencyKey || `refund:${r.orderId}`);
+            const amt = Money.roundMoney(refundTxn.amount);
+            lines.push({ account: 'returns', debit: amt, credit: 0 });
+            lines.push({ account: ledgerCashOrBank(refundTxn.accountId), debit: 0, credit: amt });
+            debitTotal += amt;
+            creditTotal += amt;
+          }
+          const salesCredit = debitTotal - creditTotal;
+          if (salesCredit > 0) {
+            lines.push({ account: 'sales', debit: 0, credit: salesCredit });
+          } else if (salesCredit < 0) {
+            lines.push({ account: 'sales', debit: Math.abs(salesCredit), credit: 0 });
+          }
+        } else {
+          // سازگاری با داده‌های تست قدیمی که cashTxns برای سفارش نساخته‌اند
+          const netReceivable = Math.max(0, r.netSales - r.commission);
+          if (netReceivable > 0) lines.push({ account: defaultCashLedger, debit: netReceivable, credit: 0 });
+          if (r.commission > 0) lines.push({ account: 'commission', debit: r.commission, credit: 0 });
+          if (r.returnAmount > 0) lines.push({ account: 'returns', debit: r.returnAmount, credit: 0 });
+          const totalCreditSales = netReceivable + r.commission + Math.max(0, r.returnAmount);
+          if (totalCreditSales > 0) lines.push({ account: 'sales', debit: 0, credit: totalCreditSales });
+        }
       }
+
+      // گام ۶: شناخت بهای تمام‌شده و بدهی تأمین‌کننده (حساب 201) فقط در رویداد تحویل/بارکد؛
+      // خطوط انبار خودمان (sourcing='warehouse') فقط 104 (موجودی کالا) را بستانکار می‌کنند و هرگز 201 را لمس نمی‌کنند.
+      const lineStates = SupplierDelivery.computeOrderLinesDeliveryState(r.order, r.fin, activeDeliveries, r.om);
+      for (const ln of lineStates) {
+        if (ln.isWarehouse) {
+          if (ln.orderedAmount > 0) {
+            lines.push({ account: 'cogs', debit: ln.orderedAmount, credit: 0 });
+            lines.push({ account: 'inventory', debit: 0, credit: ln.orderedAmount });
+          }
+          continue;
+        }
+        // خط تأمین‌کننده: فقط بخش تحویل‌شده (بارکددار یا دارای رسید تحویل) حساب 201 را بستانکار می‌کند
+        if (ln.deliveredPayableAmount > 0) {
+          lines.push({ account: 'cogs', debit: ln.deliveredPayableAmount, credit: 0 });
+          lines.push({ account: 'payable_supplier', debit: 0, credit: ln.deliveredPayableAmount });
+        }
+        if (ln.returnedAfterDeliveryAmount > 0) {
+          lines.push({ account: 'payable_supplier', debit: ln.returnedAfterDeliveryAmount, credit: 0 });
+          lines.push({ account: 'cogs', debit: 0, credit: ln.returnedAfterDeliveryAmount });
+        }
+        // سازگاری با سفارش‌های legacy که تیک supplierPaid خورده‌اند ولی سند payment جدا ندارند
+        if (r.fin?.supplierPaid && ln.netDueAmount > 0 && !paidOrderIdsViaPayments.has(r.orderId)) {
+          lines.push({ account: 'payable_supplier', debit: ln.netDueAmount, credit: 0 });
+          lines.push({ account: 'equity', debit: 0, credit: ln.netDueAmount });
+        }
+      }
+
       if (r.tax + r.vat > 0) {
         lines.push({ account: 'tax', debit: r.tax + r.vat, credit: 0 });
-        lines.push({ account: 'bank', debit: 0, credit: r.tax + r.vat });
+        lines.push({ account: 'tax_payable', debit: 0, credit: r.tax + r.vat });
       }
       if (lines.length >= 2) {
         entries.push({
@@ -1401,10 +2323,88 @@ export const Ledger = Object.freeze({
           lines,
         });
       }
+
+      // تسویه پلتفرمی legacy (بدون رکورد v6 settlement)
+      if (isPlatformSale && r.fin?.settleStatus === 'settled' && !v6AllocatedOrderIds.has(r.orderId)) {
+        const settledAt = r.fin.settledAt || r.order.date;
+        if (Dates.isDateInRange(settledAt, summary.startIso, summary.endIso)) {
+          const legacyTxn = cashTxnByKey.get(`settlement:legacy_ord_${r.orderId}`);
+          if (legacyTxn) bookedCashTxnKeys.add(legacyTxn.idempotencyKey || `settlement:legacy_ord_${r.orderId}`);
+          const baseComm = Math.max(0, Money.roundMoney(r.baseCommission ?? r.commission));
+          const netReceivable = Math.max(0, r.netSales - baseComm);
+          const settledAmt = Money.roundMoney(r.fin.settledAmount || 0) > 0
+            ? Money.roundMoney(r.fin.settledAmount)
+            : netReceivable;
+          const feeDiff = netReceivable - settledAmt;
+          const settleLines = [];
+          if (settledAmt > 0) {
+            settleLines.push({
+              account: legacyTxn ? ledgerCashOrBank(legacyTxn.accountId) : 'bank',
+              debit: settledAmt,
+              credit: 0,
+            });
+          }
+          if (feeDiff > 0) settleLines.push({ account: 'commission', debit: feeDiff, credit: 0 });
+          if (feeDiff < 0) settleLines.push({ account: 'commission', debit: 0, credit: Math.abs(feeDiff) });
+          if (netReceivable > 0) settleLines.push({ account: 'receivable_platform', debit: 0, credit: netReceivable });
+          if (settleLines.length >= 2) {
+            entries.push({
+              id: `auto_settle_ord_${r.orderId}`,
+              date: settledAt,
+              desc: `تسویه پلتفرم سفارش #${r.order.code || r.orderId}`,
+              auto: true,
+              ref: { type: 'settlement_order', id: r.orderId },
+              lines: settleLines,
+            });
+          }
+        }
+      }
+    }
+
+    // گام ۹: سند خودکار دسته‌های تخفیف پلتفرم اعمال‌شده (بدهکار ۱۰۳ مطالبات/بستانکاری پلتفرم، بستانکار ۵۰۲ کاهنده کمیسیون)
+    for (const batch of accData?.discountBatches || []) {
+      if (!batch || batch.deletedAt || batch.status !== 'applied') continue;
+      const effDate = batch.isPriorPeriodAdjustment
+        ? batch.adjustmentDate || batch.effectiveDate
+        : batch.effectiveDate || batch.toDate || batch.appliedDate || '';
+      if (!effDate || !Dates.isDateInRange(effDate, summary.startIso, summary.endIso)) continue;
+      const discAmt = Money.roundMoney(batch.totalAmount || 0);
+      if (discAmt <= 0) continue;
+      entries.push({
+        id: `auto_disc_${batch.id}`,
+        date: effDate,
+        desc: `تخفیف پلتفرم (${batch.platform})${batch.isPriorPeriodAdjustment ? ' [تعدیل ماه قبل]' : ''}: ${batch.reason || ''}`,
+        auto: true,
+        ref: { type: 'discountBatch', id: batch.id },
+        lines: [
+          { account: 'receivable_platform', debit: discAmt, credit: 0 },
+          { account: 'commission', debit: 0, credit: discAmt },
+        ],
+      });
+    }
+
+    // گام ۳ و ۴: سند تسویه‌های تأییدشده‌ی پلتفرم (بدهکار بانک/صندوق، بستانکار 103)
+    for (const st of confirmedSettlements) {
+      if (!Dates.isDateInRange(st.receivedDate, summary.startIso, summary.endIso)) continue;
+      const amt = Money.roundMoney(st.amount);
+      if (amt <= 0) continue;
+      bookedCashTxnKeys.add(`settlement:${st.id}`);
+      entries.push({
+        id: `auto_stl_${st.id}`,
+        date: st.receivedDate,
+        desc: `تسویه پلتفرم (${st.platform}): ${st.note || (st.kind === 'monthly' ? 'ماهانه' : st.kind === 'weekly' ? 'هفتگی' : 'دستی')}`,
+        auto: true,
+        ref: { type: 'settlement', id: st.id },
+        lines: [
+          { account: ledgerCashOrBank(st.accountId), debit: amt, credit: 0 },
+          { account: 'receivable_platform', debit: 0, credit: amt },
+        ],
+      });
     }
 
     for (const ex of summary.expenseItems) {
       if (ex.effectiveAmount <= 0) continue;
+      bookedCashTxnKeys.add(`expense:${ex.id}`);
       entries.push({
         id: `auto_exp_${ex.id}_${ex.effectiveYm}`,
         date: ex.effectiveDate,
@@ -1413,7 +2413,7 @@ export const Ledger = Object.freeze({
         ref: { type: 'expense', id: ex.id },
         lines: [
           { account: 'opex', debit: ex.effectiveAmount, credit: 0 },
-          { account: ex.accountId === 'acc_cash' ? 'cash' : 'bank', debit: 0, credit: ex.effectiveAmount },
+          { account: ledgerCashOrBank(ex.accountId), debit: 0, credit: ex.effectiveAmount },
         ],
       });
     }
@@ -1422,16 +2422,20 @@ export const Ledger = Object.freeze({
       if (!Dates.isDateInRange(p.date, summary.startIso, summary.endIso)) continue;
       const amt = Money.roundMoney(p.amount);
       if (amt <= 0) continue;
-      const srcAcc = p.from === 'acc_cash' ? 'cash' : 'bank';
+      if (p.kind === 'transfer') {
+        bookedCashTxnKeys.add(`transfer:${p.id}:out`);
+        bookedCashTxnKeys.add(`transfer:${p.id}:in`);
+      } else if (p.kind === 'supplier') {
+        bookedCashTxnKeys.add(`supplier_payment:${p.id}`);
+      } else {
+        bookedCashTxnKeys.add(`owner:${p.id}`);
+      }
+      const srcAcc = ledgerCashOrBank(p.from);
       const dstAcc = p.kind === 'supplier'
         ? 'payable_supplier'
         : p.kind === 'owner_draw'
           ? 'drawings'
-          : p.kind === 'owner_invest'
-            ? 'bank'
-            : p.to === 'acc_cash'
-              ? 'cash'
-              : 'bank';
+          : ledgerCashOrBank(p.to);
       const lines =
         p.kind === 'owner_invest'
           ? [
@@ -1449,6 +2453,47 @@ export const Ledger = Object.freeze({
         auto: true,
         ref: { type: 'payment', id: p.id },
         lines,
+      });
+    }
+
+    // گام ۵: هر تراکنش نقدی تأییدشده‌ی باقی‌مانده (واریز/برداشت دستی، چک وصول‌شده، خرید انبار نقدی، یا تراکنش سفارش)
+    // که هنوز سندش ثبت نشده، یک سند دوطرفه‌ی تراز دریافت می‌کند تا جمع 101+102 دقیقاً با cashTxns برابر بماند.
+    const seenExtraKeys = new Set();
+    for (const t of activeCashTxns) {
+      if (!Dates.isDateInRange(t.date, summary.startIso, summary.endIso)) continue;
+      const key = t.idempotencyKey || buildCashTxnIdempotencyKey(t.source) || t.id;
+      if (bookedCashTxnKeys.has(key) || seenExtraKeys.has(key)) continue;
+      seenExtraKeys.add(key);
+      const amt = Money.roundMoney(t.amount);
+      if (amt <= 0) continue;
+      const lAcc = ledgerCashOrBank(t.accountId);
+      const srcType = t.source?.type || 'manual';
+      let counterAcc = 'equity';
+      if (srcType === 'supplier_payment') counterAcc = String(t.source?.id || '').startsWith('purchase_') ? 'inventory' : 'payable_supplier';
+      else if (srcType === 'expense') counterAcc = 'opex';
+      else if (srcType === 'owner' && t.direction === 'out') counterAcc = 'drawings';
+      else if (srcType === 'deposit' || srcType === 'installment') counterAcc = 'deposits';
+      else if (srcType === 'cash_sale') counterAcc = 'sales';
+      else if (srcType === 'pos_fee') counterAcc = 'commission';
+      else if (srcType === 'refund') counterAcc = 'returns';
+      else if (srcType === 'manual' && t.direction === 'out') counterAcc = 'drawings';
+
+      entries.push({
+        id: `auto_ctx_${t.id}`,
+        date: t.date,
+        desc: t.note || `تراکنش حساب (${srcType})`,
+        auto: true,
+        ref: { type: 'cashTxn', id: t.id },
+        lines:
+          t.direction === 'in'
+            ? [
+                { account: lAcc, debit: amt, credit: 0 },
+                { account: counterAcc, debit: 0, credit: amt },
+              ]
+            : [
+                { account: counterAcc, debit: amt, credit: 0 },
+                { account: lAcc, debit: 0, credit: amt },
+              ],
       });
     }
 
@@ -1540,12 +2585,119 @@ export const Reports = Object.freeze({
     const aging = { d0_7: 0, d8_30: 0, d31_plus: 0, count0_7: 0, count8_30: 0, count31_plus: 0 };
 
     const finByOrderId = _precomputed?.finByOrderId || null;
+    const installmentKeys = new Set(getInstallmentPlatformKeys(accData));
+
+    const platformSalesByOrderId = new Map();
+    for (const ps of accData?.platformSales || []) {
+      if (ps && !ps.deletedAt && ps.matchedOrderId && ps.matchStatus !== 'ignored') {
+        platformSalesByOrderId.set(ps.matchedOrderId, ps);
+      }
+    }
+
+    const calcExtraCtx = !finByOrderId
+      ? {
+          platformConfigs: accData?.platformConfigs || null,
+          platformSalesByOrderId,
+        }
+      : null;
+
+    // جمع‌بندی تسویه‌های v6 (تأییدشده و پیش‌نویس) و تخصیص‌های هر سفارش
+    const allSettlements = (accData?.settlements || []).filter((s) => s && !s.deletedAt && s.status !== 'cancelled');
+    const confirmedByPlat = new Map();
+    const draftByPlat = new Map();
+    const settlementsByPlat = new Map();
+    const allocatedByOrderId = new Map();
+    const lastSettleDateByPlat = new Map();
+
+    for (const st of allSettlements) {
+      const pk = normalizeChannelKey(st.platform);
+      if (!settlementsByPlat.has(pk)) settlementsByPlat.set(pk, []);
+      settlementsByPlat.get(pk).push(st);
+      const amt = Money.roundMoney(st.amount || 0);
+      if (st.status === 'confirmed') {
+        confirmedByPlat.set(pk, (confirmedByPlat.get(pk) || 0) + amt);
+        const curLast = lastSettleDateByPlat.get(pk) || '';
+        if (st.receivedDate && st.receivedDate > curLast) {
+          lastSettleDateByPlat.set(pk, st.receivedDate);
+        }
+        for (const al of st.allocations || []) {
+          if (al?.orderId && Money.roundMoney(al.amount) > 0) {
+            allocatedByOrderId.set(al.orderId, (allocatedByOrderId.get(al.orderId) || 0) + Money.roundMoney(al.amount));
+          }
+        }
+      } else if (st.status === 'draft') {
+        draftByPlat.set(pk, (draftByPlat.get(pk) || 0) + amt);
+      }
+    }
+
+    // آماده‌سازی ساختار تفکیکی هر پلتفرم
+    const platMap = new Map();
+    const ensurePlatBucket = (key) => {
+      const k = normalizeChannelKey(key);
+      if (!platMap.has(k)) {
+        const cfg = (accData?.platformConfigs || []).find((p) => p && !p.deletedAt && normalizeChannelKey(p.key) === k);
+        const fallbackLabel = PAYMENT_METHOD_KEYS.find((x) => x.key === k)?.label || k;
+        platMap.set(k, {
+          platform: k,
+          label: cfg?.label || fallbackLabel,
+          settleCycle: cfg?.settleCycle || 'weekly',
+          defaultAccountId: cfg?.defaultAccountId || resolvePlatformDefaultAccountId(accData, k),
+          feeBp: cfg ? getLatestScheduleFeeBp(cfg.feeSchedule, cfg.feeBp) : Number(accData?.settings?.pct?.[k] || 0),
+          ordersCount: 0,
+          grossOrderSales: 0,
+          totalFee: 0,
+          netSales: 0,
+          confirmedSettled: confirmedByPlat.get(k) || 0,
+          legacySettled: 0,
+          draftSettled: draftByPlat.get(k) || 0,
+          remaining: 0,
+          prepaymentFromPlatform: 0,
+          lastSettlementDate: lastSettleDateByPlat.get(k) || '',
+          nextExpectedSettlementDate: '',
+          aging: { d0_7: 0, d8_30: 0, d31_plus: 0, count0_7: 0, count8_30: 0, count31_plus: 0 },
+          orders: [],
+          settlements: (settlementsByPlat.get(k) || []).sort((a, b) => String(b.receivedDate || '').localeCompare(String(a.receivedDate || ''))),
+          totalFeeVariance: 0,
+        });
+      }
+      return platMap.get(k);
+    };
+
+    // اطمینان از نمایش همه‌ی پلتفرم‌های اقساطی فعال
+    for (const k of installmentKeys) {
+      ensurePlatBucket(k);
+    }
+    for (const k of settlementsByPlat.keys()) {
+      ensurePlatBucket(k);
+    }
+
+    const addDaysToJalali = (isoDate, deltaDays) => {
+      const parsed = Dates.parseJalali(isoDate);
+      if (!parsed) return '';
+      const [gy, gm, gd] = jalaliToGregorian(parsed.y, parsed.m, parsed.d);
+      const dt = new Date(Date.UTC(gy, gm - 1, gd + deltaDays));
+      return toJalaliISO(dt);
+    };
+
+    const ageCache = new Map();
+    const getAgeDays = (dStr) => {
+      const key = String(dStr || '');
+      let v = ageCache.get(key);
+      if (v === undefined) {
+        v = Math.max(0, daysBetweenJalali(key, today) ?? 0);
+        if (ageCache.size < 10000) ageCache.set(key, v);
+      }
+      return v;
+    };
+
     for (let i = 0; i < active.length; i += 1) {
       const o = active[i];
       const om = omMap?.[o.id] || EMPTY_ACC_OM;
       const fin = accData.orderFin?.[o.id] || EMPTY_ACC_FIN;
-      const r = finByOrderId?.get(o.id) || Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp);
+      const r = finByOrderId?.get(o.id) || Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp, calcExtraCtx);
       if (r.cancelled) continue;
+
+      // گام ۳: فقط بیعانه‌های مانده‌دار مشتریان (هرگز سفارش پلتفرمی بدون depositOnly در لیست بدهکاران مشتری نیاید)
       if (r.depositOnly || r.remainingDeposit > 0) {
         deposits.push({
           orderId: o.id,
@@ -1563,193 +2715,375 @@ export const Reports = Object.freeze({
         });
         if (r.depositOnly) continue;
       }
-      if (!INSTALLMENT_PLATFORMS.includes(r.payKey)) continue;
-      const expectedNet = Math.max(0, r.netSales - r.commission);
-      const ageDays = Math.max(0, daysBetweenJalali(o.date, today) ?? 0);
+
+      if (!installmentKeys.has(r.payKey)) continue;
+
+      const bucket = ensurePlatBucket(r.payKey);
+      const matchedSale = platformSalesByOrderId.get(o.id) || null;
+      const baseComm = Math.max(0, Money.roundMoney(r.baseCommission ?? r.commission));
+      const baseExpectedNet = Math.max(0, r.netSales - baseComm);
+      const orderDiscountTotal = Math.max(0, Money.roundMoney((r.platformDiscount || 0) + (r.priorPeriodDiscount || 0)));
+      const expectedNet = baseExpectedNet + orderDiscountTotal;
+      const ageDays = getAgeDays(o.date);
+      const v6Allocated = allocatedByOrderId.get(o.id) || 0;
+      const isLegacySettled = fin.settleStatus === 'settled' && v6Allocated === 0;
+      const effectiveSettledOnOrder = v6Allocated > 0
+        ? v6Allocated
+        : isLegacySettled
+          ? (Money.roundMoney(fin.settledAmount || 0) > 0 ? Money.roundMoney(fin.settledAmount) : baseExpectedNet)
+          : 0;
+      const remainingOrderNet = Math.max(0, expectedNet - effectiveSettledOnOrder);
+      const orderStatus = remainingOrderNet <= 0 && (isLegacySettled || v6Allocated > 0)
+        ? 'settled'
+        : effectiveSettledOnOrder > 0
+          ? 'partial'
+          : 'pending';
+
+      const legacyFeeVar = isLegacySettled && Money.roundMoney(fin.realFee || 0) > 0
+        ? Money.roundMoney(fin.realFee) - r.scheduleFee
+        : 0;
+      const feeVariance = r.realFeeUsed ? r.feeVariance : legacyFeeVar;
+      const grossVariance = matchedSale ? Money.roundMoney(matchedSale.grossAmount) - r.netSales : 0;
+      const settledCreditRefund = (isLegacySettled || v6Allocated > 0) && orderDiscountTotal > 0
+        ? Math.min(remainingOrderNet, orderDiscountTotal)
+        : 0;
+
       const item = {
         orderId: o.id,
         code: o.code,
         date: o.date,
         customerName: o.customerName,
+        phone: o.phone || '',
+        product: o.product || '',
         payKey: r.payKey,
+        platformLabel: bucket.label,
         netSales: r.netSales,
-        estimatedFee: r.commission,
+        platformGross: matchedSale ? Money.roundMoney(matchedSale.grossAmount) : r.netSales,
+        grossVariance,
+        estimatedFee: baseComm - orderDiscountTotal,
+        baseFee: baseComm,
+        platformDiscount: orderDiscountTotal,
+        settledCreditRefund,
+        scheduleFee: r.scheduleFee,
+        isEstimatedFee: r.isEstimatedFee,
+        realFeeUsed: r.realFeeUsed,
         expectedNet,
-        status: fin.settleStatus === 'settled' ? 'settled' : 'pending',
-        settledAmount: Money.roundMoney(fin.settledAmount || 0),
+        allocatedAmount: effectiveSettledOnOrder,
+        remainingOrderNet,
+        status: orderStatus,
+        settledAmount: effectiveSettledOnOrder,
         settledAt: fin.settledAt || '',
-        realFee: Money.roundMoney(fin.realFee || 0),
-        feeVariance: fin.settleStatus === 'settled' ? Money.roundMoney(fin.realFee || 0) - r.commission : 0,
+        realFee: r.realFeeUsed ? baseComm : Money.roundMoney(fin.realFee || 0),
+        feeVariance,
         ageDays,
+        platformSaleId: matchedSale?.id || null,
+        platformOrderRef: matchedSale?.platformOrderRef || fin.platformOrderRef || '',
       };
-      if (item.status === 'settled') {
+
+      bucket.ordersCount += 1;
+      bucket.grossOrderSales += r.netSales;
+      bucket.totalFee += baseComm - orderDiscountTotal;
+      bucket.platformDiscountsTotal = (bucket.platformDiscountsTotal || 0) + orderDiscountTotal;
+      bucket.settledCreditRefundTotal = (bucket.settledCreditRefundTotal || 0) + settledCreditRefund;
+      bucket.netSales += expectedNet;
+      bucket.totalFeeVariance += feeVariance;
+      bucket.orders.push(item);
+
+      if (isLegacySettled) {
+        bucket.legacySettled += effectiveSettledOnOrder;
+        if (fin.settledAt && fin.settledAt > bucket.lastSettlementDate) {
+          bucket.lastSettlementDate = fin.settledAt;
+        }
+        if (remainingOrderNet > 0) pending.push(item);
+        else settled.push(item);
+      } else if (orderStatus === 'settled') {
         settled.push(item);
       } else {
         pending.push(item);
+        const ageAmt = remainingOrderNet;
         if (ageDays <= 7) {
-          aging.d0_7 += expectedNet;
+          aging.d0_7 += ageAmt;
           aging.count0_7 += 1;
+          bucket.aging.d0_7 += ageAmt;
+          bucket.aging.count0_7 += 1;
         } else if (ageDays <= 30) {
-          aging.d8_30 += expectedNet;
+          aging.d8_30 += ageAmt;
           aging.count8_30 += 1;
+          bucket.aging.d8_30 += ageAmt;
+          bucket.aging.count8_30 += 1;
         } else {
-          aging.d31_plus += expectedNet;
+          aging.d31_plus += ageAmt;
           aging.count31_plus += 1;
+          bucket.aging.d31_plus += ageAmt;
+          bucket.aging.count31_plus += 1;
         }
       }
     }
 
+    // نهایی‌سازی مانده‌ی هر پلتفرم: مجموع خالص فروش‌ها (شامل تخفیف دریافتی) − مجموع تسویه‌های تأییدشده
+    const platforms = [];
+    for (const b of platMap.values()) {
+      const totalConfirmed = b.confirmedSettled + b.legacySettled;
+      b.confirmedSettled = totalConfirmed;
+      b.remaining = b.netSales - totalConfirmed;
+      b.prepaymentFromPlatform = Math.max(0, totalConfirmed - b.netSales);
+      b.platformDiscountsTotal = b.platformDiscountsTotal || 0;
+      b.settledCreditRefundTotal = b.settledCreditRefundTotal || 0;
+      b.orders.sort((a, b2) => String(b2.date || '').localeCompare(String(a.date || '')));
+
+      const cycleDays = b.settleCycle === 'monthly' ? 30 : 7;
+      const anchorDate =
+        b.lastSettlementDate ||
+        (b.orders.length > 0 ? b.orders[b.orders.length - 1].date : '');
+      b.nextExpectedSettlementDate = anchorDate && b.remaining > 0 ? addDaysToJalali(anchorDate, cycleDays) : '';
+      platforms.push(b);
+    }
+
+    const grossOrderSales = platforms.reduce((a, p) => a + p.grossOrderSales, 0);
+    const totalFee = platforms.reduce((a, p) => a + p.totalFee, 0);
+    const netReceivableFromSales = platforms.reduce((a, p) => a + p.netSales, 0);
+    const confirmedSettled = platforms.reduce((a, p) => a + p.confirmedSettled, 0);
+    const draftSettled = platforms.reduce((a, p) => a + p.draftSettled, 0);
+    const netPlatformBalance = netReceivableFromSales - confirmedSettled;
+    const platformRemaining = Math.max(0, netPlatformBalance);
+    const customerDepositsTotal = deposits.reduce((a, d) => a + Math.max(0, Money.roundMoney(d.remaining || 0)), 0);
+    const totalFeeVariance = platforms.reduce((a, p) => a + p.totalFeeVariance, 0);
+    const platformDiscountsTotal = platforms.reduce((a, p) => a + (p.platformDiscountsTotal || 0), 0);
+    const settledCreditRefundTotal = platforms.reduce((a, p) => a + (p.settledCreditRefundTotal || 0), 0);
+
     return {
+      // ساختار سه‌بخشی جدید نسخه ۶ (گام ۳، ۴ و ۹)
+      platforms,
+      customerDeposits: deposits,
+      totals: {
+        grossOrderSales,
+        totalFee,
+        netReceivableFromSales,
+        confirmedSettled,
+        draftSettled,
+        platformRemaining,
+        netPlatformBalance,
+        prepaymentFromPlatforms: Math.max(0, confirmedSettled - netReceivableFromSales),
+        customerDepositsTotal,
+        totalFeeVariance,
+        platformDiscountsTotal,
+        settledCreditRefundTotal,
+        aging,
+      },
+      // فیلدهای سازگار با کدها و تست‌های قبلی
       pending: pending.sort((a, b) => b.ageDays - a.ageDays),
       settled: settled.sort((a, b) => String(b.settledAt).localeCompare(String(a.settledAt))),
       deposits,
       aging,
-      totalPending: pending.reduce((acc, x) => acc + x.expectedNet, 0),
-      totalFeeVariance: settled.reduce((acc, x) => acc + x.feeVariance, 0),
+      totalPending: platformRemaining,
+      totalFeeVariance,
     };
   },
 
-  computeSupplierLedgers(orders, accData, omMap) {
-    const map = new Map();
-    for (const sup of (accData.suppliers || []).filter((s) => !s.deletedAt)) {
-      map.set(sup.id, {
-        ...sup,
-        totalPurchases: 0,
-        totalPaid: 0,
-        balance: Money.roundMoney(sup.openingBalance || 0),
-        ordersCount: 0,
-        returnCount: 0,
-        profit: 0,
-        unpaidOrders: [],
-      });
-    }
-
-    const activeOrders = (orders || []).filter((o) => !o.archived);
-    const autoBp = Calc.computeAutoApproxBuyBp(activeOrders, accData.orderFin, omMap);
-
-    const findSupEntry = (o, fin) => {
-      if (fin?.supplierId && map.has(fin.supplierId)) return map.get(fin.supplierId);
-      const normName = normalizeSupplierName(o.supplier);
-      for (const s of map.values()) {
-        if (normalizePersian(s.name) === normalizePersian(normName)) return s;
-      }
-      const dynId = `dyn_${normName}`;
-      if (!map.has(dynId)) {
-        map.set(dynId, {
-          id: dynId,
-          name: normName,
-          phone: '',
-          openingBalance: 0,
-          totalPurchases: 0,
-          totalPaid: 0,
-          balance: 0,
-          ordersCount: 0,
-          returnCount: 0,
-          profit: 0,
-          unpaidOrders: [],
-        });
-      }
-      return map.get(dynId);
-    };
-
-    for (const o of activeOrders) {
-      const om = omMap?.[o.id] || {};
-      const fin = accData.orderFin?.[o.id] || {};
-      const r = Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp);
-      if (r.cancelled || r.depositOnly) continue;
-      const sup = findSupEntry(o, fin);
-      sup.ordersCount += 1;
-      sup.profit += r.profit;
-      if (om.type === 'return' || om.type === 'exchange') sup.returnCount += 1;
-      const buyVal = Money.roundMoney(fin.buy ?? o.accounting?.buyCost ?? 0);
-      if (buyVal > 0) {
-        sup.totalPurchases += buyVal;
-        if (fin.supplierPaid) {
-          sup.totalPaid += buyVal;
-        } else {
-          sup.balance += buyVal;
-          sup.unpaidOrders.push({ orderId: o.id, code: o.code, date: o.date, product: o.product, buy: buyVal });
+  computeSupplierLedgers(orders, accData, omMap, _precomputed = null) {
+    const activeOrders = _precomputed?.activeOrders ?? (orders || []).filter((o) => o && !o.archived);
+    const finByOrderId = _precomputed?.finByOrderId || null;
+    const autoBp = _precomputed?.autoApproxBp ?? Calc.computeAutoApproxBuyBp(activeOrders, accData?.orderFin, omMap);
+    let supCalcCtx = null;
+    if (!finByOrderId) {
+      const psByOrderId = new Map();
+      for (const ps of accData?.platformSales || []) {
+        if (ps && !ps.deletedAt && ps.matchedOrderId && ps.matchStatus !== 'ignored') {
+          psByOrderId.set(ps.matchedOrderId, ps);
         }
       }
+      supCalcCtx = {
+        platformConfigs: accData?.platformConfigs || null,
+        platformSalesByOrderId: psByOrderId,
+      };
     }
+    return SupplierDelivery.computeSupplierLedgersV6(activeOrders, accData, omMap, {
+      calcOrderProfitFn: (o, fin, om) =>
+        (finByOrderId?.get(o.id)
+          || Calc.calculateOrderFinancial(o, accData?.settings || createDefaultSettings(), fin, om, autoBp, supCalcCtx)).profit,
+    });
+  },
 
-    for (const p of (accData.payments || []).filter((x) => !x.deletedAt && x.kind === 'supplier')) {
-      const sup = map.get(p.supplierId);
-      if (!sup) continue;
-      const amt = Money.roundMoney(p.amount);
-      sup.totalPaid += amt;
-      sup.balance -= amt;
-    }
+  /** گزارش تعهد باز تأمین‌کنندگان (سفارش داده‌شده و هنوز تحویل‌نگرفته) — گام ۶ */
+  computeOpenCommitments(orders, accData, omMap) {
+    const ledgers = Reports.computeSupplierLedgers(orders, accData, omMap);
+    return SupplierDelivery.computeOpenCommitmentReport(ledgers);
+  },
 
-    return Array.from(map.values())
-      .map((s) => ({
-        ...s,
-        returnRateBp: s.ordersCount > 0 ? Math.round((s.returnCount / s.ordersCount) * 10000) : 0,
-      }))
-      .sort((a, b) => b.balance - a.balance);
+  /** اعلان‌های روزانه‌ی تجمیع‌شده‌ی قابل تسویه شدن با تأمین‌کننده (ایدمپوتنت) — گام ۶ */
+  buildDailySupplierNotifications(orders, accData, omMap, opts = {}) {
+    return SupplierDelivery.buildDailySupplierDueNotifications(orders, accData, omMap, opts);
   },
 
   computeAccountBalances(orders, accData, omMap) {
-    const map = new Map(
-      (accData.accounts || []).map((a) => [
-        a.id,
-        { ...a, computedBalance: Money.roundMoney(a.openingBalance || 0) },
-      ])
-    );
-    const activeOrders = (orders || []).filter((o) => !o.archived);
-    const autoBp = Calc.computeAutoApproxBuyBp(activeOrders, accData.orderFin, omMap);
+    if (!accData || typeof accData !== 'object') return [];
+    const normalized = Array.isArray(accData.cashTxns)
+      ? accData
+      : migrateAccData(accData, { orders: orders || [], omMap: omMap || {} });
+    return computeBalancesFromCashTxns(normalized);
+  },
 
-    for (const o of activeOrders) {
-      const om = omMap?.[o.id] || {};
-      const fin = accData.orderFin?.[o.id] || {};
-      const r = Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoBp);
-      if (r.cancelled) continue;
-      if (r.depositOnly) {
-        const bank = map.get('acc_bank_main');
-        if (bank) bank.computedBalance += r.depositToman;
-        continue;
+  /**
+   * گردش ریز تراکنش‌های حساب‌ها با محاسبه دقیق «موجودی پیش و پس از هر تراکنش» (Running Balance) — گام ۵ بند ۲
+   */
+  computeCashLedger(accData, { accountId = 'all', sourceType = 'all', fromDate = '', toDate = '', search = '' } = {}) {
+    const accounts = (accData?.accounts || []).filter((a) => a && !a.deletedAt);
+    const accMap = new Map(accounts.map((a) => [a.id, a]));
+    const runningByAcc = new Map(accounts.map((a) => [a.id, Money.roundMoney(a.openingBalance || 0)]));
+
+    // مرتب‌سازی صعودی زمانی برای محاسبه‌ی دقیق مانده قبل و بعد هر تراکنش
+    const activeTxns = (accData?.cashTxns || [])
+      .filter((t) => t && !t.deletedAt && t.status === 'confirmed')
+      .map((t, idx) => ({ t, idx }));
+
+    // حذف کلیدهای ایدمپوتنسی تکراری (دفاع در عمق)
+    const seen = new Set();
+    const deduped = [];
+    for (const item of activeTxns) {
+      const k = item.t.idempotencyKey || buildCashTxnIdempotencyKey(item.t.source);
+      if (k) {
+        if (seen.has(k)) continue;
+        seen.add(k);
       }
-      if (INSTALLMENT_PLATFORMS.includes(r.payKey)) {
-        if (fin.settleStatus === 'settled') {
-          const bank = map.get('acc_bank_main');
-          if (bank) bank.computedBalance += Money.roundMoney(fin.settledAmount || (r.netSales - r.commission));
-        } else {
-          const wallet = map.get('acc_wallet_snap');
-          if (wallet) wallet.computedBalance += Math.max(0, r.netSales - r.commission);
+      deduped.push(item);
+    }
+
+    deduped.sort((a, b) => {
+      const cmp = String(a.t.date || '').localeCompare(String(b.t.date || ''));
+      if (cmp !== 0) return cmp;
+      const ca = Number(a.t.createdAt || 0);
+      const cb = Number(b.t.createdAt || 0);
+      if (ca !== cb) return ca - cb;
+      return a.idx - b.idx;
+    });
+
+    const enriched = [];
+    for (const { t } of deduped) {
+      if (!accMap.has(t.accountId)) continue;
+      const amt = Money.roundMoney(t.amount);
+      if (amt <= 0) continue;
+      const before = runningByAcc.get(t.accountId) || 0;
+      const after = t.direction === 'in' ? before + amt : before - amt;
+      runningByAcc.set(t.accountId, after);
+      enriched.push({
+        ...t,
+        accountName: accMap.get(t.accountId)?.name || t.accountId,
+        accountKind: accMap.get(t.accountId)?.kind || 'bank',
+        sourceType: t.source?.type || 'manual',
+        sourceId: t.source?.id || '',
+        balanceBefore: before,
+        balanceAfter: after,
+      });
+    }
+
+    const q = normalizePersian(search || '');
+    const filtered = enriched
+      .filter((row) => {
+        if (accountId && accountId !== 'all' && row.accountId !== accountId) return false;
+        if (sourceType && sourceType !== 'all' && row.sourceType !== sourceType) return false;
+        if ((fromDate || toDate) && !Dates.isDateInRange(row.date, fromDate || '1300/01/01', toDate || '1499/12/30')) {
+          return false;
         }
-      } else {
-        const bank = map.get('acc_bank_main');
-        if (bank) bank.computedBalance += Math.max(0, r.netSales - r.commission);
+        if (q) {
+          const hay = normalizePersian(`${row.accountName} ${row.note || ''} ${row.receiptText || ''} ${row.sourceType} ${row.date}`);
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .reverse(); // جدیدترین بالا
+
+    return {
+      rows: filtered,
+      totalIn: filtered.reduce((a, r) => a + (r.direction === 'in' ? r.amount : 0), 0),
+      totalOut: filtered.reduce((a, r) => a + (r.direction === 'out' ? r.amount : 0), 0),
+      netDelta: filtered.reduce((a, r) => a + (r.direction === 'in' ? r.amount : -r.amount), 0),
+    };
+  },
+
+  /**
+   * هشدارهای ایمن دفتر نقدینگی (گام ۵ بند ۳):
+   * 1) موجودی منفی حساب
+   * 2) تراکنش مشکوک تکراری (همان حساب/جهت/مبلغ/تاریخ/نوع منبع)
+   * 3) رسید دارای تصویر یا متن بدون تراکنش تأییدشده‌ی متناظر
+   */
+  detectCashAnomalies(accData, accountBalances = null) {
+    const balances = accountBalances || computeBalancesFromCashTxns(accData || {});
+    const anomalies = [];
+
+    // ۱) موجودی منفی
+    for (const acc of balances) {
+      if (acc.active === false) continue;
+      if (acc.computedBalance < 0) {
+        anomalies.push({
+          kind: 'negative_balance',
+          level: 'bad',
+          accountId: acc.id,
+          text: `موجودی حساب «${acc.name}» منفی است (${faNumber(acc.computedBalance)} تومان).`,
+        });
       }
     }
 
-    for (const e of (accData.expenses || []).filter((x) => !x.deletedAt)) {
-      const acc = map.get(e.accountId || 'acc_bank_main');
-      if (acc) acc.computedBalance -= Money.roundMoney(e.amount);
+    // ۲) تراکنش دوبار ثبت‌شده‌ی مشکوک
+    const activeTxns = (accData?.cashTxns || []).filter((t) => t && !t.deletedAt && t.status === 'confirmed');
+    const sigMap = new Map();
+    for (const t of activeTxns) {
+      const sig = `${t.accountId}|${t.direction}|${Money.roundMoney(t.amount)}|${t.date}|${t.source?.type || 'manual'}`;
+      if (!sigMap.has(sig)) sigMap.set(sig, []);
+      sigMap.get(sig).push(t);
     }
-
-    for (const p of (accData.payments || []).filter((x) => !x.deletedAt)) {
-      const amt = Money.roundMoney(p.amount);
-      if (p.kind === 'transfer') {
-        const from = map.get(p.from);
-        const to = map.get(p.to);
-        if (from) from.computedBalance -= amt;
-        if (to) to.computedBalance += amt;
-      } else if (p.kind === 'owner_invest') {
-        const to = map.get(p.to || 'acc_bank_main');
-        if (to) to.computedBalance += amt;
-      } else {
-        const from = map.get(p.from || 'acc_bank_main');
-        if (from) from.computedBalance -= amt;
+    for (const group of sigMap.values()) {
+      if (group.length >= 2) {
+        const sample = group[0];
+        const accName = balances.find((b) => b.id === sample.accountId)?.name || sample.accountId;
+        anomalies.push({
+          kind: 'suspected_duplicate',
+          level: 'warn',
+          txnIds: group.map((x) => x.id),
+          accountId: sample.accountId,
+          text: `تراکنش تکراری مشکوک در «${accName}»: ${faNumber(group.length)} بار مبلغ ${faNumber(sample.amount)} تومان در تاریخ ${sample.date}.`,
+        });
       }
     }
 
-    return Array.from(map.values()).map((a) => ({
-      ...a,
-      variance: a.reconciledBalance !== null && a.reconciledBalance !== undefined
-        ? Money.roundMoney(a.reconciledBalance) - a.computedBalance
-        : null,
-    }));
+    // ۳) رسید بدون تراکنش تأییدشده (تسویه پیش‌نویس دارای رسید، یا تسویه/هزینه با رسید بدون cashTxn فعال)
+    const activeKeys = new Set(activeTxns.map((t) => t.idempotencyKey || buildCashTxnIdempotencyKey(t.source)));
+    for (const st of (accData?.settlements || []).filter((s) => s && !s.deletedAt)) {
+      const hasReceipt = Boolean(st.receiptImageId || st.receiptText);
+      if (!hasReceipt) continue;
+      const key = buildCashTxnIdempotencyKey({ type: 'settlement', id: st.id });
+      if (st.status !== 'confirmed' || !activeKeys.has(key)) {
+        anomalies.push({
+          kind: 'receipt_without_txn',
+          level: 'warn',
+          entity: 'settlement',
+          entityId: st.id,
+          text: `رسید تسویه پلتفرم (${st.platform} · ${faNumber(st.amount)} تومان در ${st.receivedDate}) هنوز تراکنش نقدی تأییدشده ندارد.`,
+        });
+      }
+    }
+    for (const ex of (accData?.expenses || []).filter((e) => e && !e.deletedAt)) {
+      if (!ex.receiptImg) continue;
+      const key = buildCashTxnIdempotencyKey({ type: 'expense', id: ex.id });
+      if (!activeKeys.has(key)) {
+        anomalies.push({
+          kind: 'receipt_without_txn',
+          level: 'warn',
+          entity: 'expense',
+          entityId: ex.id,
+          text: `رسید هزینه «${ex.note || ex.type}» (${faNumber(ex.amount)} تومان) بدون تراکنش نقدی ثبت شده است.`,
+        });
+      }
+    }
+
+    return anomalies;
+  },
+
+  computeReceivableBatches(accData, { startDate = '', endDate = '' } = {}) {
+    return computeReceivableBatches(accData, {
+      startDate,
+      endDate,
+      isInRangeFn: Dates.isDateInRange,
+    });
   },
 
   computeCustomerLtv(orders, accData, omMap, cxMap, _precomputed = null) {
@@ -1988,15 +3322,19 @@ export const BackupCrypto = Object.freeze({
     }
 
     return {
-      data: d,
+      data: migrateAccData(d, { defaultSettings: createDefaultSettings() }),
       exportedAt: envelope.exportedAt,
       preview: {
+        schemaVersion: Number(d.schemaVersion || d.settings?.v || 5),
         orderFinCount: Object.keys(d.orderFin || {}).length,
         expensesCount: (d.expenses || []).filter((e) => !e.deletedAt).length,
         suppliersCount: (d.suppliers || []).length,
         chequesCount: (d.cheques || []).length,
         journalCount: (d.journal || []).length,
         periodsCount: Object.keys(d.periods || {}).length,
+        platformSalesCount: (d.platformSales || []).filter((x) => !x.deletedAt).length,
+        settlementsCount: (d.settlements || []).filter((x) => !x.deletedAt).length,
+        cashTxnsCount: (d.cashTxns || []).filter((x) => !x.deletedAt).length,
       },
     };
   },
@@ -2031,19 +3369,19 @@ export class PeriodLockedError extends Error {
   }
 }
 
-class AccountingRepository {
+export class AccountingRepository {
   #data;
   #listeners = new Set();
   #undoStack = [];
   version = 0;
 
-  constructor() {
-    this.#data = this.#load();
+  constructor({ fresh = false } = {}) {
+    this.#data = fresh ? createSeedAccountingData() : this.#load();
   }
 
   #load() {
     try {
-      const raw = localStorage.getItem(ACC_STORAGE_KEY);
+      const raw = localStorage.getItem(ACC_STORAGE_KEY) || localStorage.getItem(ACC_LEGACY_STORAGE_KEY_V5);
       if (!raw) {
         const seed = createSeedAccountingData();
         this.#persist(seed);
@@ -2056,18 +3394,25 @@ class AccountingRepository {
         return seed;
       }
       const def = createDefaultSettings();
-      return {
-        ...createSeedAccountingData(),
-        ...parsed,
-        settings: {
-          ...def,
-          ...(parsed.settings || {}),
-          pct: { ...def.pct, ...(parsed.settings?.pct || {}) },
-          commission: { ...def.commission, ...(parsed.settings?.commission || {}) },
-          categoryBudgets: { ...def.categoryBudgets, ...(parsed.settings?.categoryBudgets || {}) },
+      const migrated = migrateAccData(
+        {
+          ...createSeedAccountingData(),
+          ...parsed,
+          settings: {
+            ...def,
+            ...(parsed.settings || {}),
+            pct: { ...def.pct, ...(parsed.settings?.pct || {}) },
+            commission: { ...def.commission, ...(parsed.settings?.commission || {}) },
+            categoryBudgets: { ...def.categoryBudgets, ...(parsed.settings?.categoryBudgets || {}) },
+          },
+          audit: Array.isArray(parsed.audit) ? parsed.audit : [],
         },
-        audit: Array.isArray(parsed.audit) ? parsed.audit : [],
-      };
+        { defaultSettings: def }
+      );
+      if (Number(parsed.schemaVersion || 0) < ACC_SCHEMA_VERSION) {
+        this.#persist(migrated);
+      }
+      return migrated;
     } catch {
       return createSeedAccountingData();
     }
@@ -2180,7 +3525,7 @@ class AccountingRepository {
     if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
       throw new ConflictError('این سفارش همزمان از دستگاه یا تب دیگری ویرایش شده است. صفحه را تازه‌سازی کنید تا داده‌ای از بین نرود.');
     }
-    const next = {
+    const next = normalizeOrderFinV6(orderId, {
       orderId,
       buy: Money.roundMoney(patch.buy ?? prev?.buy ?? 0),
       ship: Money.roundMoney(patch.ship ?? prev?.ship ?? 0),
@@ -2195,10 +3540,28 @@ class AccountingRepository {
       settledAt: patch.settledAt ?? prev?.settledAt ?? '',
       realFee: Money.roundMoney(patch.realFee ?? prev?.realFee ?? 0),
       returnReason: cleanText(patch.returnReason ?? prev?.returnReason ?? '', 80),
+      payChannel: patch.payChannel ?? prev?.payChannel,
+      sourcing: patch.sourcing ?? prev?.sourcing,
+      lines: patch.lines !== undefined ? patch.lines : prev?.lines,
+      supplierPayableStatus: patch.supplierPayableStatus ?? prev?.supplierPayableStatus,
+      supplierDueAt: patch.supplierDueAt ?? prev?.supplierDueAt,
+      fulfillmentStatus: patch.fulfillmentStatus ?? prev?.fulfillmentStatus,
+      cashAccountId: patch.cashAccountId !== undefined ? cleanText(patch.cashAccountId, 60) : (prev?.cashAccountId || ''),
+      cashRefundAmount: patch.cashRefundAmount !== undefined ? Money.roundMoney(patch.cashRefundAmount) : (prev?.cashRefundAmount || 0),
+      cashRefundAccountId: patch.cashRefundAccountId !== undefined ? cleanText(patch.cashRefundAccountId, 60) : (prev?.cashRefundAccountId || ''),
+      refundDate: patch.refundDate !== undefined ? cleanText(patch.refundDate, 20) : (prev?.refundDate || ''),
+      depositReceiptImageId: patch.depositReceiptImageId !== undefined ? cleanText(patch.depositReceiptImageId, 120) : (prev?.depositReceiptImageId || ''),
+      depositReceiptText: patch.depositReceiptText !== undefined ? cleanText(patch.depositReceiptText, 500) : (prev?.depositReceiptText || ''),
+      returnedToSupplierAt: patch.returnedToSupplierAt !== undefined ? cleanText(patch.returnedToSupplierAt, 20) : (prev?.returnedToSupplierAt || ''),
+      platformDiscount: patch.platformDiscount !== undefined ? Math.max(0, Money.roundMoney(patch.platformDiscount)) : Math.max(0, Money.roundMoney(prev?.platformDiscount || 0)),
+      priorPeriodDiscount: patch.priorPeriodDiscount !== undefined ? Math.max(0, Money.roundMoney(patch.priorPeriodDiscount)) : Math.max(0, Money.roundMoney(prev?.priorPeriodDiscount || 0)),
+      discountBatchIds: Array.isArray(patch.discountBatchIds) ? patch.discountBatchIds : (Array.isArray(prev?.discountBatchIds) ? prev.discountBatchIds : []),
+      platformOrderRef: cleanText(patch.platformOrderRef ?? prev?.platformOrderRef ?? '', 80),
+      installments: Array.isArray(patch.installments) ? patch.installments : (Array.isArray(prev?.installments) ? prev.installments : undefined),
       version: (prev?.version || 0) + 1,
       updatedAt: Date.now(),
       updatedBy: actor,
-    };
+    });
     const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
     this.#data.orderFin[orderId] = next;
     this.#pushUndo(`ویرایش مالی سفارش #${orderId}`, () => {
@@ -2211,7 +3574,7 @@ class AccountingRepository {
     return next;
   }
 
-  /** ثبت یا ویرایش هزینه متفرقه */
+  /** ثبت یا ویرایش هزینه متفرقه (با همگام‌سازی خودکار و ایدمپوتنت cashTxns) */
   saveExpense(input, { expectedVersion = null, actor = 'کاربر' } = {}) {
     const parsedDate = Dates.parseJalali(input.date);
     if (!parsedDate) throw new Error('تاریخ شمسی هزینه معتبر نیست.');
@@ -2229,6 +3592,7 @@ class AccountingRepository {
       throw new ConflictError('این هزینه همزمان در جای دیگری تغییر کرده است.');
     }
 
+    const defaultAccId = resolveChannelAccountId(this.#data, 'expense');
     const record = {
       id: prev?.id || newUuid(),
       type: EXPENSE_CATEGORIES.some((c) => c.key === input.type) ? input.type : 'oth',
@@ -2237,7 +3601,7 @@ class AccountingRepository {
       date: parsedDate.iso,
       note: cleanText(input.note || input.title, 220),
       payMethod: Validator.normalizePayMethod(input.payMethod || 'cash'),
-      accountId: cleanText(input.accountId || 'acc_bank_main', 60),
+      accountId: cleanText(input.accountId || defaultAccId, 60),
       customerPhone: toCanonicalPhone(input.customerPhone) || '',
       orderId: cleanText(input.orderId || '', 60),
       receiptImg: imgCheck.value,
@@ -2253,16 +3617,40 @@ class AccountingRepository {
     };
 
     const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    const prevTxnsCopy = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
     if (existingIdx >= 0) {
       this.#data.expenses[existingIdx] = record;
     } else {
       this.#data.expenses.unshift(record);
     }
 
+    // همگام‌سازی دفتر تراکنش نقدی (ایدمپوتنت بر پایه expense:<id>)
+    this.#data.cashTxns = upsertIdempotentCashTxn(
+      this.#data.cashTxns,
+      {
+        accountId: record.accountId,
+        direction: 'out',
+        amount: record.amount,
+        date: record.date,
+        source: { type: 'expense', id: record.id },
+        note: record.note || record.title || `هزینه ${record.type}`,
+        receiptImageId: '',
+        receiptText: '',
+        status: 'confirmed',
+        version: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        updatedBy: actor,
+        deletedAt: null,
+      },
+      { updateExisting: true }
+    ).list;
+
     this.#pushUndo(prev ? 'ویرایش هزینه' : 'ثبت هزینه جدید', () => {
       const i = this.#data.expenses.findIndex((e) => e.id === record.id);
       if (prevCopy && i >= 0) this.#data.expenses[i] = prevCopy;
       else if (!prevCopy && i >= 0) this.#data.expenses.splice(i, 1);
+      this.#data.cashTxns = prevTxnsCopy;
     });
     this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'expense', entityId: record.id, before: prevCopy, after: record });
     this.#persist(this.#data);
@@ -2285,16 +3673,23 @@ class AccountingRepository {
     this.#emit();
   }
 
-  /** حذف نرم هزینه (ارسال به سطل بازیافت) */
+  /** حذف نرم هزینه (ارسال به سطل بازیافت + همگام‌سازی cashTxns) */
   softDeleteExpense(expenseId, actor = 'کاربر') {
     const target = this.#data.expenses.find((e) => e.id === expenseId && !e.deletedAt);
     if (!target) return;
     this.assertPeriodOpen(target.date);
     const before = JSON.parse(JSON.stringify(target));
-    target.deletedAt = Date.now();
+    const delAt = Date.now();
+    target.deletedAt = delAt;
     target.version = (target.version || 1) + 1;
+    const linkedTxn = (this.#data.cashTxns || []).find((t) => t.idempotencyKey === `expense:${expenseId}`);
+    if (linkedTxn) {
+      linkedTxn.deletedAt = delAt;
+      linkedTxn.version = (linkedTxn.version || 1) + 1;
+    }
     this.#pushUndo('حذف هزینه', () => {
       target.deletedAt = null;
+      if (linkedTxn) linkedTxn.deletedAt = null;
     });
     this.#appendAudit({ by: actor, action: 'soft_delete', entity: 'expense', entityId: expenseId, before, after: target });
     this.#persist(this.#data);
@@ -2308,6 +3703,11 @@ class AccountingRepository {
     const before = JSON.parse(JSON.stringify(target));
     target.deletedAt = null;
     target.version = (target.version || 1) + 1;
+    const linkedTxn = (this.#data.cashTxns || []).find((t) => t.idempotencyKey === `expense:${expenseId}`);
+    if (linkedTxn) {
+      linkedTxn.deletedAt = null;
+      linkedTxn.version = (linkedTxn.version || 1) + 1;
+    }
     this.#appendAudit({ by: actor, action: 'restore', entity: 'expense', entityId: expenseId, before, after: target });
     this.#persist(this.#data);
     this.#emit();
@@ -2366,16 +3766,19 @@ class AccountingRepository {
     this.assertPeriodOpen(parsed.iso);
     const amt = Money.parseToman(input.amount);
     if (!amt.ok || amt.value <= 0) throw new Error(amt.error || 'مبلغ پرداخت باید مثبت باشد.');
+    const defaultAccId = resolveChannelAccountId(this.#data, input.kind === 'supplier' ? 'supplier' : 'cash');
     const rec = {
       id: newUuid(),
       kind: input.kind || 'supplier', // supplier | owner_draw | owner_invest | transfer | petty
-      from: cleanText(input.from || 'acc_bank_main', 60),
+      from: cleanText(input.from || defaultAccId, 60),
       to: cleanText(input.to || '', 60),
       supplierId: cleanText(input.supplierId || '', 60),
       amount: amt.value,
       date: parsed.iso,
       method: cleanText(input.method || 'کارت‌به‌کارت', 40),
       note: cleanText(input.note, 180),
+      receiptImageId: cleanText(input.receiptImageId || '', 120),
+      receiptText: cleanText(input.receiptText || '', 500),
       allocations: Array.isArray(input.allocations) ? input.allocations : [],
       deletedAt: null,
       version: 1,
@@ -2384,33 +3787,314 @@ class AccountingRepository {
     for (const al of rec.allocations) {
       if (al.orderId && this.#data.orderFin[al.orderId]) {
         this.#data.orderFin[al.orderId].supplierPaid = true;
+        this.#data.orderFin[al.orderId].supplierPayableStatus = 'paid';
       }
     }
+
+    // ثبت خودکار و ایدمپوتنت تراکنش نقدی در cashTxns
+    const now = Date.now();
+    if (rec.kind === 'transfer') {
+      if (rec.from) {
+        this.#data.cashTxns = upsertIdempotentCashTxn(this.#data.cashTxns, {
+          accountId: rec.from,
+          direction: 'out',
+          amount: rec.amount,
+          date: rec.date,
+          source: { type: 'transfer', id: `${rec.id}:out` },
+          note: rec.note || 'انتقال بین حساب‌ها (خروج)',
+          receiptImageId: rec.receiptImageId,
+          receiptText: rec.receiptText,
+          status: 'confirmed',
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: actor,
+          deletedAt: null,
+        }).list;
+      }
+      const toAcc = rec.to || defaultAccId;
+      if (toAcc) {
+        this.#data.cashTxns = upsertIdempotentCashTxn(this.#data.cashTxns, {
+          accountId: toAcc,
+          direction: 'in',
+          amount: rec.amount,
+          date: rec.date,
+          source: { type: 'transfer', id: `${rec.id}:in` },
+          note: rec.note || 'انتقال بین حساب‌ها (ورود)',
+          receiptImageId: rec.receiptImageId,
+          receiptText: rec.receiptText,
+          status: 'confirmed',
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: actor,
+          deletedAt: null,
+        }).list;
+      }
+    } else if (rec.kind === 'owner_invest') {
+      this.#data.cashTxns = upsertIdempotentCashTxn(this.#data.cashTxns, {
+        accountId: rec.to || defaultAccId,
+        direction: 'in',
+        amount: rec.amount,
+        date: rec.date,
+        source: { type: 'owner', id: rec.id },
+        note: rec.note || 'آورده مالک',
+        receiptImageId: rec.receiptImageId,
+        receiptText: rec.receiptText,
+        status: 'confirmed',
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        updatedBy: actor,
+        deletedAt: null,
+      }).list;
+    } else {
+      this.#data.cashTxns = upsertIdempotentCashTxn(this.#data.cashTxns, {
+        accountId: rec.from || defaultAccId,
+        direction: 'out',
+        amount: rec.amount,
+        date: rec.date,
+        source: { type: rec.kind === 'supplier' ? 'supplier_payment' : 'owner', id: rec.id },
+        note: rec.note || (rec.kind === 'supplier' ? 'پرداخت به تأمین‌کننده' : 'برداشت'),
+        receiptImageId: rec.receiptImageId,
+        receiptText: rec.receiptText,
+        status: 'confirmed',
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        updatedBy: actor,
+        deletedAt: null,
+      }).list;
+    }
+
     this.#appendAudit({ by: actor, action: 'create', entity: 'payment', entityId: rec.id, before: null, after: rec });
     this.#persist(this.#data);
     this.#emit();
     return rec;
   }
 
-  saveAccount(input, actor = 'کاربر') {
-    const name = cleanText(input.name, 70);
+  /** حذف نرم پرداخت/انتقال و برگشت دقیق تراکنش‌های نقدی مرتبط (گام ۵) */
+  softDeletePayment(paymentId, actor = 'کاربر') {
+    const p = (this.#data.payments || []).find((x) => x.id === paymentId && !x.deletedAt);
+    if (!p) return null;
+    this.assertPeriodOpen(p.date);
+    const before = JSON.parse(JSON.stringify(p));
+    const prevTxns = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
+    const now = Date.now();
+    p.deletedAt = now;
+    p.version = (p.version || 1) + 1;
+    const keys = new Set(
+      p.kind === 'transfer'
+        ? [`transfer:${p.id}:out`, `transfer:${p.id}:in`]
+        : [p.kind === 'supplier' ? `supplier_payment:${p.id}` : `owner:${p.id}`]
+    );
+    for (const t of this.#data.cashTxns || []) {
+      const k = t.idempotencyKey || buildCashTxnIdempotencyKey(t.source);
+      if (keys.has(k) && !t.deletedAt) {
+        t.deletedAt = now;
+        t.status = 'reversed';
+        t.version = (t.version || 1) + 1;
+      }
+    }
+    this.#pushUndo('حذف پرداخت / انتقال', () => {
+      Object.assign(p, before);
+      this.#data.cashTxns = prevTxns;
+    });
+    this.#appendAudit({ by: actor, action: 'soft_delete', entity: 'payment', entityId: p.id, before, after: p });
+    this.#persist(this.#data);
+    this.#emit();
+    return p;
+  }
+
+  restorePayment(paymentId, actor = 'کاربر') {
+    const p = (this.#data.payments || []).find((x) => x.id === paymentId && x.deletedAt);
+    if (!p) return null;
+    this.assertPeriodOpen(p.date);
+    const before = JSON.parse(JSON.stringify(p));
+    p.deletedAt = null;
+    p.version = (p.version || 1) + 1;
+    const keys = new Set(
+      p.kind === 'transfer'
+        ? [`transfer:${p.id}:out`, `transfer:${p.id}:in`]
+        : [p.kind === 'supplier' ? `supplier_payment:${p.id}` : `owner:${p.id}`]
+    );
+    for (const t of this.#data.cashTxns || []) {
+      const k = t.idempotencyKey || buildCashTxnIdempotencyKey(t.source);
+      if (keys.has(k) && t.deletedAt) {
+        t.deletedAt = null;
+        t.status = 'confirmed';
+        t.version = (t.version || 1) + 1;
+      }
+    }
+    this.#appendAudit({ by: actor, action: 'restore', entity: 'payment', entityId: p.id, before, after: p });
+    this.#persist(this.#data);
+    this.#emit();
+    return p;
+  }
+
+  saveAccount(input, optsOrActor = 'کاربر') {
+    const opts = typeof optsOrActor === 'object' && optsOrActor !== null
+      ? optsOrActor
+      : { actor: optsOrActor };
+    const actor = cleanText(opts.actor || 'کاربر', 60);
+    const expectedVersion = opts.expectedVersion ?? null;
+
+    const name = cleanText(input?.name, 70);
     if (!name) throw new Error('نام حساب الزامی است.');
-    const bal = Money.parseToman(input.openingBalance || 0, { allowNegative: true });
+    const bal = validateStrictIntToman(input?.openingBalance ?? 0, {
+      allowZero: true,
+      allowNegative: true,
+      fieldLabel: 'مانده اولیه حساب',
+    });
     if (!bal.ok) throw new Error(bal.error);
+
+    const rawOpenDate = cleanText(input?.openingDate || '', 20);
+    let openingDate = '';
+    if (rawOpenDate) {
+      const parsedOpen = Dates.parseJalali(rawOpenDate);
+      if (!parsedOpen) throw new Error('تاریخ افتتاح/مانده اولیه حساب معتبر نیست.');
+      openingDate = parsedOpen.iso;
+    } else {
+      openingDate = toJalaliISO();
+    }
+
+    const existingIdx = input?.id ? this.#data.accounts.findIndex((a) => a.id === input.id) : -1;
+    const prev = existingIdx >= 0 ? this.#data.accounts[existingIdx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('این حساب همزمان در جای دیگری ویرایش شده است.');
+    }
+
+    const now = Date.now();
+    const kind = ACCOUNT_KINDS.includes(input?.kind) ? input.kind : (prev?.kind || 'bank');
     const rec = {
-      id: newUuid(),
+      id: prev?.id || newUuid(),
       name,
-      kind: ['cash', 'bank', 'wallet'].includes(input.kind) ? input.kind : 'bank',
-      last4: Validator.extractLast4Card(input.last4),
+      kind,
+      bankName: cleanText(input?.bankName ?? prev?.bankName ?? '', 50),
+      last4: Validator.extractLast4Card(input?.last4 ?? prev?.last4 ?? ''),
+      ownerName: cleanText(input?.ownerName ?? prev?.ownerName ?? '', 70),
       openingBalance: bal.value,
-      reconciledBalance: null,
-      reconciledAt: '',
+      openingDate: openingDate || prev?.openingDate || toJalaliISO(),
+      currency: 'toman',
+      active: input?.active !== undefined ? Boolean(input.active) : (prev ? prev.active !== false : true),
+      sortOrder: Number.isFinite(Number(input?.sortOrder))
+        ? Math.trunc(Number(input.sortOrder))
+        : (prev?.sortOrder ?? (this.#data.accounts.length + 1) * 10),
+      note: cleanText(input?.note ?? prev?.note ?? '', 200),
+      reconciledBalance: prev?.reconciledBalance ?? null,
+      reconciledAt: prev?.reconciledAt || '',
+      version: (prev?.version || 0) + 1,
+      createdAt: prev?.createdAt || now,
+      updatedAt: now,
+      updatedBy: actor,
+      deletedAt: null,
     };
-    this.#data.accounts.push(rec);
-    this.#appendAudit({ by: actor, action: 'create', entity: 'account', entityId: rec.id, before: null, after: rec });
+
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    if (existingIdx >= 0) this.#data.accounts[existingIdx] = rec;
+    else this.#data.accounts.push(rec);
+
+    this.#pushUndo(prev ? `ویرایش حساب ${rec.name}` : `افزودن حساب ${rec.name}`, () => {
+      const i = this.#data.accounts.findIndex((a) => a.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.accounts[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.accounts.splice(i, 1);
+    });
+    this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'account', entityId: rec.id, before: prevCopy, after: rec });
     this.#persist(this.#data);
     this.#emit();
     return rec;
+  }
+
+  /** بررسی وجود تراکنش ثبت‌شده روی یک حساب برای جلوگیری از حذف حساب دارای سابقه */
+  accountHasTransactions(accountId) {
+    const hasTxn = (this.#data.cashTxns || []).some((t) => t && !t.deletedAt && t.accountId === accountId);
+    if (hasTxn) return true;
+    const hasPay = (this.#data.payments || []).some((p) => p && !p.deletedAt && (p.from === accountId || p.to === accountId));
+    if (hasPay) return true;
+    const hasExp = (this.#data.expenses || []).some((e) => e && !e.deletedAt && e.accountId === accountId);
+    return hasExp;
+  }
+
+  /** غیرفعال‌سازی یا حذف امن حساب (اگر تراکنش دارد فقط غیرفعال می‌شود + امکان انتقال مانده به حساب دیگر) */
+  deactivateAccount(accountId, { transferToAccountId = '', hardDeleteIfEmpty = false, actor = 'کاربر' } = {}) {
+    const acc = this.#data.accounts.find((a) => a.id === accountId && !a.deletedAt);
+    if (!acc) throw new Error('حساب یافت نشد.');
+
+    const hasTxns = this.accountHasTransactions(accountId);
+    const balances = computeBalancesFromCashTxns(this.#data);
+    const currentBal = balances.find((b) => b.id === accountId)?.computedBalance ?? 0;
+
+    if (transferToAccountId && currentBal > 0) {
+      if (transferToAccountId === accountId) {
+        throw new Error('حساب مقصد انتقال نمی‌تواند همان حساب باشد.');
+      }
+      const dst = this.#data.accounts.find((a) => a.id === transferToAccountId && !a.deletedAt && a.active !== false);
+      if (!dst) throw new Error('حساب مقصد انتقال یافت نشد یا غیرفعال است.');
+      this.addPayment(
+        {
+          kind: 'transfer',
+          from: accountId,
+          to: transferToAccountId,
+          amount: currentBal,
+          date: toJalaliISO(),
+          method: 'انتقال مانده پیش از غیرفعال‌سازی',
+          note: `انتقال خودکار مانده حساب «${acc.name}» به «${dst.name}»`,
+        },
+        actor
+      );
+    }
+
+    const before = JSON.parse(JSON.stringify(acc));
+    const now = Date.now();
+    const canDelete = hardDeleteIfEmpty && !hasTxns && !this.accountHasTransactions(accountId);
+    if (canDelete) {
+      acc.deletedAt = now;
+      acc.active = false;
+    } else {
+      acc.active = false;
+    }
+    acc.version = (acc.version || 1) + 1;
+    acc.updatedAt = now;
+    acc.updatedBy = cleanText(actor, 60);
+
+    // اگر این حساب در defaultAccounts بود، به یک حساب فعال دیگر هدایت شود
+    const fallbackActive = resolveDefaultAccountId(this.#data, 'bank');
+    if (this.#data.settings?.defaultAccounts) {
+      for (const ch of Object.keys(this.#data.settings.defaultAccounts)) {
+        if (this.#data.settings.defaultAccounts[ch] === accountId) {
+          this.#data.settings.defaultAccounts[ch] = transferToAccountId || fallbackActive;
+        }
+      }
+    }
+
+    this.#pushUndo(canDelete ? `حذف حساب ${acc.name}` : `غیرفعال‌سازی حساب ${acc.name}`, () => {
+      Object.assign(acc, before);
+    });
+    this.#appendAudit({
+      by: actor,
+      action: canDelete ? 'soft_delete' : 'deactivate',
+      entity: 'account',
+      entityId: accountId,
+      before,
+      after: acc,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return { account: acc, deleted: canDelete, transferredAmount: transferToAccountId && currentBal > 0 ? currentBal : 0 };
+  }
+
+  reactivateAccount(accountId, actor = 'کاربر') {
+    const acc = this.#data.accounts.find((a) => a.id === accountId && !a.deletedAt);
+    if (!acc) throw new Error('حساب یافت نشد.');
+    const before = JSON.parse(JSON.stringify(acc));
+    acc.active = true;
+    acc.version = (acc.version || 1) + 1;
+    acc.updatedAt = Date.now();
+    acc.updatedBy = cleanText(actor, 60);
+    this.#appendAudit({ by: actor, action: 'reactivate', entity: 'account', entityId: accountId, before, after: acc });
+    this.#persist(this.#data);
+    this.#emit();
+    return acc;
   }
 
   reconcileAccount(accountId, actualBalance, actor = 'کاربر') {
@@ -2440,23 +4124,93 @@ class AccountingRepository {
       due: parsed.iso,
       status: ['pending', 'cleared', 'bounced'].includes(input.status) ? input.status : 'pending',
       partyName: cleanText(input.partyName, 80),
+      accountId: cleanText(input.accountId || resolveDefaultAccountId(this.#data, 'bank'), 60),
       note: cleanText(input.note, 150),
       deletedAt: null,
       version: 1,
     };
     this.#data.cheques.unshift(rec);
+    if (rec.status === 'cleared') {
+      const now = Date.now();
+      this.#data.cashTxns = upsertIdempotentCashTxn(
+        this.#data.cashTxns,
+        {
+          accountId: rec.accountId,
+          direction: rec.dir === 'in' ? 'in' : 'out',
+          amount: rec.amount,
+          date: rec.due,
+          source: { type: 'cheque', id: rec.id },
+          note: `وصول چک ${rec.no || ''} (${rec.partyName || ''})`.trim(),
+          receiptImageId: '',
+          receiptText: '',
+          status: 'confirmed',
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: actor,
+          deletedAt: null,
+        },
+        { updateExisting: true }
+      ).list;
+    }
     this.#appendAudit({ by: actor, action: 'create', entity: 'cheque', entityId: rec.id, before: null, after: rec });
     this.#persist(this.#data);
     this.#emit();
     return rec;
   }
 
-  updateChequeStatus(chequeId, status, actor = 'کاربر') {
+  updateChequeStatus(chequeId, status, optsOrActor = 'کاربر') {
     const ch = this.#data.cheques.find((c) => c.id === chequeId && !c.deletedAt);
     if (!ch) return;
+    const opts = typeof optsOrActor === 'object' && optsOrActor !== null ? optsOrActor : { actor: optsOrActor };
+    const actor = cleanText(opts.actor || 'کاربر', 60);
     const before = JSON.parse(JSON.stringify(ch));
+    const prevTxns = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
+    const now = Date.now();
     ch.status = status;
+    if (opts.accountId) ch.accountId = cleanText(opts.accountId, 60);
     ch.version = (ch.version || 1) + 1;
+
+    const idemKey = buildCashTxnIdempotencyKey({ type: 'cheque', id: ch.id });
+    if (status === 'cleared') {
+      const targetAcc = ch.accountId || resolveDefaultAccountId(this.#data, 'bank');
+      const clearDate = Dates.parseJalali(opts.clearedAt || ch.due)?.iso || toJalaliISO();
+      this.#data.cashTxns = upsertIdempotentCashTxn(
+        this.#data.cashTxns,
+        {
+          accountId: targetAcc,
+          direction: ch.dir === 'in' ? 'in' : 'out',
+          amount: ch.amount,
+          date: clearDate,
+          source: { type: 'cheque', id: ch.id },
+          note: `وصول چک ${ch.no || ''} (${ch.partyName || ''})`.trim(),
+          receiptImageId: '',
+          receiptText: '',
+          status: 'confirmed',
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: actor,
+          deletedAt: null,
+        },
+        { updateExisting: true }
+      ).list;
+    } else {
+      // اگر چک برگشت خورد یا دوباره در جریان شد، تراکنش وصول آن برگشت می‌خورد
+      for (const t of this.#data.cashTxns || []) {
+        const k = t.idempotencyKey || buildCashTxnIdempotencyKey(t.source);
+        if (k === idemKey && !t.deletedAt) {
+          t.deletedAt = now;
+          t.status = 'reversed';
+          t.version = (t.version || 1) + 1;
+        }
+      }
+    }
+
+    this.#pushUndo('تغییر وضعیت چک', () => {
+      Object.assign(ch, before);
+      this.#data.cashTxns = prevTxns;
+    });
     this.#appendAudit({ by: actor, action: 'status_change', entity: 'cheque', entityId: chequeId, before, after: ch });
     this.#persist(this.#data);
     this.#emit();
@@ -2533,10 +4287,15 @@ class AccountingRepository {
 
   updateSettings(patch, actor = 'کاربر') {
     const before = JSON.parse(JSON.stringify(this.#data.settings));
+    const nextDefaultAccounts = {
+      ...(this.#data.settings.defaultAccounts || {}),
+      ...(patch.defaultAccounts || {}),
+    };
     this.#data.settings = {
       ...this.#data.settings,
       ...patch,
       pct: { ...this.#data.settings.pct, ...(patch.pct || {}) },
+      defaultAccounts: nextDefaultAccounts,
       commission: {
         ...this.#data.settings.commission,
         ...(patch.commission || {}),
@@ -2547,9 +4306,2548 @@ class AccountingRepository {
         ...(patch.categoryBudgets || {}),
       },
     };
+    // همگام‌سازی حساب پیش‌فرض کانال‌ها با platformConfigs
+    if (patch.defaultAccounts && Array.isArray(this.#data.platformConfigs)) {
+      for (const cfg of this.#data.platformConfigs) {
+        if (!cfg || cfg.deletedAt) continue;
+        if (nextDefaultAccounts[cfg.key]) {
+          cfg.defaultAccountId = nextDefaultAccounts[cfg.key];
+        }
+      }
+    }
     this.#appendAudit({ by: actor, action: 'update_settings', entity: 'settings', entityId: 'acc', before, after: this.#data.settings });
     this.#persist(this.#data);
     this.#emit();
+  }
+
+  /* ------------------------------------------------------------------------
+   * متدهای مخزن نسخه ۶ (Schema v6): platformConfigs, feeSchedule, platformSales,
+   * settlements, cashTxns, supplierPurchases, supplierDispatches,
+   * discountBatches, reminders, delegations
+   * ------------------------------------------------------------------------ */
+
+  savePlatformConfig(input, { expectedVersion = null, actor = 'کاربر', role = null } = {}) {
+    const check = Validator.validatePlatformConfig(input);
+    if (!check.ok) throw new Error(check.error);
+    const list = this.#data.platformConfigs || [];
+    const idx = input.id
+      ? list.findIndex((p) => p.id === input.id)
+      : list.findIndex((p) => !p.deletedAt && p.key === check.value.key);
+    const prev = idx >= 0 ? list[idx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('تنظیمات این پلتفرم همزمان در جای دیگری ویرایش شده است.');
+    }
+
+    let feeSchedule;
+    if (Array.isArray(input.feeSchedule) && input.feeSchedule.length > 0) {
+      const fsCheck = Fees.validateFeeSchedule(input.feeSchedule);
+      if (!fsCheck.ok) throw new Error(fsCheck.error);
+      const closedHits = Fees.findClosedMonthsIntersectingChange(prev?.feeSchedule || [], fsCheck.value, this.#data.periods);
+      if (closedHits.length > 0 && !hasPermission(role, 'acc.unlock')) {
+        throw new PeriodLockedError(`تغییر بازه‌ی کارمزد با ماه بسته‌شده‌ی ${closedHits.join('، ')} تداخل دارد. برای تغییر به مجوز بازگشایی دوره (acc.unlock) نیاز است.`);
+      }
+      feeSchedule = fsCheck.value;
+    } else if (Array.isArray(prev?.feeSchedule) && prev.feeSchedule.length > 0) {
+      feeSchedule = prev.feeSchedule;
+    } else {
+      feeSchedule = [
+        {
+          id: `fs_${check.value.key}_init`,
+          fromDate: '1400/01/01',
+          toDate: null,
+          feeBp: check.value.feeBp,
+          note: 'بازه پیش‌فرض',
+        },
+      ];
+    }
+
+    const latestBp = Array.isArray(input.feeSchedule) && input.feeSchedule.length > 0
+      ? getLatestScheduleFeeBp(feeSchedule, check.value.feeBp)
+      : check.value.feeBp;
+    const now = Date.now();
+    const defaultAccId = cleanText(input.defaultAccountId || prev?.defaultAccountId || resolveChannelAccountId(this.#data, check.value.key), 60);
+    const isInstallment = input.isInstallment !== undefined
+      ? Boolean(input.isInstallment)
+      : (prev?.isInstallment !== undefined ? Boolean(prev.isInstallment) : (check.value.key !== 'cash' && check.value.key !== 'other'));
+    const rec = {
+      id: prev?.id || newUuid(),
+      key: check.value.key,
+      label: check.value.label,
+      isInstallment,
+      feeBp: latestBp,
+      feeSchedule,
+      settleCycle: check.value.settleCycle,
+      defaultAccountId: defaultAccId,
+      active: input.active !== undefined ? Boolean(input.active) : (prev ? prev.active !== false : true),
+      version: (prev?.version || 0) + 1,
+      createdAt: prev?.createdAt || now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    };
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    if (!Array.isArray(this.#data.platformConfigs)) this.#data.platformConfigs = [];
+    if (idx >= 0) this.#data.platformConfigs[idx] = rec;
+    else this.#data.platformConfigs.push(rec);
+
+    // همگام‌سازی نرخ و حساب پیش‌فرض در settings برای سازگاری
+    if (['snap', 'digi', 'torob', 'cash', 'other'].includes(rec.key) && this.#data.settings?.pct) {
+      this.#data.settings.pct[rec.key] = rec.feeBp;
+    }
+    if (rec.defaultAccountId && this.#data.settings?.defaultAccounts && Object.prototype.hasOwnProperty.call(this.#data.settings.defaultAccounts, rec.key)) {
+      this.#data.settings.defaultAccounts[rec.key] = rec.defaultAccountId;
+    }
+
+    this.#pushUndo(prev ? `ویرایش پلتفرم ${rec.label}` : `افزودن پلتفرم ${rec.label}`, () => {
+      const i = this.#data.platformConfigs.findIndex((p) => p.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.platformConfigs[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.platformConfigs.splice(i, 1);
+    });
+    this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'platformConfig', entityId: rec.id, before: prevCopy, after: rec });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  /** ذخیره جدول بازه‌ای کارمزد یک پلتفرم/کانال با اعتبارسنجی هم‌پوشانی و قفل دوره (گام ۲) */
+  savePlatformFeeSchedule(platformKey, feeSchedule, { expectedVersion = null, actor = 'کاربر', role = null } = {}) {
+    const key = normalizeChannelKey(platformKey);
+    const fsCheck = Fees.validateFeeSchedule(feeSchedule);
+    if (!fsCheck.ok) throw new Error(fsCheck.error);
+
+    if (!Array.isArray(this.#data.platformConfigs)) this.#data.platformConfigs = [];
+    const idx = this.#data.platformConfigs.findIndex((p) => p && !p.deletedAt && normalizeChannelKey(p.key) === key);
+    const prev = idx >= 0 ? this.#data.platformConfigs[idx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('جدول کارمزد این پلتفرم همزمان در جای دیگری ویرایش شده است.');
+    }
+
+    const closedHits = Fees.findClosedMonthsIntersectingChange(prev?.feeSchedule || [], fsCheck.value, this.#data.periods);
+    if (closedHits.length > 0 && !hasPermission(role, 'acc.unlock')) {
+      throw new PeriodLockedError(`تغییر بازه‌ی کارمزد شامل ماه بسته‌شده‌ی ${closedHits.join('، ')} است و بدون مجوز بازگشایی دوره (acc.unlock) مجاز نیست.`);
+    }
+
+    const now = Date.now();
+    const latestBp = getLatestScheduleFeeBp(fsCheck.value, prev?.feeBp ?? 0);
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    const rec = prev
+      ? {
+          ...prev,
+          feeSchedule: fsCheck.value,
+          feeBp: latestBp,
+          version: (prev.version || 1) + 1,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+        }
+      : {
+          id: newUuid(),
+          key,
+          label: key === 'cash' ? 'نقد / کارت / پوز' : key,
+          isInstallment: key !== 'cash' && key !== 'other',
+          feeBp: latestBp,
+          feeSchedule: fsCheck.value,
+          settleCycle: 'weekly',
+          defaultAccountId: resolveChannelAccountId(this.#data, key),
+          active: true,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+          deletedAt: null,
+        };
+
+    if (idx >= 0) this.#data.platformConfigs[idx] = rec;
+    else this.#data.platformConfigs.push(rec);
+
+    if (['snap', 'digi', 'torob', 'cash', 'other'].includes(key) && this.#data.settings?.pct) {
+      this.#data.settings.pct[key] = latestBp;
+    }
+
+    this.#pushUndo(`تغییر جدول کارمزد ${rec.label}`, () => {
+      const i = this.#data.platformConfigs.findIndex((p) => p.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.platformConfigs[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.platformConfigs.splice(i, 1);
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'update_fee_schedule',
+      entity: 'platformConfig',
+      entityId: rec.id,
+      before: prevCopy,
+      after: rec,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  softDeletePlatformConfig(id, actor = 'کاربر') {
+    const target = (this.#data.platformConfigs || []).find((p) => p.id === id && !p.deletedAt);
+    if (!target) return null;
+    const before = JSON.parse(JSON.stringify(target));
+    target.deletedAt = Date.now();
+    target.active = false;
+    target.version = (target.version || 1) + 1;
+    target.updatedAt = Date.now();
+    target.updatedBy = cleanText(actor, 60);
+    this.#pushUndo(`حذف پلتفرم ${target.label}`, () => {
+      target.deletedAt = null;
+      target.active = before.active;
+    });
+    this.#appendAudit({ by: actor, action: 'soft_delete', entity: 'platformConfig', entityId: id, before, after: target });
+    this.#persist(this.#data);
+    this.#emit();
+    return target;
+  }
+
+  importPlatformSales(rows, { platform = '', importBatchId = '', actor = 'کاربر' } = {}) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new Error('هیچ ردیف فروشی برای ورود ارسال نشده است.');
+    }
+    const batchId = cleanText(importBatchId || newUuid(), 80);
+    if (!Array.isArray(this.#data.platformSales)) this.#data.platformSales = [];
+    const prevSnapshot = JSON.parse(JSON.stringify(this.#data.platformSales));
+
+    const inserted = [];
+    const skipped = [];
+    const now = Date.now();
+
+    for (const rawRow of rows) {
+      const candidate = { ...rawRow, platform: rawRow?.platform || platform };
+      const check = Validator.validatePlatformSale(candidate);
+      if (!check.ok) throw new Error(check.error);
+      this.assertPeriodOpen(check.value.saleDate);
+
+      // جلوگیری از ورود تکراری ردیف با همان پلتفرم و platformOrderRef
+      const dup = this.#data.platformSales.find(
+        (s) => !s.deletedAt && s.platform === check.value.platform && s.platformOrderRef === check.value.platformOrderRef
+      );
+      if (dup) {
+        skipped.push({ platformOrderRef: check.value.platformOrderRef, existingId: dup.id });
+        continue;
+      }
+
+      const rec = {
+        id: newUuid(),
+        platform: check.value.platform,
+        platformOrderRef: check.value.platformOrderRef,
+        saleDate: check.value.saleDate,
+        grossAmount: check.value.grossAmount,
+        feeAmount: check.value.feeAmount,
+        netAmount: check.value.netAmount,
+        customerRef: cleanText(rawRow?.customerRef || '', 120),
+        raw: rawRow?.raw && typeof rawRow.raw === 'object' ? rawRow.raw : null,
+        importBatchId: batchId,
+        matchedOrderId: cleanText(rawRow?.matchedOrderId || '', 80) || null,
+        matchStatus: check.value.matchStatus,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        updatedBy: cleanText(actor, 60),
+        deletedAt: null,
+      };
+      this.#data.platformSales.unshift(rec);
+      inserted.push(rec);
+    }
+
+    if (inserted.length > 0) {
+      this.#pushUndo(`ورود ${faNumber(inserted.length)} فروش پلتفرم`, () => {
+        this.#data.platformSales = prevSnapshot;
+      });
+      this.#appendAudit({
+        by: actor,
+        action: 'import',
+        entity: 'platformSale',
+        entityId: batchId,
+        before: null,
+        after: { insertedCount: inserted.length, skippedCount: skipped.length, batchId },
+      });
+      this.#persist(this.#data);
+      this.#emit();
+    }
+
+    return { importBatchId: batchId, inserted, skipped };
+  }
+
+  /**
+   * ذخیره/به‌روزرسانی ردیف‌های تطبیق‌یافته فروش پلتفرم پس از تأیید صریح کاربر (گام ۴)
+   * تکراری‌ها (همان platform + platformOrderRef) دوباره شمرده نمی‌شوند؛
+   * برای ردیف‌های متصل به سفارش، platformOrderRef و realFee روی orderFin نیز ثبت می‌شود.
+   */
+  applyMatchedPlatformSales(rows, { platform = '', importBatchId = '', actor = 'کاربر' } = {}) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new Error('هیچ ردیف فروشی برای ثبت ارسال نشده است.');
+    }
+    const batchId = cleanText(importBatchId || newUuid(), 80);
+    if (!Array.isArray(this.#data.platformSales)) this.#data.platformSales = [];
+    if (!this.#data.orderFin || typeof this.#data.orderFin !== 'object') this.#data.orderFin = {};
+
+    const prevSalesSnap = JSON.parse(JSON.stringify(this.#data.platformSales));
+    const prevOrderFinSnap = JSON.parse(JSON.stringify(this.#data.orderFin));
+
+    const inserted = [];
+    const updated = [];
+    const skipped = [];
+    const now = Date.now();
+
+    for (const rawRow of rows) {
+      const candidate = { ...rawRow, platform: rawRow?.platform || platform };
+      const check = Validator.validatePlatformSale(candidate);
+      if (!check.ok) throw new Error(check.error);
+      this.assertPeriodOpen(check.value.saleDate);
+
+      const matchedOrderId = cleanText(rawRow?.matchedOrderId || '', 80) || null;
+      const existing = this.#data.platformSales.find(
+        (s) => !s.deletedAt && s.platform === check.value.platform && s.platformOrderRef === check.value.platformOrderRef
+      );
+
+      if (existing) {
+        // اگر ردیف قبلاً ثبت شده ولی اکنون به سفارش متصل شده یا وضعیتش تغییر کرده، به‌روزرسانی امن انجام بده (بدون ایجاد تکراری)
+        const changedMatch = (matchedOrderId && existing.matchedOrderId !== matchedOrderId) ||
+          (rawRow?.matchStatus && existing.matchStatus !== check.value.matchStatus);
+        if (!changedMatch) {
+          skipped.push({ platformOrderRef: check.value.platformOrderRef, existingId: existing.id });
+          continue;
+        }
+        existing.matchedOrderId = matchedOrderId || existing.matchedOrderId;
+        existing.matchStatus = check.value.matchStatus;
+        existing.version = (existing.version || 1) + 1;
+        existing.updatedAt = now;
+        existing.updatedBy = cleanText(actor, 60);
+        updated.push(existing);
+      } else {
+        const rec = {
+          id: newUuid(),
+          platform: check.value.platform,
+          platformOrderRef: check.value.platformOrderRef,
+          saleDate: check.value.saleDate,
+          grossAmount: check.value.grossAmount,
+          feeAmount: check.value.feeAmount,
+          netAmount: check.value.netAmount,
+          customerRef: cleanText(rawRow?.customerRef || '', 120),
+          raw: rawRow?.raw && typeof rawRow.raw === 'object' ? rawRow.raw : null,
+          importBatchId: batchId,
+          matchedOrderId,
+          matchStatus: check.value.matchStatus,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+          deletedAt: null,
+        };
+        this.#data.platformSales.unshift(rec);
+        inserted.push(rec);
+      }
+
+      // ثبت کد سفارش پلتفرم و کارمزد واقعی روی orderFin سفارش متصل‌شده (برای تطبیق سطح ۱ در دفعات بعد)
+      if (matchedOrderId) {
+        const prevFin = this.#data.orderFin[matchedOrderId] || { orderId: matchedOrderId };
+        this.#data.orderFin[matchedOrderId] = {
+          ...prevFin,
+          orderId: matchedOrderId,
+          payChannel: prevFin.payChannel || check.value.platform,
+          platformOrderRef: check.value.platformOrderRef,
+          realFee: check.value.feeAmount,
+          version: (prevFin.version || 0) + 1,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+        };
+      }
+    }
+
+    if (inserted.length > 0 || updated.length > 0) {
+      this.#pushUndo(`ثبت تطبیق ${faNumber(inserted.length + updated.length)} فروش پلتفرم`, () => {
+        this.#data.platformSales = prevSalesSnap;
+        this.#data.orderFin = prevOrderFinSnap;
+      });
+      this.#appendAudit({
+        by: actor,
+        action: 'reconcile_import',
+        entity: 'platformSale',
+        entityId: batchId,
+        before: null,
+        after: {
+          platform: normalizeChannelKey(platform),
+          insertedCount: inserted.length,
+          updatedCount: updated.length,
+          skippedCount: skipped.length,
+          batchId,
+        },
+      });
+      this.#persist(this.#data);
+      this.#emit();
+    }
+
+    return { importBatchId: batchId, inserted, updated, skipped };
+  }
+
+  /** اتصال دستی یا نادیده‌گرفتن یک ردیف platformSale */
+  updatePlatformSaleMatch(saleId, { matchedOrderId = null, matchStatus = '' } = {}, { expectedVersion = null, actor = 'کاربر' } = {}) {
+    const idx = (this.#data.platformSales || []).findIndex((s) => s.id === saleId && !s.deletedAt);
+    if (idx < 0) throw new Error('ردیف فروش پلتفرم یافت نشد.');
+    const prev = this.#data.platformSales[idx];
+    this.assertPeriodOpen(prev.saleDate);
+    if (expectedVersion !== null && prev.version !== expectedVersion) {
+      throw new ConflictError('این ردیف فروش همزمان در دستگاه دیگری تغییر کرده است.');
+    }
+
+    const before = JSON.parse(JSON.stringify(prev));
+    const prevOrderFinSnap = JSON.parse(JSON.stringify(this.#data.orderFin || {}));
+    const now = Date.now();
+    const cleanOrderId = cleanText(matchedOrderId || '', 80) || null;
+    const nextStatus = MATCH_STATUSES.includes(matchStatus)
+      ? matchStatus
+      : cleanOrderId
+        ? 'matched'
+        : 'unmatched_platform';
+
+    const updated = {
+      ...prev,
+      matchedOrderId: cleanOrderId,
+      matchStatus: nextStatus,
+      version: (prev.version || 1) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.platformSales[idx] = updated;
+
+    if (cleanOrderId) {
+      if (!this.#data.orderFin || typeof this.#data.orderFin !== 'object') this.#data.orderFin = {};
+      const pf = this.#data.orderFin[cleanOrderId] || { orderId: cleanOrderId };
+      this.#data.orderFin[cleanOrderId] = {
+        ...pf,
+        orderId: cleanOrderId,
+        payChannel: pf.payChannel || prev.platform,
+        platformOrderRef: prev.platformOrderRef,
+        realFee: prev.feeAmount,
+        version: (pf.version || 0) + 1,
+        updatedAt: now,
+        updatedBy: cleanText(actor, 60),
+      };
+    }
+
+    this.#pushUndo('اصلاح تطبیق فروش پلتفرم', () => {
+      this.#data.platformSales[idx] = before;
+      this.#data.orderFin = prevOrderFinSnap;
+    });
+    this.#appendAudit({ by: actor, action: 'match_update', entity: 'platformSale', entityId: updated.id, before, after: updated });
+    this.#persist(this.#data);
+    this.#emit();
+    return updated;
+  }
+
+  /** ذخیره نگاشت ستون‌های فایل اکسل یک پلتفرم برای استفاده‌ی خودکار در دفعات بعد */
+  savePlatformColumnMapping(platformKey, mapping, { actor = 'کاربر' } = {}) {
+    const key = normalizeChannelKey(platformKey);
+    if (!this.#data.settings.platformColumnMappings || typeof this.#data.settings.platformColumnMappings !== 'object') {
+      this.#data.settings.platformColumnMappings = {};
+    }
+    const cleanMap = {};
+    for (const field of ['platformOrderRef', 'saleDate', 'grossAmount', 'feeAmount', 'netAmount', 'customerName', 'customerPhone']) {
+      cleanMap[field] = cleanText(mapping?.[field] || '', 80);
+    }
+    this.#data.settings.platformColumnMappings[key] = cleanMap;
+    this.#appendAudit({ by: actor, action: 'save_col_mapping', entity: 'settings', entityId: key, before: null, after: cleanMap });
+    this.#persist(this.#data);
+    this.#emit();
+    return cleanMap;
+  }
+
+  saveSettlement(input, { expectedVersion = null, actor = 'کاربر' } = {}) {
+    const check = Validator.validateSettlement(input);
+    if (!check.ok) throw new Error(check.error);
+    this.assertPeriodOpen(check.value.receivedDate);
+
+    if (!Array.isArray(this.#data.settlements)) this.#data.settlements = [];
+    const idx = input.id ? this.#data.settlements.findIndex((s) => s.id === input.id) : -1;
+    const prev = idx >= 0 ? this.#data.settlements[idx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('این تسویه همزمان در دستگاه دیگری ویرایش شده است.');
+    }
+
+    const now = Date.now();
+    const accountId = cleanText(
+      input.accountId || prev?.accountId || resolvePlatformDefaultAccountId(this.#data, check.value.platform),
+      60
+    );
+    const rec = {
+      id: prev?.id || newUuid(),
+      platform: check.value.platform,
+      kind: check.value.kind,
+      receivedDate: check.value.receivedDate,
+      amount: check.value.amount,
+      accountId,
+      receiptImageId: cleanText(input.receiptImageId ?? prev?.receiptImageId ?? '', 120),
+      receiptText: cleanText(input.receiptText ?? prev?.receiptText ?? '', 500),
+      status: prev?.status === 'confirmed' ? 'confirmed' : 'draft',
+      allocations: check.value.allocations,
+      unallocatedAmount: check.value.unallocatedAmount,
+      note: cleanText(input.note ?? prev?.note ?? '', 240),
+      version: (prev?.version || 0) + 1,
+      createdAt: prev?.createdAt || now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    };
+
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    const prevTxnsCopy = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
+    if (idx >= 0) this.#data.settlements[idx] = rec;
+    else this.#data.settlements.unshift(rec);
+
+    // اگر تسویه قبلاً تأیید شده و اکنون مبلغ/حساب آن اصلاح شد، تراکنش نقدی متناظر به‌صورت ایدمپوتنت اصلاح می‌شود (هرگز دوبرابر نمی‌شود)
+    if (rec.status === 'confirmed') {
+      this.#data.cashTxns = upsertIdempotentCashTxn(
+        this.#data.cashTxns,
+        {
+          accountId: rec.accountId,
+          direction: 'in',
+          amount: rec.amount,
+          date: rec.receivedDate,
+          source: { type: 'settlement', id: rec.id },
+          note: rec.note || `تسویه پلتفرم ${rec.platform}`,
+          receiptImageId: rec.receiptImageId,
+          receiptText: rec.receiptText,
+          status: 'confirmed',
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+          deletedAt: null,
+        },
+        { updateExisting: true }
+      ).list;
+    }
+
+    this.#pushUndo(prev ? 'ویرایش تسویه پلتفرم' : 'ثبت پیش‌نویس تسویه پلتفرم', () => {
+      const i = this.#data.settlements.findIndex((s) => s.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.settlements[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.settlements.splice(i, 1);
+      this.#data.cashTxns = prevTxnsCopy;
+    });
+    this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'settlement', entityId: rec.id, before: prevCopy, after: rec });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  confirmSettlement(settlementId, { expectedVersion = null, actor = 'کاربر' } = {}) {
+    const idx = (this.#data.settlements || []).findIndex((s) => s.id === settlementId && !s.deletedAt);
+    if (idx < 0) throw new Error('رکورد تسویه یافت نشد.');
+    const prev = this.#data.settlements[idx];
+    this.assertPeriodOpen(prev.receivedDate);
+    if (expectedVersion !== null && prev.version !== expectedVersion) {
+      throw new ConflictError('این تسویه همزمان در جای دیگری تغییر کرده است.');
+    }
+
+    // ایدمپوتنت واقعی: اگر قبلاً تأیید شده، هیچ تراکنش جدیدی نساز و موجودی را دوبرابر نکن
+    const idemKey = buildCashTxnIdempotencyKey({ type: 'settlement', id: prev.id });
+    if (prev.status === 'confirmed') {
+      const existingTxn = (this.#data.cashTxns || []).find(
+        (t) => !t.deletedAt && (t.idempotencyKey === idemKey || buildCashTxnIdempotencyKey(t.source) === idemKey)
+      );
+      if (existingTxn) {
+        return { settlement: prev, cashTxn: existingTxn, alreadyConfirmed: true };
+      }
+    }
+
+    const before = JSON.parse(JSON.stringify(prev));
+    const prevTxnsCopy = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
+    const prevOrderFinSnap = JSON.parse(JSON.stringify(this.#data.orderFin || {}));
+    const now = Date.now();
+    const targetAcc = prev.accountId || resolvePlatformDefaultAccountId(this.#data, prev.platform);
+    const updated = {
+      ...prev,
+      accountId: targetAcc,
+      status: 'confirmed',
+      version: (prev.version || 1) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.settlements[idx] = updated;
+
+    // فقط در لحظه تأیید، تراکنش نقدی ورودی ایدمپوتنت ساخته می‌شود (تأیید مجدد دوباره‌شماری نمی‌کند)
+    const txnRes = upsertIdempotentCashTxn(
+      this.#data.cashTxns,
+      {
+        accountId: targetAcc,
+        direction: 'in',
+        amount: updated.amount,
+        date: updated.receivedDate,
+        source: { type: 'settlement', id: updated.id },
+        note: updated.note || `تسویه پلتفرم ${updated.platform}`,
+        receiptImageId: updated.receiptImageId || '',
+        receiptText: updated.receiptText || '',
+        status: 'confirmed',
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        updatedBy: cleanText(actor, 60),
+        deletedAt: null,
+      },
+      { updateExisting: true }
+    );
+    this.#data.cashTxns = txnRes.list;
+
+    // همگام‌سازی وضعیت سفارش‌های تخصیص‌داده‌شده در orderFin (در صورت تسویه کامل سفارش)
+    this.#syncOrderFinFromSettlements(updated.allocations, updated.receivedDate, actor, now);
+
+    this.#pushUndo('تأیید تسویه پلتفرم', () => {
+      this.#data.settlements[idx] = before;
+      this.#data.cashTxns = prevTxnsCopy;
+      this.#data.orderFin = prevOrderFinSnap;
+    });
+    this.#appendAudit({ by: actor, action: 'confirm', entity: 'settlement', entityId: updated.id, before, after: updated });
+    this.#persist(this.#data);
+    this.#emit();
+    return { settlement: updated, cashTxn: txnRes.record, alreadyConfirmed: false };
+  }
+
+  /**
+   * لغو تسویه پلتفرم (حذف نرم تسویه + برگشت دقیق تراکنش نقدی مرتبط بدون باقی‌گذاشتن اثر تکراری)
+   */
+  cancelSettlement(settlementId, { reason = '', expectedVersion = null, actor = 'کاربر' } = {}) {
+    const idx = (this.#data.settlements || []).findIndex((s) => s.id === settlementId && !s.deletedAt);
+    if (idx < 0) throw new Error('رکورد تسویه یافت نشد.');
+    const prev = this.#data.settlements[idx];
+    this.assertPeriodOpen(prev.receivedDate);
+    if (expectedVersion !== null && prev.version !== expectedVersion) {
+      throw new ConflictError('این تسویه همزمان در دستگاه دیگری تغییر کرده است.');
+    }
+
+    const before = JSON.parse(JSON.stringify(prev));
+    const prevTxnsCopy = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
+    const prevOrderFinSnap = JSON.parse(JSON.stringify(this.#data.orderFin || {}));
+    const now = Date.now();
+
+    const cancelled = {
+      ...prev,
+      status: 'cancelled',
+      cancelReason: cleanText(reason || '', 200),
+      deletedAt: now,
+      version: (prev.version || 1) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.settlements[idx] = cancelled;
+
+    // حذف نرم تراکنش نقدی متناظر تا موجودی حساب دقیقاً به حالت قبل برگردد
+    const idemKey = buildCashTxnIdempotencyKey({ type: 'settlement', id: prev.id });
+    for (const txn of this.#data.cashTxns || []) {
+      const k = txn.idempotencyKey || buildCashTxnIdempotencyKey(txn.source);
+      if (k === idemKey && !txn.deletedAt) {
+        txn.deletedAt = now;
+        txn.status = 'cancelled';
+        txn.version = (txn.version || 1) + 1;
+        txn.updatedAt = now;
+        txn.updatedBy = cleanText(actor, 60);
+      }
+    }
+
+    // بازمحاسبه وضعیت orderFin برای سفارش‌های تخصیص‌داده‌شده در این تسویه
+    this.#syncOrderFinFromSettlements(prev.allocations, '', actor, now);
+
+    this.#pushUndo('لغو تسویه پلتفرم', () => {
+      this.#data.settlements[idx] = before;
+      this.#data.cashTxns = prevTxnsCopy;
+      this.#data.orderFin = prevOrderFinSnap;
+    });
+    this.#appendAudit({ by: actor, action: 'cancel', entity: 'settlement', entityId: cancelled.id, before, after: cancelled });
+    this.#persist(this.#data);
+    this.#emit();
+    return cancelled;
+  }
+
+  #syncOrderFinFromSettlements(touchedAllocs, latestDate, actor, now) {
+    const orderIds = new Set((touchedAllocs || []).map((a) => a?.orderId).filter(Boolean));
+    if (!orderIds.size) return;
+    if (!this.#data.orderFin || typeof this.#data.orderFin !== 'object') this.#data.orderFin = {};
+
+    // جمع تخصیص‌های تأییدشده‌ی فعال برای هر سفارش
+    const allocTotals = new Map();
+    const lastDateByOrd = new Map();
+    for (const st of this.#data.settlements || []) {
+      if (!st || st.deletedAt || st.status !== 'confirmed') continue;
+      for (const al of st.allocations || []) {
+        if (!al?.orderId || !orderIds.has(al.orderId)) continue;
+        allocTotals.set(al.orderId, (allocTotals.get(al.orderId) || 0) + Money.roundMoney(al.amount));
+        if (st.receivedDate && st.receivedDate > (lastDateByOrd.get(al.orderId) || '')) {
+          lastDateByOrd.set(al.orderId, st.receivedDate);
+        }
+      }
+    }
+
+    for (const oid of orderIds) {
+      const prev = this.#data.orderFin[oid] || { orderId: oid };
+      const sumAlloc = allocTotals.get(oid) || 0;
+      const allocMeta = (touchedAllocs || []).find((a) => a?.orderId === oid);
+      const isFullyCovered = sumAlloc > 0 && (allocMeta?.fullySettled === true || (allocMeta?.expectedNet > 0 && sumAlloc >= allocMeta.expectedNet));
+      this.#data.orderFin[oid] = {
+        ...prev,
+        orderId: oid,
+        settledAmount: sumAlloc,
+        settledAt: sumAlloc > 0 ? (lastDateByOrd.get(oid) || latestDate || prev.settledAt || '') : '',
+        settleStatus: isFullyCovered ? 'settled' : 'pending',
+        version: (prev.version || 0) + 1,
+        updatedAt: now,
+        updatedBy: cleanText(actor, 60),
+      };
+    }
+  }
+
+  addCashTxn(input, { actor = 'کاربر' } = {}) {
+    const check = Validator.validateCashTxn(input);
+    if (!check.ok) throw new Error(check.error);
+    this.assertPeriodOpen(check.value.date);
+
+    const now = Date.now();
+    const srcId = check.value.source.id || newUuid();
+    const source = { type: check.value.source.type, id: srcId };
+    const idemKey = buildCashTxnIdempotencyKey(source);
+
+    const prevTxnsCopy = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
+    const res = upsertIdempotentCashTxn(
+      this.#data.cashTxns,
+      {
+        id: newUuid(),
+        accountId: check.value.accountId,
+        direction: check.value.direction,
+        amount: check.value.amount,
+        date: check.value.date,
+        source,
+        idempotencyKey: idemKey,
+        note: cleanText(input.note || '', 240),
+        receiptImageId: cleanText(input.receiptImageId || '', 120),
+        receiptText: cleanText(input.receiptText || '', 500),
+        status: check.value.status,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        updatedBy: cleanText(actor, 60),
+        deletedAt: null,
+      },
+      { updateExisting: false }
+    );
+    if (res.existed) {
+      return res.record;
+    }
+
+    this.#data.cashTxns = res.list;
+    this.#pushUndo('ثبت تراکنش حساب', () => {
+      this.#data.cashTxns = prevTxnsCopy;
+    });
+    this.#appendAudit({ by: actor, action: 'create', entity: 'cashTxn', entityId: res.record.id, before: null, after: res.record });
+    this.#persist(this.#data);
+    this.#emit();
+    return res.record;
+  }
+
+  /** حذف نرم یک تراکنش نقدی دستی (با کنترل قفل دوره، لاگ و Undo) — گام ۵ */
+  softDeleteCashTxn(txnId, actor = 'کاربر') {
+    const target = (this.#data.cashTxns || []).find((t) => t.id === txnId && !t.deletedAt);
+    if (!target) return null;
+    this.assertPeriodOpen(target.date);
+    const before = JSON.parse(JSON.stringify(target));
+    target.deletedAt = Date.now();
+    target.status = 'reversed';
+    target.version = (target.version || 1) + 1;
+    target.updatedAt = Date.now();
+    target.updatedBy = cleanText(actor, 60);
+    this.#pushUndo('حذف تراکنش حساب', () => {
+      Object.assign(target, before);
+    });
+    this.#appendAudit({ by: actor, action: 'soft_delete', entity: 'cashTxn', entityId: txnId, before, after: target });
+    this.#persist(this.#data);
+    this.#emit();
+    return target;
+  }
+
+  restoreCashTxn(txnId, actor = 'کاربر') {
+    const target = (this.#data.cashTxns || []).find((t) => t.id === txnId && t.deletedAt);
+    if (!target) return null;
+    this.assertPeriodOpen(target.date);
+    const before = JSON.parse(JSON.stringify(target));
+    target.deletedAt = null;
+    target.status = 'confirmed';
+    target.version = (target.version || 1) + 1;
+    target.updatedAt = Date.now();
+    target.updatedBy = cleanText(actor, 60);
+    this.#appendAudit({ by: actor, action: 'restore', entity: 'cashTxn', entityId: txnId, before, after: target });
+    this.#persist(this.#data);
+    this.#emit();
+    return target;
+  }
+
+  /**
+   * بازسازی ایدمپوتنت تراکنش‌های نقدی یک سفارش (reverse + re-post، هرگز تکراری نمی‌شود) — گام ۵ بند ۱
+   */
+  rebuildCashTxnsForOrder(orderId, { order = null, omMap = {}, actor = 'سیستم', silent = false } = {}) {
+    const res = Ledger.rebuildCashTxnsForOrder(orderId, {
+      order,
+      accData: this.#data,
+      omMap,
+      actor,
+      now: Date.now(),
+    });
+    if (!res.changed) return res;
+    this.#data.cashTxns = res.cashTxns;
+    if (!silent) {
+      this.#appendAudit({
+        by: actor,
+        action: 'rebuild_order_cash_txns',
+        entity: 'order',
+        entityId: orderId,
+        before: null,
+        after: { reversedCount: res.reversedCount, postedCount: res.postedCount },
+      });
+    }
+    this.#persist(this.#data);
+    this.#emit();
+    return res;
+  }
+
+  /** همگام‌سازی دسته‌ای و ایدمپوتنت تراکنش‌های نقدی سفارش‌ها — گام ۵ */
+  syncOrdersCashTxns(orders, omMap = {}, { actor = 'سیستم' } = {}) {
+    let totalReversed = 0;
+    let totalPosted = 0;
+    let anyChanged = false;
+    const now = Date.now();
+    let workingData = this.#data;
+    for (const o of orders || []) {
+      if (!o?.id) continue;
+      const res = Ledger.rebuildCashTxnsForOrder(o.id, { order: o, accData: workingData, omMap, actor, now });
+      if (res.changed) {
+        workingData = { ...workingData, cashTxns: res.cashTxns };
+        totalReversed += res.reversedCount;
+        totalPosted += res.postedCount;
+        anyChanged = true;
+      }
+    }
+    if (anyChanged) {
+      this.#data.cashTxns = workingData.cashTxns;
+      this.#persist(this.#data);
+      this.#emit();
+    }
+    return { changed: anyChanged, totalReversed, totalPosted };
+  }
+
+  /* ================= گام ۶: رسید تحویل تأمین‌کننده (supplierDeliveries) و رویداد بارکد ================= */
+
+  /**
+   * ثبت یا ویرایش رسید تحویل تأمین‌کننده (تکی یا گروهی، تحویل جزئی، چند عکس، مدیریت اختلاف فاکتور)
+   * کنترل‌های الزامی: اعتبارسنجی سخت‌گیرانه اعداد صحیح، قفل دوره، ConflictError، audit تصمیم اختلاف و Undo
+   */
+  saveSupplierDelivery(input, { expectedVersion = null, actor = 'کاربر' } = {}) {
+    const check = SupplierDelivery.validateSupplierDelivery(input);
+    if (!check.ok) throw new Error(check.error);
+    this.assertPeriodOpen(check.value.deliveredAt);
+
+    if (!Array.isArray(this.#data.supplierDeliveries)) this.#data.supplierDeliveries = [];
+    if (!this.#data.orderFin || typeof this.#data.orderFin !== 'object') this.#data.orderFin = {};
+
+    const idx = input.id ? this.#data.supplierDeliveries.findIndex((d) => d.id === input.id) : -1;
+    const prev = idx >= 0 ? this.#data.supplierDeliveries[idx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('این رسید تحویل همزمان در دستگاه دیگری ویرایش شده است.');
+    }
+
+    const now = Date.now();
+    const rec = {
+      id: prev?.id || newUuid(),
+      ...check.value,
+      checkedBy: check.value.checkedBy || cleanText(actor, 60),
+      version: (prev?.version || 0) + 1,
+      createdAt: prev?.createdAt || now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    };
+
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    const prevOrderFinSnap = JSON.parse(JSON.stringify(this.#data.orderFin));
+
+    if (idx >= 0) this.#data.supplierDeliveries[idx] = rec;
+    else this.#data.supplierDeliveries.unshift(rec);
+
+    // به‌روزرسانی وضعیت orderFin برای سفارش‌های تحویل‌گرفته‌شده (سررسید بدهی در لحظه تحویل)
+    for (const ln of rec.lines) {
+      const pf = this.#data.orderFin[ln.orderId] || { orderId: ln.orderId, buy: ln.recordedAmount };
+      this.#data.orderFin[ln.orderId] = normalizeOrderFinV6(ln.orderId, {
+        ...pf,
+        supplierId: pf.supplierId || rec.supplierId,
+        supplierPayableStatus: pf.supplierPaid ? 'paid' : 'due',
+        supplierDueAt: pf.supplierDueAt || rec.deliveredAt,
+        version: (pf.version || 0) + 1,
+        updatedAt: now,
+        updatedBy: cleanText(actor, 60),
+      });
+    }
+
+    this.#pushUndo(prev ? 'ویرایش رسید تحویل تأمین‌کننده' : 'ثبت رسید تحویل تأمین‌کننده', () => {
+      const i = this.#data.supplierDeliveries.findIndex((d) => d.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.supplierDeliveries[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.supplierDeliveries.splice(i, 1);
+      this.#data.orderFin = prevOrderFinSnap;
+    });
+
+    this.#appendAudit({
+      by: actor,
+      action: rec.invoiceVariance !== 0 ? 'delivery_with_variance_decision' : (prev ? 'update' : 'create'),
+      entity: 'supplierDelivery',
+      entityId: rec.id,
+      before: prevCopy,
+      after: {
+        ...rec,
+        varianceDecision:
+          rec.invoiceVariance !== 0
+            ? {
+                recordedTotal: rec.recordedTotal,
+                invoiceAmount: rec.invoiceAmount,
+                variance: rec.invoiceVariance,
+                chosenBasis: rec.invoiceVarianceBasis,
+                payableTotal: rec.payableTotal,
+              }
+            : null,
+      },
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  softDeleteSupplierDelivery(deliveryId, { reason = '', expectedVersion = null, actor = 'کاربر' } = {}) {
+    const idx = (this.#data.supplierDeliveries || []).findIndex((d) => d.id === deliveryId && !d.deletedAt);
+    if (idx < 0) throw new Error('رسید تحویل یافت نشد.');
+    const prev = this.#data.supplierDeliveries[idx];
+    this.assertPeriodOpen(prev.deliveredAt);
+    if (expectedVersion !== null && prev.version !== expectedVersion) {
+      throw new ConflictError('این رسید تحویل همزمان در دستگاه دیگری تغییر کرده است.');
+    }
+    const before = JSON.parse(JSON.stringify(prev));
+    const now = Date.now();
+    this.#data.supplierDeliveries[idx] = {
+      ...prev,
+      deletedAt: now,
+      deleteReason: cleanText(reason, 200),
+      version: (prev.version || 1) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#pushUndo('حذف رسید تحویل تأمین‌کننده', () => {
+      this.#data.supplierDeliveries[idx] = before;
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'soft_delete',
+      entity: 'supplierDelivery',
+      entityId: deliveryId,
+      before,
+      after: this.#data.supplierDeliveries[idx],
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return this.#data.supplierDeliveries[idx];
+  }
+
+  /**
+   * ثبت خودکار و ایدمپوتنت تحویل به محض ثبت بارکد روی سفارش (گام ۶ مسیر ۱)
+   * ثبت مجدد بارکد روی همان سفارش هرگز بدهی را دوباره‌شماری نمی‌کند.
+   */
+  registerOrderBarcodeDelivery(orderId, { barcode = '', carrierId = '', shippedDate = '', order = null, actor = 'سیستم' } = {}) {
+    const cleanOid = cleanText(orderId || order?.id || '', 80);
+    const cleanBc = cleanText(toLatinDigits(String(barcode || order?.parcel?.barcode || order?.barcode || '')).trim(), 80);
+    if (!cleanOid || !cleanBc) return { updated: false, alreadyDue: false };
+
+    const dueDate = Dates.parseJalali(shippedDate || order?.parcel?.date || toJalaliISO())?.iso || toJalaliISO();
+    if (!this.#data.orderFin || typeof this.#data.orderFin !== 'object') this.#data.orderFin = {};
+    const prev = this.#data.orderFin[cleanOid] || null;
+
+    // ایدمپوتنسی: اگر همین بارکد قبلاً ثبت شده و وضعیت due/paid است، دوباره ثبت نشود
+    if (prev && prev.lastDueBarcode === cleanBc && (prev.supplierPayableStatus === 'due' || prev.supplierPayableStatus === 'paid')) {
+      return { updated: false, alreadyDue: true, orderFin: prev };
+    }
+
+    const before = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    const now = Date.now();
+    const next = normalizeOrderFinV6(
+      cleanOid,
+      {
+        ...(prev || { orderId: cleanOid }),
+        supplierPayableStatus: prev?.supplierPaid ? 'paid' : 'due',
+        supplierDueAt: prev?.supplierDueAt || dueDate,
+        fulfillmentStatus: 'shipped',
+        lastDueBarcode: cleanBc,
+        lastDueCarrierId: cleanText(carrierId || prev?.lastDueCarrierId || '', 60),
+        version: (prev?.version || 0) + 1,
+        updatedAt: now,
+        updatedBy: cleanText(actor, 60),
+      },
+      order
+    );
+    this.#data.orderFin[cleanOid] = next;
+    this.#appendAudit({
+      by: actor,
+      action: 'barcode_due',
+      entity: 'orderFin',
+      entityId: cleanOid,
+      before,
+      after: next,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return { updated: true, alreadyDue: false, orderFin: next };
+  }
+
+  /**
+   * ثبت مرجوعی به تأمین‌کننده یا کنسلی بعد از تحویل -> اصلاح دقیق بدهی تأمین‌کننده + لاگ ممیزی (گام ۶)
+   */
+  recordSupplierReturnAfterDelivery(orderId, { lineId = '', returnedQty = null, returnDate = '', reason = '', actor = 'کاربر' } = {}) {
+    const cleanOid = cleanText(orderId || '', 80);
+    if (!cleanOid) throw new Error('شناسه سفارش الزامی است.');
+    const rDate = Dates.parseJalali(returnDate || toJalaliISO())?.iso || toJalaliISO();
+    this.assertPeriodOpen(rDate);
+
+    if (!this.#data.orderFin || typeof this.#data.orderFin !== 'object') this.#data.orderFin = {};
+    const prev = this.#data.orderFin[cleanOid] ? normalizeOrderFinV6(cleanOid, this.#data.orderFin[cleanOid]) : normalizeOrderFinV6(cleanOid, {});
+    const before = JSON.parse(JSON.stringify(prev));
+    const targetLineId = cleanText(lineId || prev.lines?.[0]?.lineId || `${cleanOid}_ln_1`, 80);
+
+    const nextLines = (prev.lines || []).map((ln) => {
+      if (ln.lineId !== targetLineId) return ln;
+      const qtyToRet = returnedQty === null || returnedQty === undefined
+        ? ln.qty
+        : Math.max(0, Math.min(ln.qty, Math.trunc(Number(toLatinDigits(String(returnedQty))))));
+      return {
+        ...ln,
+        returnedQty: qtyToRet,
+        deliveryState: qtyToRet >= ln.qty ? 'returned_to_supplier' : ln.deliveryState,
+      };
+    });
+
+    const allReturned = nextLines.length > 0 && nextLines.every((l) => (l.returnedQty || 0) >= (l.qty || 1));
+    const now = Date.now();
+    const next = {
+      ...prev,
+      lines: nextLines,
+      returnedToSupplierAt: allReturned ? rDate : prev.returnedToSupplierAt || '',
+      returnReason: cleanText(reason || prev.returnReason || 'مرجوعی به تأمین‌کننده', 120),
+      version: (prev.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.orderFin[cleanOid] = next;
+    this.#pushUndo('مرجوعی به تأمین‌کننده', () => {
+      this.#data.orderFin[cleanOid] = before;
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'supplier_return_after_delivery',
+      entity: 'orderFin',
+      entityId: cleanOid,
+      before,
+      after: next,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return next;
+  }
+
+  saveSupplierPurchase(input, { expectedVersion = null, actor = 'کاربر' } = {}) {
+    const check = Validator.validateSupplierPurchase(input);
+    if (!check.ok) throw new Error(check.error);
+    this.assertPeriodOpen(check.value.date);
+
+    if (!Array.isArray(this.#data.supplierPurchases)) this.#data.supplierPurchases = [];
+    const idx = input.id ? this.#data.supplierPurchases.findIndex((p) => p.id === input.id) : -1;
+    const prev = idx >= 0 ? this.#data.supplierPurchases[idx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('این خرید انبار همزمان در دستگاه دیگری ویرایش شده است.');
+    }
+
+    const now = Date.now();
+    const paidNow = Boolean(input.paidNow);
+    const paidFromAccountId = paidNow
+      ? cleanText(input.paidFromAccountId || resolveDefaultAccountId(this.#data, 'bank'), 60)
+      : '';
+
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    const prevInvCopy = JSON.parse(JSON.stringify(this.#data.inventory || []));
+    const prevTxnsCopy = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
+
+    // به‌روزرسانی میانگین موزون انبار فقط در ثبت جدید خرید عمده
+    const linkedItems = check.value.items.map((it) => {
+      if (prev) return it;
+      let inv = this.#data.inventory.find(
+        (x) => (it.warehouseItemId && x.id === it.warehouseItemId) || (it.sku && x.sku === it.sku)
+      );
+      if (!inv) {
+        inv = {
+          id: newUuid(),
+          sku: it.sku || `SKU-${Math.floor(1000 + Math.random() * 9000)}`,
+          name: it.name,
+          color: it.color,
+          size: it.size,
+          qty: it.qty,
+          avgCost: it.unitCost,
+          minQty: 2,
+          lastMovedDate: check.value.date,
+          version: 1,
+        };
+        this.#data.inventory.unshift(inv);
+      } else {
+        const prevVal = inv.qty * inv.avgCost;
+        const addVal = it.qty * it.unitCost;
+        const nextQty = inv.qty + it.qty;
+        inv.avgCost = nextQty > 0 ? Money.roundMoney((prevVal + addVal) / nextQty) : inv.avgCost;
+        inv.qty = nextQty;
+        inv.lastMovedDate = check.value.date;
+        inv.version = (inv.version || 1) + 1;
+      }
+      return { ...it, warehouseItemId: inv.id, sku: inv.sku };
+    });
+
+    const rec = {
+      id: prev?.id || newUuid(),
+      date: check.value.date,
+      supplierName: cleanText(input.supplierName || '', 80) || null,
+      items: linkedItems,
+      total: check.value.total,
+      paidFromAccountId: paidFromAccountId || null,
+      paidNow,
+      note: cleanText(input.note || '', 220),
+      version: (prev?.version || 0) + 1,
+      createdAt: prev?.createdAt || now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    };
+
+    if (idx >= 0) this.#data.supplierPurchases[idx] = rec;
+    else this.#data.supplierPurchases.unshift(rec);
+
+    if (paidNow && paidFromAccountId) {
+      this.#data.cashTxns = upsertIdempotentCashTxn(
+        this.#data.cashTxns,
+        {
+          accountId: paidFromAccountId,
+          direction: 'out',
+          amount: rec.total,
+          date: rec.date,
+          source: { type: 'supplier_payment', id: `purchase_${rec.id}` },
+          note: `خرید عمده انبار${rec.supplierName ? ` از ${rec.supplierName}` : ''}`,
+          receiptImageId: '',
+          receiptText: '',
+          status: 'confirmed',
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+          deletedAt: null,
+        },
+        { updateExisting: true }
+      ).list;
+    }
+
+    this.#pushUndo(prev ? 'ویرایش خرید انبار' : 'ثبت خرید عمده انبار', () => {
+      const i = this.#data.supplierPurchases.findIndex((p) => p.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.supplierPurchases[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.supplierPurchases.splice(i, 1);
+      this.#data.inventory = prevInvCopy;
+      this.#data.cashTxns = prevTxnsCopy;
+    });
+    this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'supplierPurchase', entityId: rec.id, before: prevCopy, after: rec });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  saveSupplierDispatch(
+    input,
+    { expectedVersion = null, actor = 'کاربر', allowDuplicateOverride = false, overrideReason = '' } = {}
+  ) {
+    const check = Validator.validateSupplierDispatch(input);
+    if (!check.ok) throw new Error(check.error);
+    if (!Array.isArray(this.#data.supplierDispatches)) this.#data.supplierDispatches = [];
+    const idx = input.id ? this.#data.supplierDispatches.findIndex((d) => d.id === input.id) : -1;
+    const prev = idx >= 0 ? this.#data.supplierDispatches[idx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('این لیست ارسال به تأمین‌کننده همزمان تغییر کرده است.');
+    }
+
+    const effectiveStatus = DISPATCH_STATUSES.includes(input.status)
+      ? input.status
+      : (prev?.status || 'sent');
+
+    // جلوگیری از ارسال تکراری خط کالا در چند لیست فعال، مگر با تأیید و دلیل مشخص در ممیزی
+    const duplicateConflicts = effectiveStatus === 'cancelled'
+      ? []
+      : findAlreadyDispatchedLineConflicts(check.value.lineIds, this.#data.supplierDispatches, prev?.id || '');
+    const effOverrideReason = cleanText(
+      overrideReason || check.value.overrideDuplicateReason || prev?.overrideDuplicateReason || '',
+      240
+    );
+    const hasOverride = Boolean(allowDuplicateOverride || input.allowDuplicateOverride);
+    if (duplicateConflicts.length > 0 && !prev) {
+      if (!hasOverride) {
+        throw new Error(
+          `${faNumber(duplicateConflicts.length)} خط انتخاب‌شده قبلاً در لیست ارسال دیگری ثبت شده است؛ برای ارسال مجدد، تأیید ارسال تکراری و ذکر دلیل الزامی است.`
+        );
+      }
+      if (!effOverrideReason) {
+        throw new Error('برای ارسال مجدد اقلام قبلاً ارسال‌شده، ذکر دلیل اجباری است.');
+      }
+    }
+
+    const now = Date.now();
+    const sentAtVal = cleanText(input.sentAt || prev?.sentAt || toJalaliISO(), 30);
+    const rec = {
+      id: prev?.id || newUuid(),
+      supplierId: check.value.supplierId,
+      orderIds: check.value.orderIds,
+      lineIds: check.value.lineIds,
+      mode: check.value.mode,
+      includeCustomerPii: check.value.includeCustomerPii,
+      customerPiiFields: check.value.customerPiiFields,
+      includeBuyPrice: check.value.includeBuyPrice,
+      deliveryMode: check.value.deliveryMode,
+      toUsSubMode: check.value.toUsSubMode,
+      carrierId: check.value.carrierId,
+      trackingCode: check.value.trackingCode,
+      sentAt: sentAtVal,
+      sentBy: cleanText(input.sentBy || prev?.sentBy || actor, 60),
+      status: effectiveStatus,
+      receivedAt: cleanText(input.receivedAt ?? prev?.receivedAt ?? '', 30),
+      checkedAt: cleanText(input.checkedAt ?? prev?.checkedAt ?? '', 30),
+      checkedBy: cleanText(input.checkedBy ?? prev?.checkedBy ?? '', 60),
+      shippedAt: cleanText(input.shippedAt ?? prev?.shippedAt ?? '', 30),
+      checkResult: input.checkResult ?? prev?.checkResult ?? null,
+      overrideDuplicateReason: duplicateConflicts.length > 0 ? effOverrideReason : (prev?.overrideDuplicateReason || ''),
+      note: cleanText(input.note ?? prev?.note ?? '', 240),
+      version: (prev?.version || 0) + 1,
+      createdAt: prev?.createdAt || now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    };
+
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    if (idx >= 0) this.#data.supplierDispatches[idx] = rec;
+    else this.#data.supplierDispatches.unshift(rec);
+
+    this.#pushUndo('ثبت لیست ارسال به تأمین‌کننده', () => {
+      const i = this.#data.supplierDispatches.findIndex((d) => d.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.supplierDispatches[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.supplierDispatches.splice(i, 1);
+    });
+
+    if (duplicateConflicts.length > 0 && effOverrideReason) {
+      this.#appendAudit({
+        by: actor,
+        action: 'duplicate_override',
+        entity: 'supplierDispatch',
+        entityId: rec.id,
+        before: { conflictLineIds: duplicateConflicts.map((c) => c.lineId) },
+        after: { reason: effOverrideReason, lineIds: rec.lineIds },
+      });
+    } else {
+      this.#appendAudit({
+        by: actor,
+        action: prev ? 'update' : 'create',
+        entity: 'supplierDispatch',
+        entityId: rec.id,
+        before: prevCopy,
+        after: rec,
+      });
+    }
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  updateSupplierDispatchStatus(
+    dispatchId,
+    nextStatus,
+    details = {},
+    { expectedVersion = null, actor = 'کاربر' } = {}
+  ) {
+    if (!DISPATCH_STATUSES.includes(nextStatus)) {
+      throw new Error('وضعیت لیست ارسال معتبر نیست.');
+    }
+    if (!Array.isArray(this.#data.supplierDispatches)) this.#data.supplierDispatches = [];
+    const idx = this.#data.supplierDispatches.findIndex((d) => d.id === dispatchId && !d.deletedAt);
+    if (idx < 0) throw new Error('لیست ارسال موردنظر یافت نشد.');
+    const prev = this.#data.supplierDispatches[idx];
+    if (expectedVersion !== null && prev.version !== expectedVersion) {
+      throw new ConflictError('این لیست ارسال همزمان در جای دیگری تغییر کرده است.');
+    }
+    const prevCopy = JSON.parse(JSON.stringify(prev));
+    const today = toJalaliISO();
+    const now = Date.now();
+    const updated = {
+      ...prev,
+      status: nextStatus,
+      sentAt: nextStatus === 'sent' && !prev.sentAt ? today : prev.sentAt,
+      receivedAt:
+        (nextStatus === 'received_pending_check' || nextStatus === 'checked')
+          ? cleanText(details.receivedAt || prev.receivedAt || today, 30)
+          : prev.receivedAt,
+      checkedAt:
+        nextStatus === 'checked' ? cleanText(details.checkedAt || today, 30) : prev.checkedAt,
+      checkedBy:
+        nextStatus === 'checked' ? cleanText(details.checkedBy || actor, 60) : prev.checkedBy,
+      shippedAt:
+        nextStatus === 'shipped' ? cleanText(details.shippedAt || today, 30) : prev.shippedAt,
+      carrierId: details.carrierId !== undefined ? cleanText(details.carrierId, 40) : (prev.carrierId || ''),
+      trackingCode: details.trackingCode !== undefined
+        ? cleanText(toLatinDigits(String(details.trackingCode || '')).trim(), 80)
+        : (prev.trackingCode || ''),
+      note: details.note !== undefined ? cleanText(details.note, 240) : prev.note,
+      version: (prev.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.supplierDispatches[idx] = updated;
+    this.#pushUndo('تغییر وضعیت لیست ارسال تأمین‌کننده', () => {
+      const i = this.#data.supplierDispatches.findIndex((d) => d.id === updated.id);
+      if (i >= 0) this.#data.supplierDispatches[i] = prevCopy;
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'status_change',
+      entity: 'supplierDispatch',
+      entityId: updated.id,
+      before: { status: prevCopy.status },
+      after: { status: updated.status, note: updated.note },
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return updated;
+  }
+
+  /**
+   * ثبت «دریافت و کنترل شد» برای لیست‌های ارسال به ما (`to_us`)
+   * با ثبت نتیجه کنترل کیفی/تعداد (discrepancyNote) و امکان ایجاد خودکار رسید تحویل به انبار
+   */
+  receiveAndCheckSupplierDispatch(
+    dispatchId,
+    {
+      ok = true,
+      qtyMismatch = false,
+      discrepancyNote = '',
+      receivedAt = '',
+      createWarehouseDelivery = false,
+      deliveryInput = null,
+    } = {},
+    { actor = 'کاربر' } = {}
+  ) {
+    if (!Array.isArray(this.#data.supplierDispatches)) this.#data.supplierDispatches = [];
+    const idx = this.#data.supplierDispatches.findIndex((d) => d.id === dispatchId && !d.deletedAt);
+    if (idx < 0) throw new Error('لیست ارسال موردنظر یافت نشد.');
+    const prev = this.#data.supplierDispatches[idx];
+    const prevCopy = JSON.parse(JSON.stringify(prev));
+    const prevDeliveriesCopy = JSON.parse(JSON.stringify(this.#data.supplierDeliveries || []));
+
+    const today = toJalaliISO();
+    const parsedRec = receivedAt ? Dates.parseJalali(receivedAt) : Dates.parseJalali(today);
+    if (!parsedRec) throw new Error('تاریخ دریافت معتبر نیست.');
+
+    const cleanNote = cleanText(discrepancyNote || '', 260);
+    if ((!ok || qtyMismatch) && !cleanNote) {
+      throw new Error('در صورت وجود مغایرت تعداد یا کیفیت، ثبت شرح مغایرت الزامی است.');
+    }
+
+    let createdDelivery = null;
+    if (createWarehouseDelivery && deliveryInput && Array.isArray(deliveryInput.lines) && deliveryInput.lines.length) {
+      createdDelivery = this.saveSupplierDelivery(
+        {
+          ...deliveryInput,
+          supplierId: deliveryInput.supplierId || prev.supplierId,
+          deliveredAt: deliveryInput.deliveredAt || parsedRec.iso,
+          mode: deliveryInput.mode || (prev.toUsSubMode === 'post_to_us' ? 'post' : 'warehouse'),
+          carrierId: deliveryInput.carrierId || prev.carrierId || '',
+          trackingCode: deliveryInput.trackingCode || prev.trackingCode || '',
+          checkedBy: deliveryInput.checkedBy || actor,
+          checkStatus: ok && !qtyMismatch ? 'ok' : 'discrepancy',
+          discrepancyNote: cleanNote,
+        },
+        { actor }
+      );
+    }
+
+    const curIdx = this.#data.supplierDispatches.findIndex((d) => d.id === dispatchId);
+    const now = Date.now();
+    const updated = {
+      ...this.#data.supplierDispatches[curIdx],
+      status: 'checked',
+      receivedAt: prev.receivedAt || parsedRec.iso,
+      checkedAt: parsedRec.iso,
+      checkedBy: cleanText(actor, 60),
+      checkResult: {
+        ok: Boolean(ok && !qtyMismatch),
+        qtyMismatch: Boolean(qtyMismatch),
+        discrepancyNote: cleanNote,
+        checkedAt: parsedRec.iso,
+        checkedBy: cleanText(actor, 60),
+        deliveryId: createdDelivery?.id || null,
+      },
+      version: (this.#data.supplierDispatches[curIdx].version || 0) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.supplierDispatches[curIdx] = updated;
+
+    this.#pushUndo('دریافت و کنترل لیست ارسال تأمین‌کننده', () => {
+      const i = this.#data.supplierDispatches.findIndex((d) => d.id === updated.id);
+      if (i >= 0) this.#data.supplierDispatches[i] = prevCopy;
+      this.#data.supplierDeliveries = prevDeliveriesCopy;
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'receive_and_check',
+      entity: 'supplierDispatch',
+      entityId: updated.id,
+      before: { status: prevCopy.status },
+      after: { status: updated.status, checkResult: updated.checkResult },
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return { dispatch: updated, delivery: createdDelivery };
+  }
+
+  softDeleteSupplierDispatch(dispatchId, { reason = '', actor = 'کاربر' } = {}) {
+    if (!Array.isArray(this.#data.supplierDispatches)) return;
+    const idx = this.#data.supplierDispatches.findIndex((d) => d.id === dispatchId && !d.deletedAt);
+    if (idx < 0) return;
+    const prevCopy = JSON.parse(JSON.stringify(this.#data.supplierDispatches[idx]));
+    const now = Date.now();
+    this.#data.supplierDispatches[idx] = {
+      ...prevCopy,
+      status: 'cancelled',
+      deletedAt: now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#pushUndo('حذف لیست ارسال تأمین‌کننده', () => {
+      const i = this.#data.supplierDispatches.findIndex((d) => d.id === prevCopy.id);
+      if (i >= 0) this.#data.supplierDispatches[i] = prevCopy;
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'soft_delete',
+      entity: 'supplierDispatch',
+      entityId: prevCopy.id,
+      before: prevCopy,
+      after: { deletedAt: now, reason: cleanText(reason, 180) },
+    });
+    this.#persist(this.#data);
+    this.#emit();
+  }
+
+  saveDiscountBatch(input, { expectedVersion = null, actor = 'کاربر' } = {}) {
+    const check = Validator.validateDiscountBatch(input);
+    if (!check.ok) throw new Error(check.error);
+    if (input.fromDate) this.assertPeriodOpen(input.fromDate);
+    if (!Array.isArray(this.#data.discountBatches)) this.#data.discountBatches = [];
+    const idx = input.id ? this.#data.discountBatches.findIndex((b) => b.id === input.id) : -1;
+    const prev = idx >= 0 ? this.#data.discountBatches[idx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('این دسته تخفیف همزمان در جای دیگری ویرایش شده است.');
+    }
+    const now = Date.now();
+    const rec = {
+      id: prev?.id || newUuid(),
+      platform: check.value.platform,
+      mode: input.mode === 'by_ref' ? 'by_ref' : 'bulk',
+      fromDate: input.fromDate ? Dates.parseJalali(input.fromDate).iso : '',
+      toDate: input.toDate ? Dates.parseJalali(input.toDate).iso : '',
+      totalAmount: check.value.totalAmount,
+      splitMode: ['proportional', 'equal', 'selected'].includes(input.splitMode) ? input.splitMode : 'proportional',
+      adjustments: Array.isArray(input.adjustments) ? input.adjustments : [],
+      status: input.status === 'applied' ? 'applied' : (prev?.status || 'draft'),
+      reason: cleanText(input.reason ?? prev?.reason ?? '', 220),
+      signature: cleanText(input.signature ?? prev?.signature ?? '', 400),
+      version: (prev?.version || 0) + 1,
+      createdAt: prev?.createdAt || now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    };
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    if (idx >= 0) this.#data.discountBatches[idx] = rec;
+    else this.#data.discountBatches.unshift(rec);
+    this.#pushUndo('ثبت دسته تخفیف پلتفرم', () => {
+      const i = this.#data.discountBatches.findIndex((b) => b.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.discountBatches[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.discountBatches.splice(i, 1);
+    });
+    this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'discountBatch', entityId: rec.id, before: prevCopy, after: rec });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  /**
+   * تأیید و اعمال قطعی دسته تخفیف پلتفرم (گام ۹):
+   * - بررسی مجوز و جلوگیری از اعمال دوباره همان دسته یا همان امضا
+   * - کنترل قفل ماه بسته (مسدود یا تعدیل ماه جاری با تاریخ باز، یا بازکردن با acc.unlock)
+   * - درج سهم هر سفارش روی orderFin (بدون تغییر مبلغ اصلی فروش) و نگهداری بستانکاری برای سفارش‌های تسویه‌شده
+   * - قابلیت Undo کامل و لاگ ممیزی فقط‌افزودنی
+   */
+  applyDiscountBatch(
+    previewOrInput,
+    { role = null, reason = '', closedPeriodMode = 'block', adjustmentDate = '', actor = 'کاربر', orders = null } = {}
+  ) {
+    if (role && !role.isAdmin && !hasPermission(role, 'acc.edit') && !hasPermission(role, 'acc.settle')) {
+      throw new Error('شما مجوز ثبت یا اعمال تخفیف پلتفرم را ندارید.');
+    }
+    const cleanReason = cleanText(reason || previewOrInput?.reason || '', 220);
+    if (cleanReason.length < 3) {
+      throw new Error('ثبت دلیل/توضیح برای اعمال دسته تخفیف پلتفرم الزامی است.');
+    }
+    const adjustments = Array.isArray(previewOrInput?.adjustments) ? previewOrInput.adjustments : [];
+    if (!adjustments.length) {
+      throw new Error('هیچ ردیف تعدیلی برای اعمال وجود ندارد.');
+    }
+
+    const totalSum = adjustments.reduce((s, a) => s + Money.roundMoney(a?.amount || 0), 0);
+    const check = Validator.validateDiscountBatch({
+      platform: previewOrInput.platform,
+      totalAmount: totalSum,
+      fromDate: previewOrInput.fromDate || '',
+      toDate: previewOrInput.toDate || '',
+      adjustments,
+    });
+    if (!check.ok) throw new Error(check.error);
+
+    if (!Array.isArray(this.#data.discountBatches)) this.#data.discountBatches = [];
+
+    // جلوگیری از اعمال دوباره همان دسته (بر اساس id یا امضای محتوا)
+    if (previewOrInput.id) {
+      const existingById = this.#data.discountBatches.find((b) => b && !b.deletedAt && b.id === previewOrInput.id);
+      if (existingById && existingById.status === 'applied') {
+        throw new Error('این دسته تخفیف قبلاً اعمال شده است و امکان اعمال مجدد آن وجود ندارد.');
+      }
+    }
+
+    const sig = cleanText(
+      previewOrInput.signature ||
+        computeDiscountBatchSignature({
+          platform: check.value.platform,
+          mode: previewOrInput.mode || 'bulk',
+          fromDate: previewOrInput.fromDate || '',
+          toDate: previewOrInput.toDate || '',
+          adjustments,
+        }),
+      400
+    );
+    const duplicateApplied = this.#data.discountBatches.find(
+      (b) => b && !b.deletedAt && b.status === 'applied' && b.signature && b.signature === sig
+    );
+    if (duplicateApplied) {
+      throw new Error('این دسته تخفیف دقیقاً با همین سفارش‌ها و مبالغ قبلاً اعمال شده است.');
+    }
+
+    // بررسی قفل دوره ماه‌ها
+    const orderById = new Map((orders || []).map((o) => [o.id, o]));
+    const closedMonths = new Set();
+    let latestOrderDate = previewOrInput.toDate || '';
+    for (const adj of adjustments) {
+      const ordDate = adj.orderDate || orderById.get(adj.orderId)?.date || previewOrInput.toDate || previewOrInput.fromDate || '';
+      if (ordDate && (!latestOrderDate || ordDate > latestOrderDate)) latestOrderDate = ordDate;
+      if (ordDate && this.isPeriodClosed(ordDate)) {
+        const p = Dates.parseJalali(ordDate);
+        if (p?.ym) closedMonths.add(p.ym);
+      }
+    }
+
+    let isPriorPeriodAdjustment = false;
+    let effectiveAdjDate = '';
+    if (closedMonths.size > 0) {
+      if (closedPeriodMode === 'current_month_adjustment') {
+        const rawAdjDate = adjustmentDate || previewOrInput.adjustmentDate || toJalaliISO();
+        const parsedAdj = Dates.parseJalali(rawAdjDate);
+        if (!parsedAdj) throw new Error('تاریخ تعدیل ماه جاری معتبر نیست.');
+        this.assertPeriodOpen(parsedAdj.iso);
+        isPriorPeriodAdjustment = true;
+        effectiveAdjDate = parsedAdj.iso;
+      } else {
+        throw new Error(
+          `ماه بسته است (${Array.from(closedMonths).map((m) => faNumber(m)).join('، ')})؛ برای اعمال یا ابتدا دوره را با مجوز سرپرست (acc.unlock) باز کنید یا گزینه «ثبت به‌عنوان تعدیل ماه جاری» را انتخاب نمایید.`
+        );
+      }
+    } else if (previewOrInput.toDate) {
+      this.assertPeriodOpen(previewOrInput.toDate);
+    }
+
+    const now = Date.now();
+    const todayIso = toJalaliISO();
+    const effectiveDate = isPriorPeriodAdjustment ? effectiveAdjDate : (latestOrderDate || todayIso);
+    const prevFinMapCopy = JSON.parse(JSON.stringify(this.#data.orderFin || {}));
+    const prevBatchesCopy = JSON.parse(JSON.stringify(this.#data.discountBatches || []));
+
+    const existingIdx = previewOrInput.id ? this.#data.discountBatches.findIndex((b) => b.id === previewOrInput.id) : -1;
+    const prevBatch = existingIdx >= 0 ? this.#data.discountBatches[existingIdx] : null;
+    const batchId = prevBatch?.id || newUuid();
+
+    let settledCreditTotal = 0;
+    const normalizedAdjustments = adjustments.map((a) => {
+      const oid = cleanText(a.orderId, 80);
+      const amt = Money.roundMoney(a.amount || 0);
+      const existingFin = this.#data.orderFin?.[oid] || null;
+      const isSettled = Boolean(a.settledAtApply || a.isSettled || existingFin?.settleStatus === 'settled');
+      if (isSettled) settledCreditTotal += amt;
+
+      const ord = orderById.get(oid) || null;
+      const baseFin = normalizeOrderFinV6(oid, existingFin || { buy: 0, payChannel: check.value.platform }, ord);
+      if (isPriorPeriodAdjustment) {
+        baseFin.priorPeriodDiscount = Math.max(0, Money.roundMoney(baseFin.priorPeriodDiscount || 0)) + amt;
+      } else {
+        baseFin.platformDiscount = Math.max(0, Money.roundMoney(baseFin.platformDiscount || 0)) + amt;
+      }
+      baseFin.discountBatchIds = Array.from(new Set([...(baseFin.discountBatchIds || []), batchId]));
+      baseFin.version = (existingFin?.version || 0) + 1;
+      baseFin.updatedAt = now;
+      baseFin.updatedBy = cleanText(actor, 60);
+      this.#data.orderFin[oid] = baseFin;
+
+      return {
+        orderId: oid,
+        code: cleanText(a.code || ord?.code || '', 40),
+        ref: cleanText(a.ref || baseFin.platformOrderRef || '', 80),
+        amount: amt,
+        orderDate: cleanText(a.orderDate || ord?.date || '', 20),
+        settledAtApply: isSettled,
+        settlementCreditAmount: isSettled ? amt : 0,
+      };
+    });
+
+    const rec = {
+      id: batchId,
+      platform: check.value.platform,
+      mode: previewOrInput.mode === 'by_ref' ? 'by_ref' : 'bulk',
+      fromDate: previewOrInput.fromDate ? Dates.parseJalali(previewOrInput.fromDate)?.iso || '' : '',
+      toDate: previewOrInput.toDate ? Dates.parseJalali(previewOrInput.toDate)?.iso || '' : '',
+      totalAmount: totalSum,
+      settledCreditTotal,
+      splitMode: ['proportional', 'equal', 'selected'].includes(previewOrInput.splitMode)
+        ? previewOrInput.splitMode
+        : 'proportional',
+      adjustments: normalizedAdjustments,
+      status: 'applied',
+      reason: cleanReason,
+      signature: sig,
+      isPriorPeriodAdjustment,
+      adjustmentDate: effectiveAdjDate,
+      adjustmentYm: effectiveAdjDate ? effectiveAdjDate.slice(0, 7) : '',
+      closedSourceMonths: Array.from(closedMonths),
+      effectiveDate,
+      appliedDate: todayIso,
+      appliedAt: now,
+      appliedBy: cleanText(actor, 60),
+      version: (prevBatch?.version || 0) + 1,
+      createdAt: prevBatch?.createdAt || now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    };
+
+    if (existingIdx >= 0) this.#data.discountBatches[existingIdx] = rec;
+    else this.#data.discountBatches.unshift(rec);
+
+    this.#pushUndo('اعمال دسته تخفیف پلتفرم', () => {
+      this.#data.orderFin = prevFinMapCopy;
+      this.#data.discountBatches = prevBatchesCopy;
+    });
+
+    this.#appendAudit({
+      by: actor,
+      action: 'apply_discount_batch',
+      entity: 'discountBatch',
+      entityId: rec.id,
+      before: prevBatch || null,
+      after: rec,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  /** لغو/بازگردانی کامل یک دسته تخفیف پلتفرم اعمال‌شده (Undo دائمی با لاگ ممیزی) */
+  revertDiscountBatch(batchId, { role = null, reason = '', actor = 'کاربر' } = {}) {
+    if (role && !role.isAdmin && !hasPermission(role, 'acc.edit') && !hasPermission(role, 'acc.settle')) {
+      throw new Error('شما مجوز لغو دسته تخفیف پلتفرم را ندارید.');
+    }
+    const idx = (this.#data.discountBatches || []).findIndex((b) => b && !b.deletedAt && b.id === batchId);
+    if (idx < 0) throw new Error('دسته تخفیف مورد نظر یافت نشد.');
+    const prev = this.#data.discountBatches[idx];
+    if (prev.status !== 'applied') {
+      throw new Error('این دسته تخفیف در حال حاضر در وضعیت اعمال‌شده نیست.');
+    }
+    if (prev.effectiveDate && this.isPeriodClosed(prev.effectiveDate)) {
+      throw new Error('دوره مربوط به سند این تخفیف بسته است و امکان لغو مستقیم آن وجود ندارد.');
+    }
+
+    const now = Date.now();
+    const prevFinMapCopy = JSON.parse(JSON.stringify(this.#data.orderFin || {}));
+    const prevBatchCopy = JSON.parse(JSON.stringify(prev));
+
+    for (const adj of prev.adjustments || []) {
+      const fin = this.#data.orderFin?.[adj.orderId];
+      if (!fin) continue;
+      const amt = Money.roundMoney(adj.amount || 0);
+      if (prev.isPriorPeriodAdjustment) {
+        fin.priorPeriodDiscount = Math.max(0, Money.roundMoney(fin.priorPeriodDiscount || 0) - amt);
+      } else {
+        fin.platformDiscount = Math.max(0, Money.roundMoney(fin.platformDiscount || 0) - amt);
+      }
+      fin.discountBatchIds = (fin.discountBatchIds || []).filter((id) => id !== prev.id);
+      fin.version = (fin.version || 0) + 1;
+      fin.updatedAt = now;
+      fin.updatedBy = cleanText(actor, 60);
+    }
+
+    const updated = {
+      ...prev,
+      status: 'reverted',
+      revertReason: cleanText(reason || 'لغو توسط کاربر', 200),
+      revertedAt: now,
+      revertedBy: cleanText(actor, 60),
+      version: (prev.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.discountBatches[idx] = updated;
+
+    this.#pushUndo('بازگردانی لغو دسته تخفیف پلتفرم', () => {
+      this.#data.orderFin = prevFinMapCopy;
+      const i = this.#data.discountBatches.findIndex((b) => b.id === prevBatchCopy.id);
+      if (i >= 0) this.#data.discountBatches[i] = prevBatchCopy;
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'revert_discount_batch',
+      entity: 'discountBatch',
+      entityId: updated.id,
+      before: prevBatchCopy,
+      after: updated,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return updated;
+  }
+
+  /** ذخیره برنامه اقساط روی orderFin (با اعتبارسنجی تاریخ شمسی و عدم تجاوز از مانده سفارش) */
+  saveOrderInstallments(orderId, orderDate, installments = [], { order = null, om = null, actor = 'کاربر' } = {}) {
+    if (!orderId) throw new Error('شناسه سفارش الزامی است.');
+    const list = Array.isArray(installments) ? installments : [];
+    const normalized = list.map((inst, idx) => {
+      const pDue = parseStrictJalali(inst?.dueDate);
+      if (!pDue) throw new Error(`تاریخ سررسید قسط ${faNumber(idx + 1)} معتبر نیست.`);
+      const amtCheck = validateStrictIntToman(inst?.amount, { allowZero: false, fieldLabel: `مبلغ قسط ${faNumber(idx + 1)}` });
+      if (!amtCheck.ok) throw new Error(amtCheck.error);
+      const paidAmt = Math.min(amtCheck.value, Math.max(0, Money.roundMoney(inst?.paidAmount ?? (inst?.status === 'paid' ? amtCheck.value : 0))));
+      return {
+        id: cleanText(inst?.id || `inst_${idx + 1}`, 60),
+        dueDate: pDue.iso,
+        amount: amtCheck.value,
+        paidAmount: paidAmt,
+        status: paidAmt >= amtCheck.value ? 'paid' : (paidAmt > 0 ? 'partial' : (['pending', 'late', 'paid', 'partial', 'cancelled'].includes(inst?.status) ? inst.status : 'pending')),
+        paidAt: cleanText(inst?.paidAt || '', 20),
+        cashTxnId: cleanText(inst?.cashTxnId || '', 80),
+        note: cleanText(inst?.note || '', 160),
+      };
+    });
+
+    if (order) {
+      const payCheck = calculateOrderPaymentStatus(order, om || {}, { ...(this.#data.orderFin?.[orderId] || {}), installments: [] });
+      const totalPlanned = normalized.reduce((s, it) => s + it.amount, 0);
+      if (payCheck.payable > 0 && totalPlanned + payCheck.deposit > payCheck.payable) {
+        throw new Error('مجموع اقساط و بیعانه نمی‌تواند بیشتر از مبلغ قابل پرداخت سفارش باشد.');
+      }
+    }
+
+    const prev = this.#data.orderFin[orderId] || null;
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    const base = normalizeOrderFinV6(orderId, prev || { buy: 0 }, order);
+    const next = {
+      ...base,
+      installments: normalized,
+      version: (prev?.version || 0) + 1,
+      updatedAt: Date.now(),
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.orderFin[orderId] = next;
+
+    this.#pushUndo('ذخیره برنامه اقساط سفارش', () => {
+      if (prevCopy) this.#data.orderFin[orderId] = prevCopy;
+      else delete this.#data.orderFin[orderId];
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'save_installments',
+      entity: 'orderFin',
+      entityId: orderId,
+      before: prevCopy?.installments || [],
+      after: normalized,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return next;
+  }
+
+  /**
+   * ثبت دریافت کامل یا جزئی یک قسط سفارش:
+   * - ایجاد تراکنش نقدی ورودی (cashTxn) با منبع installment
+   * - پشتیبانی از پرداخت جزئی قسط (به‌روزرسانی paidAmount و حفظ مانده)
+   * - همگام‌سازی خودکار یادآور قسط در صورت تسویه کامل قسط
+   */
+  recordInstallmentPayment(
+    orderId,
+    installmentId,
+    { amount, accountId = '', paidAt = toJalaliISO(), receiptImageId = '', receiptText = '', note = '', order = null, actor = 'کاربر' } = {}
+  ) {
+    const fin = this.#data.orderFin?.[orderId];
+    if (!fin || !Array.isArray(fin.installments)) {
+      throw new Error('برنامه اقساط برای این سفارش یافت نشد.');
+    }
+    const instIdx = fin.installments.findIndex((x) => x.id === installmentId);
+    if (instIdx < 0) throw new Error('قسط مورد نظر یافت نشد.');
+
+    const inst = fin.installments[instIdx];
+    const totalAmt = Math.max(0, Money.roundMoney(inst.amount || 0));
+    const alreadyPaid = Math.max(0, Money.roundMoney(inst.paidAmount ?? (inst.status === 'paid' ? totalAmt : 0)));
+    const remainingInst = Math.max(0, totalAmt - alreadyPaid);
+    if (remainingInst <= 0 || inst.status === 'paid') {
+      throw new Error('این قسط قبلاً به‌طور کامل پرداخت شده است.');
+    }
+
+    const pDate = parseStrictJalali(paidAt || toJalaliISO());
+    if (!pDate) throw new Error('تاریخ دریافت قسط معتبر نیست.');
+    this.assertPeriodOpen(pDate.iso);
+
+    const amtCheck = validateStrictIntToman(amount ?? remainingInst, { allowZero: false, fieldLabel: 'مبلغ دریافتی قسط' });
+    if (!amtCheck.ok) throw new Error(amtCheck.error);
+    if (amtCheck.value > remainingInst) {
+      throw new Error(`مبلغ دریافتی نمی‌تواند بیشتر از مانده این قسط (${formatToman(remainingInst)}) باشد.`);
+    }
+
+    const targetAccId = cleanText(accountId || resolveChannelAccountId(this.#data, 'cash') || resolveDefaultAccountId(this.#data), 60);
+    if (!targetAccId) throw new Error('حساب مقصد واریز قسط مشخص نیست.');
+
+    const now = Date.now();
+    const prevFinCopy = JSON.parse(JSON.stringify(fin));
+    const prevTxnsCopy = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
+    const prevRemsCopy = JSON.parse(JSON.stringify(this.#data.reminders || []));
+
+    const paymentSeq = (Array.isArray(inst.paymentHistory) ? inst.paymentHistory.length : 0) + 1;
+    const txnRes = upsertIdempotentCashTxn(this.#data.cashTxns, {
+      accountId: targetAccId,
+      direction: 'in',
+      amount: amtCheck.value,
+      date: pDate.iso,
+      source: { type: 'installment', id: `${orderId}:${installmentId}:${paymentSeq}` },
+      note: cleanText(note || `دریافت قسط سفارش #${order?.code || orderId}`, 220),
+      receiptImageId: cleanText(receiptImageId || '', 120),
+      receiptText: cleanText(receiptText || '', 400),
+      status: 'confirmed',
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    });
+    this.#data.cashTxns = txnRes.list;
+
+    const newPaidAmt = alreadyPaid + amtCheck.value;
+    const isFullyPaid = newPaidAmt >= totalAmt;
+    const updatedInst = {
+      ...inst,
+      paidAmount: newPaidAmt,
+      status: isFullyPaid ? 'paid' : 'partial',
+      paidAt: pDate.iso,
+      cashTxnId: txnRes.record.id,
+      accountId: targetAccId,
+      receiptImageId: cleanText(receiptImageId || inst.receiptImageId || '', 120),
+      receiptText: cleanText(receiptText || inst.receiptText || '', 400),
+      note: cleanText(note || inst.note || '', 160),
+      paymentHistory: [
+        ...(Array.isArray(inst.paymentHistory) ? inst.paymentHistory : []),
+        { amount: amtCheck.value, date: pDate.iso, accountId: targetAccId, cashTxnId: txnRes.record.id, at: now, by: actor },
+      ],
+    };
+
+    const nextInstallments = [...fin.installments];
+    nextInstallments[instIdx] = updatedInst;
+    this.#data.orderFin[orderId] = {
+      ...fin,
+      installments: nextInstallments,
+      version: (fin.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+
+    if (isFullyPaid) {
+      const autoId = `auto_inst_${orderId}_${installmentId}`;
+      if (!Array.isArray(this.#data.reminders)) this.#data.reminders = [];
+      const rIdx = this.#data.reminders.findIndex((r) => r && (r.sourceAutoId === autoId || r.id === autoId));
+      if (rIdx >= 0) {
+        this.#data.reminders[rIdx] = {
+          ...this.#data.reminders[rIdx],
+          status: 'done',
+          doneAt: now,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+        };
+      } else {
+        this.#data.reminders.unshift({
+          id: newUuid(),
+          sourceAutoId: autoId,
+          type: 'installment',
+          refType: 'order_installment',
+          refId: `${orderId}:${installmentId}`,
+          title: `قسط سفارش #${order?.code || orderId}`,
+          dueAt: inst.dueDate,
+          status: 'done',
+          doneAt: now,
+          createdBy: cleanText(actor, 60),
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+          deletedAt: null,
+        });
+      }
+    }
+
+    this.#pushUndo('ثبت دریافت قسط مشتری', () => {
+      this.#data.orderFin[orderId] = prevFinCopy;
+      this.#data.cashTxns = prevTxnsCopy;
+      this.#data.reminders = prevRemsCopy;
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'record_installment_payment',
+      entity: 'orderFin',
+      entityId: `${orderId}:${installmentId}`,
+      before: inst,
+      after: updatedInst,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return { installment: updatedInst, cashTxn: txnRes.record };
+  }
+
+  saveReminder(input, { expectedVersion = null, actor = 'کاربر' } = {}) {
+    const check = Validator.validateReminder(input);
+    if (!check.ok) throw new Error(check.error);
+    if (!Array.isArray(this.#data.reminders)) this.#data.reminders = [];
+    const autoId = cleanText(input.sourceAutoId || (String(input.id || '').startsWith('auto_') ? input.id : ''), 100);
+    const idx = input.id
+      ? this.#data.reminders.findIndex((r) => r.id === input.id || (autoId && r.sourceAutoId === autoId))
+      : autoId
+        ? this.#data.reminders.findIndex((r) => r.sourceAutoId === autoId)
+        : -1;
+    const prev = idx >= 0 ? this.#data.reminders[idx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('این یادآور همزمان در جای دیگری ویرایش شده است.');
+    }
+    const now = Date.now();
+    const rec = {
+      id: prev?.id || newUuid(),
+      sourceAutoId: autoId || prev?.sourceAutoId || '',
+      type: check.value.type,
+      refType: cleanText(input.refType ?? prev?.refType ?? '', 40),
+      refId: cleanText(input.refId ?? prev?.refId ?? '', 80),
+      orderId: cleanText(input.orderId ?? prev?.orderId ?? '', 80),
+      orderCode: cleanText(input.orderCode ?? prev?.orderCode ?? '', 40),
+      customerName: cleanText(input.customerName ?? prev?.customerName ?? '', 80),
+      customerPhone: cleanText(input.customerPhone ?? prev?.customerPhone ?? '', 30),
+      title: check.value.title,
+      detail: cleanText(input.detail ?? prev?.detail ?? '', 300),
+      dueAt: check.value.dueAt,
+      remindBeforeDays: Array.isArray(input.remindBeforeDays) ? input.remindBeforeDays.map((d) => Math.max(0, Math.trunc(Number(d) || 0))) : (prev?.remindBeforeDays || [0]),
+      status: ['open', 'done', 'snoozed', 'cancelled'].includes(input.status) ? input.status : (prev?.status || 'open'),
+      assigneeId: cleanText(input.assigneeId ?? prev?.assigneeId ?? '', 80),
+      createdBy: prev?.createdBy || cleanText(actor, 60),
+      snoozedUntil: cleanText(input.snoozedUntil ?? prev?.snoozedUntil ?? '', 30),
+      note: cleanText(input.note ?? prev?.note ?? '', 300),
+      followUps: Array.isArray(input.followUps) ? input.followUps : (Array.isArray(prev?.followUps) ? prev.followUps : []),
+      version: (prev?.version || 0) + 1,
+      createdAt: prev?.createdAt || now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    };
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    if (idx >= 0) this.#data.reminders[idx] = rec;
+    else this.#data.reminders.unshift(rec);
+    this.#pushUndo('ثبت یادآور مالی', () => {
+      const i = this.#data.reminders.findIndex((r) => r.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.reminders[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.reminders.splice(i, 1);
+    });
+    this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'reminder', entityId: rec.id, before: prevCopy, after: rec });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  snoozeReminder(remPayload, snoozeDaysOrDate, { todayIso = toJalaliISO(), actor = 'کاربر' } = {}) {
+    if (!remPayload) throw new Error('اطلاعات یادآور نامعتبر است.');
+    let untilIso = '';
+    if (typeof snoozeDaysOrDate === 'number') {
+      untilIso = addJalaliDaysExact(todayIso, Math.max(1, Math.trunc(snoozeDaysOrDate)));
+    } else {
+      const parsed = parseStrictJalali(snoozeDaysOrDate);
+      if (!parsed) throw new Error('تاریخ تعویق معتبر نیست.');
+      untilIso = parsed.iso;
+    }
+    return this.saveReminder(
+      {
+        ...remPayload,
+        id: remPayload.persistedId || (String(remPayload.id || '').startsWith('auto_') ? '' : remPayload.id),
+        sourceAutoId: remPayload.sourceAuto ? remPayload.id : remPayload.sourceAutoId,
+        status: 'snoozed',
+        snoozedUntil: untilIso,
+      },
+      { actor }
+    );
+  }
+
+  completeReminder(remPayload, { note = '', actor = 'کاربر' } = {}) {
+    if (!remPayload) throw new Error('اطلاعات یادآور نامعتبر است.');
+    return this.saveReminder(
+      {
+        ...remPayload,
+        id: remPayload.persistedId || (String(remPayload.id || '').startsWith('auto_') ? '' : remPayload.id),
+        sourceAutoId: remPayload.sourceAuto ? remPayload.id : remPayload.sourceAutoId,
+        status: 'done',
+        note: cleanText(note || remPayload.note || '', 300),
+      },
+      { actor }
+    );
+  }
+
+  cancelReminder(remPayload, { reason = '', actor = 'کاربر' } = {}) {
+    if (!remPayload) throw new Error('اطلاعات یادآور نامعتبر است.');
+    return this.saveReminder(
+      {
+        ...remPayload,
+        id: remPayload.persistedId || (String(remPayload.id || '').startsWith('auto_') ? '' : remPayload.id),
+        sourceAutoId: remPayload.sourceAuto ? remPayload.id : remPayload.sourceAutoId,
+        status: 'cancelled',
+        note: cleanText(reason || remPayload.note || '', 300),
+      },
+      { actor }
+    );
+  }
+
+  recordReminderFollowUp(remPayload, { note = '', result = '', nextDate = '', actor = 'کاربر' } = {}) {
+    if (!remPayload) throw new Error('اطلاعات یادآور نامعتبر است.');
+    const cleanNote = cleanText(note, 300);
+    if (!cleanNote) throw new Error('ثبت یادداشت پیگیری الزامی است.');
+    const entry = {
+      id: newUuid(),
+      at: Date.now(),
+      date: toJalaliISO(),
+      by: cleanText(actor, 60),
+      result: cleanText(result || 'پیگیری انجام شد', 60),
+      note: cleanNote,
+    };
+    const nextFollowUps = [entry, ...(Array.isArray(remPayload.followUps) ? remPayload.followUps : [])];
+    const nextDue = nextDate && parseStrictJalali(nextDate) ? parseStrictJalali(nextDate).iso : remPayload.dueAt;
+    return this.saveReminder(
+      {
+        ...remPayload,
+        id: remPayload.persistedId || (String(remPayload.id || '').startsWith('auto_') ? '' : remPayload.id),
+        sourceAutoId: remPayload.sourceAuto ? remPayload.id : remPayload.sourceAutoId,
+        dueAt: nextDue,
+        status: nextDate ? 'snoozed' : remPayload.status === 'snoozed' ? 'snoozed' : 'open',
+        snoozedUntil: nextDate ? nextDue : remPayload.snoozedUntil || '',
+        note: cleanNote,
+        followUps: nextFollowUps,
+      },
+      { actor }
+    );
+  }
+
+  saveDelegation(input, { expectedVersion = null, actor = 'کاربر' } = {}) {
+    const check = Validator.validateDelegation(input);
+    if (!check.ok) throw new Error(check.error);
+    if (!Array.isArray(this.#data.delegations)) this.#data.delegations = [];
+    const idx = input.id ? this.#data.delegations.findIndex((d) => d.id === input.id) : -1;
+    const prev = idx >= 0 ? this.#data.delegations[idx] : null;
+    if (expectedVersion !== null && prev && prev.version !== expectedVersion) {
+      throw new ConflictError('این واگذاری همزمان در جای دیگری ویرایش شده است.');
+    }
+    const now = Date.now();
+    const rec = {
+      id: prev?.id || newUuid(),
+      taskId: cleanText(input.taskId ?? prev?.taskId ?? '', 80),
+      title: cleanText(input.title ?? prev?.title ?? '', 160),
+      note: cleanText(input.note ?? prev?.note ?? '', 300),
+      dueDate: cleanText(input.dueDate ?? prev?.dueDate ?? '', 20),
+      assigneeId: check.value.assigneeId,
+      assigneeName: cleanText(input.assigneeName ?? prev?.assigneeName ?? check.value.assigneeId, 80),
+      assigneeEmail: cleanText(input.assigneeEmail ?? prev?.assigneeEmail ?? '', 120),
+      grantedBy: cleanText(input.grantedBy ?? prev?.grantedBy ?? actor, 80),
+      orderId: cleanText(input.orderId ?? prev?.orderId ?? '', 80),
+      installmentId: cleanText(input.installmentId ?? prev?.installmentId ?? '', 80),
+      reminderId: cleanText(input.reminderId ?? prev?.reminderId ?? '', 80),
+      supplierId: cleanText(input.supplierId ?? prev?.supplierId ?? '', 80),
+      scope: check.value.scope,
+      expiresAt: Number(input.expiresAt ?? prev?.expiresAt ?? (now + 72 * 3_600_000)) || 0,
+      status: ['pending_approval', 'active', 'revoked', 'expired', 'completed'].includes(input.status)
+        ? input.status
+        : (prev?.status || 'pending_approval'),
+      pendingSubmission: input.pendingSubmission !== undefined ? input.pendingSubmission : (prev?.pendingSubmission || null),
+      approvedBy: cleanText(input.approvedBy ?? prev?.approvedBy ?? '', 80),
+      approvedAt: Number(input.approvedAt ?? prev?.approvedAt ?? 0) || 0,
+      revokedBy: cleanText(input.revokedBy ?? prev?.revokedBy ?? '', 80),
+      revokedAt: Number(input.revokedAt ?? prev?.revokedAt ?? 0) || 0,
+      revokeReason: cleanText(input.revokeReason ?? prev?.revokeReason ?? '', 200),
+      completedAt: Number(input.completedAt ?? prev?.completedAt ?? 0) || 0,
+      resultNote: cleanText(input.resultNote ?? prev?.resultNote ?? '', 300),
+      resultType: cleanText(input.resultType ?? prev?.resultType ?? '', 40),
+      version: (prev?.version || 0) + 1,
+      createdAt: prev?.createdAt || now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      deletedAt: null,
+    };
+    const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
+    if (idx >= 0) this.#data.delegations[idx] = rec;
+    else this.#data.delegations.unshift(rec);
+    this.#pushUndo('ثبت واگذاری کار', () => {
+      const i = this.#data.delegations.findIndex((d) => d.id === rec.id);
+      if (prevCopy && i >= 0) this.#data.delegations[i] = prevCopy;
+      else if (!prevCopy && i >= 0) this.#data.delegations.splice(i, 1);
+    });
+    this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'delegation', entityId: rec.id, before: prevCopy, after: rec });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  createDelegationProposal(input, { roleState = null, actor = 'کاربر', requireApproval = false } = {}) {
+    const now = Date.now();
+    const canAutoActivate = !requireApproval && Boolean(
+      roleState?.isAdmin || roleState?.role === 'admin' || hasPermission(roleState, 'acc.edit') || roleState?.permissions?.includes('*')
+    );
+    const ttlHours = Math.max(1, Math.min(720, Number(input?.ttlHours || 72) || 72));
+    const expiresAt = Number(input?.expiresAt || 0) || (now + ttlHours * 3_600_000);
+    const status = canAutoActivate ? 'active' : 'pending_approval';
+    return this.saveDelegation(
+      {
+        ...input,
+        status,
+        expiresAt,
+        grantedBy: actor,
+        approvedBy: canAutoActivate ? actor : '',
+        approvedAt: canAutoActivate ? now : 0,
+      },
+      { actor }
+    );
+  }
+
+  approveDelegation(delegationId, { roleState = null, actor = 'مدیر', ttlHours = null } = {}) {
+    const canApprove = Boolean(
+      roleState?.isAdmin || roleState?.role === 'admin' || hasPermission(roleState, 'acc.edit') || roleState?.permissions?.includes('*')
+    );
+    if (!canApprove) {
+      throw new Error('فقط مدیر یا حسابدار مجاز به تأیید دسترسی موقت واگذاری است.');
+    }
+    const idx = (this.#data.delegations || []).findIndex((d) => d.id === delegationId && !d.deletedAt);
+    if (idx < 0) throw new Error('واگذاری مورد نظر یافت نشد.');
+    const cur = this.#data.delegations[idx];
+    if (cur.status === 'revoked' || cur.status === 'completed') {
+      throw new Error('امکان تأیید مجدد واگذاری لغوشده یا تکمیل‌شده وجود ندارد.');
+    }
+    const now = Date.now();
+    const nextExp = ttlHours ? now + Math.max(1, Number(ttlHours)) * 3_600_000 : (cur.expiresAt > now ? cur.expiresAt : now + 72 * 3_600_000);
+    return this.saveDelegation(
+      {
+        ...cur,
+        status: 'active',
+        expiresAt: nextExp,
+        approvedBy: actor,
+        approvedAt: now,
+      },
+      { expectedVersion: cur.version, actor }
+    );
+  }
+
+  revokeDelegation(delegationId, { reason = '', roleState = null, actor = 'مدیر' } = {}) {
+    const idx = (this.#data.delegations || []).findIndex((d) => d.id === delegationId && !d.deletedAt);
+    if (idx < 0) throw new Error('واگذاری مورد نظر یافت نشد.');
+    const cur = this.#data.delegations[idx];
+    const canRevoke = Boolean(
+      !roleState ||
+      roleState?.isAdmin ||
+      roleState?.role === 'admin' ||
+      hasPermission(roleState, 'acc.edit') ||
+      roleState?.permissions?.includes('*') ||
+      normalizeIdentityToken(cur.grantedBy) === normalizeIdentityToken(actor)
+    );
+    if (!canRevoke) {
+      throw new Error('شما مجوز لغو این واگذاری را ندارید.');
+    }
+    const now = Date.now();
+    const prevCopy = JSON.parse(JSON.stringify(cur));
+    const next = {
+      ...cur,
+      status: 'revoked',
+      revokedBy: cleanText(actor, 80),
+      revokedAt: now,
+      revokeReason: cleanText(reason || 'لغو دستی', 200),
+      version: (cur.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.delegations[idx] = next;
+    this.#appendAudit({ by: actor, action: 'revoke_delegation', entity: 'delegation', entityId: next.id, before: prevCopy, after: next });
+    this.#persist(this.#data);
+    this.#emit();
+    return next;
+  }
+
+  expireDueDelegations({ now = Date.now(), actor = 'سیستم' } = {}) {
+    if (!Array.isArray(this.#data.delegations) || !this.#data.delegations.length) return 0;
+    let changed = 0;
+    for (let i = 0; i < this.#data.delegations.length; i += 1) {
+      const d = this.#data.delegations[i];
+      if (!d || d.deletedAt) continue;
+      if ((d.status === 'active' || d.status === 'pending_approval') && Number(d.expiresAt || 0) > 0 && Number(d.expiresAt) <= now) {
+        const prevCopy = JSON.parse(JSON.stringify(d));
+        const next = {
+          ...d,
+          status: 'expired',
+          version: (d.version || 0) + 1,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+        };
+        this.#data.delegations[i] = next;
+        this.#appendAudit({ by: actor, action: 'expire_delegation', entity: 'delegation', entityId: next.id, before: prevCopy, after: next });
+        changed += 1;
+      }
+    }
+    if (changed > 0) {
+      this.#persist(this.#data);
+      this.#emit();
+    }
+    return changed;
+  }
+
+  getScopedRecordForDelegation(delegationId, { roleState = null, actorUser = null, orders = [], now = Date.now() } = {}) {
+    const d = (this.#data.delegations || []).find((x) => x.id === delegationId && !x.deletedAt);
+    if (!d) throw new Error('واگذاری مورد نظر یافت نشد.');
+    const refType = String(d.scope?.refType || '');
+    const refId = String(d.scope?.refId || '');
+    const scopeActions = Array.isArray(d.scope?.actions) ? d.scope.actions : [];
+    const allowed = scopeActions.some((act) => canDelegated(roleState, d, act, { refType, refId }, { now, actorUser }));
+    if (!allowed) {
+      throw new Error('دسترسی به این رکورد در قالب تفویض کار منقضی، لغو یا خارج از محدوده مجاز است.');
+    }
+
+    let raw = null;
+    if (refType === 'installment' || refType === 'order_installment') {
+      const parts = refId.includes(':') ? refId.split(':') : [d.orderId || '', refId];
+      const targetOrderId = cleanText(d.orderId || parts[0], 80);
+      const targetInstId = cleanText(d.installmentId || parts[1] || refId, 80);
+      const orderObj = (Array.isArray(orders) ? orders : []).find((o) => String(o.id) === targetOrderId) || null;
+      const fin = this.#data.orderFin?.[targetOrderId];
+      const inst = Array.isArray(fin?.installments) ? fin.installments.find((x) => x.id === targetInstId) : null;
+      if (inst) {
+        raw = {
+          ...inst,
+          refType,
+          refId,
+          orderId: targetOrderId,
+          orderCode: orderObj?.oc || orderObj?.code || '',
+          installmentId: inst.id,
+          customerName: orderObj?.customerName || d.title || '',
+          customerPhone: orderObj?.displayPhone || orderObj?.phone || '',
+          title: d.title || `قسط سفارش #${orderObj?.oc || orderObj?.code || targetOrderId}`,
+        };
+      } else if (orderObj) {
+        raw = {
+          id: targetInstId,
+          refType,
+          refId,
+          orderId: targetOrderId,
+          orderCode: orderObj.oc || orderObj.code || '',
+          installmentId: targetInstId,
+          customerName: orderObj.customerName || '',
+          customerPhone: orderObj.displayPhone || orderObj.phone || '',
+          title: d.title || `پیگیری پرداخت سفارش #${orderObj.oc || orderObj.code || targetOrderId}`,
+          amount: Math.max(0, Math.round(Number(orderObj.amount ?? 0))),
+          paidAmount: Math.max(0, Math.round(Number(orderObj.deposit ?? 0))),
+          dueDate: d.dueDate || orderObj.date || '',
+        };
+      }
+    } else if (refType === 'reminder') {
+      raw = (this.#data.reminders || []).find((r) => !r.deletedAt && (r.id === refId || r.sourceAutoId === refId)) || null;
+    } else if (refType === 'order') {
+      raw = (Array.isArray(orders) ? orders : []).find((o) => String(o.id) === refId || String(o.oc || o.code) === refId) || null;
+    } else if (refType === 'supplier_dispatch') {
+      raw = (this.#data.supplierDispatches || []).find((s) => !s.deletedAt && s.id === refId) || null;
+    }
+    if (!raw) throw new Error('رکورد متصل به این واگذاری یافت نشد.');
+    return {
+      delegation: JSON.parse(JSON.stringify(d)),
+      record: sanitizeDelegatedRecordForAssignee(raw, refType),
+    };
+  }
+
+  /**
+   * ثبت نتیجه یا رسید پرداخت توسط همکار روی کار واگذارشده:
+   * هرگز مستقیم روی حساب بانکی، دفتر کل یا مبالغ مالی اصلی نمی‌نویسد؛
+   * خروجی به‌صورت pending_accountant ذخیره می‌شود تا حسابدار تأیید نهایی کند.
+   */
+  submitDelegatedResult(
+    delegationId,
+    payload = {},
+    { roleState = null, actorUser = null, actor = 'همکار', now = Date.now() } = {}
+  ) {
+    const idx = (this.#data.delegations || []).findIndex((d) => d.id === delegationId && !d.deletedAt);
+    if (idx < 0) throw new Error('واگذاری مورد نظر یافت نشد.');
+    const cur = this.#data.delegations[idx];
+    const refType = String(cur.scope?.refType || '');
+    const refId = String(cur.scope?.refId || '');
+    const reqAction = payload.resultType === 'payment_receipt'
+      ? 'record_payment_receipt'
+      : refType === 'supplier_dispatch' && payload.resultType === 'supplier_dispatch'
+        ? 'confirm_supplier_dispatch'
+        : 'record_followup';
+
+    const allowed = canDelegated(roleState, cur, reqAction, { refType, refId }, { now, actorUser });
+    if (!allowed) {
+      throw new Error('این واگذاری منقضی شده یا مجوز ثبت این نتیجه برای شما فعال نیست.');
+    }
+
+    const cleanNote = cleanText(payload.note || '', 300);
+    const amountVal = payload.amount !== undefined && payload.amount !== null && payload.amount !== ''
+      ? Math.max(0, Money.roundMoney(payload.amount))
+      : 0;
+    const receiptImageId = cleanText(payload.receiptImageId || '', 120);
+    const receiptText = cleanText(payload.receiptText || '', 400);
+    if (reqAction === 'record_payment_receipt' && amountVal <= 0 && !receiptImageId && !receiptText) {
+      throw new Error('برای ثبت رسید پرداخت، حداقل مبلغ یا تصویر/کد پیگیری رسید را وارد کنید.');
+    }
+    if (reqAction !== 'record_payment_receipt' && !cleanNote && !receiptImageId) {
+      throw new Error('ثبت شرح نتیجه پیگیری الزامی است.');
+    }
+
+    const paidAtRaw = cleanText(payload.paidAt || toJalaliISO(), 20);
+    const parsedPaid = parseStrictJalali(paidAtRaw);
+    const paidAt = parsedPaid ? parsedPaid.iso : toJalaliISO();
+
+    const prevCopy = JSON.parse(JSON.stringify(cur));
+    const submission = {
+      id: newUuid(),
+      type: cleanText(payload.resultType || (reqAction === 'record_payment_receipt' ? 'payment_receipt' : 'followup'), 40),
+      action: reqAction,
+      amount: amountVal,
+      paidAt,
+      accountHint: cleanText(payload.accountHint || '', 80),
+      receiptImageId,
+      receiptText,
+      note: cleanNote,
+      nextDate: cleanText(payload.nextDate || '', 20),
+      submittedBy: cleanText(actor, 80),
+      submittedAt: now,
+      approvalStatus: 'pending_accountant',
+      reviewedBy: '',
+      reviewedAt: 0,
+      rejectReason: '',
+    };
+
+    const next = {
+      ...cur,
+      pendingSubmission: submission,
+      resultNote: cleanNote,
+      resultType: submission.type,
+      version: (cur.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.delegations[idx] = next;
+    this.#appendAudit({
+      by: actor,
+      action: 'submit_delegated_result',
+      entity: 'delegation',
+      entityId: next.id,
+      before: prevCopy,
+      after: next,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return next;
+  }
+
+  approveDelegatedSubmission(
+    delegationId,
+    { accountId = '', orders = [], roleState = null, actor = 'حسابدار', now = Date.now() } = {}
+  ) {
+    const canApprove = Boolean(
+      !roleState ||
+      roleState?.isAdmin ||
+      roleState?.role === 'admin' ||
+      hasPermission(roleState, 'acc.edit') ||
+      roleState?.permissions?.includes('*')
+    );
+    if (!canApprove) {
+      throw new Error('فقط حسابدار یا مدیر مجاز به تأیید نهایی نتیجه تفویض کار است.');
+    }
+    const idx = (this.#data.delegations || []).findIndex((d) => d.id === delegationId && !d.deletedAt);
+    if (idx < 0) throw new Error('واگذاری مورد نظر یافت نشد.');
+    const cur = this.#data.delegations[idx];
+    const sub = cur.pendingSubmission;
+    if (!sub || sub.approvalStatus !== 'pending_accountant') {
+      throw new Error('رسید یا نتیجه منتظر تأییدی برای این واگذاری وجود ندارد.');
+    }
+
+    const refType = String(cur.scope?.refType || '');
+    const refId = String(cur.scope?.refId || '');
+    let appliedCashTxn = null;
+
+    if ((refType === 'installment' || refType === 'order_installment') && sub.type === 'payment_receipt' && sub.amount > 0) {
+      const parts = refId.includes(':') ? refId.split(':') : [cur.orderId || '', refId];
+      const targetOrderId = cleanText(cur.orderId || parts[0], 80);
+      const targetInstId = cleanText(cur.installmentId || parts[1] || refId, 80);
+      const orderObj = (Array.isArray(orders) ? orders : []).find((o) => String(o.id) === targetOrderId) || null;
+      const fin = this.#data.orderFin?.[targetOrderId];
+      if (fin && Array.isArray(fin.installments) && fin.installments.some((x) => x.id === targetInstId)) {
+        const payRes = this.recordInstallmentPayment(targetOrderId, targetInstId, {
+          amount: sub.amount,
+          accountId: accountId || resolveChannelAccountId(this.#data, 'cash') || resolveDefaultAccountId(this.#data),
+          paidAt: sub.paidAt || toJalaliISO(),
+          receiptImageId: sub.receiptImageId || '',
+          receiptText: sub.receiptText || '',
+          note: `${sub.note || 'تأیید وصول همکار'} (توسط ${sub.submittedBy})`,
+          order: orderObj,
+          actor,
+        });
+        appliedCashTxn = payRes?.cashTxn || null;
+      }
+    } else if (refType === 'reminder') {
+      const rem = (this.#data.reminders || []).find((r) => !r.deletedAt && (r.id === refId || r.sourceAutoId === refId));
+      if (rem) {
+        if (sub.nextDate) {
+          this.recordReminderFollowUp(rem, {
+            note: `${sub.note || 'پیگیری همکار'} (${sub.submittedBy})`,
+            result: 'تأیید حسابدار',
+            nextDate: sub.nextDate,
+            actor,
+          });
+        } else {
+          this.completeReminder(rem, {
+            note: `${sub.note || 'تأیید حسابدار'} (${sub.submittedBy})`,
+            actor,
+          });
+        }
+      }
+    } else if (refType === 'supplier_dispatch' && Array.isArray(this.#data.supplierDispatches)) {
+      const dIdx = this.#data.supplierDispatches.findIndex((s) => !s.deletedAt && s.id === refId);
+      if (dIdx >= 0) {
+        const prevDisp = this.#data.supplierDispatches[dIdx];
+        this.#data.supplierDispatches[dIdx] = {
+          ...prevDisp,
+          note: cleanText(`${prevDisp.note ? `${prevDisp.note} | ` : ''}${sub.note || 'تأیید ارسال'} (${sub.submittedBy})`, 260),
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+        };
+      }
+    }
+
+    const latestIdx = (this.#data.delegations || []).findIndex((d) => d.id === delegationId);
+    const latest = latestIdx >= 0 ? this.#data.delegations[latestIdx] : cur;
+    const prevCopy = JSON.parse(JSON.stringify(latest));
+    const next = {
+      ...latest,
+      status: 'completed',
+      completedAt: now,
+      pendingSubmission: {
+        ...sub,
+        approvalStatus: 'approved',
+        reviewedBy: cleanText(actor, 80),
+        reviewedAt: now,
+        appliedCashTxnId: appliedCashTxn?.id || '',
+      },
+      version: (latest.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.delegations[latestIdx >= 0 ? latestIdx : idx] = next;
+    this.#appendAudit({
+      by: actor,
+      action: 'approve_delegated_submission',
+      entity: 'delegation',
+      entityId: next.id,
+      before: prevCopy,
+      after: next,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return { delegation: next, cashTxn: appliedCashTxn };
+  }
+
+  rejectDelegatedSubmission(delegationId, { reason = '', roleState = null, actor = 'حسابدار', now = Date.now() } = {}) {
+    const canApprove = Boolean(
+      !roleState ||
+      roleState?.isAdmin ||
+      roleState?.role === 'admin' ||
+      hasPermission(roleState, 'acc.edit') ||
+      roleState?.permissions?.includes('*')
+    );
+    if (!canApprove) {
+      throw new Error('فقط حسابدار یا مدیر مجاز به رد نتیجه تفویض کار است.');
+    }
+    const idx = (this.#data.delegations || []).findIndex((d) => d.id === delegationId && !d.deletedAt);
+    if (idx < 0) throw new Error('واگذاری مورد نظر یافت نشد.');
+    const cur = this.#data.delegations[idx];
+    const sub = cur.pendingSubmission;
+    if (!sub || sub.approvalStatus !== 'pending_accountant') {
+      throw new Error('نتیجه منتظر تأییدی برای رد کردن یافت نشد.');
+    }
+    const prevCopy = JSON.parse(JSON.stringify(cur));
+    const next = {
+      ...cur,
+      pendingSubmission: {
+        ...sub,
+        approvalStatus: 'rejected',
+        reviewedBy: cleanText(actor, 80),
+        reviewedAt: now,
+        rejectReason: cleanText(reason || 'نیاز به بررسی مجدد', 200),
+      },
+      version: (cur.version || 0) + 1,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.delegations[idx] = next;
+    this.#appendAudit({
+      by: actor,
+      action: 'reject_delegated_submission',
+      entity: 'delegation',
+      entityId: next.id,
+      before: prevCopy,
+      after: next,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return next;
+  }
+
+  listPendingDelegatedApprovals() {
+    const list = Array.isArray(this.#data.delegations) ? this.#data.delegations : [];
+    const pendingSubmissions = [];
+    const pendingAccessApprovals = [];
+    for (const d of list) {
+      if (!d || d.deletedAt) continue;
+      if (d.status === 'pending_approval') pendingAccessApprovals.push(d);
+      if (d.pendingSubmission?.approvalStatus === 'pending_accountant') pendingSubmissions.push(d);
+    }
+    return { pendingSubmissions, pendingAccessApprovals };
   }
 
   replaceFromVerifiedBackup(verifiedData, actor = 'کاربر') {
@@ -2559,12 +6857,16 @@ class AccountingRepository {
     for (const a of incomingAudit) {
       if (a?.id && !mergedAuditMap.has(a.id)) mergedAuditMap.set(a.id, a);
     }
-    this.#data = {
-      ...createSeedAccountingData(),
-      ...verifiedData,
-      audit: Array.from(mergedAuditMap.values()).sort((a, b) => (b.at || 0) - (a.at || 0)),
-    };
-    this.#appendAudit({ by: actor, action: 'restore_backup', entity: 'accounting', entityId: 'full', before: null, after: { restoredAt: Date.now() } });
+    const migrated = migrateAccData(
+      {
+        ...createSeedAccountingData(),
+        ...verifiedData,
+        audit: Array.from(mergedAuditMap.values()).sort((a, b) => (b.at || 0) - (a.at || 0)),
+      },
+      { defaultSettings: createDefaultSettings(), actor }
+    );
+    this.#data = migrated;
+    this.#appendAudit({ by: actor, action: 'restore_backup', entity: 'accounting', entityId: 'full', before: null, after: { restoredAt: Date.now(), schemaVersion: ACC_SCHEMA_VERSION } });
     this.#persist(this.#data);
     this.#emit();
   }
@@ -2575,9 +6877,11 @@ class AccountingRepository {
 
   importSnapshot(snap, { keepLocal = false } = {}) {
     if (!snap || typeof snap !== 'object') return;
+    const normalizedSnap = migrateAccData(snap, { defaultSettings: createDefaultSettings() });
+
     // ادغام فقط‌افزودنی لاگ ممیزی
     const auditMap = new Map((this.#data.audit || []).map((a) => [a.id, a]));
-    for (const a of snap.audit || []) {
+    for (const a of normalizedSnap.audit || []) {
       if (a?.id && !auditMap.has(a.id)) auditMap.set(a.id, a);
     }
     const mergedAudit = Array.from(auditMap.values()).sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -2585,7 +6889,8 @@ class AccountingRepository {
     if (!keepLocal) {
       this.#data = {
         ...this.#data,
-        ...snap,
+        ...normalizedSnap,
+        schemaVersion: ACC_SCHEMA_VERSION,
         audit: mergedAudit,
       };
     } else {
@@ -2605,25 +6910,32 @@ class AccountingRepository {
       };
 
       const mergedOrderFin = { ...(this.#data.orderFin || {}) };
-      for (const [k, v] of Object.entries(snap.orderFin || {})) {
+      for (const [k, v] of Object.entries(normalizedSnap.orderFin || {})) {
         const prev = mergedOrderFin[k];
         if (!prev || (v?.updatedAt || 0) >= (prev?.updatedAt || 0) || (v?.version || 0) > (prev?.version || 0)) {
           mergedOrderFin[k] = v;
         }
       }
 
+      const mergedV6Lists = {};
+      for (const key of V6_ARRAY_ENTITY_KEYS) {
+        mergedV6Lists[key] = mergeList(this.#data[key], normalizedSnap[key]);
+      }
+
       this.#data = {
         ...this.#data,
-        ...snap,
+        ...normalizedSnap,
+        schemaVersion: ACC_SCHEMA_VERSION,
         orderFin: mergedOrderFin,
-        expenses: mergeList(this.#data.expenses, snap.expenses),
-        suppliers: mergeList(this.#data.suppliers, snap.suppliers),
-        accounts: mergeList(this.#data.accounts, snap.accounts),
-        payments: mergeList(this.#data.payments, snap.payments),
-        cheques: mergeList(this.#data.cheques, snap.cheques),
-        journal: mergeList(this.#data.journal, snap.journal),
-        inventory: mergeList(this.#data.inventory, snap.inventory),
-        periods: { ...(this.#data.periods || {}), ...(snap.periods || {}) },
+        expenses: mergeList(this.#data.expenses, normalizedSnap.expenses),
+        suppliers: mergeList(this.#data.suppliers, normalizedSnap.suppliers),
+        accounts: mergeList(this.#data.accounts, normalizedSnap.accounts),
+        payments: mergeList(this.#data.payments, normalizedSnap.payments),
+        cheques: mergeList(this.#data.cheques, normalizedSnap.cheques),
+        journal: mergeList(this.#data.journal, normalizedSnap.journal),
+        inventory: mergeList(this.#data.inventory, normalizedSnap.inventory),
+        ...mergedV6Lists,
+        periods: { ...(this.#data.periods || {}), ...(normalizedSnap.periods || {}) },
         audit: mergedAudit,
       };
     }
@@ -2711,11 +7023,17 @@ function buildAccountingBaseKey({ orders, rev, accData }) {
   const accCount = Array.isArray(accData?.accounts) ? accData.accounts.length : 0;
   const supCount = Array.isArray(accData?.suppliers) ? accData.suppliers.length : 0;
   const jrnCount = Array.isArray(accData?.journal) ? accData.journal.length : 0;
+  const v6Counts = V6_ARRAY_ENTITY_KEYS.map((k) => (Array.isArray(accData?.[k]) ? accData[k].length : 0));
+  const feeSig = Array.isArray(accData?.platformConfigs)
+    ? accData.platformConfigs.map((c) => `${c?.key}:${Array.isArray(c?.feeSchedule) ? c.feeSchedule.length : 0}:${c?.feeBp ?? ''}`).join(',')
+    : '';
   return buildDataVersionKey([
     rev ?? '',
     len,
     accRepo.version,
     crmRepo.version,
+    accData?.schemaVersion ?? '',
+    accData?.updatedAt ?? '',
     finCount,
     expCount,
     payCount,
@@ -2723,6 +7041,8 @@ function buildAccountingBaseKey({ orders, rev, accData }) {
     accCount,
     supCount,
     jrnCount,
+    feeSig,
+    ...v6Counts,
     toJalaliISO(),
   ]);
 }
@@ -2778,12 +7098,22 @@ function ensureAccountingBase({ orders, rev, accData, omMap }) {
     bpCount < 10 || bpSalesSum <= 0
       ? 5500
       : Math.min(9500, Math.max(1000, Math.round((bpBuySum / bpSalesSum) * 10000)));
+  const psByOrderId = new Map();
+  for (const ps of accData.platformSales || []) {
+    if (ps && !ps.deletedAt && ps.matchedOrderId && ps.matchStatus !== 'ignored') {
+      psByOrderId.set(ps.matchedOrderId, ps);
+    }
+  }
+  const baseCalcCtx = {
+    platformConfigs: accData.platformConfigs || null,
+    platformSalesByOrderId: psByOrderId,
+  };
   const finByOrderId = new Map();
   for (let i = 0; i < activeOrders.length; i += 1) {
     const o = activeOrders[i];
     const fin = orderFinMap[o.id];
     const om = omMap?.[o.id] || EMPTY_ACC_OM;
-    finByOrderId.set(o.id, Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoApproxBp));
+    finByOrderId.set(o.id, Calc.calculateOrderFinancial(o, accData.settings, fin, om, autoApproxBp, baseCalcCtx));
   }
 
   ACC_BUNDLE_CACHE = {
@@ -2906,7 +7236,7 @@ export function getCachedAccountingBundle({
 
   let supplierLedgers = base.supplierLedgers;
   if (includeSuppliers && !supplierLedgers) {
-    supplierLedgers = Reports.computeSupplierLedgers(base.activeOrders, accData, omMap);
+    supplierLedgers = Reports.computeSupplierLedgers(base.activeOrders, accData, omMap, pre);
     base.supplierLedgers = supplierLedgers;
   }
 

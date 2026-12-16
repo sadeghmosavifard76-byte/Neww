@@ -223,7 +223,17 @@ export function renderCustomersView(root, ctx) {
   const queue = buildDailyCallQueue(allProfiles);
 
   const shortcutBar = `
-    <section class="kpi-grid acc-kpi-2x2 cus-shortcut-strip">
+    <section class="mob-dropdown-bar cus-mob-jump-bar">
+      <label class="mob-dropdown-lbl" for="cus-jump-queue-select">⚡ پرش سریع به صف:</label>
+      <select class="select mob-dropdown-select" id="cus-jump-queue-select" aria-label="پرش سریع به صف تماس">
+        <option value="">— انتخاب صف تماس امروز —</option>
+        <option value="birthday">🎂 تولد ۷ روز (${faNumber(queue.birthday.length)})</option>
+        <option value="reminder">🔔 پیگیری امروز (${faNumber(queue.reminder.length)})</option>
+        <option value="churn">⚠️ خطر ریزش (${faNumber(queue.churn.length)})</option>
+        <option value="unshipped">📦 ارسال‌نشده ۷ روز+ (${faNumber(queue.unshipped.length)})</option>
+      </select>
+    </section>
+    <section class="kpi-grid acc-kpi-2x2 cus-shortcut-strip desk-only-grid">
       <button type="button" class="kpi-card gold-bar" data-jump-queue="birthday">
         <span class="kpi-label">🎂 تولد ۷ روز</span>
         <strong class="kpi-value">${faNumber(queue.birthday.length)}</strong>
@@ -331,6 +341,10 @@ export function renderCustomersView(root, ctx) {
   });
 
   // پرش به صف تماس در CRM
+  root.querySelector('#cus-jump-queue-select')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    if (val) ctx.actions.openCrmQueueBucket?.(val);
+  });
   root.querySelectorAll('[data-jump-queue]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ctx.actions.openCrmQueueBucket?.(btn.dataset.jumpQueue);
@@ -538,7 +552,17 @@ function renderListTab(allProfiles, canEdit, canExportCsv, canImportData = false
         </div>
       </div>
 
-      <div class="chip-bar mob-scroll-chips">
+      <div class="mob-dropdown-bar">
+        <label class="mob-dropdown-lbl" for="cus-seg-select">👥 دسته‌بندی مشتری‌ها:</label>
+        <select class="select mob-dropdown-select" id="cus-seg-select" aria-label="انتخاب دسته‌بندی مشتری‌ها">
+          ${SEGMENT_CHIPS.map((c) => {
+            const cnt = segCounts[c.key] || 0;
+            return `<option value="${esc(c.key)}" ${ui.segment === c.key ? 'selected' : ''}>${esc(c.label)} (${faNumber(cnt)})</option>`;
+          }).join('')}
+        </select>
+      </div>
+
+      <div class="chip-bar mob-scroll-chips desk-only-chips">
         ${SEGMENT_CHIPS.map((c) => {
           const cnt = segCounts[c.key] || 0;
           return `<button type="button" class="chip ${ui.segment === c.key ? 'active' : ''}" data-cseg="${esc(c.key)}">
@@ -953,6 +977,12 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = nul
   });
   root.querySelector('#cus-dto')?.addEventListener('change', (e) => {
     ui.dateTo = e.target.value.trim();
+    renderCustomersView(root, ctx);
+  });
+
+  root.querySelector('#cus-seg-select')?.addEventListener('change', (e) => {
+    ui.segment = e.target.value || 'all';
+    ui.limit = CUS_PAGE_SIZE;
     renderCustomersView(root, ctx);
   });
 

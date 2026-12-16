@@ -31,7 +31,7 @@ import {
 import { ORDER_STATUSES } from '../core/store.js';
 import { renderTierBadgeButton, renderTierProgressBarHtml, calculateCustomerTier } from '../core/tiers.js';
 import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
-import { accRepo, EXPENSE_CATEGORIES } from '../core/accountingEngine.js';
+import { accRepo, EXPENSE_CATEGORIES, Reminders } from '../core/accountingEngine.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { attachTomanFormatter, attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { showToast } from '../ui/feedback.js';
@@ -261,6 +261,20 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
     remGroups[classifyReminderGroup(r.date, today)].push(r);
   }
 
+  // یادآورهای اقساط/بیعانه و پیگیری‌های مالیِ متصل به این مشتری (گام ۱۰)
+  const accSnap = accRepo.getData();
+  const canPayInst = can(role, 'o.pay') || can(role, 'accounting.edit') || can(role, 'acc.edit');
+  const dueBundle = Reminders.computeDue(today, {
+    accData: accSnap,
+    orders: state.orders || [],
+    omMap: crmRepo.getData().om || {},
+  });
+  const custAccReminders = [...dueBundle.overdue, ...dueBundle.today, ...dueBundle.upcoming]
+    .filter((item) => toCanonicalPhone(item.customerPhone) === canonPhone)
+    .map((item) => Reminders.sanitizeReminderForRole(item, role))
+    .filter(Boolean);
+  const custAccRemById = new Map(custAccReminders.map((r) => [r.id, r]));
+
   // ساخت خلاصه ۳ ردیفی سلیقه‌ها (بخش ۶)
   const saidLikes = [
     ...splitTasteValues(p.taste.favProduct),
@@ -465,7 +479,13 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
               ? p.orders
                   .map((o) => {
                     const st = ORDER_STATUSES[o.status] || { label: o.status, tone: 'muted' };
-                    const pay = o.payment || calculateOrderPaymentStatus(o, o.om, accRepo.getData().orderFin?.[o.id] || null);
+                    const accSnap = accRepo.getData();
+                    const pay =
+                      o.payment ||
+                      calculateOrderPaymentStatus(o, o.om, accSnap.orderFin?.[o.id] || null, {
+                        platformConfigs: accSnap.platformConfigs || null,
+                        settings: accSnap.settings || null,
+                      });
                     return `
                   <article class="order-card ${pay.hasRemaining ? 'order-card-rem' : ''}">
                     <div class="order-card-top">
@@ -477,17 +497,17 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                       </div>
                       <div class="toolbar gap-xs">
                         <span class="pill pill-${esc(o.om.cancelled ? 'bad' : st.tone)}">${esc(o.om.cancelled ? 'کنسل‌شده' : st.label)}</span>
-                        <span class="pill pill-${esc(pay.tone)}">${esc(pay.label)}</span>
+                        <span class="pill pill-${esc(pay.tone)}">${pay.status === 'platform_pending' ? '🏦 ' : ''}${esc(pay.label)}</span>
                       </div>
                     </div>
                     <div class="pay-inline-grid small">
                       <span>مبلغ کل: <strong>${formatToman(pay.gross)}</strong></span>
-                      <span>بیعانه / پرداختی: <strong>${formatToman(pay.deposit > 0 ? pay.deposit : pay.paid)}</strong></span>
-                      <span>مانده: <strong class="${pay.hasRemaining ? 'text-bad' : 'text-ok'}">${formatToman(pay.remaining)}</strong></span>
-                      <span>هزینه سفارش: ${formatToman(o.om.orderCost)}</span>
+                      <span>${pay.isPlatform ? 'پرداخت پلتفرمی:' : 'بیعانه / پرداختی:'} <strong>${formatToman(pay.deposit > 0 && !pay.isPlatform ? pay.deposit : pay.paid)}</strong></span>
+                      <span>مانده مشتری: <strong class="${pay.hasRemaining ? 'text-bad' : 'text-ok'}">${formatToman(pay.remaining)}</strong></span>
+                      <span>${pay.isPlatform ? `طلب از ${esc(pay.platformLabel)}:` : 'هزینه سفارش:'} <strong>${formatToman(pay.isPlatform ? pay.platformReceivable : o.om.orderCost)}</strong></span>
                     </div>
                     ${
-                      pay.hasRemaining || o.returned
+                      pay.hasRemaining || pay.status === 'platform_pending' || o.returned
                         ? `<div class="toolbar gap-xs small">
                             ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false })}
                             ${o.returned ? `<span class="pill pill-warn">برگشتی: ${formatToman(o.returned)}</span>` : ''}
@@ -593,12 +613,57 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         </div>
       </details>
 
-      <!-- 8. یادآوری تماس -->
-      <details class="prof-section" data-sec="reminders" ${openMap.reminders ? 'open' : ''}>
+      <!-- 8. یادآوری تماس و سررسید اقساط -->
+      <details class="prof-section" data-sec="reminders" ${openMap.reminders || custAccReminders.length ? 'open' : ''}>
         <summary class="prof-summary">
-          <span>⏰ یادآوری تماس (${faNumber(p.openReminders.length)} باز)</span>
+          <span>⏰ یادآوری تماس و اقساط (${faNumber(p.openReminders.length + custAccReminders.length)} باز)</span>
         </summary>
         <div class="prof-section-body stack">
+          ${
+            custAccReminders.length
+              ? `<div class="stack gap-xs">
+                  <strong class="small">💳 سررسید اقساط و پیگیری‌های بیعانه (${faNumber(custAccReminders.length)})</strong>
+                  ${custAccReminders
+                    .map((r) => {
+                      const fups = Array.isArray(r.followUps) ? r.followUps : [];
+                      const lastFup = fups[fups.length - 1];
+                      const tone = r.bucket === 'overdue' ? 'bad' : r.bucket === 'today' ? 'warn' : 'info';
+                      const diffDays = Math.abs(Number(r.daysUntilDue || 0));
+                      const fupDate = lastFup ? (lastFup.date || toJalaliISO(new Date(lastFup.at || Date.now()))) : '';
+                      return `
+                        <div class="rem-due-card is-${esc(tone)} stack gap-xs">
+                          <div class="toolbar justify-between">
+                            <div class="min-w-0">
+                              <strong>${esc(r.title)}</strong>
+                              <div class="small muted">
+                                سررسید: ${displayJalali(r.dueAt)}
+                                ${r.orderCode ? ` · سفارش #${faNumber(r.orderCode)}` : ''}
+                                ${Number(r.remaining) > 0 ? ` · مانده: <strong>${formatToman(r.remaining)}</strong>` : Number(r.amount) > 0 ? ` · مبلغ: <strong>${formatToman(r.amount)}</strong>` : ''}
+                              </div>
+                            </div>
+                            <span class="pill pill-${esc(tone)}">${r.bucket === 'overdue' ? `${faNumber(diffDays)} روز تاخیر` : r.bucket === 'today' ? 'امروز' : 'آینده'}</span>
+                          </div>
+                          ${lastFup ? `<div class="small muted">📝 آخرین پیگیری (${displayJalali(fupDate)} · ${esc(lastFup.by)}): ${esc(lastFup.note)}</div>` : ''}
+                          <div class="toolbar gap-xs">
+                            ${
+                              r.type === 'installment' && canPayInst
+                                ? `<button type="button" class="btn btn-xs btn-primary" data-prof-accrem-pay="${esc(r.id)}">💳 دریافت قسط</button>`
+                                : canCreateCall
+                                  ? `<button type="button" class="btn btn-xs btn-primary" data-prof-accrem-done="${esc(r.id)}">✓ انجام شد</button>`
+                                  : ''
+                            }
+                            ${canMessage ? `<button type="button" class="btn btn-xs btn-gold" data-prof-accrem-msg="${esc(r.id)}">💬 پیام</button>` : ''}
+                            ${canCreateCall ? `<button type="button" class="btn btn-xs" data-prof-accrem-fup="${esc(r.id)}">📝 پیگیری</button>` : ''}
+                            ${canCreateCall ? `<button type="button" class="btn btn-xs" data-prof-accrem-snooze="${esc(r.id)}">⏳ تعویق</button>` : ''}
+                            ${canCreateCall ? `<button type="button" class="btn btn-xs btn-gold" data-prof-accrem-delegate="${esc(r.id)}">👥 واگذار به همکار</button>` : ''}
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+              : ''
+          }
           ${
             canCreateCall
               ? `<div class="toolbar">
@@ -622,7 +687,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           ${renderReminderGroupHtml('🟡 امروز', remGroups.today, 'warn', canCreateCall)}
           ${renderReminderGroupHtml('🔵 ۷ روز آینده', remGroups.week, 'info', canCreateCall)}
           ${renderReminderGroupHtml('⚪ بعدتر', remGroups.later, 'muted', canCreateCall)}
-          ${p.openReminders.length === 0 ? '<p class="muted small">یادآوری بازی برای این مشتری ثبت نشده است.</p>' : ''}
+          ${p.openReminders.length === 0 && custAccReminders.length === 0 ? '<p class="muted small">یادآوری بازی برای این مشتری ثبت نشده است.</p>' : ''}
         </div>
       </details>
 
@@ -948,6 +1013,106 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       });
       showToast('یادآوری انجام‌شده ثبت شد.', 'ok');
       renderProfileIntoDialog(dialog, canonPhone, ctx);
+    });
+  });
+
+  // اکشن‌های یادآور اقساط و پیگیری بیعانه در پروفایل مشتری
+  const refreshProf = () => renderProfileIntoDialog(dialog, canonPhone, ctx);
+  const actorName = state.settings.operatorName || 'کاربر';
+  dialog.querySelectorAll('[data-prof-accrem-pay]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rem = custAccRemById.get(btn.dataset.profAccremPay);
+      if (!rem) return;
+      const freshAcc = accRepo.getData();
+      const ord = (state.orders || []).find((o) => o.id === rem.orderId);
+      const fin = freshAcc.orderFin?.[rem.orderId];
+      const inst = (fin?.installments || []).find((it) => it.id === rem.installmentId);
+      if (!ord || !inst) {
+        showToast('اطلاعات سفارش یا قسط یافت نشد.', 'warn');
+        return;
+      }
+      import('./remindersModal.js')
+        .then((m) =>
+          m.openInstallmentPaymentModal({
+            order: ord,
+            orderFin: fin,
+            installment: inst,
+            accData: freshAcc,
+            actor: actorName,
+            onPaid: refreshProf,
+          })
+        )
+        .catch(() => showToast('خطا در باز کردن فرم دریافت قسط.', 'bad'));
+    });
+  });
+
+  dialog.querySelectorAll('[data-prof-accrem-done]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rem = custAccRemById.get(btn.dataset.profAccremDone);
+      if (!rem) return;
+      accRepo.completeReminder(rem, {
+        actor: actorName,
+        note: 'ثبت انجام از پروفایل مشتری',
+      });
+      showToast('یادآور انجام‌شده ثبت شد.', 'ok');
+      refreshProf();
+    });
+  });
+
+  dialog.querySelectorAll('[data-prof-accrem-msg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rem = custAccRemById.get(btn.dataset.profAccremMsg);
+      if (!rem) return;
+      import('./remindersModal.js')
+        .then((m) => m.openReminderMessageModal({ rem }))
+        .catch(() => showToast('خطا در باز کردن پنجره پیام.', 'bad'));
+    });
+  });
+
+  dialog.querySelectorAll('[data-prof-accrem-fup]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rem = custAccRemById.get(btn.dataset.profAccremFup);
+      if (!rem) return;
+      import('./remindersModal.js')
+        .then((m) => m.openReminderFollowUpModal({ rem, actor: actorName, store: ctx.store, onSaved: refreshProf }))
+        .catch(() => showToast('خطا در باز کردن ثبت پیگیری.', 'bad'));
+    });
+  });
+
+  dialog.querySelectorAll('[data-prof-accrem-snooze]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rem = custAccRemById.get(btn.dataset.profAccremSnooze);
+      if (!rem) return;
+      import('./remindersModal.js')
+        .then((m) => m.openReminderSnoozeModal({ rem, actor: actorName, onSnoozed: refreshProf }))
+        .catch(() => showToast('خطا در باز کردن تعویق یادآور.', 'bad'));
+    });
+  });
+
+  dialog.querySelectorAll('[data-prof-accrem-delegate]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rem = custAccRemById.get(btn.dataset.profAccremDelegate);
+      if (!rem) return;
+      const isInst = rem.type === 'installment' && rem.orderId && rem.installmentId;
+      import('./delegationModal.js')
+        .then((m) =>
+          m.openDelegateModal({
+            store: ctx.store,
+            refType: isInst ? 'order_installment' : 'reminder',
+            refId: isInst ? `${rem.orderId}:${rem.installmentId}` : (rem.persistedId || rem.id),
+            orderId: rem.orderId || '',
+            installmentId: rem.installmentId || '',
+            reminderId: rem.persistedId || rem.id,
+            title: rem.title || `پیگیری ${p.name}`,
+            subtitle: `مشتری: ${p.name}`,
+            dueDate: rem.dueAt || '',
+            defaultActions: isInst
+              ? ['view_contact', 'record_followup', 'record_payment_receipt']
+              : ['view_contact', 'record_followup'],
+            onDelegated: refreshProf,
+          })
+        )
+        .catch(() => showToast('خطا در باز کردن پنجره واگذاری.', 'bad'));
     });
   });
 

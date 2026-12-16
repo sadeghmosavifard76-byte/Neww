@@ -59,6 +59,17 @@ import { attachJalaliPickers, attachTomanFormatter, playNotificationChime } from
 import { openDialog, showToast, pushOverlayHistory } from '../ui/feedback.js';
 import { contactActionsHtml } from '../ui/contactActions.js';
 import {
+  resolveOrderCarrierId,
+  getCarrierById,
+  extractTrackingCodeFromUrl,
+  guessCarrierByCode,
+  normalizeTrackingCode,
+} from '../core/carriers.js';
+import {
+  buildCarrierOptionsHtml,
+  renderTrackingButtonHtml,
+} from '../ui/carrierUi.js';
+import {
   getSavedViewMode,
   renderViewToggleHtml,
   bindViewToggleEvents,
@@ -323,9 +334,11 @@ export function renderOrdersView(root, ctx) {
   const viewMode = getSavedViewMode('orders', 'c');
   filters.viewMode = viewMode;
   const crmOmMap = crmRepo.getData().om || {};
-  const accFinMap = accRepo.getData().orderFin || {};
+  const accSnap = accRepo.getData();
+  const accFinMap = accSnap.orderFin || {};
+  const payOpts = { platformConfigs: accSnap.platformConfigs || null, settings: accSnap.settings || null };
   const getPayForOrder = (ord) =>
-    calculateOrderPaymentStatus(ord, crmOmMap[ord.id] || {}, accFinMap[ord.id] || null);
+    calculateOrderPaymentStatus(ord, crmOmMap[ord.id] || {}, accFinMap[ord.id] || null, payOpts);
 
   const DATE_PRESETS = [
     { key: 'today', label: 'امروز' },
@@ -368,8 +381,24 @@ export function renderOrdersView(root, ctx) {
           : ''
       }
 
-      <!-- نوار وضعیت کاری فشرده (data-wf) -->
-      <div class="chip-bar ord-compact-chips" id="ord-wf-bar">
+      <!-- منوی کشویی وضعیت کاری و بازه تاریخ سریع برای موبایل (بدون نیاز به اسکرول افقی طولانی) -->
+      <div class="ord-mob-dropdowns">
+        <select class="select mob-dropdown-select" id="ord-mob-wf-select" aria-label="فیلتر وضعیت کاری سفارش">
+          <option value="" ${!filters.wf ? 'selected' : ''}>همه وضعیت‌ها (${faNumber(wsCounts.all)})</option>
+          ${Object.values(WORK_STATUSES)
+            .map((w) => `<option value="${esc(w.key)}" ${filters.wf === w.key ? 'selected' : ''}>${esc(w.label)} (${faNumber(wsCounts[w.key] || 0)})</option>`)
+            .join('')}
+        </select>
+        <select class="select mob-dropdown-select" id="ord-mob-date-select" aria-label="بازه تاریخ سریع سفارش‌ها">
+          <option value="" ${!filters.datePreset ? 'selected' : ''}>📅 همه تاریخ‌ها</option>
+          ${DATE_PRESETS.map(
+            (p) => `<option value="${esc(p.key)}" ${filters.datePreset === p.key ? 'selected' : ''}>${esc(p.label)}</option>`
+          ).join('')}
+        </select>
+      </div>
+
+      <!-- نوار وضعیت کاری فشرده (دسکتاپ) -->
+      <div class="chip-bar ord-compact-chips desk-only-chips" id="ord-wf-bar">
         <button type="button" class="chip ${!filters.wf ? 'active' : ''}" data-wf="">
           همه (${faNumber(wsCounts.all)})
         </button>
@@ -405,8 +434,8 @@ export function renderOrdersView(root, ctx) {
         </div>
       </div>
 
-      <!-- چیپ‌های سریع بازه تاریخ (مثل نسخه old) -->
-      <div class="ord-date-presets" role="group" aria-label="بازه تاریخ سریع">
+      <!-- چیپ‌های سریع بازه تاریخ (دسکتاپ) -->
+      <div class="ord-date-presets desk-only-chips" role="group" aria-label="بازه تاریخ سریع">
         ${DATE_PRESETS.map(
           (p) => `<button type="button" class="ord-date-chip ${filters.datePreset === p.key ? 'active' : ''}" data-date-preset="${esc(p.key)}">${esc(p.label)}</button>`
         ).join('')}
@@ -535,8 +564,8 @@ export function renderOrdersView(root, ctx) {
                <span class="small">فیلترها را پاک کنید یا یک سفارش جدید ثبت نمایید.</span>
              </div>`
           : viewMode === 'c'
-            ? `<div class="u-card-grid">${visible.map((o) => renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo: getTierForOrder(o), payStatus: getPayForOrder(o) })).join('')}</div>`
-            : renderOrdersCompactList(visible, { canEdit, canFlag, canSms, getTierForOrder, getPayForOrder })
+            ? `<div class="u-card-grid">${visible.map((o) => renderOrderCard(o, { canEdit, canFlag, canSms, tierInfo: getTierForOrder(o), payStatus: getPayForOrder(o), carriersList: state.settings?.carriers || [] })).join('')}</div>`
+            : renderOrdersCompactList(visible, { canEdit, canFlag, canSms, getTierForOrder, getPayForOrder, carriersList: state.settings?.carriers || [] })
       }
       ${renderLoadMoreFooter({
         buttonId: 'ord-load-more',
@@ -583,6 +612,30 @@ export function renderOrdersView(root, ctx) {
 
   bindViewToggleEvents(root, 'orders', (nextMode) => {
     filters.viewMode = nextMode;
+    renderOrdersView(root, ctx);
+  });
+
+  root.querySelector('#ord-mob-wf-select')?.addEventListener('change', (e) => {
+    filters.wf = e.target.value || '';
+    filters.limit = PAGE_SIZE;
+    renderOrdersView(root, ctx);
+  });
+
+  root.querySelector('#ord-mob-date-select')?.addEventListener('change', (e) => {
+    const key = e.target.value || '';
+    if (!key) {
+      filters.datePreset = '';
+      filters.dateFrom = '';
+      filters.dateTo = '';
+      filters.month = '';
+    } else {
+      filters.datePreset = key;
+      const range = computeDatePresetRange(key);
+      filters.dateFrom = range.dateFrom;
+      filters.dateTo = range.dateTo;
+      filters.month = range.month;
+    }
+    filters.limit = PAGE_SIZE;
     renderOrdersView(root, ctx);
   });
 
@@ -720,6 +773,7 @@ export function renderOrdersView(root, ctx) {
             canSms,
             tierInfo: getTierForOrder(o),
             payStatus: getPayForOrder(o),
+            carriersList: state.settings?.carriers || [],
           })
         )
         .join('');
@@ -828,7 +882,7 @@ export function renderOrdersView(root, ctx) {
   });
 }
 
-function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null }) {
+function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carriersList = null }) {
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
   const pay = payStatus || calculateOrderPaymentStatus(o);
   const bc = String(o.parcel?.barcode || o.barcode || '').trim();
@@ -870,12 +924,15 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null }) {
     </div>
   `;
 
+  const ordCarrier = bc ? getCarrierById(resolveOrderCarrierId(o), carriersList) : null;
   const footerBadgesHtml = [
     payBadge ? `<span class="oc-pay-pill ${esc(payBadge.cls)}">${esc(payBadge.label)}</span>` : '',
-    pay.hasRemaining ? renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false }) : '',
+    pay.hasRemaining || pay.status === 'platform_pending'
+      ? renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false })
+      : '',
     o.seller ? `<span class="oc-seller-chip">👤 ${esc(o.seller)}</span>` : '',
     bc
-      ? `<button type="button" class="oc-bc-chip ltr" data-ord-act="copy-bc" data-id="${esc(o.id)}" title="کپی بارکد">📦 ${esc(bc.slice(-8))} 📋</button>`
+      ? `<button type="button" class="oc-bc-chip ltr" data-ord-act="copy-bc" data-id="${esc(o.id)}" title="کپی کد رهگیری (${esc(ordCarrier?.shortLabel || 'پست')})">${esc(ordCarrier?.icon || '📦')} ${esc(ordCarrier?.shortLabel || 'پست')}: ${esc(bc.slice(-8))} 📋</button>`
       : '',
   ]
     .filter(Boolean)
@@ -937,7 +994,7 @@ function renderOrderTableRow(o, { canSms, getPayForOrder = null }) {
     <td>
       <strong>${formatToman(pay.gross)}</strong>
       ${
-        pay.hasRemaining
+        pay.hasRemaining || pay.status === 'platform_pending'
           ? `<div class="toolbar gap-xs mt-1">
               ${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: false })}
             </div>`
@@ -953,13 +1010,14 @@ function renderOrderTableRow(o, { canSms, getPayForOrder = null }) {
   </tr>`;
 }
 
-function renderOrdersCompactList(list, { canSms, getTierForOrder = null, getPayForOrder = null }) {
+function renderOrdersCompactList(list, { canSms, getTierForOrder = null, getPayForOrder = null, carriersList = null }) {
   const mobileCardsHtml = list
     .map((o) =>
       renderOrderCard(o, {
         canSms,
         tierInfo: getTierForOrder ? getTierForOrder(o) : null,
         payStatus: getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o),
+        carriersList,
       })
     )
     .join('');
@@ -1092,7 +1150,16 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             <input class="input" id="of-product" required value="${esc(o.product)}" />
           </div>
           <div class="field">
-            <label for="of-barcode">کد رهگیری / بارکد پستی (اسکن بدون پرش فرم)</label>
+            <label for="of-carrier">شرکت ارسال</label>
+            <select class="select" id="of-carrier">
+              ${buildCarrierOptionsHtml(
+                existing ? resolveOrderCarrierId(existing) : (state.settings?.lastCarrierId || 'post'),
+                state.settings?.carriers
+              )}
+            </select>
+          </div>
+          <div class="field">
+            <label for="of-barcode">کد رهگیری / بارکد مرسوله (اسکن بدون پرش فرم)</label>
             <div class="toolbar">
               <input class="input ltr mono flex-1" id="of-barcode" maxlength="40" autocomplete="off" placeholder="اسکن با دوربین یا بارکدخوان USB..." value="${esc(o.parcel?.barcode || o.barcode || '')}" />
               <button type="button" class="btn btn-sm btn-gold" id="of-scan-barcode" title="اسکن بارکد با دوربین">📷 اسکن</button>
@@ -1285,9 +1352,14 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
       body.querySelector('#of-cancel')?.addEventListener('click', close);
 
       // --- رفع کامل باگ بارکدخوان (هم اسکنر دوربین و هم بارکدخوان USB/بلوتوث) ---
+      const carrierSel = body.querySelector('#of-carrier');
+      let carrierTouched = Boolean(existing?.parcel?.carrierId || existing?.carrierId);
+      carrierSel?.addEventListener('change', () => {
+        carrierTouched = true;
+      });
       const scannedList = [];
       const applyScannedBarcode = (rawCode, { fromCamera = false } = {}) => {
-        const cleaned = toLatinDigits(String(rawCode || '')).trim().replace(/\s+/g, '');
+        const cleaned = extractTrackingCodeFromUrl(rawCode).replace(/\s+/g, '');
         if (!cleaned || !barcodeInp) return;
         barcodeInp.value = cleaned;
         barcodeInp.classList.remove('scan-flash');
@@ -1295,10 +1367,16 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         void barcodeInp.offsetWidth;
         barcodeInp.classList.add('scan-flash');
 
+        const suggested = guessCarrierByCode(cleaned);
+        if (suggested && carrierSel && !carrierTouched) {
+          carrierSel.value = suggested;
+        }
+
         if (!scannedList.includes(cleaned)) scannedList.push(cleaned);
         if (barcodeStatusEl) {
           barcodeStatusEl.hidden = false;
-          barcodeStatusEl.textContent = `✓ اسکن شد (${faNumber(scannedList.length)})`;
+          const activeC = getCarrierById(carrierSel?.value || 'post', state.settings?.carriers);
+          barcodeStatusEl.textContent = `✓ اسکن شد (${faNumber(scannedList.length)} · ${activeC.shortLabel || activeC.label})`;
         }
 
         const stayContinuous = Boolean(barcodeContChk?.checked);
@@ -1413,7 +1491,8 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         const shipCost = parseAmount(rawShipCostStr);
         const isExchange = body.querySelector('#of-exchange').checked;
         const isDepositOnly = body.querySelector('#of-dpo').checked;
-        const barcode = toLatinDigits(cleanText(body.querySelector('#of-barcode')?.value || '', 40)).replace(/\s+/g, '');
+        const carrierId = cleanText(body.querySelector('#of-carrier')?.value || 'post', 40) || 'post';
+        const barcode = normalizeTrackingCode(body.querySelector('#of-barcode')?.value || '', carrierId);
         const notes = cleanText(body.querySelector('#of-notes').value, 400);
         const actor = state.settings.operatorName || 'کاربر';
         const normPhone = normalizePhone(body.querySelector('#of-phone').value);
@@ -1456,6 +1535,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           seller: body.querySelector('#of-seller').value,
           supplier: sups[0] || 'نامشخص',
           sups,
+          carrierId,
           barcode,
           notes,
           accounting: {
@@ -1471,6 +1551,8 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         let lateMatchedBarcode = '';
 
         ctx.store.update((s) => {
+          if (!s.settings) s.settings = {};
+          s.settings.lastCarrierId = carrierId;
           if (existing) {
             const target = s.orders.find((x) => x.id === existing.id);
             if (target) {
@@ -1490,6 +1572,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
                 ['روش پرداخت', target.paymentMethod || '', payload.paymentMethod || ''],
                 ['فروشنده', target.seller || '', payload.seller || ''],
                 ['تأمین‌کننده', (target.sups || [target.supplier]).filter(Boolean).join(' + '), payload.sups.join(' + ')],
+                ['شرکت ارسال', resolveOrderCarrierId(target), payload.carrierId],
                 ['بارکد', target.parcel?.barcode || target.barcode || '', payload.barcode || ''],
                 ['یادداشت', target.notes || '', payload.notes || ''],
               ];
@@ -1516,6 +1599,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
                     city: payload.city || '',
                     date: target.parcel?.date || todayJ,
                     barcode: payload.barcode,
+                    carrierId: payload.carrierId,
                   }
                 : null;
 
@@ -1525,6 +1609,18 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
                 delay: computeOrderDelayDays(payload.date, nextParcel?.date),
                 updatedAt: nowTs,
               });
+              if (payload.barcode && !s.parcels.some((p) => p.barcode === payload.barcode)) {
+                s.parcels.unshift({
+                  id: uid('prc'),
+                  date: nextParcel.date,
+                  name: payload.customerName,
+                  city: payload.city,
+                  barcode: payload.barcode,
+                  carrierId: payload.carrierId,
+                  orderId: target.id,
+                  source: 'manual',
+                });
+              }
               target.tags = autoTagOrder(target, s.orders);
               const custRec = ctx.store.ensureCustomerForOrder(target);
               if (custRec) resolvedCustomerCode = custRec.code;
@@ -1538,12 +1634,13 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
               ...payload,
               status: barcode ? 'shipped' : 'pending',
               shipStatus: barcode ? 'shipped' : 'unshipped',
-              parcel: barcode ? { receiver: customerName, city: city || '', date: todayJ, barcode } : null,
+              parcel: barcode ? { receiver: customerName, city: city || '', date: todayJ, barcode, carrierId } : null,
               delay: barcode ? computeOrderDelayDays(payload.date, todayJ) : null,
               match_reason: barcode ? 'ثبت دستی در فرم سفارش' : '',
               src: linkOrder ? 'link' : 'manual',
               link_id: linkOrder?.id || '',
               barcode,
+              carrierId,
               barcodeNotified: false,
               barcodeNotifiedAt: null,
               barcodeNotifiedBy: '',
@@ -1566,6 +1663,18 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             };
             created.tags = autoTagOrder(created, s.orders);
             s.orders.unshift(created);
+            if (barcode && !s.parcels.some((p) => p.barcode === barcode)) {
+              s.parcels.unshift({
+                id: uid('prc'),
+                date: todayJ,
+                name: customerName,
+                city,
+                barcode,
+                carrierId,
+                orderId: created.id,
+                source: 'manual',
+              });
+            }
             if (lateMatchOrder(s, created, { eligibleSuppliers: ordersMetaRepo.getMatchEligibleSuppliers() })) {
               lateMatchedBarcode = created.barcode;
             }
@@ -1664,6 +1773,7 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
     ...(order || { name: targetName }),
     code: order?.oc || order?.code || '',
     barcode: order?.parcel?.barcode || order?.barcode || '',
+    carriers: ctx.store.getState()?.settings?.carriers || [],
     ...extraContext,
   };
   const initialBody = renderTemplate(defaultTpl?.body || '', mergedCtx);
@@ -1886,8 +1996,9 @@ export function openExcelImportModal(ctx) {
             sups,
             status: d.barcode ? 'shipped' : 'pending',
             shipStatus: d.barcode ? 'shipped' : 'unshipped',
+            carrierId: d.carrierId || 'post',
             barcode: d.barcode || '',
-            parcel: d.barcode ? { receiver: d.customerName, city: d.city || '', date: d.date || toJalaliISO(), barcode: d.barcode } : null,
+            parcel: d.barcode ? { receiver: d.customerName, city: d.city || '', date: d.date || toJalaliISO(), barcode: d.barcode, carrierId: d.carrierId || 'post' } : null,
             delay: null,
             match_reason: '',
             tags: d.tags || [],
@@ -1989,7 +2100,7 @@ export function openBarcodeQueueModal(ctx) {
   let selectedIds = new Set(pool.map((o) => o.id));
   let channel = 'whatsapp';
   let templateBody =
-    'سلام {name} عزیز 🌹\nسفارش #{code} شما ({product}) تحویل پست شد.\nکد رهگیری مرسوله: {barcode}\nلینک پیگیری مستقیم پست:\nhttps://tracking.post.ir/?id={barcode}\nبا احترام، امپراطور چرم';
+    'سلام {name} عزیز 🌹\nسفارش #{code} شما ({product}) با «{carrier}» ارسال شد.\nکد رهگیری مرسوله: {barcode}\nلینک پیگیری:\n{trackUrl}\nبا احترام، امپراطور چرم';
 
   let activeIds = [];
   let idx = 0;
@@ -2001,6 +2112,7 @@ export function openBarcodeQueueModal(ctx) {
       ...o,
       code: o.oc || o.code || '',
       barcode: bc,
+      carriers: ctx.store.getState()?.settings?.carriers || [],
     });
   };
 
@@ -2078,9 +2190,9 @@ export function openBarcodeQueueModal(ctx) {
             <div class="toolbar justify-between">
               <div>
                 <strong>#${faNumber(current.oc || current.code)} · ${esc(current.customerName)}</strong>
-                <div class="small muted mono ltr">${esc(current.displayPhone || current.phone)} · بارکد: ${esc(bc)}</div>
+                <div class="small muted mono ltr">${esc(current.displayPhone || current.phone)} · کد رهگیری: ${esc(bc)}</div>
               </div>
-              <a class="btn btn-sm" href="${safeUrl(`https://tracking.post.ir/?id=${encodeURIComponent(bc)}`)}" target="_blank" rel="noopener noreferrer">🌐 رهگیری پست</a>
+              ${renderTrackingButtonHtml(resolveOrderCarrierId(current), bc, ctx.store.getState()?.settings?.carriers)}
             </div>
             <label class="field">
               <span>متن پیام آماده ارسال</span>
