@@ -1117,6 +1117,93 @@ function cleanStr(val, max = 200) {
   return String(val ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+
+// ---------- دریافت خودکار تماس‌ها از تلفنچی (CDR Webhook) ----------
+const CDR_WEBHOOK_SECRET = (process.env.CDR_WEBHOOK_SECRET || '').trim();
+const CDR_INBOX_FILE = path.join(RAW_DATA_DIR, 'cdr-inbox.json');
+
+function gregorianToJalaliParts(gy, gm, gd) {
+  const gdm = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+  const gy2 = gm > 2 ? gy + 1 : gy;
+  let days =
+    355666 + 365 * gy + Math.floor((gy2 + 3) / 4) - Math.floor((gy2 + 99) / 100) + Math.floor((gy2 + 399) / 400) + gd + gdm[gm - 1];
+  let jy = -1595 + 33 * Math.floor(days / 12053);
+  days %= 12053;
+  jy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) {
+    jy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
+  const jm = days < 186 ? 1 + Math.floor(days / 31) : 7 + Math.floor((days - 186) / 30);
+  const jd = 1 + (days < 186 ? days % 31 : (days - 186) % 30);
+  return [jy, jm, jd];
+}
+
+function tehranDateTimeFromEpoch(epochSec) {
+  const d = new Date((epochSec + 3.5 * 3600) * 1000);
+  const [jy, jm, jd] = gregorianToJalaliParts(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  const p2 = (n) => String(n).padStart(2, '0');
+  return {
+    date: `${jy}/${p2(jm)}/${p2(jd)}`,
+    time: `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`,
+  };
+}
+
+function cdrPhoneDigits(v) {
+  return String(v ?? '').replace(/[^0-9]/g, '');
+}
+
+function cdrToPbxCall(payload) {
+  const d = payload?.data && typeof payload.data === 'object' ? payload.data : payload || {};
+  const callId = String(d.call_id || d.cuid || d.uniqueid || '').slice(0, 64);
+  if (!callId) return null;
+  const type = String(d.type || d.direction || '').toLowerCase();
+  const outbound = type.startsWith('out');
+  const status = String(d.status || '').toUpperCase();
+  const talk = Math.max(0, Math.round(Number(d.time_talk ?? d.duration ?? 0) || 0));
+  const wait = Math.max(0, Math.round(Number(d.time_wait ?? 0) || 0));
+  const answered = status === 'ANSWERED' || (status !== 'NO ANSWER' && talk > 0);
+  const extCandidate = d.exten?.caller_id || d.exten?.number || d.exten?.id || '';
+  const customerRaw = outbound ? d.call_dest || d.call_number : d.call_source;
+  const ownRaw = outbound ? d.call_source || extCandidate : extCandidate || d.call_dest;
+  const cust = cdrPhoneDigits(customerRaw);
+  if (!cust) return null;
+  const own = cdrPhoneDigits(ownRaw);
+  const local = cust.startsWith('98') ? `0${cust.slice(2)}` : cust.startsWith('0') ? cust : `0${cust}`;
+  const intl = cust.startsWith('98') ? cust : `98${cust.replace(/^0+/, '')}`;
+  let epoch = Number(String(callId).split('.')[0]);
+  if (!(epoch > 1_000_000_000 && epoch < 4_000_000_000)) epoch = Math.floor(Date.now() / 1000);
+  const { date, time } = tehranDateTimeFromEpoch(epoch);
+  return {
+    id: callId,
+    phone: intl,
+    date,
+    time,
+    direction: outbound ? 'outbound' : 'inbound',
+    durationSec: talk,
+    missed: !answered,
+    extName: own,
+    extPhone: own,
+    legacy: [callId, own, local, outbound ? 'o' : 'i', answered ? 'a' : 'm', wait, talk, date, time],
+  };
+}
+
+function pushCdrInbox(entry) {
+  try {
+    let arr = [];
+    try {
+      arr = JSON.parse(fs.readFileSync(CDR_INBOX_FILE, 'utf8'));
+    } catch {
+      arr = [];
+    }
+    arr.unshift(entry);
+    fs.writeFileSync(CDR_INBOX_FILE, JSON.stringify(arr.slice(0, 50)));
+  } catch {
+    /* بدون خطا برای وبهوک */
+  }
+}
+
 async function handleApi(req, res, pathname) {
   if (req.method === 'OPTIONS') {
     setCommonHeaders(req, res);
@@ -1134,6 +1221,7 @@ async function handleApi(req, res, pathname) {
     req.method !== 'GET' &&
     req.method !== 'HEAD' &&
     pathname !== '/api/v1/link-orders' &&
+    !pathname.startsWith('/api/v1/cdr/telefonchy/') &&
     !isAllowedMutationOrigin(req)
   ) {
     return sendJson(req, res, 403, { error: 'مبدا درخواست (Origin) مجاز نیست.' });
@@ -1221,6 +1309,45 @@ async function handleApi(req, res, pathname) {
   }
 
   // Stage 7: Public rate-limited customer link-order submission (INSERT ONLY, never returns other orders)
+  // دریافت تماس از تلفنچی: آدرس شامل کلید مخفی است
+  if (pathname.startsWith('/api/v1/cdr/telefonchy/')) {
+    const rest = pathname.slice('/api/v1/cdr/telefonchy/'.length).split('/');
+    const given = Buffer.from(decodeURIComponent(rest[0] || ''));
+    const want = Buffer.from(CDR_WEBHOOK_SECRET);
+    if (!CDR_WEBHOOK_SECRET || given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+      return sendJson(req, res, 404, { error: 'پیدا نشد.' });
+    }
+    if (req.method === 'GET' && rest[1] === 'inbox') {
+      let arr = [];
+      try {
+        arr = JSON.parse(fs.readFileSync(CDR_INBOX_FILE, 'utf8'));
+      } catch {
+        arr = [];
+      }
+      return sendJson(req, res, 200, { count: arr.length, items: arr });
+    }
+    if (req.method === 'POST') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const call = cdrToPbxCall(body);
+      pushCdrInbox({ at: Date.now(), parsed: Boolean(call), body });
+      if (!call) return sendJson(req, res, 200, { ok: true, stored: false });
+      const db = readDb();
+      const priv = db.privatePart || {};
+      const crmData = priv.crmData && typeof priv.crmData === 'object' ? priv.crmData : {};
+      const list = Array.isArray(crmData.pbxCalls) ? crmData.pbxCalls : [];
+      if (list.some((c) => c && c.id === call.id)) return sendJson(req, res, 200, { ok: true, duplicate: true });
+      const next = {
+        ...db,
+        privatePart: { ...priv, crmData: { ...crmData, pbxCalls: [...list, call] } },
+        rev: (db.rev || 1) + 1,
+        updatedAt: Date.now(),
+      };
+      writeDbAtomic(next);
+      return sendJson(req, res, 200, { ok: true, stored: true });
+    }
+    return sendJson(req, res, 405, { error: 'روش درخواست مجاز نیست.' });
+  }
+
   if (pathname === '/api/v1/link-orders' && req.method === 'POST') {
     if (!checkLinkRateLimit(req)) {
       res.setHeader('Retry-After', String(Math.ceil(LINK_RATE_WINDOW_MS / 1000)));
