@@ -223,6 +223,16 @@ export function renderMobileMoreSheet(
         close();
         ctx.actions.openWidgetSettings('icons');
       });
+      body.querySelector('#more-appearance')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openAppearanceModal?.();
+      });
+      body.querySelector('#more-android-server')?.addEventListener('click', () => {
+        close();
+        if (typeof window !== 'undefined' && typeof window.EmperorAndroid?.openServerSettings === 'function') {
+          window.EmperorAndroid.openServerSettings();
+        }
+      });
       body.querySelector('#more-sound-toggle')?.addEventListener('click', async () => {
         try {
           const mod = await import('./soundFx.js');
@@ -317,7 +327,13 @@ export function renderUserMenuPopoverDom({
       ${canData ? '<button type="button" class="um-item" id="um-data-backup" role="menuitem"><span>💾</span><span>پشتیبان و سرور</span></button>' : ''}
       ${canTools ? '<button type="button" class="um-item" id="um-account" role="menuitem"><span>⚙️</span><span>تیم و تنظیمات</span></button>' : ''}
       ${isAdmin ? '<button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>گزارش فعالیت‌ها</span></button>' : ''}
+      <button type="button" class="um-item" id="um-appearance" role="menuitem"><span>🎨</span><span>رنگ و تم برنامه</span></button>
       <button type="button" class="um-item" id="um-widget" role="menuitem"><span>✨</span><span>تنظیمات ویجت من</span></button>
+      ${
+        typeof window !== 'undefined' && typeof window.EmperorAndroid?.openServerSettings === 'function'
+          ? '<button type="button" class="um-item" id="um-android-server" role="menuitem"><span>📡</span><span>تنظیمات سرور اندروید</span></button>'
+          : ''
+      }
       ${
         !isAuthed && !isAdmin
           ? '<button type="button" class="um-item" id="um-local-admin" role="menuitem"><span>👑</span><span>بازگشت به حالت مدیر محلی</span></button>'
@@ -342,9 +358,19 @@ export function renderUserMenuPopoverDom({
     closeUserMenu();
     ctx.actions.openToolsSection('audit');
   });
+  pop.querySelector('#um-appearance')?.addEventListener('click', () => {
+    closeUserMenu();
+    ctx.actions.openAppearanceModal?.();
+  });
   pop.querySelector('#um-widget')?.addEventListener('click', () => {
     closeUserMenu();
     ctx.actions.openWidgetSettings('icons');
+  });
+  pop.querySelector('#um-android-server')?.addEventListener('click', () => {
+    closeUserMenu();
+    if (typeof window !== 'undefined' && typeof window.EmperorAndroid?.openServerSettings === 'function') {
+      window.EmperorAndroid.openServerSettings();
+    }
   });
   pop.querySelector('#um-local-admin')?.addEventListener('click', () => {
     closeUserMenu();

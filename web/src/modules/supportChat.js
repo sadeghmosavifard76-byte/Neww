@@ -276,7 +276,7 @@ export function openSupportChatModal(ctx = null) {
       <div class="fs-chat-shell">
         <header class="fs-chat-header">
           <div class="fs-chat-brand">
-            <span class="fs-chat-icon" aria-hidden="true">🎧</span>
+            <span class="fs-chat-icon"><img src="./assets/emperor-logo.webp" srcset="./assets/emperor-logo-192.webp 192w, ./assets/emperor-logo-512.webp 512w" sizes="38px" alt="لوگوی امپراطور چرم" class="fs-chat-logo" width="38" height="38" decoding="async" /></span>
             <div class="fs-chat-titles">
               <strong>چت پشتیبانی مشتریان</strong>
               <span class="fs-chat-counter">

@@ -201,9 +201,19 @@ test(
             const st = getComputedStyle(el);
             return !el.hidden && st.display !== 'none' && st.visibility !== 'hidden';
           };
+          const topbarEl = document.querySelector('header.topbar');
+          const topbarH = topbarEl ? Math.round(topbarEl.getBoundingClientRect().height) : 999;
+          const topbarEndBtns = Array.from(document.querySelectorAll('.topbar-end > button, .topbar-end .user-menu-btn')).filter((el) => {
+            const st = getComputedStyle(el);
+            return !el.hidden && st.display !== 'none' && st.visibility !== 'hidden';
+          });
+          const topbarEndTops = topbarEndBtns.map((el) => Math.round(el.getBoundingClientRect().top));
           const bnavBtns = Array.from(document.querySelectorAll('#bottom-nav .bnav-item')).filter((b) => !b.hidden);
           const bnavHeights = bnavBtns.map((b) => Math.round(b.getBoundingClientRect().height));
           return {
+            topbarH,
+            topbarBtnRows: topbarEndTops.length ? Math.max(...topbarEndTops) - Math.min(...topbarEndTops) : 0,
+            brandSubHidden: !vis('#brand-date'),
             topbarPhoneHidden: !vis('#btn-phone-lookup'),
             topbarLinkHidden: !vis('#btn-link-orders'),
             topbarThemeHidden: !vis('#btn-theme-toggle'),
@@ -221,6 +231,9 @@ test(
             bnavMinHeight: Math.min(...bnavHeights),
           };
         });
+        assert.ok(metrics.topbarH <= 48, `Mobile topbar height ${metrics.topbarH}px exceeds 48px`);
+        assert.ok(metrics.topbarBtnRows <= 4, `Mobile topbar buttons wrapped across rows (deltaY=${metrics.topbarBtnRows}px)`);
+        assert.equal(metrics.brandSubHidden, true, '#brand-date / .brand-sub must be hidden on mobile');
         assert.equal(metrics.topbarPhoneHidden, true);
         assert.equal(metrics.topbarLinkHidden, true);
         assert.equal(metrics.topbarThemeHidden, true);
@@ -237,6 +250,25 @@ test(
         assert.equal(metrics.bnavCount, 5);
         assert.ok(metrics.bnavMinHeight >= 44, `Bottom nav height ${metrics.bnavMinHeight} < 44px`);
         await assertNoHorizontalOverflow(page, 'today:home');
+
+        for (const w of [390, 412, 360]) {
+          await page.setViewportSize({ width: w, height: 780 });
+          const hdrCheck = await page.evaluate(() => {
+            const topbar = document.querySelector('header.topbar');
+            const btns = Array.from(document.querySelectorAll('.topbar-end > button, .topbar-end .user-menu-btn')).filter((el) => {
+              const st = getComputedStyle(el);
+              return !el.hidden && st.display !== 'none' && st.visibility !== 'hidden';
+            });
+            const tops = btns.map((el) => Math.round(el.getBoundingClientRect().top));
+            return {
+              h: topbar ? Math.round(topbar.getBoundingClientRect().height) : 999,
+              rowSpread: tops.length ? Math.max(...tops) - Math.min(...tops) : 0,
+            };
+          });
+          assert.ok(hdrCheck.h <= 48, `Topbar height at ${w}px is ${hdrCheck.h}px > 48px`);
+          assert.ok(hdrCheck.rowSpread <= 4, `Topbar buttons wrapped at ${w}px`);
+          await assertNoHorizontalOverflow(page, `today:width-${w}`);
+        }
 
         // Floating widget opens radial menu and browser Back closes it cleanly
         await page.click('.hc-dial');

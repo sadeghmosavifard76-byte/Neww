@@ -39,6 +39,8 @@ import java.io.File
 private class EmperorJsBridge(
     private val context: Context,
     initialTrustedHost: String,
+    private val onOpenServerSettings: () -> Unit,
+    private val onTopEdgeColorChange: (String) -> Unit,
 ) {
     var webView: WebView? = null
 
@@ -114,6 +116,30 @@ private class EmperorJsBridge(
     }
 
     @JavascriptInterface
+    fun isAndroidHost(): Boolean = true
+
+    @JavascriptInterface
+    fun openServerSettings() {
+        if (!isTrusted()) return
+        activity?.runOnUiThread { onOpenServerSettings() }
+            ?: webView?.post { onOpenServerSettings() }
+    }
+
+    @JavascriptInterface
+    fun reloadApp() {
+        if (!isTrusted()) return
+        val wv = webView ?: return
+        wv.post { wv.reload() }
+    }
+
+    @JavascriptInterface
+    fun setTopEdgeColor(hexColor: String) {
+        if (!isTrusted()) return
+        activity?.runOnUiThread { onTopEdgeColorChange(hexColor) }
+            ?: webView?.post { onTopEdgeColorChange(hexColor) }
+    }
+
+    @JavascriptInterface
     fun saveTextFile(filename: String, content: String, mimeType: String) {
         try {
             val safeName = filename.replace(Regex("[^a-zA-Z0-9._\\-\\u0600-\\u06FF]"), "_")
@@ -154,6 +180,8 @@ fun EmperorWebView(
     onPageFinished: (Boolean) -> Unit,
     onProgressChanged: (Int) -> Unit,
     onPageError: (String) -> Unit,
+    onOpenServerSettings: () -> Unit = {},
+    onTopEdgeColorChange: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -224,7 +252,12 @@ fun EmperorWebView(
 
                 val webViewInstance = this
                 val initialTrustedHost = Uri.parse(targetUrl).host?.lowercase().orEmpty()
-                val bridge = EmperorJsBridge(ctx, initialTrustedHost).apply {
+                val bridge = EmperorJsBridge(
+                    context = ctx,
+                    initialTrustedHost = initialTrustedHost,
+                    onOpenServerSettings = onOpenServerSettings,
+                    onTopEdgeColorChange = onTopEdgeColorChange,
+                ).apply {
                     webView = webViewInstance
                     currentPageUrl = targetUrl
                 }

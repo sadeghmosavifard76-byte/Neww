@@ -21,7 +21,10 @@ html {
 body {
   margin: 0;
   font-family: var(--font-sans);
-  background: var(--bg);
+  background:
+    radial-gradient(circle at 88% 8%, color-mix(in srgb, var(--gold) 12%, transparent), transparent 44%),
+    radial-gradient(circle at 10% 88%, color-mix(in srgb, var(--burgundy) 7%, transparent), transparent 48%),
+    var(--bg);
   color: var(--ink);
   line-height: 1.65;
   min-height: 100dvh;
@@ -100,22 +103,33 @@ button {
   font-size: 0.82rem;
 }
 
-/* Subtle Luxury Micro-Animations */
+/* Subtle 3D Luxury Micro-Animations (GPU Compositor Only) */
 @keyframes luxViewIn {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translate3d(0, 10px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes luxDialogIn {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translate3d(0, 12px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes luxToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -123,15 +137,51 @@ button {
   }
 }
 
-@keyframes luxToastIn {
-  from {
+@keyframes empHeroSheen {
+  0%, 55% {
+    transform: translateX(130%) skewX(-22deg);
     opacity: 0;
-    transform: translateY(10px);
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+  65% {
+    opacity: 0.22;
   }
+  82% {
+    transform: translateX(-160%) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(-160%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes empFloat3d {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(-1.5deg);
+  }
+}
+
+@keyframes empNavGoldPop {
+  0% {
+    transform: translateY(0) scale(0.94);
+  }
+  60% {
+    transform: translateY(-3px) scale(1.03);
+  }
+  100% {
+    transform: translateY(-2px) scale(1);
+  }
+}
+
+[data-motion3d="off"] *,
+[data-motion3d="off"] *::before,
+[data-motion3d="off"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

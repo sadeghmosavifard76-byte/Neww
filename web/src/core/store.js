@@ -457,6 +457,9 @@ function createStarterState() {
     ],
     settings: {
       theme: 'light',
+      themePreset: 'burgundy',
+      themeCustomColor: '#500719',
+      motion3d: true,
       operatorName: 'مدیر کل',
       activeRoleKey: 'admin',
       backendMode: APP_CONFIG.backendMode,
@@ -529,6 +532,9 @@ export function migrateStateToV5(rawState) {
 
   s.settings = {
     ...(s.settings || {}),
+    themePreset: s.settings?.themePreset || 'burgundy',
+    themeCustomColor: s.settings?.themeCustomColor || '#500719',
+    motion3d: typeof s.settings?.motion3d === 'boolean' ? s.settings.motion3d : true,
     lapsedBuyerDays: Number(s.settings?.lapsedBuyerDays) >= 7 ? Number(s.settings.lapsedBuyerDays) : 60,
   };
 
@@ -749,6 +755,9 @@ function mergeHydratedState(parsed) {
     settings: {
       ...starter.settings,
       ...(parsed.settings || {}),
+      themePreset: parsed.settings?.themePreset || starter.settings.themePreset,
+      themeCustomColor: parsed.settings?.themeCustomColor || starter.settings.themeCustomColor,
+      motion3d: typeof parsed.settings?.motion3d === 'boolean' ? parsed.settings.motion3d : starter.settings.motion3d,
       backendMode: parsed.settings?.backendMode === 'rest' ? 'rest' : 'local',
       domesticBaseUrl: parsed.settings?.domesticBaseUrl || starter.settings.domesticBaseUrl,
       alerts: { ...starter.settings.alerts, ...(parsed.settings?.alerts || {}) },
@@ -1373,6 +1382,9 @@ export class AppStore {
             settings: {
               ...starter.settings,
               ...(m.settings || {}),
+              themePreset: m.settings?.themePreset || starter.settings.themePreset,
+              themeCustomColor: m.settings?.themeCustomColor || starter.settings.themeCustomColor,
+              motion3d: typeof m.settings?.motion3d === 'boolean' ? m.settings.motion3d : starter.settings.motion3d,
               backendMode: m.settings?.backendMode === 'rest' ? 'rest' : 'local',
               domesticBaseUrl: m.settings?.domesticBaseUrl || starter.settings.domesticBaseUrl,
               alerts: { ...starter.settings.alerts, ...(m.settings?.alerts || {}) },

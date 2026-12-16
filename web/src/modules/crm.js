@@ -59,6 +59,7 @@ import {
   renderLoadMoreFooter,
   bindProgressiveList,
 } from '../ui/lazyList.js';
+import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
 const CRM_PAGE_SIZE = 50;
 let crmCardsSearchTimer = null;
@@ -159,6 +160,17 @@ export function renderCrmView(root, ctx) {
   ];
   const activeCrmMore = CRM_MORE_TABS.find((t) => t.key === crmUi.subTab) || null;
 
+  const canExport =
+    role.isAdmin ||
+    role.permissions?.includes('*') ||
+    role.permissions?.includes('crm.export_csv') ||
+    role.permissions?.includes('crm.view');
+  const canDlTpl =
+    role.isAdmin ||
+    role.permissions?.includes('*') ||
+    role.permissions?.includes('crm.download_template') ||
+    role.permissions?.includes('crm.view');
+
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط با مشتری‌ها و ارتباط">
       <button type="button" class="ws-link-pill" data-ws-nav="customers">👥 مشتری‌ها</button>
@@ -177,6 +189,8 @@ export function renderCrmView(root, ctx) {
               <button type="button" class="btn btn-sm" id="crm-single-msg-btn">✉️ پیام تکی</button>
               <button type="button" class="btn btn-gold btn-sm" id="crm-bulk-msg-btn">📨 پیام انبوه</button>
               <button type="button" class="btn btn-sm" id="crm-support-btn">🎧 پشتیبانی</button>
+              ${canExport ? '<button type="button" class="btn btn-sm" id="crm-exp-18">⬇️ خروجی CRM (۱۸ ستون)</button>' : ''}
+              ${canDlTpl ? '<button type="button" class="btn btn-sm" id="crm-dl-tpl18">📄 نمونه فایل CRM</button>' : ''}
             </div>
           </div>
         </div>
@@ -234,6 +248,17 @@ export function renderCrmView(root, ctx) {
   root.querySelector('#crm-support-btn')?.addEventListener('click', () => {
     kebabMenu?.classList.remove('is-open');
     ctx.actions.openSupportChat?.();
+  });
+  root.querySelector('#crm-exp-18')?.addEventListener('click', () => {
+    kebabMenu?.classList.remove('is-open');
+    const allProfiles = profiles.length ? profiles : buildAllCustomerProfiles(ctx.store.getState());
+    exportCrm18Csv(allProfiles);
+    showToast('خروجی ۱۸ ستونی CRM با موفقیت دانلود شد.', 'ok');
+  });
+  root.querySelector('#crm-dl-tpl18')?.addEventListener('click', () => {
+    kebabMenu?.classList.remove('is-open');
+    downloadCrmEmptyTemplate();
+    showToast('فایل نمونه خالی ۱۸ ستونی دانلود شد.', 'ok');
   });
   root.querySelector('#crm-mob-more-tabs')?.addEventListener('click', () => {
     openDialog({
@@ -357,7 +382,21 @@ function renderCallsDeskTab(state, queue) {
   const pagedCalls = state.calls.slice(0, crmUi.callsLimit);
   const viewMode = getSavedViewMode('crm', 'c');
 
+  const crmAlerts = [];
+  const qa = (key, level, text) => {
+    const n = (queue[key] || []).length;
+    if (n) crmAlerts.push({ level, text: `${faNumber(n)} ${text}`, attrs: `data-qbuck="${key}"` });
+  };
+  qa('pbx_missed', 'bad', 'تماس ورودی از دست رفته (بدون پاسخ‌گویی)');
+  qa('telefonchy_in', 'info', 'تماس ورودی از طریق تلفنچی بدون پیگیری');
+  qa('reminder', 'warn', 'پیگیری موعد امروز');
+  qa('birthday', 'warn', 'تولد مشتری در ۷ روز آینده');
+  qa('unshipped', 'warn', 'سفارش ارسال‌نشده بدون پیگیری');
+  qa('churn', 'warn', 'مشتری در خطر ریزش');
+  qa('retry', 'info', 'تماس بی‌پاسخ برای تماس مجدد');
+
   const html = `
+    ${renderSectionAlertsHtml(crmAlerts, 'هشدار ارتباط')}
     <section class="panel">
       <div class="panel-header">
         <h3>📋 صف تماس روزانه خودکار اپراتور (${faNumber(allRows.length)} مورد)</h3>
@@ -374,15 +413,17 @@ function renderCallsDeskTab(state, queue) {
         </select>
       </div>
 
-      <div class="chip-bar mob-scroll-chips desk-only-chips">
-        <button type="button" class="chip ${crmUi.queueBucket === 'all' ? 'active' : ''}" data-qbuck="all">
-          همه صف (${faNumber(allRows.length)})
-        </button>
-        ${QUEUE_META.map(
-          (m) => `<button type="button" class="chip ${crmUi.queueBucket === m.key ? 'active' : ''}" data-qbuck="${esc(m.key)}">
-            ${esc(m.label)} (${faNumber((queue[m.key] || []).length)})
-          </button>`
-        ).join('')}
+      <div class="scroll-fade-wrap desk-only-chips">
+        <div class="chip-bar mob-scroll-chips scroll-fade-x">
+          <button type="button" class="chip ${crmUi.queueBucket === 'all' ? 'active' : ''}" data-qbuck="all">
+            همه صف (${faNumber(allRows.length)})
+          </button>
+          ${QUEUE_META.map(
+            (m) => `<button type="button" class="chip ${crmUi.queueBucket === m.key ? 'active' : ''}" data-qbuck="${esc(m.key)}">
+              ${esc(m.label)} (${faNumber((queue[m.key] || []).length)})
+            </button>`
+          ).join('')}
+        </div>
       </div>
 
       ${
@@ -657,10 +698,6 @@ function renderCrmCardsTab(profiles, role) {
     visible.push(p);
   }
 
-  // دسترسی‌های ریزدانه بخش ۱۴
-  const canExport = role.isAdmin || role.permissions?.includes('*') || role.permissions?.includes('crm.export_csv') || role.permissions?.includes('crm.view');
-  const canDlTpl = role.isAdmin || role.permissions?.includes('*') || role.permissions?.includes('crm.download_template') || role.permissions?.includes('crm.view');
-
   const viewMode = getSavedViewMode('crm', 'c');
   const pagedCards = visible.slice(0, crmUi.cardsLimit);
 
@@ -670,8 +707,6 @@ function renderCrmCardsTab(profiles, role) {
         <h3>📇 کارت‌های مشتریان CRM (${faNumber(visible.length)})</h3>
         <div class="toolbar">
           ${renderViewToggleHtml('crm', viewMode)}
-          ${canExport ? '<button type="button" class="btn btn-primary btn-sm" id="crm-exp-18">⬇️ خروجی اکسل CRM (۱۸ ستون)</button>' : ''}
-          ${canDlTpl ? '<button type="button" class="btn btn-sm" id="crm-dl-tpl18">📄 دانلود نمونه فایل CRM</button>' : ''}
         </div>
       </div>
 
@@ -679,19 +714,21 @@ function renderCrmCardsTab(profiles, role) {
         type="search"
         class="input"
         id="crm-cards-search"
-        placeholder="جستجو در نام، شماره، شهر، سلیقه‌ها و متن یادداشت کارشناس..."
+        placeholder="جست‌وجوی نام، شماره، شهر، یادداشت"
         value="${esc(crmUi.cardQuery)}"
       />
 
-      <div class="chip-bar">
-        ${filters
-          .map((f) => {
-            const cnt = filterCounts[f.key] || 0;
-            return `<button type="button" class="chip ${crmUi.cardFilter === f.key ? 'active' : ''}" data-cflt="${esc(f.key)}">
-              ${esc(f.label)} (${faNumber(cnt)})
-            </button>`;
-          })
-          .join('')}
+      <div class="scroll-fade-wrap">
+        <div class="chip-bar mob-scroll-chips scroll-fade-x">
+          ${filters
+            .map((f) => {
+              const cnt = filterCounts[f.key] || 0;
+              return `<button type="button" class="chip ${crmUi.cardFilter === f.key ? 'active' : ''}" data-cflt="${esc(f.key)}">
+                ${esc(f.label)} (${faNumber(cnt)})
+              </button>`;
+            })
+            .join('')}
+        </div>
       </div>
 
       ${
@@ -990,14 +1027,6 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCtx = nul
         next.setSelectionRange(pos, pos);
       }
     }, SEARCH_DEBOUNCE_MS);
-  });
-  root.querySelector('#crm-exp-18')?.addEventListener('click', () => {
-    exportCrm18Csv(profiles);
-    showToast('خروجی ۱۸ ستونی CRM با موفقیت دانلود شد.', 'ok');
-  });
-  root.querySelector('#crm-dl-tpl18')?.addEventListener('click', () => {
-    downloadCrmEmptyTemplate();
-    showToast('فایل نمونه خالی ۱۸ ستونی دانلود شد.', 'ok');
   });
 
   // زیرتب ایمپورت

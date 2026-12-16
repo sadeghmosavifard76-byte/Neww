@@ -356,6 +356,12 @@ export function initFloatingWidget(ctx) {
     }
   }
 
+  function syncBodyEdgeClasses() {
+    const hasEdge = cfg.enabled && cfg.shape === 'edge';
+    document.body.classList.toggle('hc-edge-right', hasEdge && pos.side !== 'left');
+    document.body.classList.toggle('hc-edge-left', hasEdge && pos.side === 'left');
+  }
+
   function applyThemeVars() {
     const c1 = mixHex(cfg.color, 255, 0.22);
     const c2 = normalizeHex(cfg.color);
@@ -377,6 +383,7 @@ export function initFloatingWidget(ctx) {
     btn.classList.toggle('is-round', cfg.shape !== 'edge');
     btn.classList.toggle('is-left', pos.side === 'left');
     btn.classList.toggle('is-right', pos.side !== 'left');
+    syncBodyEdgeClasses();
 
     overlay.classList.toggle('no-labels', !cfg.labels);
     updateHandleGlyph();
@@ -398,8 +405,8 @@ export function initFloatingWidget(ctx) {
   function placeButton(animate = false) {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const h = cfg.shape === 'edge' ? Math.round(cfg.size * 1.18) : cfg.size;
-    const w = cfg.shape === 'edge' ? Math.round(clamp(cfg.size * 0.52, 28, 42)) : cfg.size;
+    const h = cfg.shape === 'edge' ? Math.round(clamp(cfg.size * 1.22, 56, 74)) : cfg.size;
+    const w = cfg.shape === 'edge' ? (isOpen ? 32 : 14) : cfg.size;
     const minY = 68;
     const maxY = Math.max(minY, vh - h - 96);
     const top = clamp(Math.round(pos.y * vh - h / 2), minY, maxY);
@@ -414,8 +421,8 @@ export function initFloatingWidget(ctx) {
     }
 
     btn.style.transition = animate
-      ? 'left 0.28s cubic-bezier(0.22, 1, 0.36, 1), top 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease, transform 0.22s ease'
-      : 'opacity 0.35s ease, transform 0.22s ease';
+      ? 'left 0.28s cubic-bezier(0.22, 1, 0.36, 1), top 0.28s cubic-bezier(0.22, 1, 0.36, 1), width 0.2s ease, opacity 0.35s ease, transform 0.22s ease'
+      : 'width 0.2s ease, opacity 0.35s ease, transform 0.22s ease';
     btn.style.left = `${left}px`;
     btn.style.top = `${top}px`;
     btn.style.width = `${w}px`;
@@ -423,6 +430,7 @@ export function initFloatingWidget(ctx) {
 
     btn.classList.toggle('is-left', pos.side === 'left');
     btn.classList.toggle('is-right', pos.side !== 'left');
+    syncBodyEdgeClasses();
     updateHandleGlyph();
   }
 
@@ -446,6 +454,7 @@ export function initFloatingWidget(ctx) {
 
     btn.classList.toggle('is-left', pos.side === 'left');
     btn.classList.toggle('is-right', pos.side !== 'left');
+    syncBodyEdgeClasses();
     updateHandleGlyph();
   }
 
@@ -560,9 +569,10 @@ export function initFloatingWidget(ctx) {
     if (isOpen) return;
     isOpen = true;
     wake();
-    buildRadialMenu();
     btn.classList.add('is-open');
     btn.setAttribute('aria-expanded', 'true');
+    if (cfg.shape === 'edge') placeButton(false);
+    buildRadialMenu();
     overlay.setAttribute('aria-hidden', 'false');
     updateHandleGlyph();
     pushOverlayHistory('widget-radial');
@@ -580,6 +590,7 @@ export function initFloatingWidget(ctx) {
     btn.setAttribute('aria-expanded', 'false');
     overlay.classList.remove('on');
     overlay.setAttribute('aria-hidden', 'true');
+    if (cfg.shape === 'edge') placeButton(false);
     updateHandleGlyph();
     wake();
   }

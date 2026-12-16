@@ -344,7 +344,7 @@ export function openPostalPrintModal(orders = []) {
                     (o) => `
               <article class="postal-label-card">
                 <div class="postal-label-head">
-                  <strong>👑 ${esc(senderName)}</strong>
+                  <strong class="postal-brand-title"><img src="./assets/emperor-logo-192.png" alt="لوگوی امپراطور چرم" class="postal-brand-logo" width="22" height="22" decoding="async" /> ${esc(senderName)}</strong>
                   <span class="small">سفارش #${faNumber(o.code)} · ${esc(o.date || toJalaliISO())}</span>
                 </div>
                 <div class="postal-label-sec">

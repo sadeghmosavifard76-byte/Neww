@@ -233,28 +233,30 @@ export function renderCustomersView(root, ctx) {
         <option value="unshipped">📦 ارسال‌نشده ۷ روز+ (${faNumber(queue.unshipped.length)})</option>
       </select>
     </section>
-    <section class="kpi-grid acc-kpi-2x2 cus-shortcut-strip desk-only-grid">
-      <button type="button" class="kpi-card gold-bar" data-jump-queue="birthday">
-        <span class="kpi-label">🎂 تولد ۷ روز</span>
-        <strong class="kpi-value">${faNumber(queue.birthday.length)}</strong>
-        <span class="kpi-sub">صف تماس تولد</span>
-      </button>
-      <button type="button" class="kpi-card warn" data-jump-queue="reminder">
-        <span class="kpi-label">🔔 پیگیری امروز</span>
-        <strong class="kpi-value">${faNumber(queue.reminder.length)}</strong>
-        <span class="kpi-sub">یادآوری‌های باز</span>
-      </button>
-      <button type="button" class="kpi-card bad" data-jump-queue="churn">
-        <span class="kpi-label">⚠️ خطر ریزش</span>
-        <strong class="kpi-value">${faNumber(queue.churn.length)}</strong>
-        <span class="kpi-sub">بیشترین فروش</span>
-      </button>
-      <button type="button" class="kpi-card info" data-jump-queue="unshipped">
-        <span class="kpi-label">📦 ارسال‌نشده</span>
-        <strong class="kpi-value">${faNumber(queue.unshipped.length)}</strong>
-        <span class="kpi-sub">۷ روز+ بدون پیگیری</span>
-      </button>
-    </section>
+    <div class="scroll-fade-wrap desk-only-grid">
+      <section class="kpi-grid cus-shortcut-strip scroll-fade-x">
+        <button type="button" class="kpi-card gold-bar" data-jump-queue="birthday">
+          <span class="kpi-label">🎂 تولد ۷ روز</span>
+          <strong class="kpi-value">${faNumber(queue.birthday.length)}</strong>
+          <span class="kpi-sub">صف تماس تولد</span>
+        </button>
+        <button type="button" class="kpi-card warn" data-jump-queue="reminder">
+          <span class="kpi-label">🔔 پیگیری امروز</span>
+          <strong class="kpi-value">${faNumber(queue.reminder.length)}</strong>
+          <span class="kpi-sub">یادآوری‌های باز</span>
+        </button>
+        <button type="button" class="kpi-card bad" data-jump-queue="churn">
+          <span class="kpi-label">⚠️ خطر ریزش</span>
+          <strong class="kpi-value">${faNumber(queue.churn.length)}</strong>
+          <span class="kpi-sub">بیشترین فروش</span>
+        </button>
+        <button type="button" class="kpi-card info" data-jump-queue="unshipped">
+          <span class="kpi-label">📦 ارسال‌نشده</span>
+          <strong class="kpi-value">${faNumber(queue.unshipped.length)}</strong>
+          <span class="kpi-sub">۷ روز+ بدون پیگیری</span>
+        </button>
+      </section>
+    </div>
   `;
 
   const CUS_MORE_TABS = [
@@ -531,7 +533,7 @@ function renderListTab(allProfiles, canEdit, canExportCsv, canImportData = false
           type="search"
           class="input search-grow"
           id="cus-search"
-          placeholder="جستجو: نام، شماره، شهر، محصول، تاریخ، «مشتری ۱۰۰۱» یا «سفارش ۱۰۰۱»..."
+          placeholder="جست‌وجوی نام، شماره، شهر، یادداشت"
           value="${esc(ui.query)}"
         />
         <button type="button" class="btn btn-sm mob-flt-toggle ${ui.dateFrom || ui.dateTo || ui.sortBy !== 'latest' ? 'btn-primary' : ''}" id="cus-flt-toggle" aria-expanded="false" aria-label="فیلتر و مرتب‌سازی مشتری‌ها">🔍 فیلتر</button>
@@ -562,13 +564,15 @@ function renderListTab(allProfiles, canEdit, canExportCsv, canImportData = false
         </select>
       </div>
 
-      <div class="chip-bar mob-scroll-chips desk-only-chips">
-        ${SEGMENT_CHIPS.map((c) => {
-          const cnt = segCounts[c.key] || 0;
-          return `<button type="button" class="chip ${ui.segment === c.key ? 'active' : ''}" data-cseg="${esc(c.key)}">
-            ${esc(c.label)} (${faNumber(cnt)})
-          </button>`;
-        }).join('')}
+      <div class="scroll-fade-wrap desk-only-chips">
+        <div class="chip-bar mob-scroll-chips scroll-fade-x">
+          ${SEGMENT_CHIPS.map((c) => {
+            const cnt = segCounts[c.key] || 0;
+            return `<button type="button" class="chip ${ui.segment === c.key ? 'active' : ''}" data-cseg="${esc(c.key)}">
+              ${esc(c.label)} (${faNumber(cnt)})
+            </button>`;
+          }).join('')}
+        </div>
       </div>
 
       ${
@@ -700,6 +704,30 @@ function renderClubRowHtml(p, rankIdx, canMsg = true) {
     </tr>`;
 }
 
+function renderClubCardHtml(p, rankIdx, canMsg = true) {
+  const cardTone = p.tier === 'Gold' ? 'gold' : p.tier === 'Pro' ? 'info' : 'warn';
+  return renderEntityCard({
+    tone: cardTone,
+    classes: 'club-rank-card clickable-card',
+    attrs: `data-open-profile="${esc(p.phone)}"`,
+    codeHtml: `<span class="u-code-pill">#${faNumber(rankIdx + 1)}</span>`,
+    titleHtml: esc(p.name),
+    badgeHtml: renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, customerName: p.name }),
+    statusHtml: `<span class="pill pill-${esc(cardTone)}">${faNumber(p.points)} امتیاز</span>`,
+    metaItems: [
+      `<span class="ltr mono">${esc(p.displayPhone)}</span>`,
+      `<span>${faNumber(p.orderCount)} خرید غیرلغو</span>`,
+    ],
+    financeHtml: `<div class="toolbar justify-between"><span>فروش خالص: <strong class="toman-amt">${formatToman(p.netSales)}</strong></span></div>`,
+    actionsHtml: `
+      <div class="toolbar gap-xs">
+        ${canMsg ? `<button type="button" class="btn btn-sm btn-gold" data-club-msg="${esc(p.phone)}">🏅 پیام امتیاز</button>` : ''}
+        <button type="button" class="btn btn-sm" data-open-profile="${esc(p.phone)}">پروفایل</button>
+      </div>
+    `,
+  });
+}
+
 function renderClubTab(allProfiles, canMsg = true) {
   const buyers = [];
   let goldCnt = 0;
@@ -719,17 +747,17 @@ function renderClubTab(allProfiles, canMsg = true) {
   const visible = filtered.slice(0, ui.clubLimit);
 
   const html = `
-    <section class="kpi-grid">
-      <button type="button" class="kpi-card gold-bar" data-club-tier="Gold">
-        <span class="kpi-label">👑 سطح Gold (بالای ۱۰۰ امتیاز)</span>
+    <section class="kpi-grid mob-kpi-3 club-tier-kpis">
+      <button type="button" class="kpi-card gold-bar ${ui.clubTier === 'Gold' ? 'is-active-tier' : ''}" data-club-tier="Gold">
+        <span class="kpi-label">👑 Gold · ۱۰۰+</span>
         <strong class="kpi-value">${faNumber(goldCnt)} نفر</strong>
       </button>
-      <button type="button" class="kpi-card info" data-club-tier="Pro">
-        <span class="kpi-label">💎 سطح Pro (۵۰ تا ۱۰۰ امتیاز)</span>
+      <button type="button" class="kpi-card info ${ui.clubTier === 'Pro' ? 'is-active-tier' : ''}" data-club-tier="Pro">
+        <span class="kpi-label">💎 Pro · ۵۰–۱۰۰</span>
         <strong class="kpi-value">${faNumber(proCnt)} نفر</strong>
       </button>
-      <button type="button" class="kpi-card warn" data-club-tier="VIP">
-        <span class="kpi-label">⭐ سطح VIP (۰ تا ۴۹ امتیاز)</span>
+      <button type="button" class="kpi-card warn ${ui.clubTier === 'VIP' ? 'is-active-tier' : ''}" data-club-tier="VIP">
+        <span class="kpi-label">⭐ VIP · ۰–۴۹</span>
         <strong class="kpi-value">${faNumber(vipCnt)} نفر</strong>
       </button>
     </section>
@@ -737,23 +765,32 @@ function renderClubTab(allProfiles, canMsg = true) {
     <section class="panel">
       <div class="panel-header">
         <h3>🏅 رتبه‌بندی باشگاه مشتریان (${faNumber(filtered.length)} عضو)</h3>
-        <div class="chip-bar">
-          <button type="button" class="chip ${ui.clubTier === 'all' ? 'active' : ''}" data-club-tier="all">همه</button>
-          <button type="button" class="chip ${ui.clubTier === 'Gold' ? 'active' : ''}" data-club-tier="Gold">Gold</button>
-          <button type="button" class="chip ${ui.clubTier === 'Pro' ? 'active' : ''}" data-club-tier="Pro">Pro</button>
-          <button type="button" class="chip ${ui.clubTier === 'VIP' ? 'active' : ''}" data-club-tier="VIP">VIP</button>
+        <div class="scroll-fade-wrap">
+          <div class="chip-bar mob-scroll-chips scroll-fade-x">
+            <button type="button" class="chip ${ui.clubTier === 'all' ? 'active' : ''}" data-club-tier="all">همه</button>
+            <button type="button" class="chip ${ui.clubTier === 'Gold' ? 'active' : ''}" data-club-tier="Gold">Gold</button>
+            <button type="button" class="chip ${ui.clubTier === 'Pro' ? 'active' : ''}" data-club-tier="Pro">Pro</button>
+            <button type="button" class="chip ${ui.clubTier === 'VIP' ? 'active' : ''}" data-club-tier="VIP">VIP</button>
+          </div>
         </div>
       </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr><th>رتبه</th><th>مشتری</th><th>سطح</th><th>امتیاز</th><th>خرید غیرلغو</th><th>فروش خالص</th><th>عملیات</th></tr>
-          </thead>
-          <tbody id="cus-club-container">
-            ${visible.map((p, idx) => renderClubRowHtml(p, idx, canMsg)).join('')}
-          </tbody>
-        </table>
-      </div>
+      ${
+        visible.length
+          ? `<div class="u-card-grid u-list-mobile-cards club-mobile-cards" id="cus-club-mobile-container">
+              ${visible.map((p, idx) => renderClubCardHtml(p, idx, canMsg)).join('')}
+            </div>
+            <div class="table-wrap u-list-desktop-table club-desktop-table">
+              <table class="data-table">
+                <thead>
+                  <tr><th>رتبه</th><th>مشتری</th><th>سطح</th><th>امتیاز</th><th>خرید غیرلغو</th><th>فروش خالص</th><th>عملیات</th></tr>
+                </thead>
+                <tbody id="cus-club-container">
+                  ${visible.map((p, idx) => renderClubRowHtml(p, idx, canMsg)).join('')}
+                </tbody>
+              </table>
+            </div>`
+          : '<div class="empty-state"><strong>هنوز خریداری در این سطح ثبت نشده است.</strong></div>'
+      }
       ${renderLoadMoreFooter({
         buttonId: 'club-load-more',
         shown: visible.length,
@@ -1045,6 +1082,10 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = nul
         root.querySelector('#cus-club-container')?.insertAdjacentHTML(
           'beforeend',
           slice.map((p, idx) => renderClubRowHtml(p, prevShown + idx, listCtx.canMsg)).join('')
+        );
+        root.querySelector('#cus-club-mobile-container')?.insertAdjacentHTML(
+          'beforeend',
+          slice.map((p, idx) => renderClubCardHtml(p, prevShown + idx, listCtx.canMsg)).join('')
         );
       },
     });

@@ -28,13 +28,47 @@ const indexHtml = fs.readFileSync('web/index.html', 'utf8');
 const appJs = fs.readFileSync('web/src/app.js', 'utf8');
 
 test('Stage 1: Brand logo assets, FAB + menu (all 8 actions), More sheet, and Floating Widget (all 12 icons) are completely wired', () => {
-  // Brand logo assets exist and are used in splash, header, favicon, and login card
-  assert.ok(fs.existsSync('web/assets/emperor-logo.webp'));
-  assert.ok(fs.existsSync('web/assets/emperor-favicon.png'));
-  assert.ok(fs.existsSync('web/assets/emperor-apple-touch-icon.png'));
+  // Brand logo assets exist, every variant < 50KB, and no legacy unused files remain in web/assets/
+  const requiredLogos = [
+    'emperor-logo.webp',
+    'emperor-logo-192.webp',
+    'emperor-logo-512.webp',
+    'emperor-logo-192.png',
+    'emperor-logo-512.png',
+    'emperor-favicon.png',
+    'emperor-apple-touch-icon.png',
+  ];
+  for (const name of requiredLogos) {
+    const p = path.join('web/assets', name);
+    assert.ok(fs.existsSync(p), `Missing logo asset: ${p}`);
+    const sz = fs.statSync(p).size;
+    assert.ok(sz > 0 && sz < 51200, `Logo asset ${name} must be < 50KB (got ${sz}B)`);
+  }
+  const actualAssetFiles = fs
+    .readdirSync('web/assets', { withFileTypes: true })
+    .filter((d) => d.isFile())
+    .map((d) => d.name)
+    .sort();
+  assert.deepEqual(actualAssetFiles, [...requiredLogos].sort(), 'Unexpected or leftover image assets in web/assets/');
+
   assert.ok(indexHtml.includes('./assets/emperor-logo.webp'));
+  assert.ok(indexHtml.includes('./assets/emperor-logo-192.webp'));
+  assert.ok(indexHtml.includes('./assets/emperor-logo-512.webp'));
   assert.ok(indexHtml.includes('./assets/emperor-favicon.png'));
+  assert.ok(indexHtml.includes('./assets/emperor-apple-touch-icon.png'));
+  assert.ok(fs.readFileSync('web/privacy.html', 'utf8').includes('./assets/emperor-logo.webp'));
+  assert.equal(fs.readFileSync('web/privacy.html', 'utf8').includes('<svg'), false, 'privacy.html must use official logo instead of inline crown SVG');
+  assert.ok(fs.readFileSync('web/src/ui/loginGate.js', 'utf8').includes('./assets/emperor-logo.webp'));
   assert.ok(fs.readFileSync('web/src/modules/dataBackup.js', 'utf8').includes('./assets/emperor-logo.webp'));
+  assert.ok(fs.readFileSync('web/src/modules/supportChat.js', 'utf8').includes('./assets/emperor-logo.webp'));
+  assert.ok(fs.readFileSync('web/src/services/pdfReceiptService.js', 'utf8').includes('./assets/emperor-logo-192.png'));
+  assert.ok(fs.readFileSync('web/src/services/pdfExportService.js', 'utf8').includes('emperor-logo-192.png'));
+
+  // Mobile compact header rules (max-width: 600px, safe-area-inset-top, #brand-date hidden)
+  const layoutCss = fs.readFileSync('web/styles/layout.css', 'utf8');
+  assert.ok(layoutCss.includes('@media (max-width: 600px)'));
+  assert.ok(layoutCss.includes('env(safe-area-inset-top'));
+  assert.ok(layoutCss.includes('#brand-date'));
 
   // FAB "+" menu has all 8 actions and every one is handled in app.js
   const expectedDialActions = [

@@ -2446,6 +2446,42 @@ export function buildDailyCallQueue(profiles) {
     });
   }
 
+
+  // تماس ورودی بی‌پاسخ از شماره‌های ناشناس (مشتری ثبت‌نشده): بدون این بخش هرگز دیده نمی‌شدند
+  {
+    const known = new Set();
+    for (const p of profiles) known.add(p.phone);
+    const all = crmRepo.getData().pbxCalls || [];
+    const byPhone = new Map();
+    for (const c of all) {
+      if (!c || !c.phone) continue;
+      const canon = toCanonicalPhone(c.phone) || String(c.phone);
+      if (known.has(canon)) continue;
+      let arr = byPhone.get(canon);
+      if (!arr) byPhone.set(canon, (arr = []));
+      arr.push(c);
+    }
+    for (const [canon, arr] of byPhone) {
+      const sorted = arr.slice().sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`));
+      const lastMissed = sorted.find((c) => {
+        if (!c.missed || c.direction !== 'inbound') return false;
+        const d = daysBetweenJalali(c.date, today);
+        return d !== null && d >= 0 && d <= 7;
+      });
+      if (!lastMissed) continue;
+      const stamp = `${lastMissed.date || ''} ${lastMissed.time || ''}`;
+      if (sorted.some((c) => !c.missed && `${c.date || ''} ${c.time || ''}` > stamp)) continue;
+      buckets.pbx_missed.push({
+        type: 'pbx_missed',
+        phone: canon,
+        name: 'شماره ناشناس',
+        reason: `تماس ورودی بی‌پاسخ از شماره‌ی ثبت‌نشده (${lastMissed.date} ${lastMissed.time || ''})${lastMissed.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
+        suggestedTopic: 'سوال درباره محصول',
+        profile: null,
+      });
+    }
+  }
+
   buckets.churn.sort((a, b) => (b.netSales || 0) - (a.netSales || 0));
   buckets.lapsed.sort((a, b) => (b.netSales || 0) - (a.netSales || 0));
   if (Array.isArray(profiles)) {

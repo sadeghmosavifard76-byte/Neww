@@ -17,6 +17,8 @@ import { getActiveAdapter } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { accRepo } from '../core/accountingEngine.js';
 import { getCarriersList, validateTrackingTemplate, isBuiltInCarrierId } from '../core/carriers.js';
+import { THEME_PRESETS, readSavedThemePrefs } from '../core/themeEngine.js';
+import { buildAppearanceMarkup, bindAppearanceControls } from '../ui/appearanceModal.js';
 
 const openToolCards = new Set(['perms']);
 let pendingScrollCard = '';
@@ -1029,6 +1031,32 @@ export async function renderToolsView(root, ctx) {
 
       ${secHead('🧩', 'قالب‌ها، فهرست‌ها و تنظیمات برنامه')}
 
+      <!-- ظاهر، رنگ تم و انیمیشن سه‌بعدی -->
+      ${(() => {
+        const savedTheme = readSavedThemePrefs();
+        const curPresetId = state.settings?.themePreset || savedTheme.preset || 'burgundy';
+        const curPresetLabel =
+          curPresetId === 'custom'
+            ? 'رنگ دلخواه'
+            : THEME_PRESETS[curPresetId]?.label || 'زرشکی امپراطور';
+        return `
+      <details class="tool-acc" data-tool-card="appearance" ${isOpen('appearance') ? 'open' : ''}>
+        <summary class="tool-acc-head">
+          <span class="tool-acc-title">
+            <span class="tool-acc-icon" aria-hidden="true">🎨</span>
+            <span>ظاهر، رنگ تم و انیمیشن سه‌بعدی</span>
+          </span>
+          <span class="tool-acc-end">
+            <span class="tool-status">${esc(curPresetLabel)}</span>
+            <span class="tool-acc-chev" aria-hidden="true">▾</span>
+          </span>
+        </summary>
+        <div class="tool-acc-body" id="tools-appearance-body">
+          ${buildAppearanceMarkup(state.settings)}
+        </div>
+      </details>`;
+      })()}
+
       <!-- ۸. قالب‌های پیام آماده -->
       <details class="tool-acc" data-tool-card="templates" ${isOpen('templates') ? 'open' : ''}>
         <summary class="tool-acc-head">
@@ -1259,6 +1287,12 @@ export async function renderToolsView(root, ctx) {
       requestAnimationFrame(() => targetCard.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
   }
+
+  // ظاهر، رنگ‌بندی کل برنامه و انیمیشن سه‌بعدی
+  bindAppearanceControls({
+    container: root.querySelector('#tools-appearance-body'),
+    ctx,
+  });
 
   // نام و نقش فعال
   root.querySelector('#save-identity-btn')?.addEventListener('click', () => {

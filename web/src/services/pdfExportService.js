@@ -55,7 +55,29 @@ function wrapTextLines(ctx2d, text, maxWidth) {
   return lines;
 }
 
-function renderPersianPagesToPngDataUrls({ title = '', subtitle = '', rows = [], footer = '' }) {
+async function loadBrandLogoForPdf() {
+  if (typeof Image === 'undefined') return null;
+  try {
+    const imgUrl = new URL('../../assets/emperor-logo-192.png', import.meta.url).href;
+    return await new Promise((resolve) => {
+      const img = new Image();
+      const timer = setTimeout(() => resolve(null), 1200);
+      img.onload = () => {
+        clearTimeout(timer);
+        resolve(img);
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        resolve(null);
+      };
+      img.src = imgUrl;
+    });
+  } catch {
+    return null;
+  }
+}
+
+function renderPersianPagesToPngDataUrls({ title = '', subtitle = '', rows = [], footer = '', logoImg = null }) {
   const W = 1240;
   const H = 1754;
   const padX = 72;
@@ -80,13 +102,20 @@ function renderPersianPagesToPngDataUrls({ title = '', subtitle = '', rows = [],
   const drawHeader = (ctx2d, isFirst) => {
     ctx2d.fillStyle = '#5a0e24';
     ctx2d.fillRect(0, 0, W, isFirst ? 154 : 92);
+    const logoSize = isFirst ? 76 : 52;
+    const textRightOffset = logoImg ? padX + logoSize + 18 : padX;
+    if (logoImg) {
+      const ly = isFirst ? 36 : 20;
+      const lx = W - padX - logoSize;
+      ctx2d.drawImage(logoImg, lx, ly, logoSize, logoSize);
+    }
     ctx2d.fillStyle = '#fff9f0';
     ctx2d.font = 'bold 34px Vazirmatn, Tahoma, sans-serif';
-    ctx2d.fillText(cleanText(title || 'گزارش امپراطور چرم', 100), W - padX, 58);
+    ctx2d.fillText(cleanText(title || 'گزارش امپراطور چرم', 100), W - textRightOffset, isFirst ? 66 : 56);
     if (isFirst && subtitle) {
       ctx2d.fillStyle = '#f3d9a4';
       ctx2d.font = '22px Vazirmatn, Tahoma, sans-serif';
-      ctx2d.fillText(cleanText(subtitle, 140), W - padX, 108);
+      ctx2d.fillText(cleanText(subtitle, 140), W - textRightOffset, 112);
     }
     ctx2d.fillStyle = '#e7d5b5';
     ctx2d.font = '20px Vazirmatn, Tahoma, sans-serif';
@@ -167,7 +196,8 @@ export async function generatePersianPdfBytes({
     Boolean(document.createElement('canvas')?.getContext?.('2d'));
 
   if (canCanvas) {
-    const pngDataUrls = renderPersianPagesToPngDataUrls({ title, subtitle, rows, footer });
+    const logoImg = await loadBrandLogoForPdf();
+    const pngDataUrls = renderPersianPagesToPngDataUrls({ title, subtitle, rows, footer, logoImg });
     for (const dataUrl of pngDataUrls) {
       const pngImage = await pdfDoc.embedPng(dataUrl);
       const page = pdfDoc.addPage([595.28, 841.89]); // A4 pt

@@ -19,6 +19,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { createAccountsStore } from './accounts.mjs';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
@@ -232,7 +233,6 @@ const ROLE_CREDENTIALS = Object.freeze({
 });
 
 // Precomputed dummy credential for constant-time login rejection when email is unknown
-const DUMMY_LOGIN_CREDENTIAL = buildRoleCredential(`Dummy#${crypto.randomBytes(20).toString('hex')}1A`);
 
 const ADMIN_AUTH_READY = Boolean(ROLE_CREDENTIALS.admin);
 const ADMIN_PASSWORD_WEAK = Boolean(ADMIN_PASSWORD_RAW) && !ADMIN_AUTH_READY;
@@ -243,6 +243,15 @@ if (STRICT_PASSWORD_EXIT && !ADMIN_AUTH_READY) {
   );
   process.exit(1);
 }
+
+// مرحله‌ی A: حساب‌های کاربری مستقل (علاوه بر چهار حساب محیطی). فایل‌ها در DATA_DIR/accounts
+const INVITE_TTL_SECONDS = Math.max(300, Number(process.env.INVITE_TTL_SECONDS || 86400));
+const accounts = createAccountsStore({
+  dataDir: DATA_DIR,
+  reservedEmails: [ADMIN_EMAIL, ACCOUNTANT_EMAIL, STAFF_EMAIL, VIEWER_EMAIL],
+  sessionTtlMs: TOKEN_TTL_SECONDS * 1000,
+  inviteTtlMs: INVITE_TTL_SECONDS * 1000,
+});
 
 const ROUTE_ROLES = Object.freeze({
   'GET:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff', 'viewer'],
@@ -1399,9 +1408,31 @@ function authenticate(req) {
   const auth = req.headers.authorization || '';
   if (!auth.startsWith('Bearer ')) return null;
   const user = verifyToken(auth.slice(7).trim());
-  if (!user || !user.pv || user.pv !== passwordVersion(user.role)) return null;
+  if (!user) return null;
   if (user.jti && isTokenRevoked(user.jti)) return null;
+  if (user.sid) {
+    // حساب مستقل: نشست و وضعیت کاربر در سرور بررسی می‌شود؛ نقش همیشه از ذخیره‌گاه می‌آید، نه از توکن
+    const u = accounts.validateSession(String(user.sid), String(user.uid || ''));
+    if (!u) return null;
+    accounts.touchSession(String(user.sid));
+    return {
+      email: u.email, role: u.role, hasPrivateAccess: u.role === 'accountant',
+      uid: u.id, sid: String(user.sid), name: u.name, jti: user.jti, exp: user.exp,
+    };
+  }
+  if (!user.pv || user.pv !== passwordVersion(user.role)) return null;
   return user;
+}
+
+function issueAccountLogin(req, u) {
+  const session = accounts.createSession(u.id, { ip: clientIp(req), ua: req.headers['user-agent'] || '' });
+  if (!session) return null;
+  const user = {
+    email: u.email, role: u.role, hasPrivateAccess: u.role === 'accountant',
+    uid: u.id, name: u.name, mustChangePassword: Boolean(u.mustChangePassword),
+  };
+  const accessToken = signToken({ email: u.email, uid: u.id, sid: session.id });
+  return { accessToken, expiresIn: TOKEN_TTL_SECONDS, user };
 }
 
 function isAllowedMutationOrigin(req) {
@@ -1566,6 +1597,136 @@ function cleanCallIdParam(v) {
   return /^[A-Za-z0-9._-]{3,80}$/.test(id) ? id : '';
 }
 
+const ACCOUNT_ERROR_STATUS = {
+  not_found: 404, email_exists: 409, reserved_email: 409, bad_email: 400, bad_role: 400, bad_name: 400,
+  bad_status: 400, no_password: 409, not_invited: 409, invited: 409, inactive: 409,
+  weak_password: 400, invalid_token: 400, bad_old: 400,
+};
+const USER_ID_RE = /^usr_[0-9a-f]{24}$/;
+const SESSION_ID_RE = /^ses_[0-9a-f]{32}$/;
+const INVITE_ID_RE = /^inv_[0-9a-f]{24}$/;
+
+function accountFail(req, res, result) {
+  return sendJson(req, res, ACCOUNT_ERROR_STATUS[result.code] || 400, { error: result.error, code: result.code });
+}
+function invitePayload(inv) {
+  // توکن خام فقط همین یک بار برمی‌گردد و در سرور ذخیره نمی‌شود
+  return { token: inv.token, kind: inv.kind, expiresAt: inv.expiresAt, inviteId: inv.inviteId, path: `/#/invite/${inv.token}` };
+}
+
+/** مسیرهای حساب‌های مستقل. true یعنی درخواست رسیدگی شد. */
+async function handleAccountsApi(req, res, pathname) {
+  const method = req.method;
+
+  if (pathname === '/api/v1/auth/me' && method === 'GET') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'نشست کاربری معتبر نیست.' }), true;
+    return sendJson(req, res, 200, { user }), true;
+  }
+
+  if (pathname === '/api/v1/auth/invite/accept' && method === 'POST') {
+    const ip = clientIp(req);
+    if (loginBlocked(ip)) {
+      res.setHeader('Retry-After', String(loginRetryAfterSeconds(ip)));
+      return sendJson(req, res, 429, { error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.' }), true;
+    }
+    const body = await readJsonBody(req, 4096);
+    const result = await accounts.acceptToken(String(body.token || ''), String(body.password || ''));
+    if (!result.ok) {
+      if (result.code === 'invalid_token') recordLoginFail(ip);
+      return accountFail(req, res, result), true;
+    }
+    const login = issueAccountLogin(req, result.user);
+    return sendJson(req, res, 200, login || { ok: true }), true;
+  }
+
+  if (pathname === '/api/v1/auth/password/change' && method === 'POST') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'نشست کاربری معتبر نیست.' }), true;
+    if (!user.sid) {
+      return sendJson(req, res, 400, { error: 'رمز حساب‌های اصلی سامانه از تنظیمات سرور تغییر می‌کند.', code: 'env_account' }), true;
+    }
+    const body = await readJsonBody(req, 4096);
+    const result = await accounts.changePassword(user.uid, String(body.oldPassword || ''), String(body.newPassword || ''), user.sid);
+    if (!result.ok) return accountFail(req, res, result), true;
+    if (user.jti) revokeTokenJti(user.jti, user.exp);
+    const fresh = result.session
+      ? { accessToken: signToken({ email: user.email, uid: user.uid, sid: result.session.id }), expiresIn: TOKEN_TTL_SECONDS }
+      : {};
+    return sendJson(req, res, 200, { ok: true, ...fresh }), true;
+  }
+
+  if (!pathname.startsWith('/api/v1/admin/')) return false;
+
+  // ---- فقط مالک (حساب ADMIN محیطی). حساب‌های مستقل هرگز مدیر نمی‌شوند ----
+  const owner = authenticate(req);
+  if (!owner) return sendJson(req, res, 401, { error: 'ابتدا وارد شوید.' }), true;
+  if (owner.role !== 'admin' || owner.sid) return sendJson(req, res, 403, { error: 'این بخش فقط برای مالک سامانه است.' }), true;
+
+  if (pathname === '/api/v1/admin/users' && method === 'GET') {
+    return sendJson(req, res, 200, { users: accounts.listUsers(), invites: accounts.listInvites() }), true;
+  }
+  if (pathname === '/api/v1/admin/users' && method === 'POST') {
+    const body = await readJsonBody(req, 4096);
+    const result = accounts.createUser({
+      email: body.email, name: body.name, title: body.title, role: String(body.role || ''), createdBy: owner.email,
+    });
+    if (!result.ok) return accountFail(req, res, result), true;
+    return sendJson(req, res, 201, { user: result.user, invite: invitePayload(result.invite) }), true;
+  }
+  if (pathname === '/api/v1/admin/sessions' && method === 'GET') {
+    return sendJson(req, res, 200, { sessions: accounts.listSessions() }), true;
+  }
+
+  let m = pathname.match(/^\/api\/v1\/admin\/sessions\/([^/]+)\/revoke$/);
+  if (m && method === 'POST') {
+    if (!SESSION_ID_RE.test(m[1])) return sendJson(req, res, 404, { error: 'نشست پیدا نشد.' }), true;
+    const result = accounts.revokeSession(m[1]);
+    return (result.ok ? sendJson(req, res, 200, { ok: true }) : accountFail(req, res, result)), true;
+  }
+  m = pathname.match(/^\/api\/v1\/admin\/invites\/([^/]+)\/revoke$/);
+  if (m && method === 'POST') {
+    if (!INVITE_ID_RE.test(m[1])) return sendJson(req, res, 404, { error: 'دعوت‌نامه پیدا نشد.' }), true;
+    const result = accounts.revokeInvite(m[1]);
+    return (result.ok ? sendJson(req, res, 200, { ok: true }) : accountFail(req, res, result)), true;
+  }
+
+  m = pathname.match(/^\/api\/v1\/admin\/users\/([^/]+)(?:\/([a-z-]+))?$/);
+  if (m) {
+    const id = m[1];
+    const action = m[2] || '';
+    if (!USER_ID_RE.test(id)) return sendJson(req, res, 404, { error: 'کاربر پیدا نشد.' }), true;
+    if (!action && method === 'GET') {
+      const u = accounts.getUser(id);
+      return (u ? sendJson(req, res, 200, { user: u }) : sendJson(req, res, 404, { error: 'کاربر پیدا نشد.' })), true;
+    }
+    if (!action && method === 'PATCH') {
+      const body = await readJsonBody(req, 4096);
+      const patch = {};
+      for (const k of ['name', 'title', 'role']) if (body[k] !== undefined) patch[k] = body[k];
+      const result = accounts.updateUser(id, patch);
+      return (result.ok ? sendJson(req, res, 200, { user: result.user }) : accountFail(req, res, result)), true;
+    }
+    if (method === 'POST') {
+      const statusMap = { disable: 'disabled', enable: 'active', block: 'blocked', delete: 'deleted' };
+      let result = null;
+      if (statusMap[action]) result = accounts.setStatus(id, statusMap[action]);
+      else if (action === 'revoke-sessions') result = accounts.revokeUserSessions(id);
+      else if (action === 'invite') result = accounts.reissueInvite(id);
+      else if (action === 'reset-link') result = accounts.issueResetLink(id);
+      if (result) {
+        if (!result.ok) return accountFail(req, res, result), true;
+        const out = { ok: true };
+        if (result.user) out.user = result.user;
+        if (result.invite) out.invite = invitePayload(result.invite);
+        if (result.revoked !== undefined) out.revoked = result.revoked;
+        return sendJson(req, res, 200, out), true;
+      }
+    }
+  }
+  return sendJson(req, res, 404, { error: 'مسیر API یافت نشد.' }), true;
+}
+
 async function handleApi(req, res, pathname) {
   if (req.method === 'OPTIONS') {
     setCommonHeaders(req, res);
@@ -1640,11 +1801,20 @@ async function handleApi(req, res, pathname) {
       candidateCred = ROLE_CREDENTIALS.viewer;
     }
 
-    // Constant-time scrypt execution regardless of whether the email exists
-    const verified = candidateCred
-      ? verifyScryptCredential(password, candidateCred)
-      : (verifyScryptCredential(password || 'dummy-check', DUMMY_LOGIN_CREDENTIAL), false);
+    // یک scrypt در هر مسیر: حساب محیطی همین‌جا، حساب‌های مستقل در accounts.verifyLogin (با هش ساختگی)
+    const verified = candidateCred ? verifyScryptCredential(password, candidateCred) : false;
     const role = verified ? candidateRole : '';
+
+    if (!role && !candidateCred) {
+      const acct = await accounts.verifyLogin(email, password);
+      if (acct.ok) {
+        const login = issueAccountLogin(req, acct.user);
+        if (login) {
+          clearLoginFails(ip, email);
+          return sendJson(req, res, 200, login);
+        }
+      }
+    }
 
     if (!role) {
       recordLoginFail(ip, email);
@@ -1667,7 +1837,12 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 401, { error: 'نشست کاربری معتبر نیست.' });
     }
     if (user.jti) revokeTokenJti(user.jti, user.exp);
+    if (user.sid) accounts.revokeSession(user.sid);
     return sendJson(req, res, 200, { ok: true });
+  }
+
+  if (pathname.startsWith('/api/v1/auth/') || pathname.startsWith('/api/v1/admin/')) {
+    if (await handleAccountsApi(req, res, pathname)) return;
   }
 
   // Stage 7: Public rate-limited customer link-order submission (INSERT ONLY, never returns other orders)

@@ -24,6 +24,7 @@ data class EmperorUiState(
     val healthResult: HealthCheckResult = HealthCheckResult.Idle,
     val reloadSignal: Int = 0,
     val homeSignal: Int = 0,
+    val topEdgeColorHex: String = "#500719",
 )
 
 class EmperorViewModel(application: Application) : AndroidViewModel(application) {
@@ -48,6 +49,13 @@ class EmperorViewModel(application: Application) : AndroidViewModel(application)
 
     fun dismissServerSheet() {
         _uiState.update { it.copy(showServerSheet = false) }
+    }
+
+    fun setTopEdgeColor(hexColor: String) {
+        val clean = hexColor.trim()
+        if (Regex("^#[0-9a-fA-F]{6}$").matches(clean)) {
+            _uiState.update { it.copy(topEdgeColorHex = clean) }
+        }
     }
 
     fun testServer(url: String) {
