@@ -89,6 +89,7 @@ const QUEUE_META = [
   { key: 'lead', label: '🎯 سرنخ', tone: 'gold' },
   { key: 'retry', label: '🔁 تماس مجدد', tone: 'warn' },
   { key: 'pbx_missed', label: '📵 از دست رفته‌ی خط', tone: 'bad' },
+  { key: 'telefonchy_in', label: '📞 ورودی از تلفنچی', tone: 'info' },
 ];
 
 export function setCrmInitialState(subTab = 'calls', queueBucket = 'all') {

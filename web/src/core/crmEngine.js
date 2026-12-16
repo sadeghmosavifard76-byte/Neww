@@ -163,6 +163,7 @@ export function normalizePbxCallRecord(c) {
   };
   if (extPhone) out.extPhone = extPhone;
   if (c.legacy !== undefined) out.legacy = c.legacy;
+  if (c.via === 'telefonchy') out.via = 'telefonchy';
   return out;
 }
 
@@ -2271,6 +2272,7 @@ export function buildDailyCallQueue(profiles) {
     lead: [],
     retry: [],
     pbx_missed: [],
+    telefonchy_in: [],
   };
 
   for (const p of profiles) {
@@ -2414,12 +2416,34 @@ export function buildDailyCallQueue(profiles) {
           type: 'pbx_missed',
           phone: p.phone,
           name: p.name,
-          reason: `تماس ورودی بی‌پاسخ خط (${latestMissedPbx.date} ${latestMissedPbx.time || ''})`,
+          reason: `تماس ورودی بی‌پاسخ خط (${latestMissedPbx.date} ${latestMissedPbx.time || ''})${latestMissedPbx.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
           suggestedTopic: 'سوال درباره محصول',
           profile: p,
         });
       }
     }
+  }
+
+
+  // ورودی از طریق تلفنچی: تماس‌های ورودی پاسخ‌داده‌شده ظرف ۷ روز اخیر که بعدش پیگیری دستی ثبت نشده
+  for (const p of profiles) {
+    const lastTf = p.pbxCalls.find((c) => {
+      if (c.via !== 'telefonchy' || c.direction !== 'inbound' || c.missed) return false;
+      const d = daysBetweenJalali(c.date, today);
+      return d !== null && d >= 0 && d <= 7;
+    });
+    if (!lastTf) continue;
+    const stamp = `${lastTf.date || ''} ${lastTf.time || ''}`;
+    const followed = p.calls.some((c) => c.topic !== 'تماس خط تلفن (PBX)' && `${c.date || ''} ${c.time || ''}` >= stamp);
+    if (followed) continue;
+    buckets.telefonchy_in.push({
+      type: 'telefonchy_in',
+      phone: p.phone,
+      name: p.name,
+      reason: `ورودی از طریق تلفنچی (${lastTf.date} ${lastTf.time || ''})`,
+      suggestedTopic: 'پیگیری تماس ورودی',
+      profile: p,
+    });
   }
 
   buckets.churn.sort((a, b) => (b.netSales || 0) - (a.netSales || 0));

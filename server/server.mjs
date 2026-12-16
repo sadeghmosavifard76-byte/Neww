@@ -1486,6 +1486,7 @@ function cdrToPbxCall(payload) {
     missed: !answered,
     extName: own,
     extPhone: own,
+    via: 'telefonchy',
     legacy: [callId, own, local, outbound ? 'o' : 'i', answered ? 'a' : 'm', wait, talk, date, time],
   };
 }
