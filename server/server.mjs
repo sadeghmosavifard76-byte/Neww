@@ -1492,23 +1492,32 @@ function cdrPhoneDigits(v) {
 
 function cdrToPbxCall(payload) {
   const d = payload?.data && typeof payload.data === 'object' ? payload.data : payload || {};
-  const callId = String(d.call_id || d.cuid || d.uniqueid || '').slice(0, 64);
+  // فقط رویداد پایان تماس (hangup) تماس ثبت می‌کند؛ رویداد ringing فقط زنگ خوردن است
+  const ev = String(d.event || '').toLowerCase();
+  if (ev && ev !== 'hangup') return null;
+  const callId = String(d.unique_id || d.call_id || d.cuid || d.uniqueid || '').slice(0, 64);
   if (!callId) return null;
   const type = String(d.type || d.direction || '').toLowerCase();
   const outbound = type.startsWith('out');
-  const status = String(d.status || '').toUpperCase();
-  const talk = Math.max(0, Math.round(Number(d.time_talk ?? d.duration ?? 0) || 0));
-  const wait = Math.max(0, Math.round(Number(d.time_wait ?? 0) || 0));
-  const answered = status === 'ANSWERED' || (status !== 'NO ANSWER' && talk > 0);
-  const extCandidate = d.exten?.caller_id || d.exten?.number || d.exten?.id || '';
-  const customerRaw = outbound ? d.call_dest || d.call_number : d.call_source;
-  const ownRaw = outbound ? d.call_source || extCandidate : extCandidate || d.call_dest;
-  const cust = cdrPhoneDigits(customerRaw);
+  const status = String(d.disposition || d.status || '').toUpperCase();
+  const dur = Math.max(0, Math.round(Number(d.duration ?? 0) || 0));
+  const wait = Math.max(0, Math.round(Number(d.wait ?? d.time_wait ?? 0) || 0));
+  const bill = d.billsec ?? d.time_talk;
+  const talk = Math.max(0, Math.round(Number(bill ?? 0) || 0));
+  const answered = status === 'ANSWERED' || (!status && talk > 0);
+  const did = cdrPhoneDigits(d.did || d.trunk_number || '');
+  const stripDid = (raw) => {
+    const x = cdrPhoneDigits(raw);
+    if (did && x.startsWith(did) && x.length > did.length) return x.slice(did.length);
+    if (did && x === did) return '';
+    return x;
+  };
+  const cust = outbound ? cdrPhoneDigits(d.dst || d.dest || d.call_dest) : cdrPhoneDigits(d.src || d.call_source);
   if (!cust) return null;
-  const own = cdrPhoneDigits(ownRaw);
+  const own = outbound ? cdrPhoneDigits(d.src || d.call_source) : stripDid(d.dst || d.dest || d.call_dest);
   const local = cust.startsWith('98') ? `0${cust.slice(2)}` : cust.startsWith('0') ? cust : `0${cust}`;
   const intl = cust.startsWith('98') ? cust : `98${cust.replace(/^0+/, '')}`;
-  let epoch = Number(String(callId).split('.')[0]);
+  let epoch = Number(String(d.cuid || callId).split('.')[0]);
   if (!(epoch > 1_000_000_000 && epoch < 4_000_000_000)) epoch = Math.floor(Date.now() / 1000);
   const { date, time } = tehranDateTimeFromEpoch(epoch);
   return {
@@ -1517,13 +1526,28 @@ function cdrToPbxCall(payload) {
     date,
     time,
     direction: outbound ? 'outbound' : 'inbound',
-    durationSec: talk,
+    durationSec: answered ? talk || Math.max(0, dur - wait) : 0,
     missed: !answered,
     extName: own,
     extPhone: own,
     via: 'telefonchy',
-    legacy: [callId, own, local, outbound ? 'o' : 'i', answered ? 'a' : 'm', wait, talk, date, time],
+    legacy: [callId, own, local, outbound ? 'o' : 'i', answered ? 'a' : status === 'BUSY' ? 'b' : 'm', wait, talk, date, time],
   };
+}
+
+function ingestCdrCall(call) {
+  const db = readDb();
+  const priv = db.privatePart || {};
+  const crmData = priv.crmData && typeof priv.crmData === 'object' ? priv.crmData : {};
+  const list = Array.isArray(crmData.pbxCalls) ? crmData.pbxCalls : [];
+  if (list.some((c) => c && c.id === call.id)) return 'duplicate';
+  writeDbAtomic({
+    ...db,
+    privatePart: { ...priv, crmData: { ...crmData, pbxCalls: [...list, call] } },
+    rev: (db.rev || 1) + 1,
+    updatedAt: Date.now(),
+  });
+  return 'stored';
 }
 
 function pushCdrInbox(entry) {
@@ -1863,24 +1887,31 @@ async function handleApi(req, res, pathname) {
       }
       return sendJson(req, res, 200, { count: arr.length, items: arr });
     }
+    if (req.method === 'GET' && rest[1] === 'reprocess') {
+      let arr = [];
+      try {
+        arr = JSON.parse(fs.readFileSync(CDR_INBOX_FILE, 'utf8'));
+      } catch {
+        arr = [];
+      }
+      let stored = 0;
+      let skipped = 0;
+      for (const it of arr.slice().reverse()) {
+        const call = cdrToPbxCall(it?.body);
+        if (!call) {
+          skipped += 1;
+          continue;
+        }
+        if (ingestCdrCall(call) === 'stored') stored += 1;
+      }
+      return sendJson(req, res, 200, { ok: true, stored, skipped });
+    }
     if (req.method === 'POST') {
       const body = await readJsonBody(req, 64 * 1024);
       const call = cdrToPbxCall(body);
       pushCdrInbox({ at: Date.now(), parsed: Boolean(call), body });
       if (!call) return sendJson(req, res, 200, { ok: true, stored: false });
-      const db = readDb();
-      const priv = db.privatePart || {};
-      const crmData = priv.crmData && typeof priv.crmData === 'object' ? priv.crmData : {};
-      const list = Array.isArray(crmData.pbxCalls) ? crmData.pbxCalls : [];
-      if (list.some((c) => c && c.id === call.id)) return sendJson(req, res, 200, { ok: true, duplicate: true });
-      const next = {
-        ...db,
-        privatePart: { ...priv, crmData: { ...crmData, pbxCalls: [...list, call] } },
-        rev: (db.rev || 1) + 1,
-        updatedAt: Date.now(),
-      };
-      writeDbAtomic(next);
-      return sendJson(req, res, 200, { ok: true, stored: true });
+      return sendJson(req, res, 200, { ok: true, stored: ingestCdrCall(call) === 'stored' });
     }
     return sendJson(req, res, 405, { error: 'روش درخواست مجاز نیست.' });
   }

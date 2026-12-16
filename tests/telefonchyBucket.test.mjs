@@ -53,3 +53,35 @@ test('پراکسی تلفنچی: بدون توکن ۴۱۲ و بدون ورود �
     child.kill();
   }
 });
+
+test('وبهوک تلفنچی: hangup ثبت می‌شود، ringing نادیده، قالب تخت و dst با پیش‌شماره‌ی خط', async () => {
+  const { spawn } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tfw-'));
+  const port = 3990 + Math.floor(Math.random() * 9);
+  const child = spawn(process.execPath, ['server/server.mjs'], {
+    env: { ...process.env, DATA_DIR: dir, PORT: String(port), ADMIN_EMAIL: 'admin@test.local', ADMIN_PASSWORD: 'AdminSecret!2026', JWT_SECRET: 'x'.repeat(32), CDR_WEBHOOK_SECRET: 'sec-sec-sec-sec-1' },
+    stdio: 'ignore',
+  });
+  try {
+    await new Promise((r) => setTimeout(r, 1500));
+    const u = `http://127.0.0.1:${port}/api/v1/cdr/telefonchy/sec-sec-sec-sec-1`;
+    const post = (b) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
+    const base = { src: '09120000001', did: '982100000000', trunk_number: '02100000000', cuid: '1797400000.1', unique_id: '1797400000.1', type: 'incoming' };
+    assert.equal((await post({ ...base, event: 'ringing' })).stored, false);
+    const ans = await post({ ...base, event: 'hangup', dst: '98210000000009120000002', disposition: 'ANSWERED', duration: 83, wait: 20, billsec: 63 });
+    assert.equal(ans.stored, true);
+    assert.equal((await post({ ...base, unique_id: '1797400100.2', cuid: '1797400100.2', event: 'hangup', dst: '982100000000', disposition: 'NO ANSWER', duration: 20, wait: 20 })).stored, true);
+    assert.equal((await post({ ...base, event: 'hangup', dst: '98210000000009120000002', disposition: 'ANSWERED', duration: 83, wait: 20, billsec: 63 })).stored, false);
+    const db = JSON.parse(fs.readFileSync(path.join(dir, 'db.json'), 'utf8'));
+    const calls = db.privatePart.crmData.pbxCalls;
+    assert.equal(calls.length, 2);
+    const a = calls.find((c) => c.id === '1797400000.1');
+    assert.deepEqual([a.phone, a.direction, a.missed, a.durationSec, a.extName, a.via], ['989120000001', 'inbound', false, 63, '09120000002', 'telefonchy']);
+    assert.equal(calls.find((c) => c.id === '1797400100.2').missed, true);
+  } finally {
+    child.kill();
+  }
+});
