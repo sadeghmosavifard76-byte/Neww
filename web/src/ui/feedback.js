@@ -42,11 +42,6 @@ export function clearOverlayHistoryTag() {
   }
 }
 
-export function isDialogOpen() {
-  const dialog = document.getElementById('app-dialog');
-  return Boolean(dialog && dialog.open);
-}
-
 export function openDialog({
   title,
   html,

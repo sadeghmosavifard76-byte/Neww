@@ -918,6 +918,7 @@ export async function renderToolsView(root, ctx) {
               ? '<button type="button" class="btn btn-lg-eq member-add-btn" id="usr-add-btn">＋ افزودن عضو جدید</button>'
               : '<p class="small muted">تغییر دسترسی اعضا فقط برای مدیر کل فعال است.</p>'
           }
+          <div id="tools-server-users-slot"></div>
         </div>
       </details>
 
@@ -1026,6 +1027,7 @@ export async function renderToolsView(root, ctx) {
               </tbody>
             </table>
           </div>
+          <div id="tools-server-audit-slot"></div>
         </div>
       </details>
 
@@ -1293,6 +1295,20 @@ export async function renderToolsView(root, ctx) {
     container: root.querySelector('#tools-appearance-body'),
     ctx,
   });
+
+  // بخش مدیریت حساب‌های سرور و گزارش امنیتی (بارگذاری تنبل فقط در حالت متصل به سرور)
+  if (isAuthed) {
+    const srvUsersSlot = root.querySelector('#tools-server-users-slot');
+    const srvAuditSlot = root.querySelector('#tools-server-audit-slot');
+    if (srvUsersSlot || srvAuditSlot) {
+      import('./serverUsersPanel.js')
+        .then((m) => {
+          if (srvUsersSlot) m.mountServerUsersSection({ container: srvUsersSlot, ctx });
+          if (srvAuditSlot) m.mountServerAuditSection({ container: srvAuditSlot, ctx });
+        })
+        .catch(() => {});
+    }
+  }
 
   // نام و نقش فعال
   root.querySelector('#save-identity-btn')?.addEventListener('click', () => {

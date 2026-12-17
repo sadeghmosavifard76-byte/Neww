@@ -962,6 +962,18 @@ function bindGlobalEvents() {
     else if (act === 'support-chat') ctx.actions.openSupportChat();
     else if (act === 'team-chat') ctx.actions.openTeamChat();
   });
+
+  window.addEventListener('hashchange', () => {
+    handleInviteRouteIfPresent()
+      .then((activated) => {
+        if (activated) {
+          refreshConnectionBadge();
+          getActiveAdapter().pull?.().catch(() => {});
+          renderCurrentView();
+        }
+      })
+      .catch(() => {});
+  });
 }
 
 async function autoDetectDockerServer() {
@@ -1002,6 +1014,17 @@ function scheduleIdle(fn, timeoutMs = 4000) {
   } else {
     window.setTimeout(fn, Math.min(timeoutMs, 1200));
   }
+}
+
+async function handleInviteRouteIfPresent() {
+  const hash = window.location.hash || '';
+  if (!/^#\/invite\/[A-Za-z0-9_-]{20,200}/.test(hash)) return false;
+  dismissBrandSplash();
+  const invMod = await import('./ui/invitePage.js');
+  const token = invMod.parseInviteHashToken(hash);
+  if (!token) return false;
+  const res = await invMod.openInviteAcceptPage({ token, store, sessionStore, showToast });
+  return Boolean(res?.ok);
 }
 
 async function bootstrap() {
@@ -1050,25 +1073,27 @@ async function bootstrap() {
 
   // صفحه ورودی با نوار پیشرفت واقعی می‌ماند تا همه بخش‌ها و تغییرات سرور کامل بالا بیایند
   window.setTimeout(dismissBrandSplash, 35000);
-  loadLoginGateMod()
-    .then((loginMod) =>
-      loginMod.serverIsReachable().then(async (reachable) => {
-        if (reachable && !sessionStore.isAuthenticated()) {
-          dismissBrandSplash();
-          await loginMod.requireLogin();
-          refreshConnectionBadge();
+  handleInviteRouteIfPresent()
+    .then((activated) =>
+      loadLoginGateMod().then((loginMod) =>
+        loginMod.serverIsReachable().then(async (reachable) => {
+          if (!activated && reachable && !sessionStore.isAuthenticated()) {
+            dismissBrandSplash();
+            await loginMod.requireLogin();
+            refreshConnectionBadge();
+            renderCurrentView();
+            return;
+          }
+          const adapter = getActiveAdapter();
+          const syncFn = reachable && adapter.pull ? () => adapter.pull() : null;
+          const { runBootProgress } = await import('./ui/bootProgress.js');
+          await runBootProgress({ store, syncFn });
           renderCurrentView();
-          return;
-        }
-        const adapter = getActiveAdapter();
-        const syncFn = reachable && adapter.pull ? () => adapter.pull() : null;
-        const { runBootProgress } = await import('./ui/bootProgress.js');
-        await runBootProgress({ store, syncFn });
-        renderCurrentView();
-        dismissBrandSplash();
-        refreshConnectionBadge();
-        autoDetectDockerServer();
-      })
+          dismissBrandSplash();
+          refreshConnectionBadge();
+          autoDetectDockerServer();
+        })
+      )
     )
     .catch(() => {
       dismissBrandSplash();

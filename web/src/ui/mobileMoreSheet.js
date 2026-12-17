@@ -346,6 +346,7 @@ export function renderUserMenuPopoverDom({
       ${canData ? '<button type="button" class="um-item" id="um-data-backup" role="menuitem"><span>💾</span><span>پشتیبان و سرور</span></button>' : ''}
       ${canTools ? '<button type="button" class="um-item" id="um-account" role="menuitem"><span>⚙️</span><span>تیم و تنظیمات</span></button>' : ''}
       ${isAdmin ? '<button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>گزارش فعالیت‌ها</span></button>' : ''}
+      ${isAuthed ? '<button type="button" class="um-item" id="um-change-pass" role="menuitem"><span>🔑</span><span>تغییر رمز من</span></button>' : ''}
       <button type="button" class="um-item" id="um-appearance" role="menuitem"><span>🎨</span><span>رنگ و تم برنامه</span></button>
       <button type="button" class="um-item" id="um-widget" role="menuitem"><span>✨</span><span>تنظیمات ویجت من</span></button>
       ${
@@ -376,6 +377,12 @@ export function renderUserMenuPopoverDom({
   pop.querySelector('#um-audit')?.addEventListener('click', () => {
     closeUserMenu();
     ctx.actions.openToolsSection('audit');
+  });
+  pop.querySelector('#um-change-pass')?.addEventListener('click', () => {
+    closeUserMenu();
+    import('./changePasswordModal.js')
+      .then((m) => m.openChangePasswordModal({ store, sessionStore, showToast }))
+      .catch(() => showToast('خطا در باز کردن فرم تغییر رمز.', 'bad'));
   });
   pop.querySelector('#um-appearance')?.addEventListener('click', () => {
     closeUserMenu();

@@ -39,16 +39,70 @@ export function saveTodayShortcuts(keys) {
   }
 }
 
-export function computeTodayStats(state, metaCounts = null) {
+function phoneTail10(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length < 10) return '';
+  return digits.slice(-10);
+}
+
+export function countUnfollowedMissedPbx(pbxCalls = [], manualCalls = []) {
+  const calls = Array.isArray(pbxCalls) ? pbxCalls : [];
+  if (!calls.length) return [];
+  const followIndex = new Map();
+  const pushFollow = (tail, c) => {
+    if (!tail) return;
+    const key = `${String(c?.date || '').trim()} ${String(c?.time || '').trim().padStart(5, '0')}`;
+    const ts = Number(c?.ts) || 0;
+    const prev = followIndex.get(tail);
+    if (!prev || key > prev.key || (ts > 0 && ts > prev.ts)) {
+      followIndex.set(tail, { key, ts });
+    }
+  };
+  for (let i = 0; i < calls.length; i += 1) {
+    const c = calls[i];
+    if (!c) continue;
+    if (c.direction !== 'outbound' && c.missed) continue;
+    pushFollow(phoneTail10(c.phone), c);
+  }
+  for (let i = 0; i < (manualCalls || []).length; i += 1) {
+    const c = manualCalls[i];
+    if (!c || c.missed || c.result === 'بی‌پاسخ' || c.result === 'عدم پاسخ') continue;
+    pushFollow(phoneTail10(c.phone), c);
+  }
+  const out = [];
+  for (let i = 0; i < calls.length; i += 1) {
+    const c = calls[i];
+    if (!c || c.direction === 'outbound' || !c.missed) continue;
+    const tail = phoneTail10(c.phone);
+    if (!tail) {
+      out.push(c);
+      continue;
+    }
+    const later = followIndex.get(tail);
+    if (!later) {
+      out.push(c);
+      continue;
+    }
+    const missKey = `${String(c.date || '').trim()} ${String(c.time || '').trim().padStart(5, '0')}`;
+    const missTs = Number(c.ts) || 0;
+    const followedByTs = missTs > 0 && later.ts > missTs;
+    const followedByTime = later.key && missKey && later.key > missKey;
+    if (!followedByTs && !followedByTime) out.push(c);
+  }
+  return out;
+}
+
+export function computeTodayStats(state, metaCounts = null, crmData = null) {
   const orders = state.orders || [];
   const calls = state.calls || [];
   const linkOrders = state.linkOrders || [];
   const customers = state.customers || [];
+  const pbxCalls = Array.isArray(crmData?.pbxCalls) ? crmData.pbxCalls : [];
   const ordersHistoryLoaded = !metaCounts || metaCounts.ordersHistoryLoaded !== false;
   const callsLoaded = !metaCounts || metaCounts.callsLoaded !== false;
   const customersLoaded = !metaCounts || metaCounts.customersLoaded !== false;
   const todayIso = toJalaliISO();
-  const key = `${state.rev}|${state.updatedAt}|${orders.length}|${calls.length}|${linkOrders.length}|${customers.length}|${ordersHistoryLoaded ? 1 : 0}|${callsLoaded ? 1 : 0}|${customersLoaded ? 1 : 0}|${todayIso}`;
+  const key = `${state.rev}|${state.updatedAt}|${orders.length}|${calls.length}|${pbxCalls.length}|${linkOrders.length}|${customers.length}|${ordersHistoryLoaded ? 1 : 0}|${callsLoaded ? 1 : 0}|${customersLoaded ? 1 : 0}|${todayIso}`;
   if (TODAY_STATS_CACHE.value && TODAY_STATS_CACHE.key === key) {
     return TODAY_STATS_CACHE.value;
   }
@@ -89,6 +143,10 @@ export function computeTodayStats(state, metaCounts = null) {
     topFollowUps = Array.isArray(metaCounts?.topFollowUps) ? metaCounts.topFollowUps : [];
   }
 
+  const unfollowedPbxMissed = countUnfollowedMissedPbx(pbxCalls, calls);
+  const unfollowedPbxCount = unfollowedPbxMissed.length;
+  openFollowUpsCount += unfollowedPbxCount;
+
   let newLinkOrdersCount = 0;
   for (let i = 0; i < linkOrders.length; i += 1) {
     if (linkOrders[i].status === 'new') newLinkOrdersCount += 1;
@@ -117,6 +175,8 @@ export function computeTodayStats(state, metaCounts = null) {
     totalSales,
     topUnshipped,
     openFollowUpsCount,
+    unfollowedPbxCount,
+    unfollowedPbxMissed: unfollowedPbxMissed.slice(0, 3),
     topFollowUps,
     newLinkOrdersCount,
     upcomingBirthdays,
@@ -508,7 +568,7 @@ export function renderTodayView(root, ctx) {
               <span class="kpi-ic-3d" aria-hidden="true">${today3dIcon('phone')}</span>
               <span class="kpi-copy-3d">
                 <span class="kpi-label">پیگیری و تماس</span>
-                <strong class="kpi-value">${faNumber(openFollowUpsCount)}</strong>
+                <strong class="kpi-value" id="today-kpi-followups-val">${faNumber(openFollowUpsCount)}</strong>
                 <span class="kpi-sub">صف تماس امروز</span>
               </span>
             </button>`
@@ -576,10 +636,11 @@ export function renderTodayView(root, ctx) {
         canCrm || canCustomers
           ? `<details class="panel today-list-panel od-acc" ${topBirthdays.length || topFollowUps.length ? 'open' : ''}>
               <summary class="panel-header">
-                <h3>🎂 تولدها و پیگیری‌های امروز (${faNumber(upcomingBirthdays.length + openFollowUpsCount)})</h3>
+                <h3 id="today-bday-followups-title">🎂 تولدها و پیگیری‌های امروز (${faNumber(upcomingBirthdays.length + openFollowUpsCount)})</h3>
                 ${canCrm ? '<button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">ارتباط با مشتری</button>' : ''}
               </summary>
               <div class="stack gap-xs mt-2">
+                <div id="today-pbx-missed-slot" class="stack gap-xs"></div>
                 ${
                   topBirthdays.length
                     ? topBirthdays
@@ -618,7 +679,7 @@ export function renderTodayView(root, ctx) {
                 }
                 ${
                   !topBirthdays.length && !(canCrm && topFollowUps.length)
-                    ? '<p class="muted small">تولد یا پیگیری باز برای امروز ثبت نشده است.</p>'
+                    ? '<p class="muted small" id="today-no-followups-hint">تولد یا پیگیری باز برای امروز ثبت نشده است.</p>'
                     : ''
                 }
               </div>
@@ -818,6 +879,38 @@ async function hydrateTodayRemindersPanel(root, ctx) {
     const todayIso = toJalaliISO();
 
     const crmSnap = crmMod.crmRepo.getData();
+    if (can(role, 'crm.view')) {
+      const pbxStats = computeTodayStats(state, null, crmSnap);
+      const kpiFollow = root.querySelector('#today-kpi-followups-val');
+      if (kpiFollow) kpiFollow.textContent = faNumber(pbxStats.openFollowUpsCount);
+      const bdayTitle = root.querySelector('#today-bday-followups-title');
+      if (bdayTitle) {
+        bdayTitle.textContent = `🎂 تولدها و پیگیری‌های امروز (${faNumber(
+          pbxStats.upcomingBirthdays.length + pbxStats.openFollowUpsCount
+        )})`;
+      }
+      const pbxSlot = root.querySelector('#today-pbx-missed-slot');
+      if (pbxSlot && pbxStats.unfollowedPbxCount > 0) {
+        root.querySelector('#today-no-followups-hint')?.remove();
+        pbxSlot.innerHTML = pbxStats.unfollowedPbxMissed
+          .map(
+            (c) => `
+            <div class="order-card compact-row">
+              <div class="order-card-top">
+                <div class="min-w-0">
+                  <strong>📵 ${esc(c.customerName || c.phone || 'شماره ناشناس')}</strong>
+                  <div class="small muted">تماس بی‌پاسخ خط ${c.date ? `· ${displayJalali(c.date)} ${esc(c.time || '')}` : ''}</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-gold" data-today-act="go-crm">پیگیری</button>
+              </div>
+            </div>`
+          )
+          .join('');
+        pbxSlot.querySelectorAll('[data-today-act="go-crm"]').forEach((btn) => {
+          btn.addEventListener('click', () => ctx.navigate?.('crm'));
+        });
+      }
+    }
     const bundle = remMod.Reminders.computeDue(todayIso, {
       accData: accSnap,
       orders: state.orders || [],

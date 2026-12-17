@@ -168,6 +168,7 @@ export function renderCrmView(root, ctx) {
     const pbxCalls = crmRepo.getData().pbxCalls || [];
     const built = renderTelefonchyTabHtml(pbxCalls, state, profiles, crmUi.tf, {
       isAdmin: Boolean(role?.isAdmin),
+      manualCalls: state.calls || [],
     });
     tabBody = built.html;
     listCtx = built;
@@ -954,6 +955,14 @@ function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCtx = nul
     bindTelefonchyTabEvents(root, {
       tfUi: crmUi.tf,
       onRerender: () => renderCrmView(root, ctx),
+      onRegisterFollowUp: (preset) =>
+        openCallFormModal(ctx, {
+          direction: 'outbound',
+          phone: preset?.phone ? formatDisplayPhone(preset.phone) : '',
+          name: preset?.name || '',
+          topic: 'پیگیری تماس از دست‌رفته',
+        }),
+      onAddCustomer: (canonPhone) => openQuickCustomerFromTelefonchy(root, ctx, canonPhone),
     });
   }
   if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact') {
@@ -1438,3 +1447,67 @@ export function openCallFormModal(ctx, preset = {}) {
     },
   });
 }
+
+function openQuickCustomerFromTelefonchy(root, ctx, rawPhone) {
+  const canon = toCanonicalPhone(rawPhone);
+  if (!canon) return;
+  openDialog({
+    title: '👤 ثبت مشتری از تماس تلفنچی',
+    html: `
+      <form id="tf-quick-cus-form" class="stack">
+        <div class="field">
+          <label for="tfqc-phone">شماره تماس</label>
+          <input class="input ltr" id="tfqc-phone" readonly value="${esc(formatDisplayPhone(canon))}" />
+        </div>
+        <div class="field">
+          <label for="tfqc-name">نام مشتری *</label>
+          <input class="input" id="tfqc-name" required placeholder="نام و نام خانوادگی" />
+        </div>
+        <div class="field">
+          <label for="tfqc-city">شهر</label>
+          <input class="input" id="tfqc-city" placeholder="تهران..." />
+        </div>
+        <div class="field">
+          <label for="tfqc-note">یادداشت اولیه</label>
+          <textarea class="textarea" id="tfqc-note" rows="2"></textarea>
+        </div>
+        <div class="toolbar justify-end">
+          <button type="button" class="btn" id="tfqc-cancel">انصراف</button>
+          <button type="submit" class="btn btn-primary">ذخیره مشتری</button>
+        </div>
+      </form>
+    `,
+    onMount(body, close) {
+      body.querySelector('#tfqc-cancel')?.addEventListener('click', close);
+      body.querySelector('#tf-quick-cus-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = cleanText(body.querySelector('#tfqc-name')?.value, 80);
+        if (!name) {
+          showToast('نام مشتری را وارد کنید.', 'bad');
+          body.querySelector('#tfqc-name')?.focus();
+          return;
+        }
+        const city = cleanText(body.querySelector('#tfqc-city')?.value, 50);
+        const note = cleanText(body.querySelector('#tfqc-note')?.value, 300);
+        crmRepo.mutate((d) => {
+          crmRepo.ensureCustomerCode(canon);
+          d.cx[canon] = {
+            ...(d.cx[canon] || { expenses: [] }),
+            name,
+            city: city || d.cx[canon]?.city || '',
+            note: note || d.cx[canon]?.note || '',
+            del: false,
+          };
+          d.cd[canon] = {
+            ...(d.cd[canon] || { taste: {}, notes: [] }),
+            sourceMask: (d.cd[canon]?.sourceMask || 0) | 1,
+          };
+        });
+        close();
+        showToast('مشتری در پروفایل یکپارچه ثبت شد.', 'ok');
+        renderCrmView(root, ctx);
+      });
+    },
+  });
+}
+

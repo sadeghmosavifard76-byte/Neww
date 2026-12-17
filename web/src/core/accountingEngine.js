@@ -6993,18 +6993,6 @@ export function clearAccountingCache() {
   ACC_CACHE_MISSES = 0;
 }
 
-export function getAccountingCacheStats() {
-  return {
-    baseKey: ACC_BUNDLE_CACHE.baseKey,
-    hits: ACC_CACHE_HITS,
-    misses: ACC_CACHE_MISSES,
-    summaryCount: ACC_BUNDLE_CACHE.summaryMap.size,
-    monthlyCount: ACC_BUNDLE_CACHE.monthlyMap.size,
-    reportsCount: ACC_BUNDLE_CACHE.reportsMap.size,
-    ledgerCount: ACC_BUNDLE_CACHE.ledgerMap.size,
-  };
-}
-
 function setBoundedMap(map, key, val, limit = 24) {
   if (map.size >= limit && !map.has(key)) {
     const oldest = map.keys().next().value;

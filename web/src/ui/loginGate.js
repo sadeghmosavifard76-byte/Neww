@@ -117,10 +117,14 @@ export function requireLogin() {
         }
         finish();
       } catch (ex) {
-        err.textContent =
-          (ex?.status === 429 || ex?.status === 503) && ex?.message
-            ? ex.message
-            : 'ایمیل یا رمز درست نیست.';
+        if (ex?.status === 429) {
+          const mins = Math.max(1, Math.ceil(Number(ex?.retryAfterSec || 900) / 60));
+          err.textContent = ex?.message || `تعداد تلاش‌های ناموفق زیاد بود. حدود ${mins} دقیقه دیگر دوباره تلاش کنید.`;
+        } else if (ex?.status === 503) {
+          err.textContent = ex?.message || 'ورود به سرور هنوز فعال نشده است (تنظیمات مدیر سرور کامل نیست).';
+        } else {
+          err.textContent = 'ایمیل یا رمز درست نیست.';
+        }
         err.hidden = false;
         btn.disabled = false;
         btn.textContent = 'ورود';

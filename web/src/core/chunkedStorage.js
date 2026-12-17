@@ -71,16 +71,6 @@ export function isPendingStartupOrder(o) {
   );
 }
 
-export function isLargeStateForChunking(state) {
-  if (!state || typeof state !== 'object') return false;
-  const total =
-    (Array.isArray(state.orders) ? state.orders.length : 0) +
-    (Array.isArray(state.customers) ? state.customers.length : 0) +
-    (Array.isArray(state.parcels) ? state.parcels.length : 0) +
-    (Array.isArray(state.calls) ? state.calls.length : 0);
-  return total >= CHUNK_THRESHOLD_RECORDS;
-}
-
 /* ---------- Web Worker برای تجزیه JSONهای حجیم (مثل بازیابی بکاپ) بدون قفل کردن نخ اصلی ---------- */
 
 let sharedWorker = null;

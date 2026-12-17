@@ -1,11 +1,12 @@
 /**
  * تب «📞 تلفنچی» در بخش ارتباط با مشتری (CRM)
  * بارگذاری تنبل (lazy) — نمایش آمار تماس‌های خط، تفکیک اپراتور (pbxCallOperator)،
+ * ساعت‌های شلوغ تماس، تماس‌های از دست‌رفته‌ی بدون پیگیری، ثبت مشتری برای شماره‌های جدید،
  * نمودار ستونی ساده (سازگار با CSP) و لیست تماس‌ها همراه با «🎧 جزئیات و صدا»
  */
 
 import { esc } from '../core/security.js';
-import { faNumber, normalizePersian, displayJalali } from '../core/jalali.js';
+import { faNumber, normalizePersian, displayJalali, toLatinDigits } from '../core/jalali.js';
 import { pbxCallOperator, toCanonicalPhone, formatDisplayPhone } from '../core/crmEngine.js';
 
 export const TELEFONCHY_PAGE_SIZE = 50;
@@ -34,18 +35,91 @@ function classifyTelefonchyCall(call) {
   return 'answered';
 }
 
+export function extractTelefonchyHour(timeStr) {
+  const raw = toLatinDigits(String(timeStr || '').trim());
+  const m = raw.match(/(?:^|\D)([01]?\d|2[0-3]):[0-5]\d/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  return Number.isInteger(h) && h >= 0 && h <= 23 ? h : null;
+}
+
+function callMomentKey(c) {
+  const d = toLatinDigits(String(c?.date || '').trim());
+  const t = toLatinDigits(String(c?.time || '').trim()).padStart(5, '0');
+  return `${d} ${t}`;
+}
+
+export function computeUnfollowedMissedPbx(pbxCalls = [], manualCalls = []) {
+  const followIndex = new Map();
+  const pushFollow = (phone, c) => {
+    if (!phone) return;
+    const key = callMomentKey(c);
+    const ts = Number(c?.ts) || 0;
+    const prev = followIndex.get(phone);
+    if (!prev || key > prev.key || (ts > 0 && ts > prev.ts)) {
+      followIndex.set(phone, { key, ts });
+    }
+  };
+
+  for (let i = 0; i < (pbxCalls || []).length; i += 1) {
+    const c = pbxCalls[i];
+    if (!c) continue;
+    const kind = classifyTelefonchyCall(c);
+    if (kind === 'missed') continue;
+    pushFollow(toCanonicalPhone(c.phone), c);
+  }
+  for (let i = 0; i < (manualCalls || []).length; i += 1) {
+    const c = manualCalls[i];
+    if (!c || c.missed || c.result === 'بی‌پاسخ' || c.result === 'عدم پاسخ') continue;
+    pushFollow(toCanonicalPhone(c.phone), c);
+  }
+
+  const out = [];
+  for (let i = 0; i < (pbxCalls || []).length; i += 1) {
+    const c = pbxCalls[i];
+    if (!c || classifyTelefonchyCall(c) !== 'missed') continue;
+    const canon = toCanonicalPhone(c.phone);
+    if (!canon) {
+      out.push(c);
+      continue;
+    }
+    const later = followIndex.get(canon);
+    if (!later) {
+      out.push(c);
+      continue;
+    }
+    const missKey = callMomentKey(c);
+    const missTs = Number(c.ts) || 0;
+    const followedByTs = missTs > 0 && later.ts > missTs;
+    const followedByTime = later.key && missKey && later.key > missKey;
+    if (!followedByTs && !followedByTime) {
+      out.push(c);
+    }
+  }
+  return out;
+}
+
 export function computeTelefonchySummary(
   pbxCalls = [],
-  { directionFilter = 'all', operatorFilter = 'all', search = '', profiles = [] } = {}
+  { directionFilter = 'all', operatorFilter = 'all', search = '', profiles = [], manualCalls = [] } = {}
 ) {
   const list = Array.isArray(pbxCalls) ? pbxCalls : [];
   const nameByPhone = new Map();
+  const savedCustomerPhones = new Set();
   for (let i = 0; i < (profiles || []).length; i += 1) {
     const p = profiles[i];
-    if (!p?.phone || !p?.name) continue;
+    if (!p?.phone) continue;
     const c = toCanonicalPhone(p.phone);
-    if (c && !nameByPhone.has(c)) nameByPhone.set(c, p.name);
+    if (!c) continue;
+    if (p.hasRealName || p.isBuyer || (p.orders && p.orders.length > 0)) {
+      savedCustomerPhones.add(c);
+    }
+    if (p.name && !nameByPhone.has(c)) nameByPhone.set(c, p.name);
   }
+
+  const unfollowedRaw = computeUnfollowedMissedPbx(list, manualCalls);
+  const unfollowedIdSet = new Set(unfollowedRaw.map((c, idx) => String(c.id || `miss_${idx}`)));
+  const unfollowedObjSet = new Set(unfollowedRaw);
 
   let inboundAnswered = 0;
   let missed = 0;
@@ -54,6 +128,14 @@ export function computeTelefonchySummary(
 
   const opMap = new Map();
   const dayMap = new Map();
+  const hourlyBuckets = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    label: faNumber(String(hour).padStart(2, '0')),
+    total: 0,
+    missed: 0,
+    answered: 0,
+    outbound: 0,
+  }));
   const enriched = [];
 
   for (let i = 0; i < list.length; i += 1) {
@@ -63,12 +145,23 @@ export function computeTelefonchySummary(
     const dur = Math.max(0, Math.round(Number(c.durationSec) || 0));
     const operator = pbxCallOperator(c);
     const canonPhone = toCanonicalPhone(c.phone);
-    const customerName = (canonPhone && nameByPhone.get(canonPhone)) || c.customerName || '';
+    const isSavedCustomer = Boolean(canonPhone && savedCustomerPhones.has(canonPhone));
+    const displayPhone = canonPhone ? formatDisplayPhone(canonPhone) : String(c.phone || '').trim();
+    const customerName =
+      (canonPhone && nameByPhone.get(canonPhone)) ||
+      (c.customerName && c.customerName !== 'مخاطب خط تلفن' ? c.customerName : '');
+    const isUnfollowed = kind === 'missed' && (unfollowedObjSet.has(c) || (c.id && unfollowedIdSet.has(String(c.id))));
 
     totalDurationSec += dur;
     if (kind === 'answered') inboundAnswered += 1;
     else if (kind === 'missed') missed += 1;
     else outbound += 1;
+
+    const hr = extractTelefonchyHour(c.time);
+    if (hr !== null) {
+      hourlyBuckets[hr].total += 1;
+      hourlyBuckets[hr][kind] += 1;
+    }
 
     if (!opMap.has(operator)) {
       opMap.set(operator, {
@@ -106,8 +199,10 @@ export function computeTelefonchySummary(
       ...c,
       id: c.id || `pbx_${i}`,
       canonPhone,
-      displayPhone: canonPhone ? formatDisplayPhone(canonPhone) : String(c.phone || ''),
+      displayPhone,
       customerName,
+      isSavedCustomer,
+      isUnfollowed,
       operator,
       kind,
       durationSec: dur,
@@ -131,16 +226,26 @@ export function computeTelefonchySummary(
     .sort((a, b) => a.key.localeCompare(b.key))
     .slice(-14);
 
+  const busyHours = hourlyBuckets
+    .filter((h) => h.total > 0)
+    .sort((a, b) => b.total - a.total || a.hour - b.hour)
+    .slice(0, 3);
+
+  const unfollowedMissed = enriched
+    .filter((item) => item.isUnfollowed)
+    .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`));
+
   const q = normalizePersian(search);
   const items = enriched
     .filter((item) => {
       if (directionFilter === 'answered' && item.kind !== 'answered') return false;
       if (directionFilter === 'missed' && item.kind !== 'missed') return false;
+      if (directionFilter === 'unfollowed' && !item.isUnfollowed) return false;
       if (directionFilter === 'outbound' && item.kind !== 'outbound') return false;
       if (operatorFilter && operatorFilter !== 'all' && item.operator !== operatorFilter) return false;
       if (q) {
         const hay = normalizePersian(
-          `${item.customerName} ${item.displayPhone} ${item.phone} ${item.operator} ${item.extName || ''} ${item.date || ''} ${item.result || ''}`
+          `${item.customerName || 'شماره ناشناس'} ${item.displayPhone} ${item.phone} ${item.operator} ${item.extName || ''} ${item.date || ''} ${item.result || ''}`
         );
         if (!hay.includes(q)) return false;
       }
@@ -152,12 +257,16 @@ export function computeTelefonchySummary(
     total: enriched.length,
     inboundAnswered,
     missed,
+    unfollowedCount: unfollowedMissed.length,
+    unfollowedMissed,
     outbound,
     inboundTotal,
     answerRatePct,
     totalDurationSec,
     byOperator,
     dailyBuckets,
+    hourlyBuckets,
+    busyHours,
     items,
   };
 }
@@ -215,16 +324,69 @@ export function buildTelefonchyChartSvg(dailyBuckets = []) {
   `;
 }
 
+export function buildTelefonchyBusyHoursSvg(hourlyBuckets = [], busyHours = []) {
+  const maxVal = Math.max(0, ...hourlyBuckets.map((h) => h.total));
+  if (maxVal === 0) {
+    return '<p class="small muted">هنوز ساعت تماس کافی برای شناسایی ساعت‌های شلوغ ثبت نشده است.</p>';
+  }
+  const peakSet = new Set(busyHours.map((b) => b.hour));
+  const barW = 16;
+  const gap = 8;
+  const padX = 12;
+  const topPad = 16;
+  const plotH = 90;
+  const bottomPad = 24;
+  const width = padX * 2 + 24 * (barW + gap);
+  const height = topPad + plotH + bottomPad;
+  const baseY = topPad + plotH;
+
+  const bars = hourlyBuckets
+    .map((b, idx) => {
+      const x = padX + idx * (barW + gap);
+      const h = b.total > 0 ? Math.max(4, Math.round((b.total / maxVal) * plotH)) : 0;
+      const y = baseY - h;
+      const cls = peakSet.has(b.hour) ? 'svg-bar-peak' : 'svg-bar-hour';
+      return `
+        <g>
+          <title>ساعت ${b.label}:۰۰ — ${faNumber(b.total)} تماس (بی‌پاسخ: ${faNumber(b.missed)})</title>
+          ${h > 0 ? `<rect class="${cls}" x="${x}" y="${y}" width="${barW}" height="${h}" rx="2"></rect>` : ''}
+          ${h > 0 ? `<text class="svg-val-text" x="${x + barW / 2}" y="${Math.max(11, y - 3)}" text-anchor="middle">${faNumber(b.total)}</text>` : ''}
+          <text class="svg-axis-text" x="${x + barW / 2}" y="${baseY + 14}" text-anchor="middle">${esc(b.label)}</text>
+        </g>`;
+    })
+    .join('');
+
+  return `
+    <div class="svg-chart-scroll">
+      <svg class="svg-call-chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="نمودار ساعت‌های شلوغ تماس">
+        <line class="svg-axis-line" x1="${padX}" y1="${baseY}" x2="${width - padX}" y2="${baseY}"></line>
+        ${bars}
+      </svg>
+    </div>
+    <div class="toolbar gap-xs mt-1">
+      <strong class="small">🔥 شلوغ‌ترین ساعت‌ها:</strong>
+      ${busyHours
+        .map(
+          (b) => `<span class="pill pill-warn">ساعت ${faNumber(String(b.hour).padStart(2, '0'))} تا ${faNumber(String((b.hour + 1) % 24).padStart(2, '0'))} (${faNumber(b.total)} تماس)</span>`
+        )
+        .join('')}
+    </div>
+  `;
+}
+
 function renderTelefonchyCallRowHtml(c) {
   const kindLabel =
     c.kind === 'outbound'
       ? 'خروجی'
-      : c.kind === 'missed'
-        ? 'بی‌پاسخ'
-        : 'پاسخ‌داده';
+      : c.isUnfollowed
+        ? 'بی‌پاسخ · بدون پیگیری'
+        : c.kind === 'missed'
+          ? 'بی‌پاسخ'
+          : 'پاسخ‌داده';
   const kindTone = c.kind === 'missed' ? 'bad' : c.kind === 'outbound' ? 'gold' : 'ok';
   const dirIcon = c.direction === 'outbound' ? '📤' : c.kind === 'missed' ? '📵' : '📲';
-  const titleText = c.customerName || c.displayPhone || 'تماس ناشناس';
+  const titleText = c.customerName || c.displayPhone || 'شماره ناشناس';
+  const phoneLabel = c.displayPhone || c.phone || 'شماره ناشناس';
 
   return `
     <article class="order-card" data-tf-row="${esc(c.id)}">
@@ -232,7 +394,7 @@ function renderTelefonchyCallRowHtml(c) {
         <div>
           <strong>${dirIcon} ${esc(titleText)}</strong>
           <div class="small muted">
-            <span class="ltr">${esc(c.displayPhone || c.phone || '—')}</span>
+            <span class="${c.canonPhone ? 'ltr' : ''}">${esc(phoneLabel)}</span>
             · اپراتور: <strong>${esc(c.operator)}</strong>
             ${c.date ? `· ${displayJalali(c.date)} ${esc(c.time || '')}` : ''}
           </div>
@@ -248,22 +410,40 @@ function renderTelefonchyCallRowHtml(c) {
       </div>
       <div class="order-actions">
         <button type="button" class="btn btn-sm btn-gold" data-tf-detail="${esc(c.id)}">🎧 جزئیات و صدا</button>
+        ${
+          c.isUnfollowed && c.canonPhone
+            ? `<button type="button" class="btn btn-sm btn-primary" data-tf-followup="${esc(c.canonPhone)}" data-tf-name="${esc(c.customerName || '')}">📞 ثبت تماس/پیگیری</button>`
+            : ''
+        }
         ${c.canonPhone ? `<button type="button" class="btn btn-sm" data-open-profile="${esc(c.canonPhone)}">پروفایل</button>` : ''}
+        ${
+          c.canonPhone && !c.isSavedCustomer
+            ? `<button type="button" class="btn btn-sm" data-tf-add-customer="${esc(c.canonPhone)}">👤 ثبت مشتری</button>`
+            : ''
+        }
       </div>
     </article>`;
 }
 
-export function renderTelefonchyTabHtml(pbxCalls = [], state = {}, profiles = [], tfUi = {}, { isAdmin = false } = {}) {
+export function renderTelefonchyTabHtml(
+  pbxCalls = [],
+  state = {},
+  profiles = [],
+  tfUi = {},
+  { isAdmin = false, manualCalls = null } = {}
+) {
   const directionFilter = tfUi.direction || 'all';
   const operatorFilter = tfUi.operator || 'all';
   const search = tfUi.search || '';
   const limit = tfUi.limit || TELEFONCHY_PAGE_SIZE;
+  const callsList = Array.isArray(manualCalls) ? manualCalls : state?.calls || [];
 
   const summary = computeTelefonchySummary(pbxCalls, {
     directionFilter,
     operatorFilter,
     search,
     profiles,
+    manualCalls: callsList,
   });
   const pagedItems = summary.items.slice(0, limit);
 
@@ -272,7 +452,7 @@ export function renderTelefonchyTabHtml(pbxCalls = [], state = {}, profiles = []
       <div class="panel-header">
         <div>
           <h3>📞 گزارش تماس‌های تلفنچی و خط تلفن (${faNumber(summary.total)})</h3>
-          <p class="small muted">آمار تماس‌های ورودی پاسخ‌داده، بی‌پاسخ، خروجی، عملکرد هر اپراتور و پخش صدای مکالمه</p>
+          <p class="small muted">آمار تماس‌های ورودی پاسخ‌داده، بی‌پاسخ، خروجی، ساعت‌های شلوغ، پیگیری بی‌پاسخ‌ها و پخش صدای مکالمه</p>
         </div>
         ${isAdmin ? '<button type="button" class="btn btn-sm btn-primary" id="tf-open-settings">⚙️ تنظیمات تلفنچی</button>' : ''}
       </div>
@@ -285,6 +465,7 @@ export function renderTelefonchyTabHtml(pbxCalls = [], state = {}, profiles = []
         <div class="kpi-card bad">
           <span class="kpi-label">📵 بی‌پاسخ</span>
           <strong class="kpi-value">${faNumber(summary.missed)}</strong>
+          ${summary.unfollowedCount ? `<span class="kpi-sub">${faNumber(summary.unfollowedCount)} بدون پیگیری</span>` : ''}
         </div>
         <div class="kpi-card info">
           <span class="kpi-label">📤 خروجی</span>
@@ -300,6 +481,23 @@ export function renderTelefonchyTabHtml(pbxCalls = [], state = {}, profiles = []
         </div>
       </div>
     </section>
+
+    ${
+      summary.unfollowedCount
+        ? `<section class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>🚨 تماس‌های از دست‌رفته‌ی بدون پیگیری (${faNumber(summary.unfollowedCount)})</h3>
+                <p class="small muted">تماس‌های ورودی بی‌پاسخ که بعد از آن‌ها تماس خروجی یا پاسخ‌داده‌شده ثبت نشده است.</p>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary" data-tf-dir="unfollowed">نمایش همه در لیست</button>
+            </div>
+            <div class="stack" id="tf-unfollowed-list">
+              ${summary.unfollowedMissed.slice(0, 5).map(renderTelefonchyCallRowHtml).join('')}
+            </div>
+          </section>`
+        : ''
+    }
 
     <section class="panel">
       <h3>👥 آمار به تفکیک اپراتور</h3>
@@ -340,10 +538,16 @@ export function renderTelefonchyTabHtml(pbxCalls = [], state = {}, profiles = []
       }
     </section>
 
-    <section class="panel">
-      <h3>📈 نمودار تماس‌های اخیر</h3>
-      ${buildTelefonchyChartSvg(summary.dailyBuckets)}
-    </section>
+    <div class="two-col">
+      <section class="panel">
+        <h3>📈 نمودار تماس‌های اخیر</h3>
+        ${buildTelefonchyChartSvg(summary.dailyBuckets)}
+      </section>
+      <section class="panel">
+        <h3>🕒 ساعت‌های شلوغ تماس</h3>
+        ${buildTelefonchyBusyHoursSvg(summary.hourlyBuckets, summary.busyHours)}
+      </section>
+    </div>
 
     <section class="panel">
       <div class="panel-header">
@@ -372,6 +576,7 @@ export function renderTelefonchyTabHtml(pbxCalls = [], state = {}, profiles = []
         <button type="button" class="chip ${directionFilter === 'all' ? 'active' : ''}" data-tf-dir="all">همه (${faNumber(summary.total)})</button>
         <button type="button" class="chip ${directionFilter === 'answered' ? 'active' : ''}" data-tf-dir="answered">پاسخ‌داده (${faNumber(summary.inboundAnswered)})</button>
         <button type="button" class="chip ${directionFilter === 'missed' ? 'active' : ''}" data-tf-dir="missed">بی‌پاسخ (${faNumber(summary.missed)})</button>
+        <button type="button" class="chip ${directionFilter === 'unfollowed' ? 'active' : ''}" data-tf-dir="unfollowed">بدون پیگیری (${faNumber(summary.unfollowedCount)})</button>
         <button type="button" class="chip ${directionFilter === 'outbound' ? 'active' : ''}" data-tf-dir="outbound">خروجی (${faNumber(summary.outbound)})</button>
       </div>
 
@@ -398,20 +603,42 @@ export function renderTelefonchyTabHtml(pbxCalls = [], state = {}, profiles = []
 
 let tfSearchTimer = null;
 
-export function bindTelefonchyTabEvents(root, { tfUi, onRerender }) {
+export function bindTelefonchyTabEvents(
+  root,
+  { tfUi, onRerender, onRegisterFollowUp = null, onAddCustomer = null }
+) {
   root.querySelector('#tf-open-settings')?.addEventListener('click', async () => {
     const { openTelefonchySettings } = await import('./telefonchyCallModal.js');
     openTelefonchySettings();
   });
 
-  root.querySelector('#tf-calls-list')?.addEventListener('click', async (e) => {
+  const handleRowActions = async (e) => {
     const detailBtn = e.target.closest('[data-tf-detail]');
-    if (!detailBtn) return;
-    e.stopPropagation();
-    const callId = detailBtn.dataset.tfDetail;
-    const { openTelefonchyCallModal } = await import('./telefonchyCallModal.js');
-    openTelefonchyCallModal(callId);
-  });
+    if (detailBtn) {
+      e.stopPropagation();
+      const callId = detailBtn.dataset.tfDetail;
+      const { openTelefonchyCallModal } = await import('./telefonchyCallModal.js');
+      openTelefonchyCallModal(callId);
+      return;
+    }
+    const fupBtn = e.target.closest('[data-tf-followup]');
+    if (fupBtn && typeof onRegisterFollowUp === 'function') {
+      e.stopPropagation();
+      onRegisterFollowUp({
+        phone: fupBtn.dataset.tfFollowup || '',
+        name: fupBtn.dataset.tfName || '',
+      });
+      return;
+    }
+    const addCusBtn = e.target.closest('[data-tf-add-customer]');
+    if (addCusBtn && typeof onAddCustomer === 'function') {
+      e.stopPropagation();
+      onAddCustomer(addCusBtn.dataset.tfAddCustomer || '');
+    }
+  };
+
+  root.querySelector('#tf-calls-list')?.addEventListener('click', handleRowActions);
+  root.querySelector('#tf-unfollowed-list')?.addEventListener('click', handleRowActions);
 
   root.querySelectorAll('[data-tf-dir]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -8993,5 +8993,85 @@ input[type="search"].input::placeholder,
   }
 }
 
+/* ━━ Stage 2, 3 & 6: تلفنچی، ساعت‌های شلوغ، دعوت‌نامه و مدیریت کاربران سرور ━━ */
+.tf-audio-player {
+  width: 100%;
+  max-width: 100%;
+  display: block;
+}
+
+.tf-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.tf-summary-cell {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background: var(--surface-alt);
+}
+
+.svg-bar-hour {
+  fill: color-mix(in srgb, var(--gold) 72%, var(--burgundy));
+}
+
+.svg-bar-peak {
+  fill: var(--burgundy);
+}
+
+.invite-shell {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.invite-card {
+  width: 100%;
+  max-width: 440px;
+}
+
+.pw-policy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+
+.pw-rule {
+  color: var(--muted);
+}
+
+.pw-rule.is-ok {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.pw-rule.is-bad {
+  color: var(--bad);
+}
+
+.srv-invite-once {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--gold) 65%, var(--border));
+  background: color-mix(in srgb, var(--gold) 12%, var(--surface));
+}
+
+.audit-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+
 
 

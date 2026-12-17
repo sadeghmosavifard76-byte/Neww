@@ -609,6 +609,8 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
           // Customers profile modal: must NOT see forbidden write/message controls
           await navigateRoute(rPage, 'customers');
           if (await rPage.locator('[data-open-profile]').count()) {
+            await rPage.locator('[data-open-profile]').first().waitFor({ state: 'visible', timeout: 5000 });
+            await rPage.waitForTimeout(150);
             await rPage.locator('[data-open-profile]').first().click();
             await rPage.waitForSelector('dialog.profile-dialog[open]', { timeout: 5000 });
             const forbiddenCount = await rPage.locator(

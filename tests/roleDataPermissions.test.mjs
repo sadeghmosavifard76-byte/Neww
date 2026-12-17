@@ -251,6 +251,15 @@ test('Stage 1.2-1.5: Live HTTP API enforces per-role read/write separation, mask
     assert.equal(stAccReq.status, 200);
     assert.deepEqual(stAccReq.json.privatePart, {});
 
+    // Staff cannot access backups, backup download, supabase, telefonchy token/config PUT, or admin routes
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/backups', { token: staffTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/backups/backup_test.json', { token: staffTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/backups', { method: 'POST', token: staffTok, body: {} })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/supabase/status', { token: staffTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/supabase/customers/extract', { method: 'POST', token: staffTok, body: {} })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/telefonchy/config', { method: 'PUT', token: staffTok, body: { token: 'hack' } })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/admin/users', { token: staffTok })).status, 403);
+
     // Staff cannot tamper with accounting, expenses, customers, or order buyCost, and cannot delete orders;
     // Allowed edits (e.g. new order + new teamChat message) succeed while preserving server accounting/customers/calls!
     const stWrite = await apiReq(srv.baseUrl, '/api/v1/sync/snapshot', {
@@ -311,7 +320,9 @@ test('Stage 1.2-1.5: Live HTTP API enforces per-role read/write separation, mask
     assert.equal((await apiReq(srv.baseUrl, '/api/v1/telefonchy/config', { token: accTok })).status, 403);
     assert.equal((await apiReq(srv.baseUrl, '/api/v1/telefonchy/call?call_id=1.1', { token: accTok })).status, 403);
     assert.equal((await apiReq(srv.baseUrl, '/api/v1/backups', { token: accTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/backups/backup_test.json', { token: accTok })).status, 403);
     assert.equal((await apiReq(srv.baseUrl, '/api/v1/supabase/customers/extract', { method: 'POST', token: accTok, body: {} })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/admin/users', { token: accTok })).status, 403);
 
     // Accountant attempts to delete/modify orders or customers via PUT -> server ignores publicPart/customers
     const acPut = await apiReq(srv.baseUrl, '/api/v1/sync/snapshot', {
@@ -338,13 +349,15 @@ test('Stage 1.2-1.5: Live HTTP API enforces per-role read/write separation, mask
     });
     assert.equal(stalePut.status, 409);
 
-    // 4. Viewer: receives orders & parcels with phone & address MASKED, zero private data, 403 on write/telefonchy/backups/supabase
+    // 4. Viewer: receives orders & parcels with phone & address MASKED, zero private data, 403 on write/telefonchy/backups/supabase/admin
     const vwFull = await apiReq(srv.baseUrl, '/api/v1/sync/snapshot', { token: viewerTok });
     assert.equal(vwFull.status, 200);
     assert.deepEqual(vwFull.json.privatePart, {});
     assert.equal(vwFull.json.publicPart.orders.length, 2);
     assert.equal(vwFull.json.publicPart.orders[0].status, 'packing');
     assert.equal(vwFull.json.publicPart.orders[0].accounting, undefined);
+    assert.equal(vwFull.json.publicPart.orders[0].phone, '***', 'viewer order phone must be masked');
+    assert.equal(vwFull.json.publicPart.orders[0].address, '***', 'viewer order address must be masked');
     assert.equal(vwFull.text.includes('09123334455'), false, 'viewer response must hide order phone');
     assert.equal(vwFull.text.includes('فرشته'), false, 'viewer response must hide order address');
     assert.equal(vwFull.text.includes('1964911111'), false, 'viewer response must hide postalCode');
@@ -361,8 +374,14 @@ test('Stage 1.2-1.5: Live HTTP API enforces per-role read/write separation, mask
     assert.equal(vwLinks.text.includes('09198887766'), false, 'GET /link-orders must mask phone for viewer');
     assert.equal(vwLinks.text.includes('چمران'), false, 'GET /link-orders must mask address for viewer');
 
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/sync/snapshot', { method: 'PUT', token: viewerTok, body: { expectedRev: rev, publicPart: { orders: [] } } })).status, 403);
     assert.equal((await apiReq(srv.baseUrl, '/api/v1/telefonchy/config', { token: viewerTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/telefonchy/audio?call_id=1.1', { token: viewerTok })).status, 403);
     assert.equal((await apiReq(srv.baseUrl, '/api/v1/backups', { token: viewerTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/backups/backup_test.json', { token: viewerTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/supabase/status', { token: viewerTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/delegations/record?delegationId=d1', { token: viewerTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/admin/users', { token: viewerTok })).status, 403);
 
     // 5. Verify as admin that original protected records survived all tampering intact!
     const admCheck = await apiReq(srv.baseUrl, '/api/v1/sync/snapshot', { token: adminTok });

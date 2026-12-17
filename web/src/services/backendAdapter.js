@@ -412,6 +412,7 @@ export class DockerRestAdapter {
         const err = new Error(json?.error || json?.message || `HTTP ${res.status}`);
         err.status = res.status;
         err.code = json?.code || '';
+        err.retryAfterSec = Number(json?.retryAfterSec || res.headers.get('Retry-After') || 0);
         err.serverRev = json?.serverRev;
         throw err;
       }

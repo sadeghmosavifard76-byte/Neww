@@ -24,6 +24,7 @@ const WEAK = new Set([
   'emperor123', 'leather123', 'letmein123', 'welcome123', 'iloveyou1', 'changeme123',
 ]);
 const MAX_SESSIONS_PER_USER = 10;
+const MAX_TOTAL_SESSIONS = 2000;
 const KEEP_OLD_MS = 30 * 24 * 3600_000;
 
 const sha256hex = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -114,6 +115,7 @@ export function createAccountsStore({
   now = () => Date.now(),
   sessionTtlMs = 7 * 24 * 3600_000,
   inviteTtlMs = 24 * 3600_000,
+  maxTotalSessions = MAX_TOTAL_SESSIONS,
 }) {
   const dir = path.resolve(dataDir, 'accounts');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -123,23 +125,37 @@ export function createAccountsStore({
     invites: path.join(dir, 'invites.json'),
   };
   const reserved = new Set([...reservedEmails].map(normalizeEmail).filter(Boolean));
+  const globalSessionCap = Math.max(1, Number(maxTotalSessions) || MAX_TOTAL_SESSIONS);
 
   let users = readJsonSafe(files.users, { users: [] }).users || [];
   let sessions = readJsonSafe(files.sessions, { sessions: [] }).sessions || [];
   let invites = readJsonSafe(files.invites, { invites: [] }).invites || [];
   let dummyHashPromise = null;
+  let opCount = 0;
 
   const saveUsers = () => atomicWriteJson(files.users, { v: 1, users });
   const saveSessions = () => atomicWriteJson(files.sessions, { v: 1, sessions });
   const saveInvites = () => atomicWriteJson(files.invites, { v: 1, invites });
 
   function prune() {
-    const cutoff = now() - KEEP_OLD_MS;
+    const t = now();
+    const cutoff = t - KEEP_OLD_MS;
     const s0 = sessions.length;
     sessions = sessions.filter((s) => Math.max(s.expiresAt, s.revokedAt || 0) > cutoff);
+    const active = sessions
+      .filter((s) => !s.revokedAt && s.expiresAt > t)
+      .sort((a, b) => (a.lastSeenAt || a.createdAt) - (b.lastSeenAt || b.createdAt));
+    let revokedCap = false;
+    if (active.length > globalSessionCap) {
+      const overflow = active.length - globalSessionCap;
+      for (let i = 0; i < overflow; i += 1) {
+        active[i].revokedAt = t;
+        revokedCap = true;
+      }
+    }
     const i0 = invites.length;
     invites = invites.filter((i) => Math.max(i.expiresAt, i.usedAt || 0, i.revokedAt || 0) > cutoff);
-    if (sessions.length !== s0) saveSessions();
+    if (sessions.length !== s0 || revokedCap) saveSessions();
     if (invites.length !== i0) saveInvites();
   }
   prune();
@@ -311,12 +327,18 @@ export function createAccountsStore({
     createSession(userId, { ip = '', ua = '' } = {}) {
       const u = byId(userId);
       if (!u || u.status !== 'active') return null;
-      const mine = sessions.filter((s) => s.userId === userId && !s.revokedAt && s.expiresAt > now())
+      opCount += 1;
+      if (opCount % 25 === 0 || sessions.length >= globalSessionCap) prune();
+      const t = now();
+      const mine = sessions.filter((s) => s.userId === userId && !s.revokedAt && s.expiresAt > t)
         .sort((a, b) => a.createdAt - b.createdAt);
-      while (mine.length >= MAX_SESSIONS_PER_USER) mine.shift().revokedAt = now();
+      while (mine.length >= MAX_SESSIONS_PER_USER) mine.shift().revokedAt = t;
+      const activeGlobal = sessions.filter((s) => !s.revokedAt && s.expiresAt > t)
+        .sort((a, b) => (a.lastSeenAt || a.createdAt) - (b.lastSeenAt || b.createdAt));
+      while (activeGlobal.length >= globalSessionCap) activeGlobal.shift().revokedAt = t;
       const s = {
-        id: rid('ses', 16), userId, tv: u.tokenVersion, createdAt: now(), lastSeenAt: now(),
-        expiresAt: now() + sessionTtlMs, revokedAt: 0, ip: String(ip).slice(0, 64), ua: String(ua).slice(0, 160),
+        id: rid('ses', 16), userId, tv: u.tokenVersion, createdAt: t, lastSeenAt: t,
+        expiresAt: t + sessionTtlMs, revokedAt: 0, ip: String(ip).slice(0, 64), ua: String(ua).slice(0, 160),
       };
       sessions.push(s);
       saveSessions();
@@ -369,6 +391,12 @@ export function createAccountsStore({
     touchSession(sid) {
       const s = sessions.find((x) => x.id === sid);
       if (s && now() - s.lastSeenAt > 60_000) { s.lastSeenAt = now(); try { saveSessions(); } catch { /* ignore */ } }
+    },
+    reload() {
+      users = readJsonSafe(files.users, { users: [] }).users || [];
+      sessions = readJsonSafe(files.sessions, { sessions: [] }).sessions || [];
+      invites = readJsonSafe(files.invites, { invites: [] }).invites || [];
+      prune();
     },
   };
 }

@@ -272,14 +272,3 @@ export async function getReceiptPhoto(id) {
   }
 }
 
-export async function deleteReceiptPhoto(id) {
-  if (!id) return false;
-  const db = await openPhotoDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_RECEIPT_PHOTOS, 'readwrite');
-    tx.objectStore(STORE_RECEIPT_PHOTOS).delete(id);
-    tx.oncomplete = () => resolve(true);
-    tx.onerror = () => reject(tx.error);
-  });
-}
-

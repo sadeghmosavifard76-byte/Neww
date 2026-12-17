@@ -27,6 +27,7 @@ import {
   addDaysToJalali,
   daysBetweenJalali,
   orderAmountToman,
+  pbxCallOperator,
 } from './crmEngine.js';
 import { openDialog } from '../ui/feedback.js';
 import { VersionedComputeCache, buildDataVersionKey } from './versionedCache.js';
@@ -35,10 +36,6 @@ const CALL_ANALYTICS_CACHE = new VersionedComputeCache(16);
 
 export function clearCallAnalyticsCache() {
   CALL_ANALYTICS_CACHE.clear();
-}
-
-export function getCallAnalyticsCacheStats() {
-  return CALL_ANALYTICS_CACHE.stats();
 }
 
 const WEEKDAY_LABELS = Object.freeze([
@@ -121,7 +118,12 @@ function normalizeCallRecord(raw, defaultDirection = 'outbound', source = 'manua
   const direction = raw?.direction === 'inbound' ? 'inbound' : raw?.direction === 'outbound' ? 'outbound' : defaultDirection;
   const missed = isCallMissed(raw);
   const durationSec = Math.max(0, Math.round(Number(raw?.durationSec) || 0));
-  const operator = String(raw?.operator || raw?.extName || '').trim() || 'نامشخص';
+  const operator =
+    source === 'pbx'
+      ? raw?.op
+        ? pbxCallOperator(raw)
+        : String(raw?.operator || raw?.extName || '').trim() || pbxCallOperator(raw)
+      : String(raw?.operator || raw?.extName || '').trim() || 'نامشخص';
   const result = String(raw?.result || '').trim() || (missed ? 'بی‌پاسخ' : 'پاسخ داده شد');
   const tsNum = Number(raw?.ts);
 

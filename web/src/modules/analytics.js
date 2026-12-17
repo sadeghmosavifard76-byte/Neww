@@ -21,10 +21,6 @@ export function clearAnalyticsCache() {
   ANALYTICS_CACHE.clear();
 }
 
-export function getAnalyticsCacheStats() {
-  return ANALYTICS_CACHE.stats();
-}
-
 /**
  * خلاصه تماس‌های تلفنچی / PBX در بازه تاریخ برای بخش آمار عمومی
  */
