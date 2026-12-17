@@ -166,6 +166,14 @@ function ensureChannelsList(rawChannels) {
 }
 
 export function openTeamChatModal(ctx, initialTab = '') {
+  const roleCheck = ctx?.store?.getRoleState?.();
+  if (roleCheck && !can(roleCheck, 'chat.use')) {
+    openDialog({
+      title: '💬 چت تیمی',
+      html: '<div class="empty-state"><strong>🔒 دسترسی به چت تیمی محدود است</strong><p class="small muted">نقش فعلی شما مجوز استفاده از چت تیمی را ندارد.</p></div>',
+    });
+    return;
+  }
   if (initialTab) activeTab = initialTab;
   mobilePane = 'list';
   feedLimit = TC_FEED_PAGE_SIZE;

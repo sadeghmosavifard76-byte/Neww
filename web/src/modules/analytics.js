@@ -26,12 +26,53 @@ export function getAnalyticsCacheStats() {
 }
 
 /**
+ * خلاصه تماس‌های تلفنچی / PBX در بازه تاریخ برای بخش آمار عمومی
+ */
+export function computeAnalyticsPbxSummary(pbxCalls = [], from = '', to = '') {
+  let total = 0;
+  let inboundAnswered = 0;
+  let missed = 0;
+  let outbound = 0;
+  let totalDurationSec = 0;
+  for (let i = 0; i < (pbxCalls || []).length; i += 1) {
+    const c = pbxCalls[i];
+    if (!c) continue;
+    const cd = c.date || '';
+    if (from && cd < from) continue;
+    if (to && cd > to) continue;
+    total += 1;
+    totalDurationSec += Math.max(0, Math.round(Number(c.durationSec) || 0));
+    if (c.direction === 'outbound') outbound += 1;
+    else if (c.missed) missed += 1;
+    else inboundAnswered += 1;
+  }
+  const inTotal = inboundAnswered + missed;
+  return {
+    total,
+    inboundAnswered,
+    missed,
+    outbound,
+    totalDurationSec,
+    answerRatePct: inTotal > 0 ? Math.round((inboundAnswered / inTotal) * 100) : 0,
+  };
+}
+
+/**
  * محاسبه تک‌عبوری کل شاخص‌ها و نمودارهای صفحه گزارش‌ها روی سفارش‌های غنی‌شده
  */
-export function computeAnalyticsSummary(enrichedOrders, calls = [], from = '', to = '') {
+export function computeAnalyticsSummary(enrichedOrders, calls = [], from = '', to = '', pbxCalls = []) {
   const calledPhones = new Set();
-  for (let i = 0; i < calls.length; i += 1) {
-    const p = normalizePhone(calls[i].phone);
+  for (let i = 0; i < (calls || []).length; i += 1) {
+    const p = normalizePhone(calls[i]?.phone);
+    if (p) calledPhones.add(p);
+  }
+  for (let i = 0; i < (pbxCalls || []).length; i += 1) {
+    const c = pbxCalls[i];
+    if (!c) continue;
+    const cd = c.date || '';
+    if (from && cd < from) continue;
+    if (to && cd > to) continue;
+    const p = normalizePhone(c.phone);
     if (p) calledPhones.add(p);
   }
 
@@ -148,6 +189,8 @@ export function computeAnalyticsSummary(enrichedOrders, calls = [], from = '', t
 
 export function renderAnalyticsView(root, ctx) {
   const state = ctx.store.getState();
+  const crmData = crmRepo.getData();
+  const pbxCalls = Array.isArray(crmData?.pbxCalls) ? crmData.pbxCalls : [];
   const { enriched } = ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev);
   const versionKey = buildDataVersionKey([
     state.rev,
@@ -155,11 +198,13 @@ export function renderAnalyticsView(root, ctx) {
     crmRepo.version,
     state.orders.length,
     state.calls.length,
+    pbxCalls.length,
   ]);
   const rangeKey = `${rangeFrom}|${rangeTo}`;
   const stats = ANALYTICS_CACHE.getOrCompute(versionKey, rangeKey, () =>
-    computeAnalyticsSummary(enriched, state.calls, rangeFrom, rangeTo)
+    computeAnalyticsSummary(enriched, state.calls, rangeFrom, rangeTo, pbxCalls)
   );
+  const pbxSummary = computeAnalyticsPbxSummary(pbxCalls, rangeFrom, rangeTo);
 
   const {
     validCount,
@@ -222,6 +267,34 @@ export function renderAnalyticsView(root, ctx) {
         <span class="kpi-sub">${faNumber(attributedCount)} سفارش مرتبط</span>
       </div>
     </section>
+
+    ${
+      pbxSummary.total > 0
+        ? `<section class="panel pad-sm">
+            <div class="panel-header">
+              <h3>📞 خلاصه تماس‌های تلفنچی و خط در بازه (${faNumber(pbxSummary.total)})</h3>
+            </div>
+            <div class="kpi-grid">
+              <div class="kpi-card ok">
+                <span class="kpi-label">ورودی پاسخ‌داده</span>
+                <strong class="kpi-value">${faNumber(pbxSummary.inboundAnswered)}</strong>
+              </div>
+              <div class="kpi-card bad">
+                <span class="kpi-label">بی‌پاسخ</span>
+                <strong class="kpi-value">${faNumber(pbxSummary.missed)}</strong>
+              </div>
+              <div class="kpi-card info">
+                <span class="kpi-label">خروجی</span>
+                <strong class="kpi-value">${faNumber(pbxSummary.outbound)}</strong>
+              </div>
+              <div class="kpi-card gold-bar">
+                <span class="kpi-label">درصد پاسخ‌گویی</span>
+                <strong class="kpi-value">${faNumber(pbxSummary.answerRatePct)}٪</strong>
+              </div>
+            </div>
+          </section>`
+        : ''
+    }
 
     <section class="panel pad-sm">
       <div class="panel-header">

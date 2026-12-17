@@ -23,6 +23,7 @@ import {
 import { syncLinkOrderBack } from './ordersLinkModal.js';
 import { getCarrierById } from '../core/carriers.js';
 import { buildCarrierOptionsHtml, renderCarrierBadgeHtml, renderTrackingButtonHtml } from '../ui/carrierUi.js';
+import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
 const PARCELS_PAGE_SIZE = 50;
 let searchQuery = '';
@@ -84,6 +85,22 @@ export function renderParcelsView(root, ctx) {
 
   const viewMode = getSavedViewMode('parcels', 'c');
 
+  const unlinkedCount = state.parcels.length - linkedCount;
+  const suspiciousParcelsCnt = state.parcels.filter((p) => p?.readStatus === 'مشکوک' && !p.orderId).length;
+  const activeUnshippedOrdersCnt = state.orders.filter(
+    (o) => !o.archived && o.status !== 'cancelled' && o.shipStatus !== 'shipped' && !o.parcel?.barcode && !o.barcode
+  ).length;
+  const parcelAlerts = [];
+  if (suspiciousParcelsCnt > 0) {
+    parcelAlerts.push({ level: 'bad', text: `${faNumber(suspiciousParcelsCnt)} مرسوله مشکوک نیازمند بررسی و اتصال`, attrs: 'data-prc-alert="unlinked"' });
+  }
+  if (unlinkedCount > 0) {
+    parcelAlerts.push({ level: 'warn', text: `${faNumber(unlinkedCount)} مرسوله آزاد (متصل‌نشده به سفارش)`, attrs: 'data-prc-alert="unlinked"' });
+  }
+  if (activeUnshippedOrdersCnt > 0) {
+    parcelAlerts.push({ level: 'info', text: `${faNumber(activeUnshippedOrdersCnt)} سفارش ارسال‌نشده در انتظار ثبت بارکد`, attrs: 'data-prc-alert="packing"' });
+  }
+
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط با سفارش و ارسال">
       <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
@@ -102,9 +119,11 @@ export function renderParcelsView(root, ctx) {
       </div>
       <div class="kpi-card warn">
         <span class="kpi-label">بدون سفارش در اپ</span>
-        <strong class="kpi-value">${faNumber(state.parcels.length - linkedCount)}</strong>
+        <strong class="kpi-value">${faNumber(unlinkedCount)}</strong>
       </div>
     </section>
+
+    ${renderSectionAlertsHtml(parcelAlerts, 'هشدار ارسال و پست')}
 
     <section class="panel">
       <div class="panel-header">
@@ -224,6 +243,19 @@ export function renderParcelsView(root, ctx) {
     btn.addEventListener('click', () => {
       const target = btn.dataset.wsNav;
       if (target && target !== 'parcels') ctx.navigate(target);
+    });
+  });
+
+  root.querySelectorAll('[data-prc-alert]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.prcAlert;
+      if (kind === 'packing' && canPacking) {
+        ctx.navigate('packing');
+        return;
+      }
+      matchFilter = 'unlinked';
+      parcelsLimit = PARCELS_PAGE_SIZE;
+      renderParcelsView(root, ctx);
     });
   });
 

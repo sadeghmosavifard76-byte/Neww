@@ -309,6 +309,8 @@ test('Server sync API: per-section lazy pull, sinceRev short-circuit, RBAC gatin
         privatePart: {
           customers: [{ id: 'cus_a', name: 'علی', phone: '09121112233', updatedAt: 1000 }],
           calls: [{ id: 'call_a', customerName: 'علی', phone: '09121112233', updatedAt: 1200 }],
+          expenses: [{ id: 'exp_a', amount: 500000, note: 'محرمانه مالی', updatedAt: 1300 }],
+          accData: { accounts: [{ id: 'acc_a', name: 'بانک محرمانه', balance: 99000000 }] },
         },
       }),
     });
@@ -337,14 +339,17 @@ test('Server sync API: per-section lazy pull, sinceRev short-circuit, RBAC gatin
     assert.equal(ordOnly.publicPart.parcels, undefined);
     assert.deepEqual(ordOnly.privatePart, {});
 
-    // 3) RBAC check: staff requesting private sections gets public only
-    const staffRes = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot?sections=orders,customers,calls`, {
+    // 3) RBAC check: staff requesting restricted financial sections (accData, expenses) never receives them
+    const staffRes = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot?sections=orders,customers,calls,accData,expenses`, {
       headers: { Authorization: `Bearer ${staffToken}` },
     });
     assert.equal(staffRes.status, 200);
     const staffJson = await staffRes.json();
     assert.equal(staffJson.publicPart.orders.length, 2);
-    assert.deepEqual(staffJson.privatePart, {}, 'Staff must NEVER receive private sections even when requested explicitly');
+    assert.equal(staffJson.privatePart.customers.length, 1);
+    assert.equal(staffJson.privatePart.calls.length, 1);
+    assert.equal(staffJson.privatePart.accData, undefined, 'Staff must NEVER receive accData even when requested explicitly');
+    assert.equal(staffJson.privatePart.expenses, undefined, 'Staff must NEVER receive expenses even when requested explicitly');
 
     // 4) Delta push adds/updates 1 order without archiving untouched orders & supports gzip
     const deltaBody = JSON.stringify({
@@ -440,6 +445,8 @@ test('Server response cache isolates admin vs staff roles, invalidates immediate
         },
         privatePart: {
           customers: [{ id: 'cus_secret', name: 'اطلاعات خصوصی', phone: '09120000001', updatedAt: baseTs }],
+          expenses: [{ id: 'exp_secret', amount: 12000000, note: 'هزینه محرمانه', updatedAt: baseTs }],
+          accData: { accounts: [{ id: 'acc_secret', name: 'حساب مخفی', balance: 88000000 }] },
         },
       }),
     });
@@ -452,15 +459,17 @@ test('Server response cache isolates admin vs staff roles, invalidates immediate
     assert.equal(adminGet1.status, 200);
     const adminData1 = await adminGet1.json();
     assert.equal(adminData1.privatePart.customers.length, 1);
+    assert.equal(adminData1.privatePart.expenses.length, 1);
 
-    // Staff requesting the exact same URL immediately after admin must NEVER receive cached admin privatePart
+    // Staff requesting the exact same URL immediately after admin must NEVER receive cached admin financial privatePart
     const staffGet = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
       headers: { Authorization: `Bearer ${staffToken}`, 'Accept-Encoding': 'gzip' },
     });
     assert.equal(staffGet.status, 200);
     const staffData = await staffGet.json();
     assert.equal(staffData.publicPart.orders.length, 2);
-    assert.deepEqual(staffData.privatePart, {}, 'Cached admin snapshot must NEVER leak privatePart to staff');
+    assert.equal(staffData.privatePart.expenses, undefined, 'Cached admin snapshot must NEVER leak expenses to staff');
+    assert.equal(staffData.privatePart.accData, undefined, 'Cached admin snapshot must NEVER leak accData to staff');
 
     // Delta PUT updates only 1 order; cache must invalidate immediately
     const deltaTs = baseTs + 60_000;

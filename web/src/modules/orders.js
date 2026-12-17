@@ -87,6 +87,7 @@ import {
   renderLoadMoreFooter,
   bindProgressiveList,
 } from '../ui/lazyList.js';
+import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
 const BC_QUEUE_STORAGE_KEY = 'emperor_bc_queue_v1';
 
@@ -340,6 +341,35 @@ export function renderOrdersView(root, ctx) {
   const getPayForOrder = (ord) =>
     calculateOrderPaymentStatus(ord, crmOmMap[ord.id] || {}, accFinMap[ord.id] || null, payOpts);
 
+  let delayedUnshippedCnt = 0;
+  let suspiciousCnt = 0;
+  let depositUnpaidCnt = 0;
+  for (let i = 0; i < enrichedAll.length; i += 1) {
+    const o = enrichedAll[i];
+    if (o.archived || o.ws === 'cancelled') continue;
+    if (o.shipStatus === 'suspicious') suspiciousCnt += 1;
+    else if (o.shipStatus !== 'shipped' && o.shipStatus !== 'hist') {
+      const age = computeOrderDelayDays(o.date);
+      if (age !== null && age >= 3) delayedUnshippedCnt += 1;
+    }
+    const p = getPayForOrder(o);
+    if (p.hasRemaining) depositUnpaidCnt += 1;
+  }
+  const pendingLinkOrdersCnt = (state.linkOrders || []).filter((x) => x && x.status === 'pending' && !x.importedOrderId).length;
+  const ordAlerts = [];
+  if (delayedUnshippedCnt > 0) {
+    ordAlerts.push({ level: 'bad', text: `${faNumber(delayedUnshippedCnt)} سفارش ارسال‌نشده با تأخیر ۳ روز و بیشتر`, attrs: 'data-ord-alert="delayed"' });
+  }
+  if (suspiciousCnt > 0) {
+    ordAlerts.push({ level: 'warn', text: `${faNumber(suspiciousCnt)} سفارش نیازمند بررسی مرسوله / بارکد`, attrs: 'data-ord-alert="suspicious"' });
+  }
+  if (pendingLinkOrdersCnt > 0) {
+    ordAlerts.push({ level: 'warn', text: `${faNumber(pendingLinkOrdersCnt)} سفارش لینکی در انتظار تأیید و ثبت`, attrs: 'data-ord-alert="links"' });
+  }
+  if (depositUnpaidCnt > 0) {
+    ordAlerts.push({ level: 'info', text: `${faNumber(depositUnpaidCnt)} سفارش دارای مانده تسویه‌نشده`, attrs: 'data-ord-alert="deposit"' });
+  }
+
   const DATE_PRESETS = [
     { key: 'today', label: 'امروز' },
     { key: 'yesterday', label: 'دیروز' },
@@ -547,6 +577,8 @@ export function renderOrdersView(root, ctx) {
       }
     </section>
 
+    ${renderSectionAlertsHtml(ordAlerts, 'هشدار سفارش‌ها')}
+
     <!-- نوار خلاصه و تغییر نما (کارت / فهرست) دقیقاً مثل نسخه old -->
     <div class="ord-summary-strip">
       <div class="ord-summary-text">
@@ -613,6 +645,28 @@ export function renderOrdersView(root, ctx) {
   bindViewToggleEvents(root, 'orders', (nextMode) => {
     filters.viewMode = nextMode;
     renderOrdersView(root, ctx);
+  });
+
+  root.querySelectorAll('[data-ord-alert]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.ordAlert;
+      const bar = btn.closest('details.acc-alerts-bar');
+      if (bar) bar.open = false;
+      if (kind === 'links') {
+        openLinkOrdersModalImpl(ctx);
+        return;
+      }
+      applyOrdersFilterFromOverview({});
+      if (kind === 'delayed') {
+        filters.shipStatus = 'unshipped';
+        filters.sort = 'unshipped_first';
+      } else if (kind === 'suspicious') {
+        filters.shipStatus = 'suspicious';
+      } else if (kind === 'deposit') {
+        filters.onlyDeposit = true;
+      }
+      renderOrdersView(root, ctx);
+    });
   });
 
   root.querySelector('#ord-mob-wf-select')?.addEventListener('change', (e) => {

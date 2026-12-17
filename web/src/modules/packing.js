@@ -26,6 +26,7 @@ import {
 } from '../ui/listCards.js';
 import { extractTrackingCodeFromUrl, guessCarrierByCode } from '../core/carriers.js';
 import { buildCarrierOptionsHtml } from '../ui/carrierUi.js';
+import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
 const PACKING_PAGE_SIZE = 50;
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
@@ -199,6 +200,36 @@ export function renderPackingView(root, ctx) {
   const crmOmMap = crmRepo.getData().om || {};
   const accFinMap = accRepo.getData().orderFin || {};
 
+  const accSnapForAlerts = accRepo.getData();
+  const payOptsAlert = {
+    platformConfigs: accSnapForAlerts.platformConfigs || null,
+    settings: accSnapForAlerts.settings || null,
+  };
+  let delayedPackCnt = 0;
+  let unpaidPackCnt = 0;
+  let missingAddrCnt = 0;
+  for (let i = 0; i < allUnshipped.length; i += 1) {
+    const o = allUnshipped[i];
+    const age = computeOrderDelayDays(o.date);
+    if (!o.packed && age !== null && age >= 3) delayedPackCnt += 1;
+    const p = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null, payOptsAlert);
+    if (p.hasRemaining) unpaidPackCnt += 1;
+    if (!String(o.address || '').trim()) missingAddrCnt += 1;
+  }
+  const pkAlerts = [];
+  if (delayedPackCnt > 0) {
+    pkAlerts.push({ level: 'bad', text: `${faNumber(delayedPackCnt)} سفارش قدیمی (۳ روز+) در انتظار بسته‌بندی`, attrs: 'data-pk-alert="todo"' });
+  }
+  if (todoCount > 0) {
+    pkAlerts.push({ level: 'warn', text: `${faNumber(todoCount)} سفارش هنوز تیک بسته‌بندی نخورده است`, attrs: 'data-pk-alert="todo"' });
+  }
+  if (unpaidPackCnt > 0) {
+    pkAlerts.push({ level: 'warn', text: `${faNumber(unpaidPackCnt)} سفارش در صف دارای مانده تسویه‌نشده است`, attrs: 'data-pk-alert="all"' });
+  }
+  if (missingAddrCnt > 0) {
+    pkAlerts.push({ level: 'info', text: `${faNumber(missingAddrCnt)} سفارش در صف بدون آدرس کامل است`, attrs: 'data-pk-alert="todo"' });
+  }
+
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط با سفارش و ارسال">
       <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
@@ -239,6 +270,8 @@ export function renderPackingView(root, ctx) {
         </div>
       </div>
     </section>
+
+    ${renderSectionAlertsHtml(pkAlerts, 'هشدار بسته‌بندی')}
 
     ${
       !queue.length
@@ -354,6 +387,13 @@ export function renderPackingView(root, ctx) {
     btn.addEventListener('click', () => {
       const target = btn.dataset.wsNav;
       if (target && target !== 'packing') ctx.navigate(target);
+    });
+  });
+  root.querySelectorAll('[data-pk-alert]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pkFl = btn.dataset.pkAlert || 'todo';
+      pkLimit = PACKING_PAGE_SIZE;
+      renderPackingView(root, ctx);
     });
   });
   bindViewToggleEvents(root, 'packing', () => renderPackingView(root, ctx));

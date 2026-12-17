@@ -568,13 +568,13 @@ export const SEARCH_CATALOG = Object.freeze([
   },
   {
     id: 'crm-telefonchy',
-    icon: '📲',
-    title: 'تماس‌های ورودی تلفنچی',
-    subtitle: 'مشاهده تماس‌های ثبت‌شده از خط تلفنچی و پخش صوت مکالمه در صف CRM',
+    icon: '📞',
+    title: 'تب تلفنچی (آمار تماس‌ها و صوت)',
+    subtitle: 'گزارش تماس‌های ورودی و خروجی تلفنچی، آمار اپراتورها و پخش صدا',
     parentTitle: 'ارتباط با مشتری › تلفنچی',
-    keywords: ['تماس ورودی تلفنچی', 'ضبط مکالمه', 'صندوق صوتی', 'تلفنچی', 'telefonchy'],
+    keywords: ['تماس ورودی تلفنچی', 'ضبط مکالمه', 'صندوق صوتی', 'تلفنچی', 'گزارش تلفنچی', 'telefonchy'],
     perm: 'crm.view',
-    action: { type: 'crmTab', tab: 'calls', bucket: 'telefonchy_in' },
+    action: { type: 'crmTab', tab: 'telefonchy' },
     highlight: '#crm-tab-body',
   },
   {

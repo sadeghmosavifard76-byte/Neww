@@ -35,7 +35,9 @@ installCopyHandler();
  */
 export function contactActionsHtml({ phone, name = '', canMessage = true, address = '', compact = false, primaryCall = false } = {}) {
   const ph = String(phone || '').trim();
-  if (!ph) return '';
+  if (!ph || !/\d/.test(ph)) return '';
+  const addr = String(address || '').trim();
+  const safeAddr = addr && addr !== '***' ? addr : '';
   const hello = `سلام ${name || 'مشتری'} عزیز 🌹`;
   const cls = compact ? 'oc-mini-btn' : 'btn btn-sm';
   const lbl = (icon, text) => (compact ? icon : `${icon} ${text}`);
@@ -53,8 +55,8 @@ export function contactActionsHtml({ phone, name = '', canMessage = true, addres
     );
   }
   parts.push(`<button type="button" class="${cls}" data-copy="${esc(ph)}" data-copy-label="تلفن" ${aria('کپی تلفن')}>${lbl('📋', 'کپی تلفن')}</button>`);
-  if (address) {
-    parts.push(`<button type="button" class="${cls}" data-copy="${esc(address)}" data-copy-label="آدرس" ${aria('کپی آدرس')}>${lbl('📋', 'کپی آدرس')}</button>`);
+  if (safeAddr) {
+    parts.push(`<button type="button" class="${cls}" data-copy="${esc(safeAddr)}" data-copy-label="آدرس" ${aria('کپی آدرس')}>${lbl('📋', 'کپی آدرس')}</button>`);
   }
   return parts.join('');
 }

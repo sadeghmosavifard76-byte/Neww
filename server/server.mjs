@@ -28,6 +28,16 @@ import {
   extractSupabaseCustomers,
   normalizeIranPhone,
 } from './supabaseCustomers.mjs';
+import {
+  canRole,
+  normalizeRoleName,
+  sanitizeLinkOrderForRole,
+  filterPublicSnapshotForRole,
+  filterPrivateSnapshotForRole,
+  isSectionAllowedInGetSnapshot,
+  mergeChatObjectAppendOnly,
+  getAllowedRouteRoles,
+} from './permissions.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -253,26 +263,7 @@ const accounts = createAccountsStore({
   inviteTtlMs: INVITE_TTL_SECONDS * 1000,
 });
 
-const ROUTE_ROLES = Object.freeze({
-  'GET:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff', 'viewer'],
-  'PUT:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff'],
-  'GET:/api/v1/link-orders': ['admin', 'accountant', 'staff', 'viewer'],
-  'GET:/api/v1/backups': ['admin'],
-  'GET:/api/v1/backups/download': ['admin'],
-  'POST:/api/v1/backups': ['admin'],
-  'POST:/api/v1/backups/cleanup': ['admin'],
-  'POST:/api/v1/backups/decrypt': ['admin'],
-  'GET:/api/v1/supabase/status': ['admin', 'accountant'],
-  'POST:/api/v1/supabase/customers/extract': ['admin', 'accountant'],
-  'GET:/api/v1/telefonchy/call': ['admin', 'accountant', 'staff'],
-  'GET:/api/v1/telefonchy/audio': ['admin', 'accountant', 'staff'],
-  'GET:/api/v1/telefonchy/config': ['admin', 'accountant', 'staff'],
-  'PUT:/api/v1/telefonchy/config': ['admin'],
-  'GET:/api/v1/delegations/record': ['admin', 'accountant', 'staff'],
-  'POST:/api/v1/delegations/submit-result': ['admin', 'accountant', 'staff'],
-  'POST:/api/v1/delegations/approve': ['admin', 'accountant'],
-  'POST:/api/v1/delegations/revoke': ['admin', 'accountant'],
-});
+const ROUTE_ROLES = getAllowedRouteRoles();
 
 const DELEGATION_ALLOWED_ACTIONS_SRV = new Set([
   'view_contact',
@@ -750,12 +741,30 @@ function mergeRowsByIdDelta(prevList, nextList) {
 }
 
 function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, { delta = false } = {}) {
+  // حسابدار و مشاهده‌گر حق ایجاد یا ویرایش سفارش و ارسال ندارند؛ بخش عمومی سرور دست‌نخورده می‌ماند
+  if (user.role !== 'admin' && !canRole(user, 'orders', 'edit')) {
+    return prevPublic;
+  }
+
   const incomingPublic = keepShape(prevPublic, rawIncoming);
   const merged = { ...prevPublic, ...incomingPublic };
 
   if (Array.isArray(prevPublic.orders) && Array.isArray(incomingPublic.orders)) {
     const prevById = new Map(prevPublic.orders.filter((o) => o && o.id).map((o) => [o.id, o]));
     const nextById = new Map(incomingPublic.orders.filter((o) => o && o.id).map((o) => [o.id, { ...o }]));
+    const hideFin = !canRole(user, 'accounting', 'edit');
+
+    for (const [id, nextOrd] of nextById.entries()) {
+      const prevOrd = prevById.get(id);
+      if (hideFin && nextOrd && typeof nextOrd === 'object') {
+        delete nextOrd.accounting;
+        delete nextOrd.buyCost;
+        delete nextOrd.buy;
+        delete nextOrd.profit;
+        delete nextOrd.netProfit;
+        if (prevOrd && 'accounting' in prevOrd) nextOrd.accounting = prevOrd.accounting;
+      }
+    }
 
     for (const [id, prevOrd] of prevById.entries()) {
       const nextOrd = nextById.get(id);
@@ -815,21 +824,60 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
 }
 
 function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { delta = false } = {}) {
+  const roleName = normalizeRoleName(user);
+  if (roleName === 'viewer' || roleName === 'guest') {
+    return prevPrivate;
+  }
+
+  // کارمند فقط مجاز به ارسال پیام در چت تیمی/پشتیبانی است و سایر بخش‌های خصوصی سرور دست‌نخورده می‌مانند
+  if (roleName === 'staff') {
+    const cleanChat = stripDangerousKeys(isPlainObject(rawIncoming) ? rawIncoming : {});
+    const mergedStaffPriv = { ...prevPrivate };
+    if (canRole(roleName, 'teamChat', 'create')) {
+      if (isPlainObject(cleanChat.teamChat)) {
+        mergedStaffPriv.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, cleanChat.teamChat);
+      }
+      if (isPlainObject(cleanChat.supportChat)) {
+        mergedStaffPriv.supportChat = mergeChatObjectAppendOnly(prevPrivate.supportChat, cleanChat.supportChat);
+      }
+    }
+    return mergedStaffPriv;
+  }
+
   const incomingPrivate = keepShape(prevPrivate, rawIncoming);
-  if (delta) {
-    for (const key of ['customers', 'calls', 'expenses']) {
+
+  // حسابدار اجازه‌ی ویرایش مشتری‌ها، تماس‌ها و crmData را ندارد؛ داده‌های موجود سرور حفظ می‌شوند
+  if (roleName === 'accountant') {
+    for (const readOnlyKey of ['customers', 'calls', 'crmData']) {
+      if (readOnlyKey in prevPrivate) incomingPrivate[readOnlyKey] = prevPrivate[readOnlyKey];
+      else delete incomingPrivate[readOnlyKey];
+    }
+  } else if (delta) {
+    for (const key of ['customers', 'calls']) {
       if (Array.isArray(prevPrivate[key]) && Array.isArray(incomingPrivate[key])) {
         incomingPrivate[key] = mergeRowsByIdDelta(prevPrivate[key], incomingPrivate[key]);
       }
     }
-  } else if (user.role !== 'admin') {
-    for (const key of ['customers', 'calls', 'expenses']) {
-      if (prevPrivate[key]) incomingPrivate[key] = keepMissingRows(prevPrivate[key], incomingPrivate[key]);
-    }
   }
+
+  if (delta && Array.isArray(prevPrivate.expenses) && Array.isArray(incomingPrivate.expenses)) {
+    incomingPrivate.expenses = mergeRowsByIdDelta(prevPrivate.expenses, incomingPrivate.expenses);
+  } else if (!delta && user.role !== 'admin' && prevPrivate.expenses) {
+    incomingPrivate.expenses = keepMissingRows(prevPrivate.expenses, incomingPrivate.expenses);
+  }
+
   const prevAcc = prevPrivate?.accData;
   const nextAcc = incomingPrivate?.accData;
   const merged = { ...incomingPrivate };
+
+  if (roleName === 'accountant') {
+    if (isPlainObject(incomingPrivate.teamChat)) {
+      merged.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, incomingPrivate.teamChat);
+    }
+    if (isPlainObject(incomingPrivate.supportChat)) {
+      merged.supportChat = mergeChatObjectAppendOnly(prevPrivate.supportChat, incomingPrivate.supportChat);
+    }
+  }
 
   // Append-only activity log enforcement
   const prevLog = Array.isArray(prevPrivate?.auditLog) ? prevPrivate.auditLog : [];
@@ -2070,9 +2118,13 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه مشاهده سفارش‌های آنلاین را ندارد.' });
     }
     const db = readDb();
+    const rawLinks = Array.isArray(db.publicPart?.linkOrders) ? db.publicPart.linkOrders : [];
+    const safeLinks = normalizeRoleName(user) === 'viewer'
+      ? rawLinks.map((item) => sanitizeLinkOrderForRole(item, user))
+      : rawLinks;
     return sendJson(req, res, 200, {
       ok: true,
-      linkOrders: Array.isArray(db.publicPart?.linkOrders) ? db.publicPart.linkOrders : [],
+      linkOrders: safeLinks,
     });
   }
 
@@ -2265,12 +2317,11 @@ async function handleApi(req, res, pathname) {
       });
     };
 
-    const allowPrivate = canAccessPrivate(user);
-    const scopedPriv = !allowPrivate ? buildScopedPrivatePartForUser(db, user) : {};
-    const hasScopedPriv = !allowPrivate && Boolean(scopedPriv?.accData?.delegations?.length);
-    const roleScope = allowPrivate ? 'priv' : 'pub';
-    const fullPub = db.publicPart || {};
-    const fullPriv = allowPrivate ? db.privatePart || {} : scopedPriv;
+    const roleScope = normalizeRoleName(user);
+    const scopedPriv = roleScope === 'staff' ? buildScopedPrivatePartForUser(db, user) : null;
+    const hasScopedPriv = roleScope === 'staff' && Boolean(scopedPriv?.accData?.delegations?.length);
+    const fullPub = filterPublicSnapshotForRole(db.publicPart || {}, user);
+    const fullPriv = filterPrivateSnapshotForRole(db.privatePart || {}, user, scopedPriv);
 
     if (!requestedSections || !requestedSections.length) {
       const fullCacheKey = !sinceUpdatedAt && !hasScopedPriv ? `${currentRev}:${roleScope}:*` : '';
@@ -2310,10 +2361,11 @@ async function handleApi(req, res, pathname) {
     const privatePart = {};
     const servedSections = [];
     for (const sec of requestedSections) {
+      if (!isSectionAllowedInGetSnapshot(sec, user, { hasScopedDelegation: hasScopedPriv })) continue;
       if (PUBLIC_SYNC_SECTIONS.has(sec) && sec in fullPub) {
         publicPart[sec] = filterSectionValue(sec, fullPub[sec]);
         servedSections.push(sec);
-      } else if (PRIVATE_SYNC_SECTIONS.has(sec) && (allowPrivate || (hasScopedPriv && sec === 'accData')) && sec in fullPriv) {
+      } else if (PRIVATE_SYNC_SECTIONS.has(sec) && sec in fullPriv) {
         privatePart[sec] = filterSectionValue(sec, fullPriv[sec]);
         servedSections.push(sec);
       }
@@ -2418,7 +2470,7 @@ async function handleApi(req, res, pathname) {
           : prev.publicPart || {};
 
       nextPrivate =
-        canAccessPrivate(user) && body.privatePart && typeof body.privatePart === 'object'
+        body.privatePart && typeof body.privatePart === 'object'
           ? mergePrivatePartSecurely(prev.privatePart || {}, body.privatePart, user, { delta: isDelta })
           : prev.privatePart || {};
     }

@@ -48,6 +48,7 @@ import {
   renderLoadMoreFooter,
   bindProgressiveList,
 } from '../ui/lazyList.js';
+import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
 const CUS_PAGE_SIZE = 50;
 
@@ -322,6 +323,44 @@ export function renderCustomersView(root, ctx) {
     listCtx = built;
   } else bodyHtml = renderCallStatsTab(filteredCalls || [], analyticsBundle);
 
+  const cusAlerts = [];
+  if (canCrm && queue.pbx_missed.length > 0) {
+    cusAlerts.push({
+      level: 'bad',
+      text: `${faNumber(queue.pbx_missed.length)} تماس از دست رفته خط در انتظار پیگیری`,
+      attrs: 'data-cus-alert-q="pbx_missed"',
+    });
+  }
+  if (canCrm && queue.reminder.length > 0) {
+    cusAlerts.push({
+      level: 'warn',
+      text: `${faNumber(queue.reminder.length)} یادآوری پیگیری مشتری سررسید شده`,
+      attrs: 'data-cus-alert-q="reminder"',
+    });
+  }
+  if (queue.churn.length > 0) {
+    cusAlerts.push({
+      level: 'warn',
+      text: `${faNumber(queue.churn.length)} مشتری وفادار در خطر ریزش`,
+      attrs: 'data-cus-alert-seg="churn"',
+    });
+  }
+  const unpaidProfilesCnt = allProfiles.filter((p) => p.totalRemaining > 0).length;
+  if (unpaidProfilesCnt > 0) {
+    cusAlerts.push({
+      level: 'info',
+      text: `${faNumber(unpaidProfilesCnt)} مشتری دارای مانده حساب تسویه‌نشده`,
+      attrs: 'data-cus-alert-seg="buyer"',
+    });
+  }
+  if (queue.birthday.length > 0) {
+    cusAlerts.push({
+      level: 'info',
+      text: `${faNumber(queue.birthday.length)} تولد مشتری در ۷ روز آینده`,
+      attrs: 'data-cus-alert-tab="birthdays"',
+    });
+  }
+
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="فضای کاری مشتری‌ها و ارتباط">
       <button type="button" class="ws-link-pill is-active" data-cus-ws="customers">👥 مشتری‌ها</button>
@@ -332,6 +371,7 @@ export function renderCustomersView(root, ctx) {
     <section class="panel pad-sm">
       ${subTabsBar}
     </section>
+    ${renderSectionAlertsHtml(cusAlerts, 'هشدار مشتری‌ها')}
     <div id="cus-tab-body" class="stack">${bodyHtml}</div>
   `;
 
@@ -339,6 +379,26 @@ export function renderCustomersView(root, ctx) {
     btn.addEventListener('click', () => {
       const target = btn.dataset.cusWs;
       if (target && target !== 'customers') ctx.navigate(target);
+    });
+  });
+
+  root.querySelectorAll('[data-cus-alert-q]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ctx.actions.openCrmQueueBucket?.(btn.dataset.cusAlertQ);
+    });
+  });
+  root.querySelectorAll('[data-cus-alert-seg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.subTab = 'list';
+      ui.segment = btn.dataset.cusAlertSeg || 'all';
+      ui.limit = CUS_PAGE_SIZE;
+      renderCustomersView(root, ctx);
+    });
+  });
+  root.querySelectorAll('[data-cus-alert-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.subTab = btn.dataset.cusAlertTab || 'list';
+      renderCustomersView(root, ctx);
     });
   });
 

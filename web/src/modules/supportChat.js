@@ -9,7 +9,7 @@
  */
 
 import { store } from '../core/store.js';
-import { esc, safeUrl, cleanText, uid } from '../core/security.js';
+import { esc, safeUrl, cleanText, uid, hasPermission } from '../core/security.js';
 import { faNumber, normalizePhone, formatToman } from '../core/jalali.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { playNotificationChime } from '../ui/jalaliPicker.js';
@@ -45,6 +45,14 @@ function formatMsgTime(ts) {
 }
 
 export function openSupportChatModal(ctx = null) {
+  const roleCheck = ctx?.store?.getRoleState?.();
+  if (roleCheck && !hasPermission(roleCheck, 'chat.use')) {
+    openDialog({
+      title: '🎧 پشتیبانی مشتری‌ها',
+      html: '<div class="empty-state"><strong>🔒 دسترسی به پشتیبانی محدود است</strong><p class="small muted">نقش فعلی شما مجوز مشاهده چت پشتیبانی را ندارد.</p></div>',
+    });
+    return;
+  }
   const SUP_PAGE_SIZE = 50;
   const initialThreads = store.getState().supportChat?.threads || [];
   let activeThreadId = initialThreads[0]?.id || '';
