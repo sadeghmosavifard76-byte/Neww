@@ -150,9 +150,11 @@ export function renderMobileMoreSheet(
               : '<p class="small muted more-edit-hint">برای دسترسی سریع، با دکمه «سنجاق» گزینه‌های پرکاربرد را اینجا بگذارید.</p>'
         }
         ${groupList.map((g, idx) => renderGroup(g.key, g.icon, g.title, idx === 0 && !favItems.length)).join('')}
+        ${editMode ? '' : '<div class="more-version-info small muted" id="more-version-info" aria-live="polite"></div>'}
       </div>
     `,
     onMount(body, close) {
+      fillVersionInfo(body.querySelector('#more-version-info'));
       body.querySelector('#more-global-search-btn')?.addEventListener('click', () => {
         ctx.actions.openGlobalSearch?.();
       });
@@ -424,4 +426,41 @@ export function renderUserMenuPopoverDom({
       showToast('در حالت محلی برای تغییر نقش، از گزینه «بازگشت به حالت مدیر محلی» استفاده کنید.', 'ok');
     }
   });
+}
+
+function faDateTime(ms) {
+  try {
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ms));
+  } catch {
+    return '';
+  }
+}
+
+/** تاریخ و ساعت آخرین به‌روزرسانی برنامه و آخرین همگام‌سازی داده */
+function fillVersionInfo(el) {
+  if (!el) return;
+  const lines = [];
+  let sync = 0;
+  try {
+    sync = Number(localStorage.getItem('emperor_last_sync_at')) || 0;
+  } catch {
+    sync = 0;
+  }
+  const render = (builtAt) => {
+    const out = [];
+    if (builtAt) out.push(`🆕 آخرین به‌روزرسانی برنامه: ${faDateTime(builtAt)}`);
+    if (sync) out.push(`🔄 آخرین همگام‌سازی داده: ${faDateTime(sync)}`);
+    el.textContent = '';
+    out.forEach((t) => {
+      const d = document.createElement('div');
+      d.textContent = t;
+      el.appendChild(d);
+    });
+  };
+  render(0);
+  fetch('/version.json', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => render(Number(j?.builtAt) || 0))
+    .catch(() => {});
+  return lines;
 }

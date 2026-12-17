@@ -9105,3 +9105,5 @@ input[type="search"].input::placeholder,
   color: #fff;
 }
 .sw-update-banner .sw-update-later { background: transparent; color: inherit; font-weight: 400; }
+
+.more-version-info { margin-top: 14px; padding: 10px 4px 2px; text-align: center; line-height: 1.9; border-top: 1px dashed var(--border, #ddd); }

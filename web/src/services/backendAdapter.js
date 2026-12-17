@@ -107,6 +107,7 @@ function writeSyncTs(base, ts) {
   syncTsMemory.set(base, ts);
   try {
     globalThis.localStorage?.setItem(SYNC_TS_KEY + base, String(ts));
+    globalThis.localStorage?.setItem('emperor_last_sync_at', String(Date.now()));
   } catch {
     // ignore
   }

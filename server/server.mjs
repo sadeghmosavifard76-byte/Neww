@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createAccountsStore } from './accounts.mjs';
+import { createAuditLogger } from './auditLog.mjs';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
@@ -44,7 +45,11 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
-const WEB_ROOT = path.resolve(process.env.WEB_ROOT || path.join(__dirname, '..', 'web'));
+const RAW_WEB_ROOT = String(process.env.WEB_ROOT || path.join(__dirname, '..', 'web'));
+if (RAW_WEB_ROOT.includes('\0')) {
+  throw new Error('Invalid WEB_ROOT path: null byte is not allowed.');
+}
+const WEB_ROOT = path.resolve(RAW_WEB_ROOT);
 const RAW_DATA_DIR = String(process.env.DATA_DIR || path.join(__dirname, 'data'));
 if (RAW_DATA_DIR.includes('\0')) {
   throw new Error('Invalid DATA_DIR path: null byte is not allowed.');
@@ -152,6 +157,15 @@ function resolveSafePath(baseDir, fileName) {
   const baseResolved = path.resolve(baseDir);
   const resolved = path.resolve(baseResolved, cleanName);
   if (!resolved.startsWith(baseResolved + path.sep)) return null;
+  try {
+    if (fs.existsSync(baseResolved) && fs.existsSync(resolved)) {
+      const realBase = fs.realpathSync(baseResolved);
+      const realTarget = fs.realpathSync(resolved);
+      if (!realTarget.startsWith(realBase + path.sep)) return null;
+    }
+  } catch {
+    return null;
+  }
   return resolved;
 }
 
@@ -203,9 +217,12 @@ function stripDangerousKeys(value) {
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 fs.mkdirSync(BACKUPS_DIR, { recursive: true, mode: 0o700 });
 
+const RAW_JWT_SECRET_ENV = String(process.env.JWT_SECRET || '').trim();
+const JWT_SECRET_WEAK_ENV = Boolean(RAW_JWT_SECRET_ENV && RAW_JWT_SECRET_ENV.length < 32);
+
 function loadOrCreateJwtSecret() {
-  if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 16) {
-    return process.env.JWT_SECRET.trim();
+  if (RAW_JWT_SECRET_ENV.length >= 16) {
+    return RAW_JWT_SECRET_ENV;
   }
   try {
     if (fs.existsSync(SECRET_FILE)) {
@@ -262,6 +279,13 @@ const accounts = createAccountsStore({
   sessionTtlMs: TOKEN_TTL_SECONDS * 1000,
   inviteTtlMs: INVITE_TTL_SECONDS * 1000,
 });
+const auditLog = createAuditLogger({ dataDir: DATA_DIR });
+
+const SAFE_ACCOUNT_FILENAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const ACCOUNTS_DIR = path.resolve(DATA_DIR, 'accounts');
+if (!ACCOUNTS_DIR.startsWith(DATA_DIR + path.sep)) {
+  throw new Error('Invalid ACCOUNTS_DIR confinement.');
+}
 
 const ROUTE_ROLES = getAllowedRouteRoles();
 
@@ -1091,11 +1115,41 @@ function readDb() {
   throw Object.assign(new Error('فایل اطلاعات سرور خوانده نشد. از پشتیبان بازیابی کنید.'), { status: 503, expose: true });
 }
 
-function computeDbContentHash(db) {
+function collectAccountsBackupFiles() {
+  const out = {};
+  try {
+    if (!fs.existsSync(ACCOUNTS_DIR)) return out;
+    for (const name of fs.readdirSync(ACCOUNTS_DIR)) {
+      if (!SAFE_ACCOUNT_FILENAME_RE.test(name)) continue;
+      if (name.includes('.tmp.') || name.includes('.corrupt.')) continue;
+      const full = resolveSafePath(ACCOUNTS_DIR, name);
+      if (!full) continue;
+      try {
+        const st = fs.statSync(full);
+        if (!st.isFile() || st.size > 16 * 1024 * 1024) continue;
+        out[name] = fs.readFileSync(full, 'utf8');
+      } catch {
+        // skip unreadable account file
+      }
+    }
+  } catch {
+    // ignore missing dir
+  }
+  return out;
+}
+
+function computeDbContentHash(db, accountsFiles = null) {
+  const acctCore = {};
+  if (accountsFiles && typeof accountsFiles === 'object') {
+    for (const k of ['users.json', 'sessions.json', 'invites.json']) {
+      if (typeof accountsFiles[k] === 'string') acctCore[k] = accountsFiles[k];
+    }
+  }
   const canonical = {
     rev: Number(db?.rev) || 1,
     publicPart: db?.publicPart || {},
     privatePart: db?.privatePart || {},
+    ...(Object.keys(acctCore).length ? { acctCore } : {}),
   };
   return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
@@ -1275,24 +1329,21 @@ function dailyAutoBackup() {
   if (!target || fs.existsSync(target)) return;
 
   try {
-    const currentHash = readBackupContentHash(DB_FILE);
+    const db = safeJsonParse(fs.readFileSync(DB_FILE, 'utf8'));
+    const accountsFiles = collectAccountsBackupFiles();
+    const currentHash = computeDbContentHash(db, accountsFiles);
     const latestAuto = listBackupFilesMeta('auto_')[0];
     if (currentHash && latestAuto && readBackupContentHash(latestAuto.full) === currentHash) {
       cleanupServerBackups();
       return;
     }
+    const bundle = JSON.stringify({ createdAt: Date.now(), createdBy: 'auto', contentHash: currentHash, db, accountsFiles });
     const tmp = `${target}.tmp.${process.pid}.${Date.now()}`;
     if (BACKUP_ENCRYPTION_KEY) {
-      const rawDb = fs.readFileSync(DB_FILE, 'utf8');
-      const enc = encryptBackupPayload(rawDb, BACKUP_ENCRYPTION_KEY, currentHash);
+      const enc = encryptBackupPayload(bundle, BACKUP_ENCRYPTION_KEY, currentHash);
       fs.writeFileSync(tmp, enc, { encoding: 'utf8', mode: 0o600 });
     } else {
-      fs.copyFileSync(DB_FILE, tmp);
-      try {
-        fs.chmodSync(tmp, 0o600);
-      } catch {
-        // ignore chmod on unsupported fs
-      }
+      fs.writeFileSync(tmp, bundle, { encoding: 'utf8', mode: 0o600 });
     }
     fs.renameSync(tmp, target);
     cleanupServerBackups();
@@ -1316,7 +1367,7 @@ function writeDbAtomic(nextData) {
   invalidateSyncCache();
 }
 
-function readJsonBody(req, limit = MAX_BODY_BYTES) {
+function readJsonBody(req, limit = MAX_BODY_BYTES, { requireJsonContentType = true } = {}) {
   return new Promise((resolve, reject) => {
     let total = 0;
     let settled = false;
@@ -1344,6 +1395,13 @@ function readJsonBody(req, limit = MAX_BODY_BYTES) {
     req.on('end', () => {
       if (settled) return;
       let raw = Buffer.concat(chunks);
+      if (raw.length > 0 && requireJsonContentType && req.method !== 'GET' && req.method !== 'HEAD') {
+        const ctype = String(req.headers['content-type'] || '').toLowerCase();
+        if (!ctype.includes('json')) {
+          finishReject(Object.assign(new Error('نوع محتوای درخواست باید application/json باشد.'), { status: 415 }));
+          return;
+        }
+      }
       if (String(req.headers['content-encoding'] || '').toLowerCase() === 'gzip') {
         try {
           raw = zlib.gunzipSync(raw, { maxOutputLength: limit });
@@ -1632,7 +1690,21 @@ function pushCdrInbox(entry) {
 
 // ---------- پراکسی امن تلفنچی (جزئیات تماس و صدا؛ صدا ذخیره نمی‌شود) ----------
 const TELEFONCHY_CFG_FILE = path.join(RAW_DATA_DIR, 'telefonchy.json');
-const TELEFONCHY_BASE = 'https://panel.telefonchy.com/webservice/v1';
+function resolveTelefonchyBase() {
+  const raw = String(process.env.TELEFONCHY_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (!raw) return 'https://panel.telefonchy.com/webservice/v1';
+  try {
+    const u = new URL(raw);
+    const isLoopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1';
+    if (u.protocol === 'https:' || (u.protocol === 'http:' && isLoopback)) {
+      return u.toString().replace(/\/+$/, '');
+    }
+  } catch {
+    // fallback to official Telefonchy host
+  }
+  return 'https://panel.telefonchy.com/webservice/v1';
+}
+const TELEFONCHY_BASE = resolveTelefonchyBase();
 const TELEFONCHY_MAX_AUDIO = 60 * 1024 * 1024;
 
 function readTelefonchyCfg() {
@@ -1652,29 +1724,49 @@ async function telefonchyFetch(pathAndQuery, { binary = false } = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20000);
   try {
-    const r = await fetch(`${TELEFONCHY_BASE}${pathAndQuery}`, { headers: { 'webservice-token': token, Accept: binary ? '*/*' : 'application/json' }, signal: ctl.signal });
-    if (!r.ok) throw Object.assign(new Error(`تلفنچی پاسخ ${r.status} داد.`), { status: r.status === 404 ? 404 : 502 });
+    const r = await fetch(`${TELEFONCHY_BASE}${pathAndQuery}`, {
+      headers: { 'webservice-token': token, Accept: binary ? 'audio/*, application/octet-stream, */*' : 'application/json' },
+      signal: ctl.signal,
+    });
+    if (!r.ok) {
+      if (r.status === 401 || r.status === 403) {
+        throw Object.assign(new Error('توکن وب‌سرویس تلفنچی نامعتبر یا منقضی شده است.'), { status: 502 });
+      }
+      if (r.status === 404) {
+        throw Object.assign(new Error('اطلاعات یا فایل صوتی برای این تماس در تلفنچی پیدا نشد.'), { status: 404 });
+      }
+      throw Object.assign(new Error(`خطا در پاسخ سرور تلفنچی (کد ${r.status}).`), { status: 502 });
+    }
     if (binary) {
+      const cType = String(r.headers.get('content-type') || '').toLowerCase();
+      if (cType.includes('application/json') || cType.includes('text/html') || cType.includes('text/plain')) {
+        throw Object.assign(new Error('فایل صوتی معتبری برای این تماس در تلفنچی ثبت نشده است.'), { status: 404 });
+      }
       const len = Number(r.headers.get('content-length') || 0);
-      if (len > TELEFONCHY_MAX_AUDIO) throw Object.assign(new Error('فایل صوتی بیش از حد بزرگ است.'), { status: 413 });
+      if (len > TELEFONCHY_MAX_AUDIO) throw Object.assign(new Error('حجم فایل صوتی بیشتر از سقف مجاز (۶۰ مگابایت) است.'), { status: 413 });
       const buf = Buffer.from(await r.arrayBuffer());
-      if (buf.length > TELEFONCHY_MAX_AUDIO) throw Object.assign(new Error('فایل صوتی بیش از حد بزرگ است.'), { status: 413 });
-      return { buf, type: r.headers.get('content-type') || 'audio/mpeg' };
+      if (!buf.length) throw Object.assign(new Error('فایل صوتی خالی بود.'), { status: 404 });
+      if (buf.length > TELEFONCHY_MAX_AUDIO) throw Object.assign(new Error('حجم فایل صوتی بیشتر از سقف مجاز (۶۰ مگابایت) است.'), { status: 413 });
+      return { buf, type: cType || 'audio/mpeg' };
     }
     return await r.json();
   } catch (e) {
-    if (e?.name === 'AbortError') throw Object.assign(new Error('پاسخ تلفنچی دیر آمد.'), { status: 504 });
-    throw e;
+    if (e?.name === 'AbortError') throw Object.assign(new Error('پاسخ سرور تلفنچی دیر آمد؛ کمی بعد دوباره تلاش کنید.'), { status: 504 });
+    if (e?.status) throw e;
+    throw Object.assign(new Error('ارتباط با سرور تلفنچی برقرار نشد.'), { status: 502 });
   } finally {
     clearTimeout(timer);
   }
 }
 
-function findDeepKey(obj, key, depth = 0) {
+function findDeepKey(obj, keys, depth = 0) {
   if (!obj || typeof obj !== 'object' || depth > 5) return '';
-  if (obj[key] !== undefined && obj[key] !== null && obj[key] !== false && obj[key] !== '') return obj[key];
+  const list = Array.isArray(keys) ? keys : [keys];
+  for (const key of list) {
+    if (obj[key] !== undefined && obj[key] !== null && obj[key] !== false && obj[key] !== '') return obj[key];
+  }
   for (const v of Object.values(obj)) {
-    const r = findDeepKey(v, key, depth + 1);
+    const r = findDeepKey(v, list, depth + 1);
     if (r) return r;
   }
   return '';
@@ -1715,15 +1807,29 @@ async function handleAccountsApi(req, res, pathname) {
   if (pathname === '/api/v1/auth/invite/accept' && method === 'POST') {
     const ip = clientIp(req);
     if (loginBlocked(ip)) {
-      res.setHeader('Retry-After', String(loginRetryAfterSeconds(ip)));
-      return sendJson(req, res, 429, { error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.' }), true;
+      const retryAfterSec = loginRetryAfterSeconds(ip);
+      res.setHeader('Retry-After', String(retryAfterSec));
+      auditLog.append({ event: 'login_fail', status: 'rate_limited', ip, target: 'invite_accept' });
+      return sendJson(req, res, 429, {
+        error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.',
+        code: 'rate_limited',
+        retryAfterSec,
+      }), true;
     }
     const body = await readJsonBody(req, 4096);
     const result = await accounts.acceptToken(String(body.token || ''), String(body.password || ''));
     if (!result.ok) {
       if (result.code === 'invalid_token') recordLoginFail(ip);
+      auditLog.append({ event: 'login_fail', status: result.code || 'bad', ip, target: 'invite_accept' });
       return accountFail(req, res, result), true;
     }
+    auditLog.append({
+      event: result.kind === 'reset' ? 'password_change' : 'invite_accept',
+      actor: result.user.email,
+      role: result.user.role,
+      target: result.user.id,
+      ip,
+    });
     const login = issueAccountLogin(req, result.user);
     return sendJson(req, res, 200, login || { ok: true }), true;
   }
@@ -1736,8 +1842,12 @@ async function handleAccountsApi(req, res, pathname) {
     }
     const body = await readJsonBody(req, 4096);
     const result = await accounts.changePassword(user.uid, String(body.oldPassword || ''), String(body.newPassword || ''), user.sid);
-    if (!result.ok) return accountFail(req, res, result), true;
+    if (!result.ok) {
+      auditLog.append({ event: 'password_change', actor: user.email, role: user.role, status: result.code || 'fail', ip: clientIp(req) });
+      return accountFail(req, res, result), true;
+    }
     if (user.jti) revokeTokenJti(user.jti, user.exp);
+    auditLog.append({ event: 'password_change', actor: user.email, role: user.role, target: user.uid, ip: clientIp(req) });
     const fresh = result.session
       ? { accessToken: signToken({ email: user.email, uid: user.uid, sid: result.session.id }), expiresIn: TOKEN_TTL_SECONDS }
       : {};
@@ -1749,7 +1859,18 @@ async function handleAccountsApi(req, res, pathname) {
   // ---- فقط مالک (حساب ADMIN محیطی). حساب‌های مستقل هرگز مدیر نمی‌شوند ----
   const owner = authenticate(req);
   if (!owner) return sendJson(req, res, 401, { error: 'ابتدا وارد شوید.' }), true;
-  if (owner.role !== 'admin' || owner.sid) return sendJson(req, res, 403, { error: 'این بخش فقط برای مالک سامانه است.' }), true;
+  if (owner.role !== 'admin' || owner.sid) {
+    auditLog.append({ event: 'forbidden_403', actor: owner.email, role: owner.role, target: pathname, ip: clientIp(req) });
+    return sendJson(req, res, 403, { error: 'این بخش فقط برای مالک سامانه است.' }), true;
+  }
+
+  if (pathname === '/api/v1/admin/audit' && method === 'GET') {
+    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    const page = Number(reqUrl.searchParams.get('page') || 1);
+    const limit = Number(reqUrl.searchParams.get('limit') || 50);
+    const event = String(reqUrl.searchParams.get('event') || '').trim();
+    return sendJson(req, res, 200, { ok: true, ...auditLog.query({ page, limit, event }) }), true;
+  }
 
   if (pathname === '/api/v1/admin/users' && method === 'GET') {
     return sendJson(req, res, 200, { users: accounts.listUsers(), invites: accounts.listInvites() }), true;
@@ -1760,6 +1881,14 @@ async function handleAccountsApi(req, res, pathname) {
       email: body.email, name: body.name, title: body.title, role: String(body.role || ''), createdBy: owner.email,
     });
     if (!result.ok) return accountFail(req, res, result), true;
+    auditLog.append({
+      event: 'user_create',
+      actor: owner.email,
+      role: owner.role,
+      target: result.user.email,
+      ip: clientIp(req),
+      detail: { assignedRole: result.user.role, inviteId: result.invite.inviteId },
+    });
     return sendJson(req, res, 201, { user: result.user, invite: invitePayload(result.invite) }), true;
   }
   if (pathname === '/api/v1/admin/sessions' && method === 'GET') {
@@ -1770,12 +1899,14 @@ async function handleAccountsApi(req, res, pathname) {
   if (m && method === 'POST') {
     if (!SESSION_ID_RE.test(m[1])) return sendJson(req, res, 404, { error: 'نشست پیدا نشد.' }), true;
     const result = accounts.revokeSession(m[1]);
+    if (result.ok) auditLog.append({ event: 'session_revoke', actor: owner.email, role: owner.role, target: m[1], ip: clientIp(req) });
     return (result.ok ? sendJson(req, res, 200, { ok: true }) : accountFail(req, res, result)), true;
   }
   m = pathname.match(/^\/api\/v1\/admin\/invites\/([^/]+)\/revoke$/);
   if (m && method === 'POST') {
     if (!INVITE_ID_RE.test(m[1])) return sendJson(req, res, 404, { error: 'دعوت‌نامه پیدا نشد.' }), true;
     const result = accounts.revokeInvite(m[1]);
+    if (result.ok) auditLog.append({ event: 'invite_revoke', actor: owner.email, role: owner.role, target: m[1], ip: clientIp(req) });
     return (result.ok ? sendJson(req, res, 200, { ok: true }) : accountFail(req, res, result)), true;
   }
 
@@ -1789,10 +1920,22 @@ async function handleAccountsApi(req, res, pathname) {
       return (u ? sendJson(req, res, 200, { user: u }) : sendJson(req, res, 404, { error: 'کاربر پیدا نشد.' })), true;
     }
     if (!action && method === 'PATCH') {
+      const before = accounts.getUser(id);
       const body = await readJsonBody(req, 4096);
       const patch = {};
       for (const k of ['name', 'title', 'role']) if (body[k] !== undefined) patch[k] = body[k];
       const result = accounts.updateUser(id, patch);
+      if (result.ok) {
+        const ev = before && patch.role !== undefined && before.role !== result.user.role ? 'role_change' : 'user_update';
+        auditLog.append({
+          event: ev,
+          actor: owner.email,
+          role: owner.role,
+          target: result.user.email,
+          ip: clientIp(req),
+          detail: { fromRole: before?.role, toRole: result.user.role },
+        });
+      }
       return (result.ok ? sendJson(req, res, 200, { user: result.user }) : accountFail(req, res, result)), true;
     }
     if (method === 'POST') {
@@ -1804,6 +1947,19 @@ async function handleAccountsApi(req, res, pathname) {
       else if (action === 'reset-link') result = accounts.issueResetLink(id);
       if (result) {
         if (!result.ok) return accountFail(req, res, result), true;
+        const ev = statusMap[action]
+          ? 'user_status'
+          : action === 'revoke-sessions'
+            ? 'session_revoke'
+            : 'invite_issue';
+        auditLog.append({
+          event: ev,
+          actor: owner.email,
+          role: owner.role,
+          target: id,
+          ip: clientIp(req),
+          detail: { action, status: result.user?.status, kind: result.invite?.kind },
+        });
         const out = { ok: true };
         if (result.user) out.user = result.user;
         if (result.invite) out.invite = invitePayload(result.invite);
@@ -1825,7 +1981,7 @@ async function handleApi(req, res, pathname) {
 
   if (pathname !== '/api/v1/health' && !checkApiRateLimit(req)) {
     res.setHeader('Retry-After', String(Math.ceil(API_RATE_WINDOW_MS / 1000)));
-    return sendJson(req, res, 429, { error: 'تعداد درخواست‌ها بیش از حد مجاز است. کمی صبر کنید.' });
+    return sendJson(req, res, 429, { error: 'تعداد درخواست‌ها بیش از حد مجاز است. کمی صبر کنید.', code: 'rate_limited' });
   }
 
   if (
@@ -1835,42 +1991,51 @@ async function handleApi(req, res, pathname) {
     !pathname.startsWith('/api/v1/cdr/telefonchy/') &&
     !isAllowedMutationOrigin(req)
   ) {
+    auditLog.append({ event: 'forbidden_403', target: pathname, status: 'bad_origin', ip: clientIp(req) });
     return sendJson(req, res, 403, { error: 'مبدا درخواست (Origin) مجاز نیست.' });
   }
 
   if (pathname === '/api/v1/health' && req.method === 'GET') {
-    const db = readDb();
     return sendJson(req, res, 200, {
       ok: true,
-      service: 'امپراطور چرم',
-      version: '5.1',
-      authConfigured: ADMIN_AUTH_READY,
-      backupEncryptionEnabled: Boolean(BACKUP_ENCRYPTION_KEY),
-      rev: db.rev || 1,
-      updatedAt: db.updatedAt || Date.now(),
+      ...(ADMIN_AUTH_READY ? {} : { authConfigured: false }),
     });
   }
 
   if (pathname === '/api/v1/auth/login' && req.method === 'POST') {
     if (!ADMIN_AUTH_READY) {
+      auditLog.append({ event: 'login_fail', status: 'auth_closed', ip: clientIp(req) });
       return sendJson(req, res, 503, {
         error: ADMIN_PASSWORD_WEAK
           ? 'رمز ورود مدیر (ADMIN_PASSWORD) ضعیف یا پیش‌فرض است (حداقل ۸ کاراکتر ترکیبی نیاز است). ورود مسدود شد.'
           : 'رمز ورود مدیر (ADMIN_PASSWORD) در فایل تنظیمات سرور (.env) تعیین نشده است.',
+        code: 'auth_closed',
       });
     }
     const ip = clientIp(req);
     if (loginBlocked(ip)) {
-      res.setHeader('Retry-After', String(loginRetryAfterSeconds(ip)));
-      return sendJson(req, res, 429, { error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.' });
+      const retryAfterSec = loginRetryAfterSeconds(ip);
+      res.setHeader('Retry-After', String(retryAfterSec));
+      auditLog.append({ event: 'login_fail', status: 'rate_limited', ip });
+      return sendJson(req, res, 429, {
+        error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.',
+        code: 'rate_limited',
+        retryAfterSec,
+      });
     }
     const body = await readJsonBody(req, 4096);
     const email = String(body.email || '').trim().toLowerCase().slice(0, 120);
     const password = String(body.password || '');
     // بررسی دوباره پس از دریافت بدنه (هم IP و هم ایمیل) تا درخواست‌های هم‌زمان از سقف رد نشوند
     if (loginBlocked(ip, email)) {
-      res.setHeader('Retry-After', String(loginRetryAfterSeconds(ip, email)));
-      return sendJson(req, res, 429, { error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.' });
+      const retryAfterSec = loginRetryAfterSeconds(ip, email);
+      res.setHeader('Retry-After', String(retryAfterSec));
+      auditLog.append({ event: 'login_fail', target: email, status: 'rate_limited', ip });
+      return sendJson(req, res, 429, {
+        error: 'تلاش ناموفق زیاد بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.',
+        code: 'rate_limited',
+        retryAfterSec,
+      });
     }
 
     let candidateRole = '';
@@ -1899,6 +2064,7 @@ async function handleApi(req, res, pathname) {
         const login = issueAccountLogin(req, acct.user);
         if (login) {
           clearLoginFails(ip, email);
+          auditLog.append({ event: 'login_ok', actor: acct.user.email, role: acct.user.role, ip });
           return sendJson(req, res, 200, login);
         }
       }
@@ -1906,12 +2072,14 @@ async function handleApi(req, res, pathname) {
 
     if (!role) {
       recordLoginFail(ip, email);
+      auditLog.append({ event: 'login_fail', target: email, status: 'invalid_credentials', ip });
       return sendJson(req, res, 401, { error: 'ایمیل یا رمز عبور نادرست است.' });
     }
 
     clearLoginFails(ip, email);
     const user = { email, role, hasPrivateAccess: role === 'admin' || role === 'accountant' };
     const accessToken = signToken({ ...user, pv: passwordVersion(role) });
+    auditLog.append({ event: 'login_ok', actor: email, role, ip });
     return sendJson(req, res, 200, {
       accessToken,
       expiresIn: TOKEN_TTL_SECONDS,
@@ -1926,6 +2094,7 @@ async function handleApi(req, res, pathname) {
     }
     if (user.jti) revokeTokenJti(user.jti, user.exp);
     if (user.sid) accounts.revokeSession(user.sid);
+    auditLog.append({ event: 'logout', actor: user.email, role: user.role, ip: clientIp(req) });
     return sendJson(req, res, 200, { ok: true });
   }
 
@@ -1971,7 +2140,7 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 200, { ok: true, stored, skipped });
     }
     if (req.method === 'POST') {
-      const body = await readJsonBody(req, 64 * 1024);
+      const body = await readJsonBody(req, 64 * 1024, { requireJsonContentType: false });
       const call = cdrToPbxCall(body);
       pushCdrInbox({ at: Date.now(), parsed: Boolean(call), body });
       if (!call) return sendJson(req, res, 200, { ok: true, stored: false });
@@ -1985,6 +2154,7 @@ async function handleApi(req, res, pathname) {
     const user = authenticate(req);
     if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
     if (!hasRouteRole(user, `${req.method}:/api/v1/telefonchy/${sub}`)) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه این کار را ندارد.' });
     }
     try {
@@ -2019,19 +2189,40 @@ async function handleApi(req, res, pathname) {
       }
       if (sub === 'audio' && req.method === 'GET') {
         const kind = reqUrl.searchParams.get('kind') === 'voicemail' ? 'voicemail' : 'call';
+        const asDownload = reqUrl.searchParams.get('download') === '1';
         const detail = await telefonchyFetch(`/call?call_id=${encodeURIComponent(callId)}`);
-        const fileId = String(findDeepKey(detail, 'file_id') || '').slice(0, 120);
-        const cuid = String(findDeepKey(detail, 'cuid') || callId).slice(0, 120);
-        if (!fileId) return sendJson(req, res, 404, { error: 'برای این تماس فایل صوتی ضبط نشده است.' });
-        const q = `file_id=${encodeURIComponent(fileId)}&cuid=${encodeURIComponent(cuid)}`;
-        const audio = await telefonchyFetch(kind === 'voicemail' ? `/calls/voicemail/voice?${q}` : `/calls/record?${q}`, { binary: true });
+        const vmObj = findDeepKey(detail, ['voicemail', 'voicemail_data', 'voice_mail']);
+        const fileId = kind === 'voicemail'
+          ? String(
+              (vmObj && typeof vmObj === 'object' ? findDeepKey(vmObj, ['file_id', 'voice_file_id', 'record_id']) : '') ||
+              findDeepKey(detail, ['voicemail_file_id', 'voice_file_id', 'voicemail_id']) ||
+              findDeepKey(detail, ['file_id'])
+            ).trim().slice(0, 120)
+          : String(findDeepKey(detail, ['file_id', 'file_record', 'record_id'])).trim().slice(0, 120);
+        const cuid = String(findDeepKey(detail, ['cuid', 'call_id', 'unique_id']) || callId).trim().slice(0, 120);
+        if (!fileId) {
+          return sendJson(req, res, 404, {
+            error: kind === 'voicemail'
+              ? 'برای این تماس پیام صندوق صوتی ثبت نشده است.'
+              : 'برای این تماس فایل صوتی ضبط نشده است.',
+          });
+        }
+        const upstreamPath = kind === 'voicemail'
+          ? `/calls/voicemail/voice?file_id=${encodeURIComponent(fileId)}`
+          : `/calls/record?file_id=${encodeURIComponent(fileId)}&cuid=${encodeURIComponent(cuid)}`;
+        const audio = await telefonchyFetch(upstreamPath, { binary: true });
         setCommonHeaders(req, res);
-        res.writeHead(200, {
+        const safeAudioName = `telefonchy-${kind}-${callId.replace(/[^A-Za-z0-9._-]/g, '_')}.mp3`;
+        const outHeaders = {
           'Content-Type': /^audio\//i.test(audio.type) ? audio.type : 'audio/mpeg',
           'Content-Length': audio.buf.length,
           'Cache-Control': 'no-store',
           'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-        });
+        };
+        if (asDownload) {
+          outHeaders['Content-Disposition'] = `attachment; filename="${safeAudioName}"`;
+        }
+        res.writeHead(200, outHeaders);
         res.end(audio.buf);
         return;
       }
@@ -2128,13 +2319,14 @@ async function handleApi(req, res, pathname) {
     });
   }
 
-  // Stage 8: Admin-only daily backups (with SHA-256 deduplication, optional AES-256-GCM encryption & 30-day retention)
+  // Stage 8: Admin-only daily backups (with SHA-256 deduplication, optional AES-256-GCM encryption, accounts bundle & 30-day retention)
   if (pathname === '/api/v1/backups' && req.method === 'POST') {
     const user = authenticate(req);
     if (!user) {
       return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
     }
     if (!hasRouteRole(user, 'POST:/api/v1/backups')) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به ایجاد پشتیبان سرور است.' });
     }
     const body = await readJsonBody(req, 4096);
@@ -2148,7 +2340,8 @@ async function handleApi(req, res, pathname) {
     }
 
     const db = readDb();
-    const contentHash = computeDbContentHash(db);
+    const accountsFiles = collectAccountsBackupFiles();
+    const contentHash = computeDbContentHash(db, accountsFiles);
     const latestManual = listBackupFilesMeta('backup_')[0];
     if (
       latestManual &&
@@ -2172,11 +2365,19 @@ async function handleApi(req, res, pathname) {
     if (!filePath) {
       return sendJson(req, res, 500, { error: 'نام فایل پشتیبان نامعتبر است.' });
     }
-    const plainPayload = JSON.stringify({ createdAt: Date.now(), createdBy: user.email, contentHash, db });
+    const plainPayload = JSON.stringify({ createdAt: Date.now(), createdBy: user.email, contentHash, db, accountsFiles });
     const toWrite = wantEncrypt ? encryptBackupPayload(plainPayload, encSecret, contentHash) : plainPayload;
     const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
     fs.writeFileSync(tmp, toWrite, { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, filePath);
+    auditLog.append({
+      event: 'backup_create',
+      actor: user.email,
+      role: user.role,
+      target: fileName,
+      ip: clientIp(req),
+      detail: { encrypted: wantEncrypt, accountsFiles: Object.keys(accountsFiles).length },
+    });
     const cleanup = cleanupServerBackups();
     return sendJson(req, res, 201, {
       ok: true,
@@ -2194,6 +2395,7 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
     }
     if (!hasRouteRole(user, 'GET:/api/v1/backups')) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به مشاهده فهرست پشتیبان‌های سرور است.' });
     }
     const files = listBackupFilesMeta().slice(0, 30).map((f) => f.name);
@@ -2206,12 +2408,85 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  if (pathname === '/api/v1/backups/restore' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
+    }
+    if (user.role !== 'admin' || user.sid) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+      return sendJson(req, res, 403, { error: 'فقط مالک سامانه مجاز به بازیابی پشتیبان سرور است.' });
+    }
+    const body = await readJsonBody(req, 4096);
+    const fileName = typeof body?.file === 'string' ? body.file.trim() : '';
+    const targetPath = resolveSafeBackupPath(fileName);
+    if (!targetPath) {
+      return sendJson(req, res, 400, { error: 'نام فایل پشتیبان نامعتبر است.' });
+    }
+    if (!fs.existsSync(targetPath)) {
+      return sendJson(req, res, 404, { error: 'فایل پشتیبان یافت نشد.' });
+    }
+    const rawFile = fs.readFileSync(targetPath, 'utf8');
+    let parsedPkg;
+    if (fileName.endsWith('.enc')) {
+      const secret = typeof body?.passphrase === 'string' && body.passphrase.trim()
+        ? body.passphrase.trim()
+        : BACKUP_ENCRYPTION_KEY;
+      parsedPkg = decryptBackupPayload(rawFile, secret);
+    } else {
+      parsedPkg = safeJsonParse(rawFile);
+    }
+    const nextDb = isPlainObject(parsedPkg?.db)
+      ? parsedPkg.db
+      : isPlainObject(parsedPkg?.publicPart) || isPlainObject(parsedPkg?.privatePart)
+        ? parsedPkg
+        : null;
+    if (!nextDb) {
+      return sendJson(req, res, 400, { error: 'ساختار فایل پشتیبان برای بازیابی معتبر نیست.' });
+    }
+    const cleanDb = stripDangerousKeys(nextDb);
+    const restoredRev = Math.max(1, Number(cleanDb.rev) || 1);
+    writeDbAtomic({
+      publicPart: isPlainObject(cleanDb.publicPart) ? cleanDb.publicPart : {},
+      privatePart: isPlainObject(cleanDb.privatePart) ? cleanDb.privatePart : {},
+      rev: restoredRev,
+      updatedAt: Date.now(),
+      updatedBy: user.email,
+    });
+
+    let restoredAccountFiles = 0;
+    if (isPlainObject(parsedPkg?.accountsFiles)) {
+      fs.mkdirSync(ACCOUNTS_DIR, { recursive: true, mode: 0o700 });
+      for (const [name, content] of Object.entries(parsedPkg.accountsFiles)) {
+        if (!SAFE_ACCOUNT_FILENAME_RE.test(name) || name.includes('.tmp.') || name.includes('.corrupt.')) continue;
+        if (typeof content !== 'string') continue;
+        const dst = resolveSafePath(ACCOUNTS_DIR, name);
+        if (!dst) continue;
+        const tmp = `${dst}.tmp.${process.pid}.${Date.now()}`;
+        fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 });
+        fs.renameSync(tmp, dst);
+        restoredAccountFiles += 1;
+      }
+      accounts.reload();
+    }
+    auditLog.append({
+      event: 'backup_restore',
+      actor: user.email,
+      role: user.role,
+      target: fileName,
+      ip: clientIp(req),
+      detail: { rev: restoredRev, restoredAccountFiles },
+    });
+    return sendJson(req, res, 200, { ok: true, file: fileName, rev: restoredRev, restoredAccountFiles });
+  }
+
   if (pathname.startsWith('/api/v1/backups/') && pathname !== '/api/v1/backups/cleanup' && req.method === 'GET') {
     const user = authenticate(req);
     if (!user) {
       return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
     }
     if (!hasRouteRole(user, 'GET:/api/v1/backups/download')) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به دریافت فایل پشتیبان سرور است.' });
     }
     let requestedName = '';
@@ -2227,6 +2502,7 @@ async function handleApi(req, res, pathname) {
     if (!fs.existsSync(targetPath)) {
       return sendJson(req, res, 404, { error: 'فایل پشتیبان یافت نشد.' });
     }
+    auditLog.append({ event: 'backup_download', actor: user.email, role: user.role, target: requestedName, ip: clientIp(req) });
     setCommonHeaders(req, res);
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
@@ -2244,9 +2520,11 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
     }
     if (!hasRouteRole(user, 'POST:/api/v1/backups/cleanup')) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به پاک‌سازی پشتیبان‌های قدیمی سرور است.' });
     }
     const result = cleanupServerBackups();
+    auditLog.append({ event: 'backup_cleanup', actor: user.email, role: user.role, ip: clientIp(req), detail: { removedCount: result.removedCount } });
     return sendJson(req, res, 200, { ok: true, ...result });
   }
 
@@ -2256,6 +2534,7 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
     }
     if (!hasRouteRole(user, 'POST:/api/v1/backups/decrypt')) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به رمزگشایی پشتیبان سرور است.' });
     }
     const body = await readJsonBody(req, 4096);
@@ -2271,6 +2550,7 @@ async function handleApi(req, res, pathname) {
       ? body.passphrase.trim()
       : BACKUP_ENCRYPTION_KEY;
     const decrypted = decryptBackupPayload(fs.readFileSync(targetPath, 'utf8'), secret);
+    auditLog.append({ event: 'backup_decrypt', actor: user.email, role: user.role, target: fileName, ip: clientIp(req) });
     return sendJson(req, res, 200, { ok: true, file: fileName, data: decrypted });
   }
 
@@ -2280,6 +2560,7 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
     }
     if (!hasRouteRole(user, 'GET:/api/v1/sync/snapshot')) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه دریافت اطلاعات سرور را ندارد.' });
     }
     const db = readDb();
@@ -2394,6 +2675,7 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
     }
     if (!hasRouteRole(user, 'PUT:/api/v1/sync/snapshot')) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'حساب کاربری شما فقط دسترسی مشاهده دارد و مجاز به ثبت تغییر روی سرور نیست.' });
     }
     const body = await readJsonBody(req);
@@ -2403,6 +2685,7 @@ async function handleApi(req, res, pathname) {
     const isReset = body?.reset === true;
 
     if (isReset && user.role !== 'admin') {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: 'PUT:/sync/snapshot:reset', ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به پاک‌سازی کامل داده‌های سرور است.' });
     }
 
@@ -2483,6 +2766,19 @@ async function handleApi(req, res, pathname) {
       updatedBy: user.email,
     };
     writeDbAtomic(next);
+    const privInc = isPlainObject(body.privatePart) ? body.privatePart : {};
+    if (isReset || ('accData' in privInc) || ('expenses' in privInc) || ('accountingSettings' in privInc)) {
+      if (canRole(user, 'accounting', 'edit') || isReset) {
+        auditLog.append({
+          event: 'financial_op',
+          actor: user.email,
+          role: user.role,
+          target: isReset ? 'snapshot_reset' : 'snapshot_accounting',
+          ip: clientIp(req),
+          detail: { rev: next.rev, delta: isDelta, reset: isReset },
+        });
+      }
+    }
     return sendJson(req, res, 200, { ok: true, rev: next.rev, updatedAt: next.updatedAt, delta: isDelta, reset: isReset });
   }
 
@@ -2906,6 +3202,14 @@ async function handleApi(req, res, pathname) {
       updatedBy: user.email,
     };
     writeDbAtomic(next);
+    auditLog.append({
+      event: 'financial_op',
+      actor: user.email,
+      role: user.role,
+      target: `delegation:${delegationId}`,
+      ip: clientIp(req),
+      detail: { mode, decision: nextDel.pendingSubmission?.approvalStatus || nextDel.status },
+    });
     return sendJson(req, res, 200, { ok: true, delegation: nextDel, rev: next.rev });
   }
 
@@ -2913,6 +3217,7 @@ async function handleApi(req, res, pathname) {
     const user = authenticate(req);
     if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
     if (!hasRouteRole(user, 'POST:/api/v1/delegations/revoke')) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'فقط مدیر یا حسابدار مجاز به لغو واگذاری است.' });
     }
     const body = await readJsonBody(req);
@@ -2962,6 +3267,13 @@ async function handleApi(req, res, pathname) {
       updatedBy: user.email,
     };
     writeDbAtomic(next);
+    auditLog.append({
+      event: 'financial_op',
+      actor: user.email,
+      role: user.role,
+      target: `delegation_revoke:${delegationId}`,
+      ip: clientIp(req),
+    });
     return sendJson(req, res, 200, { ok: true, delegation: nextDel, rev: next.rev });
   }
 
@@ -3185,7 +3497,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   const p = url.pathname;
-  if (p.startsWith('/api/') || p === '/sw.js') return;
+  if (p.startsWith('/api/') || p === '/sw.js' || p === '/version.json') return;
   if (p.startsWith('/vendor/')) {
     event.respondWith((async () => {
       const cache = await caches.open(VENDOR_CACHE);
@@ -3209,6 +3521,25 @@ self.addEventListener('fetch', (event) => {
   return body;
 }
 
+function serveVersionInfo(req, res) {
+  const files = [];
+  for (const d of SW_PRECACHE_DIRS) listSwFiles(path.join(WEB_ROOT, d), `/${d}`, files);
+  let builtAt = 0;
+  for (const f of files) {
+    try {
+      builtAt = Math.max(builtAt, fs.statSync(f.abs).mtimeMs);
+    } catch {
+      /* ignore */
+    }
+  }
+  const sw = buildServiceWorkerSource();
+  const build = (sw.match(/const BUILD = "([0-9a-f]+)"/) || [])[1] || '';
+  setCommonHeaders(req, res);
+  const body = Buffer.from(JSON.stringify({ build, builtAt: Math.round(builtAt) }), 'utf8');
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 function serveServiceWorker(req, res) {
   setCommonHeaders(req, res);
   const body = Buffer.from(buildServiceWorkerSource(), 'utf8');
@@ -3228,6 +3559,8 @@ const server = http.createServer(async (req, res) => {
       await handleApi(req, res, url.pathname);
     } else if (url.pathname.startsWith('/api/')) {
       sendJson(req, res, 404, { error: 'مسیر API یافت نشد.' });
+    } else if (url.pathname === '/version.json' && (req.method === 'GET' || req.method === 'HEAD')) {
+      serveVersionInfo(req, res);
     } else if (url.pathname === '/sw.js' && (req.method === 'GET' || req.method === 'HEAD')) {
       serveServiceWorker(req, res);
     } else {
@@ -3270,6 +3603,14 @@ server.listen(PORT, HOST, () => {
   console.log(`Backup retention policy: ${BACKUP_RETENTION_DAYS} days (max ${BACKUP_MAX_FILES} files)`);
   if (BACKUP_ENCRYPTION_KEY) {
     console.log('Server backup encryption: AES-256-GCM (scrypt) enabled.');
+  } else {
+    console.warn('SECURITY WARNING: BACKUP_ENCRYPTION_KEY is empty. Server backups are stored unencrypted.');
+  }
+  if (JWT_SECRET_WEAK_ENV) {
+    console.warn('SECURITY WARNING: JWT_SECRET in .env is shorter than 32 characters.');
+  }
+  if (!CDR_WEBHOOK_SECRET) {
+    console.warn('SECURITY WARNING: CDR_WEBHOOK_SECRET is empty. Telefonchy CDR webhook endpoint is disabled.');
   }
   if (!ADMIN_AUTH_READY) {
     console.warn(
