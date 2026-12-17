@@ -1103,6 +1103,7 @@ async function bootstrap() {
   // بارگذاری تنبل شنونده‌های عمومی و ویجت شناور در زمان بی‌کاری پس از نمایش صفحه اول
   scheduleIdle(() => {
     import('./services/messaging.js').then((m) => m.installMessageLinkLogger()).catch(() => {});
+    import('./core/swRegister.js').then((m) => m.registerAppServiceWorker()).catch(() => {});
     import('./core/tiers.js').then((m) => m.bindGlobalTierBadgeHandler()).catch(() => {});
     loadFloatingWidgetMod()
       .then((m) => m.initFloatingWidget(ctx))

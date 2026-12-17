@@ -3113,6 +3113,114 @@ function streamFileSafely(filePath, res) {
   stream.pipe(res);
 }
 
+/* ---------- سرویس‌ورکر برنامه (نسخه‌بندی‌شده؛ کد برنامه روی گوشی می‌ماند) ---------- */
+const SW_PRECACHE_DIRS = ['src', 'styles', 'config', 'assets'];
+let swCache = { at: 0, body: '' };
+
+function listSwFiles(dirAbs, relBase, out) {
+  let items = [];
+  try {
+    items = fs.readdirSync(dirAbs, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const it of items) {
+    if (it.name.startsWith('.')) continue;
+    const abs = path.join(dirAbs, it.name);
+    const rel = `${relBase}/${it.name}`;
+    if (it.isDirectory()) listSwFiles(abs, rel, out);
+    else if (it.isFile()) out.push({ abs, rel });
+  }
+}
+
+function buildServiceWorkerSource() {
+  const now = Date.now();
+  if (swCache.body && now - swCache.at < 30_000) return swCache.body;
+  const files = [];
+  for (const d of SW_PRECACHE_DIRS) listSwFiles(path.join(WEB_ROOT, d), `/${d}`, files);
+  files.push({ abs: path.join(WEB_ROOT, 'index.html'), rel: '/index.html' });
+  files.sort((a, b) => (a.rel < b.rel ? -1 : 1));
+  const h = crypto.createHash('sha1');
+  const urls = [];
+  for (const f of files) {
+    const entry = getStaticEntry(f.abs);
+    if (!entry) continue;
+    urls.push(f.rel);
+    h.update(`${f.rel}:${entry.etag}\n`);
+  }
+  const build = h.digest('hex').slice(0, 16);
+  const body = `/* Emperor service worker — build ${build} */
+const BUILD = ${JSON.stringify(build)};
+const APP_CACHE = 'emperor-app-' + BUILD;
+const VENDOR_CACHE = 'emperor-vendor-v1';
+const PRECACHE = ${JSON.stringify(urls)};
+
+self.addEventListener('install', (event) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(APP_CACHE);
+    for (let i = 0; i < PRECACHE.length; i += 8) {
+      await Promise.all(PRECACHE.slice(i, i + 8).map(async (u) => {
+        const res = await fetch(u, { cache: 'reload' });
+        if (!res.ok) throw new Error('precache failed: ' + u);
+        await cache.put(u, res);
+      }));
+    }
+  })());
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k.startsWith('emperor-app-') && k !== APP_CACHE).map((k) => caches.delete(k)));
+  })());
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') self.skipWaiting();
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET' || req.headers.has('range')) return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  const p = url.pathname;
+  if (p.startsWith('/api/') || p === '/sw.js') return;
+  if (p.startsWith('/vendor/')) {
+    event.respondWith((async () => {
+      const cache = await caches.open(VENDOR_CACHE);
+      const hit = await cache.match(req, { ignoreSearch: true });
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    })());
+    return;
+  }
+  event.respondWith((async () => {
+    const cache = await caches.open(APP_CACHE);
+    const key = req.mode === 'navigate' ? '/index.html' : req;
+    const hit = await cache.match(key, { ignoreSearch: true });
+    return hit || fetch(req);
+  })());
+});
+`;
+  swCache = { at: now, body };
+  return body;
+}
+
+function serveServiceWorker(req, res) {
+  setCommonHeaders(req, res);
+  const body = Buffer.from(buildServiceWorkerSource(), 'utf8');
+  res.writeHead(200, {
+    'Content-Type': 'application/javascript; charset=utf-8',
+    'Cache-Control': 'no-cache, max-age=0',
+    'Service-Worker-Allowed': '/',
+    'Content-Length': body.length,
+  });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', 'http://localhost');
@@ -3120,6 +3228,8 @@ const server = http.createServer(async (req, res) => {
       await handleApi(req, res, url.pathname);
     } else if (url.pathname.startsWith('/api/')) {
       sendJson(req, res, 404, { error: 'مسیر API یافت نشد.' });
+    } else if (url.pathname === '/sw.js' && (req.method === 'GET' || req.method === 'HEAD')) {
+      serveServiceWorker(req, res);
     } else {
       serveStatic(req, res, url.pathname);
     }
