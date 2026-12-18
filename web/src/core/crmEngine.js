@@ -2558,7 +2558,7 @@ export function buildDailyCallQueue(profiles) {
       const d = daysBetweenJalali(c.date, today);
       return d !== null && d >= 0 && d <= 7;
     });
-    if (latestMissedPbx) {
+    if (latestMissedPbx && String(p.phone || '').replace(/\D/g, '').length >= 10) {
       const stamp = `${latestMissedPbx.date || ''} ${latestMissedPbx.time || ''}`;
       const answeredLater =
         p.pbxCalls.some((c) => !c.missed && `${c.date || ''} ${c.time || ''}` > stamp) ||
@@ -2609,6 +2609,8 @@ export function buildDailyCallQueue(profiles) {
       if (!c || !c.phone) continue;
       const canon = toCanonicalPhone(c.phone) || String(c.phone);
       if (known.has(canon)) continue;
+      // شماره‌ی داخلی/نامعتبر (کمتر از ۱۰ رقم) مشتری یا سرنخ نیست
+      if (String(canon).replace(/\D/g, '').length < 10) continue;
       let arr = byPhone.get(canon);
       if (!arr) byPhone.set(canon, (arr = []));
       arr.push(c);

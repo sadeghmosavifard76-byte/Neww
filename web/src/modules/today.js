@@ -3,6 +3,7 @@
  */
 
 import { esc, can } from '../core/security.js';
+import { daysBetweenJalali } from '../core/jalaliMath.js';
 import { faNumber, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali, toJalaliISO } from '../core/jalali.js';
 import { NAV_ROUTES, TODAY_SHORTCUT_SPECS, TODAY_WS_ROUTE_KEYS } from '../core/navMap.js';
 import { openDialog, showToast } from '../ui/feedback.js';
@@ -46,7 +47,15 @@ function phoneTail10(raw) {
   return digits.slice(-10);
 }
 
-export function countUnfollowedMissedPbx(pbxCalls = [], manualCalls = []) {
+/** تماس بی‌پاسخ قدیمی‌تر از این تعداد روز دیگر «کار امروز» حساب نمی‌شود */
+const MISSED_CALL_MAX_AGE_DAYS = 7;
+
+function isRecentDate(dateStr, todayIso, maxDays = MISSED_CALL_MAX_AGE_DAYS) {
+  const d = daysBetweenJalali(dateStr, todayIso);
+  return d !== null && d >= 0 && d <= maxDays;
+}
+
+export function countUnfollowedMissedPbx(pbxCalls = [], manualCalls = [], todayIso = toJalaliISO()) {
   const calls = Array.isArray(pbxCalls) ? pbxCalls : [];
   if (!calls.length) return [];
   const followIndex = new Map();
@@ -74,11 +83,9 @@ export function countUnfollowedMissedPbx(pbxCalls = [], manualCalls = []) {
   for (let i = 0; i < calls.length; i += 1) {
     const c = calls[i];
     if (!c || c.direction === 'outbound' || !c.missed) continue;
+    // شماره‌ی داخلی (۳ تا ۷ رقم) یا نامعتبر مشتری نیست؛ تماس‌های قدیمی هم دیگر کار امروز نیستند
     const tail = phoneTail10(c.phone);
-    if (!tail) {
-      out.push(c);
-      continue;
-    }
+    if (!tail || !isRecentDate(c.date, todayIso)) continue;
     const later = followIndex.get(tail);
     if (!later) {
       out.push(c);
@@ -137,7 +144,7 @@ export function computeTodayStats(state, metaCounts = null, crmData = null) {
   if (callsLoaded) {
     for (let i = 0; i < calls.length; i += 1) {
       const c = calls[i];
-      if (!c.followUpDone && ((c.followUpDate && c.followUpDate <= todayIso) || (c.missed && (!c.date || c.date <= todayIso)))) {
+      if (!c.followUpDone && ((c.followUpDate && c.followUpDate <= todayIso) || (c.missed && (!c.date || (c.date <= todayIso && isRecentDate(c.date, todayIso)))))) {
         openFollowUpsCount += 1;
         if (topFollowUps.length < 2) topFollowUps.push(c);
       }
@@ -147,7 +154,7 @@ export function computeTodayStats(state, metaCounts = null, crmData = null) {
     topFollowUps = Array.isArray(metaCounts?.topFollowUps) ? metaCounts.topFollowUps : [];
   }
 
-  const unfollowedPbxMissed = countUnfollowedMissedPbx(pbxCalls, calls);
+  const unfollowedPbxMissed = countUnfollowedMissedPbx(pbxCalls, calls, todayIso);
   const unfollowedPbxCount = unfollowedPbxMissed.length;
   openFollowUpsCount += unfollowedPbxCount;
 
