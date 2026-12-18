@@ -159,7 +159,7 @@ function renderUnifiedQueueTab(state, role, unified, profiles) {
       <div class="mob-dropdown-bar">
         <label class="mob-dropdown-lbl" for="crm-queue-select">📋 صف من:</label>
         <select class="select mob-dropdown-select" id="crm-queue-select" aria-label="انتخاب دسته صف تماس">
-          <option value="all" ${bucketKey === 'all' ? 'selected' : ''}>همه صف (${faNumber(unified.items.length)})</option>
+          <option value="all" ${bucketKey === 'all' ? 'selected' : ''}>همه (بدون عدد) · کار امروز: ${faNumber(unified.todayTaskCount || 0)}</option>
           ${QUEUE_GROUPS.map(
             (g) => `<optgroup label="${esc(g.label)}">
               ${g.buckets
@@ -175,7 +175,7 @@ function renderUnifiedQueueTab(state, role, unified, profiles) {
       <div class="scroll-fade-wrap desk-only-chips">
         <div class="chip-bar mob-scroll-chips scroll-fade-x">
           <button type="button" class="chip ${bucketKey === 'all' ? 'active' : ''}" data-qbuck="all">
-            همه صف (${faNumber(unified.items.length)})
+            همه (بدون عدد) · کار امروز: ${faNumber(unified.todayTaskCount || 0)}
           </button>
           ${QUEUE_GROUPS.map(
             (g) => `<span class="small muted fw-bold">${esc(g.label)}</span>${g.buckets
