@@ -305,15 +305,22 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         </div>
 
         ${
-          lineDeliveryStates.length || activeOrderDispatches.length
+          lineDeliveryStates.length || activeOrderDispatches.length || orderFinRec?.supplierId || o.supplier
             ? `<div class="panel pad-sm stack gap-xs">
                  <div class="toolbar justify-between">
                    <strong class="small">🏭 وضعیت تأمین و تحویل تأمین‌کننده</strong>
-                   ${
-                     activeOrderDispatches.length
-                       ? `<span class="badge">📨 لیست ارسال تأمین‌کننده (${esc(activeOrderDispatches[0].sentAt || 'ثبت‌شده')} · ${esc(SupplierDispatch.DISPATCH_STATUS_LABELS[activeOrderDispatches[0].status] || activeOrderDispatches[0].status)})</span>`
-                       : ''
-                   }
+                   <div class="toolbar gap-xs">
+                     ${
+                       activeOrderDispatches.length
+                         ? `<span class="badge">📨 لیست ارسال تأمین‌کننده (${esc(activeOrderDispatches[0].sentAt || 'ثبت‌شده')} · ${esc(SupplierDispatch.DISPATCH_STATUS_LABELS[activeOrderDispatches[0].status] || activeOrderDispatches[0].status)})</span>`
+                         : ''
+                     }
+                     ${
+                       canAcc && (orderFinRec?.supplierId || o.supplier || lineDeliveryStates.some((x) => x.sourcing !== 'warehouse'))
+                         ? '<button type="button" class="btn btn-sm" id="od-sup-charge-btn">⚠️ کسر از تأمین‌کننده</button>'
+                         : ''
+                     }
+                   </div>
                  </div>
                  <div class="stack gap-xs">
                    ${lineDeliveryStates
@@ -328,9 +335,18 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                              .map((did, idx) => `<button type="button" class="btn btn-sm" data-od-open-deliv="${esc(did)}">📄 رسید تحویل${st.deliveryIds.length > 1 ? ` ${faNumber(idx + 1)}` : ''}</button>`)
                              .join('')
                          : '';
+                       const canSupReturn =
+                         canAcc &&
+                         st.sourcing !== 'warehouse' &&
+                         (st.deliveredQty || 0) > (st.returnedQty || 0) &&
+                         st.deliveryState !== 'cancelled' &&
+                         st.deliveryState !== 'returned_to_supplier';
+                       const returnBtn = canSupReturn
+                         ? `<button type="button" class="btn btn-sm" data-od-sup-return="${esc(st.lineId)}">↩️ برگشت به تأمین‌کننده</button>`
+                         : '';
                        return `<div class="toolbar justify-between small">
                          <span>${st.sourcing === 'warehouse' ? '📦 انبار خودمان' : '🏭 تأمین‌کننده'}: <strong>${esc(st.name)}</strong> (${qtyLbl}) — <span>${esc(stateLbl)}</span></span>
-                         <span class="toolbar gap-xs">${delivBtns}</span>
+                         <span class="toolbar gap-xs">${delivBtns}${returnBtn}</span>
                        </div>`;
                      })
                      .join('')}
@@ -594,6 +610,23 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           }
         }, `تغییر وضعیت کاری سفارش #${o.oc || o.code}`);
         showToast('وضعیت کاری ذخیره شد.', 'ok');
+        if (nextWs === 'cancelled') {
+          const curAcc = accRepo.getData();
+          const curFin = curAcc.orderFin?.[o.id] || {};
+          const hasSupplier = Boolean(curFin.supplierId || o.supplier || lineDeliveryStates.some((x) => x.sourcing !== 'warehouse'));
+          if (canAcc && hasSupplier && !curFin.cancelChargePromptedAt && !accRepo.findDuplicateSupplierCharge({ orderId: o.id })) {
+            try {
+              if (!accRepo.isPeriodClosed(o.date)) {
+                accRepo.saveOrderFin(o.id, o.date, { cancelChargePromptedAt: Date.now() }, { actor: ctx.store.getState().settings.operatorName || 'کاربر' });
+              }
+            } catch { /* ignore closed period */ }
+            openConfirmSubDialog(
+              'هزینه‌ای گردن تأمین‌کننده است؟',
+              `سفارش #${o.oc || o.code} کنسل شد. آیا بابت کنسلی، هزینه ارسال یا جریمه، مبلغی از تأمین‌کننده کسر شود؟`,
+              () => openOrderSupplierCharge('cancellation')
+            );
+          }
+        }
       });
 
       // دکمه تعویض (data-wx)
@@ -822,6 +855,22 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
         ordersMetaRepo.recordEdit(o.id, actor, `ثبت مرجوعی (${retType === 'full' ? 'کامل' : 'جزئی'}): ${reason}`);
         showToast('مرجوعی ثبت شد و در محاسبات سود و انبار اعمال گردید ✔', 'ok');
+        const curAccAfterRet = accRepo.getData();
+        const curFinAfterRet = curAccAfterRet.orderFin?.[o.id] || {};
+        const hasSupplierAfterRet = Boolean(curFinAfterRet.supplierId || o.supplier || lineDeliveryStates.some((x) => x.sourcing !== 'warehouse'));
+        if (canAcc && hasSupplierAfterRet && !curFinAfterRet.cancelChargePromptedAt && !accRepo.findDuplicateSupplierCharge({ orderId: o.id })) {
+          try {
+            if (!accRepo.isPeriodClosed(o.date)) {
+              accRepo.saveOrderFin(o.id, o.date, { cancelChargePromptedAt: Date.now() }, { actor });
+            }
+          } catch { /* ignore */ }
+          openConfirmSubDialog(
+            'هزینه‌ای گردن تأمین‌کننده است؟',
+            `مرجوعی سفارش #${o.oc || o.code} ثبت شد. آیا هزینه‌ی برگشت یا کسر از تأمین‌کننده هم ثبت شود؟`,
+            () => openOrderSupplierCharge('return_fee')
+          );
+          return;
+        }
         openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
       });
 
@@ -994,6 +1043,75 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             masked: Boolean(ctx.store.getState().settings?.masked),
             canSettle: false,
           });
+        });
+      });
+
+      const openOrderSupplierCharge = (defaultReason = 'shipping') => {
+        const curAcc = accRepo.getData();
+        const sups = (curAcc.suppliers || []).filter((s) => s && !s.deletedAt);
+        const supId = orderFinRec?.supplierId || lineDeliveryStates.find((x) => x.supplierId)?.supplierId || '';
+        const targetSup = sups.find((s) => s.id === supId) || sups.find((s) => s.name === o.supplier) || null;
+        const existingDup = accRepo.findDuplicateSupplierCharge({ orderId: o.id });
+        import('./accountingBankModals.js')
+          .then((m) =>
+            m.openSupplierChargeModal({
+              supplier: targetSup,
+              suppliers: sups,
+              orders: state.orders,
+              accData: curAcc,
+              defaultOrderId: o.id,
+              defaultOrderCode: String(o.oc || o.code || o.id),
+              defaultReason,
+              existingCharge: existingDup || null,
+              actor: ctx.store.getState().settings.operatorName || 'کاربر',
+              onDone: () => openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage }),
+            })
+          )
+          .catch(() => showToast('خطا در باز کردن فرم کسر از تأمین‌کننده', 'bad'));
+      };
+
+      body.querySelector('#od-sup-charge-btn')?.addEventListener('click', () => {
+        openOrderSupplierCharge(o.ws === 'cancelled' ? 'cancellation' : 'shipping');
+      });
+
+      // ثبت برگشت کالا به تأمین‌کننده از داخل سفارش (مرحله ۲)
+      body.querySelectorAll('[data-od-sup-return]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const lineId = btn.dataset.odSupReturn;
+          openConfirmSubDialog(
+            'برگشت به تأمین‌کننده',
+            'آیا این قلم کالا به تأمین‌کننده برگشت داده شده است؟ بدهی تأمین‌کننده تعدیل می‌شود.',
+            () => {
+              try {
+                const actorName = ctx.store.getState().settings.operatorName || 'کاربر';
+                accRepo.recordSupplierReturnAfterDelivery(o.id, {
+                  lineId,
+                  reason: 'مرجوعی به تأمین‌کننده',
+                  actor: actorName,
+                });
+                ordersMetaRepo.recordEdit(o.id, actorName, 'ثبت برگشت کالا به تأمین‌کننده');
+                showToast('برگشت کالا به تأمین‌کننده ثبت و از بدهی کسر شد ✔', 'ok');
+                const curAccAfterRet = accRepo.getData();
+                const curFinAfterRet = curAccAfterRet.orderFin?.[o.id] || {};
+                if (canAcc && !curFinAfterRet.cancelChargePromptedAt && !accRepo.findDuplicateSupplierCharge({ orderId: o.id })) {
+                  try {
+                    if (!accRepo.isPeriodClosed(o.date)) {
+                      accRepo.saveOrderFin(o.id, o.date, { cancelChargePromptedAt: Date.now() }, { actor: actorName });
+                    }
+                  } catch { /* ignore */ }
+                  openConfirmSubDialog(
+                    'هزینه‌ای گردن تأمین‌کننده است؟',
+                    `برگشت کالا ثبت شد. آیا هزینه‌ی ارسال/برگشت هم گردن تأمین‌کننده است؟`,
+                    () => openOrderSupplierCharge('return_fee')
+                  );
+                  return;
+                }
+                openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
+              } catch (err) {
+                showToast(err.message || 'خطا در ثبت برگشت به تأمین‌کننده', 'bad');
+              }
+            }
+          );
         });
       });
 

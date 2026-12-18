@@ -43,6 +43,8 @@ import {
   openCashReceiptViewerModal,
   openManualCashTxnModal,
   openSupplierSettlementModal,
+  openSupplierReceiveMoneyModal,
+  openSupplierChargeModal,
 } from './accountingBankModals.js';
 import { openPlatformDiscountModal } from './platformDiscountModal.js';
 import { openInstallmentPlanModal } from './remindersModal.js';
@@ -874,6 +876,7 @@ export function renderSuppliersTab(container, shared) {
   const totalDeliveredAll = suppliers.reduce((a, s) => a + (s.totalDelivered ?? 0), 0);
   const totalPendingAll = suppliers.reduce((a, s) => a + Math.max(0, s.pendingDelivery ?? 0), 0);
   const totalDueDebt = suppliers.reduce((a, s) => a + Math.max(0, s.dueBalance ?? s.balance ?? 0), 0);
+  const totalOurCredit = suppliers.reduce((a, s) => a + Math.max(0, -(s.dueBalance ?? s.balance ?? 0)), 0);
   const warnRateBp = accData.settings.returnRateWarnBp || 1000;
   const useCards = viewMode === 'c' || isMob();
   const dailyNotifs = canEdit ? Reports.buildDailySupplierNotifications(state.orders, accData, omMap) : [];
@@ -926,75 +929,118 @@ export function renderSuppliersTab(container, shared) {
 
   const renderSupCard = (s) => {
     const due = s.dueBalance ?? s.balance ?? 0;
+    const isCredit = due < 0;
     const ordered = s.totalOrdered ?? s.totalPurchases ?? 0;
     const delivered = s.totalDelivered ?? 0;
     const pending = s.pendingDelivery ?? 0;
     const pct = ordered > 0 ? Math.min(100, Math.round((delivered / ordered) * 100)) : 0;
+    const balanceTitle = due > 0 ? 'باید بدهیم' : isCredit ? 'طلب داریم' : 'وضعیت حساب';
+    const balanceValue = due > 0 ? fmt(due, masked) : isCredit ? fmt(Math.abs(due), masked) : 'تسویه کامل ✓';
+    const balanceToneCls = due > 0 ? 'bad-text' : 'ok-text';
     return renderEntityCard({
-      tone: canEdit ? (due > 0 ? 'bad' : pending > 0 ? 'warn' : 'ok') : pending > 0 ? 'warn' : 'ok',
+      tone: canEdit ? (due > 0 ? 'bad' : isCredit ? 'info' : pending > 0 ? 'warn' : 'ok') : pending > 0 ? 'warn' : 'ok',
       titleHtml: esc(s.name),
       statusHtml: canEdit
-        ? `<span class="pill ${due > 0 ? 'pill-bad' : 'pill-ok'}">${due > 0 ? `قابل تسویه: ${esc(fmtShort(due, masked))}` : 'تسویه کامل ✓'}</span>`
+        ? `<span class="pill ${due > 0 ? 'pill-bad' : isCredit ? 'pill-info' : 'pill-ok'}">${esc(balanceTitle)}</span>`
         : `<span class="pill pill-info">${faNumber(s.pendingLinesCount || 0)} قلم منتظر</span>`,
       metaItems: [
         s.phone ? `<span class="ltr mono">${esc(s.phone)}</span>` : '',
         `<span>${faNumber(s.ordersCount)} سفارش</span>`,
-        `<span class="pill ${s.returnRateBp >= warnRateBp ? 'pill-bad' : 'pill-ok'}">مرجوعی ${Money.formatPctFromBp(s.returnRateBp)}</span>`,
-        canEdit && ordered > 0 ? `<span class="small muted">تحویل ${faNumber(pct)}٪</span>` : '',
       ],
       financeHtml: canEdit
-        ? `<div class="pay-inline-grid small">
-             <span>تعهد کلی (سفارش): <strong class="toman-amt">${esc(fmt(ordered, masked))}</strong></span>
-             <span>تحویل‌گرفته / بارکددار: <strong class="toman-amt">${esc(fmt(delivered, masked))}</strong></span>
-             <span>در انتظار تحویل: <span class="warn-text toman-amt">${esc(fmt(pending, masked))}</span></span>
-             <span>پرداخت‌شده: <strong class="ok-text toman-amt">${esc(fmt(s.totalPaid, masked))}</strong></span>
-             <span>مانده قابل تسویه: <strong class="toman-amt ${due > 0 ? 'bad-text' : 'ok-text'}">${esc(fmt(due, masked))}</strong></span>
-             <span>سود: <strong class="toman-amt ${s.profit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(s.profit, masked))}</strong></span>
+        ? `<div class="sup-hero-balance">
+             <span class="sup-balance-lbl">${esc(balanceTitle)}</span>
+             <strong class="sup-balance-num toman-amt ${balanceToneCls}">${esc(balanceValue)}</strong>
            </div>`
         : `<div class="small muted">اقلام در انتظار تحویل: <strong>${faNumber(s.pendingLinesCount || 0)}</strong> خط</div>`,
       actionsHtml:
         canRecordDelivery || canEdit || canDispatch
-          ? `<div class="toolbar gap-xs">
-               ${canDispatch ? `<button type="button" class="btn btn-sm" data-sup-dispatch="${esc(s.id)}">📨 لیست ارسال</button>` : ''}
-               ${canRecordDelivery ? `<button type="button" class="btn btn-sm" data-sup-deliv="${esc(s.id)}">📥 ثبت تحویل (${faNumber(s.pendingLinesCount || 0)})</button>` : ''}
-               ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-statement="${esc(s.id)}">📄 صورت‌حساب</button>` : ''}
-               ${canEdit ? `<button type="button" class="btn btn-sm btn-primary" data-sup-settle="${esc(s.id)}">💳 تسویه</button>` : ''}
-             </div>`
+          ? `<div class="toolbar gap-xs sup-primary-actions">
+               ${canEdit ? `<button type="button" class="btn btn-sm btn-primary" data-sup-settle="${esc(s.id)}">💳 پرداخت</button>` : ''}
+               ${canEdit && isCredit ? `<button type="button" class="btn btn-sm btn-gold" data-sup-refund="${esc(s.id)}">📥 دریافت پول</button>` : ''}
+             </div>
+             <details class="sup-details-acc">
+               <summary class="btn btn-sm">📋 جزئیات</summary>
+               <div class="sup-details-body">
+                 ${
+                   canEdit
+                     ? `<div class="pay-inline-grid small">
+                          <span>تعهد کلی (سفارش): <strong class="toman-amt">${esc(fmt(ordered, masked))}</strong></span>
+                          <span>تحویل‌گرفته / بارکددار: <strong class="toman-amt">${esc(fmt(delivered, masked))}</strong> (${faNumber(pct)}٪)</span>
+                          <span>در انتظار تحویل: <span class="warn-text toman-amt">${esc(fmt(pending, masked))}</span></span>
+                          <span>پرداخت‌شده: <strong class="ok-text toman-amt">${esc(fmt(s.totalPaid, masked))}</strong></span>
+                          ${(s.totalSupplierChargesShare || 0) > 0 ? `<span>کسر و جریمه (${faNumber(s.supplierChargesCount || 0)}): <strong class="toman-amt ok-text">${esc(fmt(s.totalSupplierChargesShare, masked))}</strong></span>` : ''}
+                          <span>سود: <strong class="toman-amt ${s.profit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(s.profit, masked))}</strong></span>
+                          <span>نرخ مرجوعی: <strong class="${s.returnRateBp >= warnRateBp ? 'bad-text' : 'ok-text'}">${Money.formatPctFromBp(s.returnRateBp)}</strong></span>
+                          ${(s.cancelledOrdersCount || 0) > 0 ? `<span>کنسلی: <strong>${faNumber(s.cancelledOrdersCount)}</strong></span>` : ''}
+                        </div>`
+                     : `<div class="small muted">نرخ مرجوعی: ${Money.formatPctFromBp(s.returnRateBp)}</div>`
+                 }
+                 <div class="toolbar gap-xs mt-1">
+                   ${canDispatch ? `<button type="button" class="btn btn-sm" data-sup-dispatch="${esc(s.id)}">📨 لیست ارسال</button>` : ''}
+                   ${canRecordDelivery ? `<button type="button" class="btn btn-sm" data-sup-deliv="${esc(s.id)}">📥 ثبت تحویل (${faNumber(s.pendingLinesCount || 0)})</button>` : ''}
+                   ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-statement="${esc(s.id)}">📄 صورت‌حساب</button>` : ''}
+                   ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-charge="${esc(s.id)}">⚠️ کسر از تأمین‌کننده</button>` : ''}
+                 </div>
+               </div>
+             </details>`
           : '',
     });
   };
 
   const renderSupRow = (s) => {
     const due = s.dueBalance ?? s.balance ?? 0;
+    const isCredit = due < 0;
     const ordered = s.totalOrdered ?? s.totalPurchases ?? 0;
     const delivered = s.totalDelivered ?? 0;
     const pending = s.pendingDelivery ?? 0;
+    const balanceTitle = due > 0 ? 'باید بدهیم' : isCredit ? 'طلب داریم' : 'تسویه';
     return `<tr>
       <td><strong>${esc(s.name)}</strong>${s.phone ? `<div class="small muted ltr">${esc(s.phone)}</div>` : ''}</td>
-      <td>${faNumber(s.ordersCount)}</td>
+      <td>${faNumber(s.ordersCount)}${canEdit && (s.cancelledOrdersCount || 0) > 0 ? `<div class="small muted">کنسلی: ${faNumber(s.cancelledOrdersCount)}</div>` : ''}</td>
       <td class="toman-amt">${canEdit ? esc(fmt(ordered, masked)) : '—'}</td>
       <td class="toman-amt">${canEdit ? esc(fmt(delivered, masked)) : '—'}</td>
       <td class="warn-text toman-amt">${canEdit ? esc(fmt(pending, masked)) : `${faNumber(s.pendingLinesCount || 0)} قلم`}</td>
-      <td class="ok-text toman-amt">${canEdit ? esc(fmt(s.totalPaid, masked)) : '—'}</td>
-      <td class="toman-amt ${due > 0 ? 'bad-text' : 'ok-text'}"><strong>${canEdit ? esc(fmt(due, masked)) : '—'}</strong></td>
+      <td class="ok-text toman-amt">${canEdit ? esc(fmt(s.totalPaid, masked)) : '—'}${canEdit && (s.totalSupplierChargesShare || 0) > 0 ? `<div class="small muted">کسر: ${esc(fmt(s.totalSupplierChargesShare, masked))}</div>` : ''}</td>
+      <td class="toman-amt ${due > 0 ? 'bad-text' : 'ok-text'}">
+        <div class="small muted">${esc(balanceTitle)}</div>
+        <strong>${canEdit ? (isCredit ? esc(fmt(Math.abs(due), masked)) : due > 0 ? esc(fmt(due, masked)) : 'تسویه کامل ✓') : '—'}</strong>
+      </td>
       <td class="col-hide-sm"><span class="pill ${s.returnRateBp >= warnRateBp ? 'pill-bad' : 'pill-ok'}">${Money.formatPctFromBp(s.returnRateBp)}</span></td>
       <td>
         <div class="toolbar gap-xs">
-          ${canDispatch ? `<button type="button" class="btn btn-sm" data-sup-dispatch="${esc(s.id)}">📨 ارسال</button>` : ''}
-          ${canRecordDelivery ? `<button type="button" class="btn btn-sm" data-sup-deliv="${esc(s.id)}">📥 تحویل</button>` : ''}
-          ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-statement="${esc(s.id)}">📄 صورت‌حساب</button>` : ''}
-          ${canEdit ? `<button type="button" class="btn btn-sm btn-primary" data-sup-settle="${esc(s.id)}">💳 تسویه</button>` : ''}
+          ${canEdit ? `<button type="button" class="btn btn-sm btn-primary" data-sup-settle="${esc(s.id)}">💳 پرداخت</button>` : ''}
+          ${canEdit && isCredit ? `<button type="button" class="btn btn-sm btn-gold" data-sup-refund="${esc(s.id)}">📥 دریافت پول</button>` : ''}
+          <details class="sup-details-acc">
+            <summary class="btn btn-sm">📋 جزئیات</summary>
+            <div class="sup-details-body">
+              <div class="toolbar gap-xs">
+                ${canDispatch ? `<button type="button" class="btn btn-sm" data-sup-dispatch="${esc(s.id)}">📨 ارسال</button>` : ''}
+                ${canRecordDelivery ? `<button type="button" class="btn btn-sm" data-sup-deliv="${esc(s.id)}">📥 تحویل</button>` : ''}
+                ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-statement="${esc(s.id)}">📄 صورت‌حساب</button>` : ''}
+                ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-charge="${esc(s.id)}">⚠️ کسر/جریمه</button>` : ''}
+              </div>
+            </div>
+          </details>
         </div>
       </td>
     </tr>`;
   };
 
+  const getDelivSettleBadge = (d) => {
+    if (d.settlementStatus === 'paid') return { cls: 'pill-ok', lbl: 'تسویه‌شده' };
+    if (d.settlementStatus === 'partial') return { cls: 'pill-warn', lbl: 'تسویه جزئی' };
+    if (d.settlementStatus === 'returned') return { cls: 'pill-info', lbl: 'مرجوع به تأمین‌کننده' };
+    if (d.settlementStatus === 'cancelled') return { cls: 'pill-warn', lbl: 'لغوشده' };
+    return { cls: 'pill-bad', lbl: 'تسویه‌نشده' };
+  };
+
   const renderDelivCard = (d) => {
     const attCount = Array.isArray(d.attachments) ? d.attachments.length : 0;
-    const settleCls = d.settlementStatus === 'paid' ? 'pill-ok' : d.settlementStatus === 'partial' ? 'pill-warn' : 'pill-bad';
-    const settleLbl = d.settlementStatus === 'paid' ? 'تسویه‌شده' : d.settlementStatus === 'partial' ? 'تسویه جزئی' : 'تسویه‌نشده';
+    const { cls: settleCls, lbl: settleLbl } = getDelivSettleBadge(d);
+    const canSettleDeliv = canEdit && d.settlementStatus !== 'paid' && d.settlementStatus !== 'returned' && d.settlementStatus !== 'cancelled' && d.remainingAmount > 0;
     return renderEntityCard({
-      tone: d.settlementStatus === 'paid' ? 'ok' : d.invoiceVariance ? 'warn' : 'info',
+      tone: d.settlementStatus === 'paid' ? 'ok' : d.settlementStatus === 'returned' || d.settlementStatus === 'cancelled' || d.invoiceVariance ? 'warn' : 'info',
       titleHtml: `${esc(d.supplierName)} · ${esc(d.deliveredAt || '—')}`,
       statusHtml: canEdit ? `<span class="pill ${settleCls}">${settleLbl}</span>` : `<span class="pill pill-info">${faNumber((d.lines || []).length)} خط</span>`,
       metaItems: [
@@ -1011,15 +1057,15 @@ export function renderSuppliersTab(container, shared) {
         : `<div class="small muted">${faNumber((d.lines || []).length)} قلم کالا تحویل شده${d.note ? ` · ${esc(d.note)}` : ''}</div>`,
       actionsHtml: `<div class="toolbar gap-xs">
         ${canRecordDelivery ? `<button type="button" class="btn btn-sm" data-deliv-gallery="${esc(d.id)}">🖼️ مدارک (${faNumber(attCount)})</button>` : ''}
-        ${canEdit && d.settlementStatus !== 'paid' && d.remainingAmount > 0 ? `<button type="button" class="btn btn-sm btn-primary" data-deliv-settle="${esc(d.id)}">💳 تسویه</button>` : ''}
+        ${canSettleDeliv ? `<button type="button" class="btn btn-sm btn-primary" data-deliv-settle="${esc(d.id)}">💳 تسویه</button>` : ''}
       </div>`,
     });
   };
 
   const renderDelivRow = (d) => {
     const attCount = Array.isArray(d.attachments) ? d.attachments.length : 0;
-    const settleCls = d.settlementStatus === 'paid' ? 'pill-ok' : d.settlementStatus === 'partial' ? 'pill-warn' : 'pill-bad';
-    const settleLbl = d.settlementStatus === 'paid' ? 'تسویه‌شده' : d.settlementStatus === 'partial' ? 'تسویه جزئی' : 'تسویه‌نشده';
+    const { cls: settleCls, lbl: settleLbl } = getDelivSettleBadge(d);
+    const canSettleDeliv = canEdit && d.settlementStatus !== 'paid' && d.settlementStatus !== 'returned' && d.settlementStatus !== 'cancelled' && d.remainingAmount > 0;
     return `<tr>
       <td>${esc(d.deliveredAt || '—')}</td>
       <td><strong>${esc(d.supplierName)}</strong></td>
@@ -1031,7 +1077,7 @@ export function renderSuppliersTab(container, shared) {
       <td>
         <div class="toolbar gap-xs">
           ${canRecordDelivery ? `<button type="button" class="btn btn-sm" data-deliv-gallery="${esc(d.id)}">🖼️ مدارک (${faNumber(attCount)})</button>` : ''}
-          ${canEdit && d.settlementStatus !== 'paid' && d.remainingAmount > 0 ? `<button type="button" class="btn btn-sm btn-primary" data-deliv-settle="${esc(d.id)}">💳 تسویه</button>` : ''}
+          ${canSettleDeliv ? `<button type="button" class="btn btn-sm btn-primary" data-deliv-settle="${esc(d.id)}">💳 تسویه</button>` : ''}
         </div>
       </td>
     </tr>`;
@@ -1127,6 +1173,11 @@ export function renderSuppliersTab(container, shared) {
                <strong class="kpi-value toman-amt">${esc(fmtShort(totalDueDebt, masked))}</strong>
                <span class="kpi-sub">فقط بخش تحویل‌شده منهای پرداخت</span>
              </button>
+             <button type="button" class="kpi-card ${totalOurCredit > 0 ? 'info-bar' : 'ok-bar'} acc-kpi-tap" data-kpi-full="${esc(fmt(totalOurCredit, masked))}" data-kpi-short="${esc(fmtShort(totalOurCredit, masked))}" data-kpi-label="طلب ما از تأمین‌کنندگان">
+               <span class="kpi-label">طلب ما از تأمین‌کنندگان</span>
+               <strong class="kpi-value toman-amt ok-text">${esc(fmtShort(totalOurCredit, masked))}</strong>
+               <span class="kpi-sub">بابت لغو، مرجوعی یا پیش‌پرداخت</span>
+             </button>
            </div>`
         : ''
     }
@@ -1168,6 +1219,8 @@ export function renderSuppliersTab(container, shared) {
           ${canDispatch ? '<button type="button" class="btn btn-sm" id="sup-dispatch-btn">📨 لیست ارسال</button>' : ''}
           ${canRecordDelivery ? '<button type="button" class="btn btn-sm btn-gold" id="sup-deliv-btn">📥 ثبت تحویل به انبار</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-sm" id="sup-statement-btn">📄 صورت‌حساب</button>' : ''}
+          ${canEdit ? '<button type="button" class="btn btn-sm" id="sup-charge-btn">⚠️ کسر از تأمین‌کننده</button>' : ''}
+          ${canEdit && totalOurCredit > 0 ? '<button type="button" class="btn btn-sm btn-gold" id="sup-refund-btn">📥 دریافت پول از تأمین‌کننده</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-primary btn-sm" id="sup-pay-btn">💳 تسویه با تأمین‌کننده</button>' : ''}
         </div>
       </div>
@@ -1211,6 +1264,8 @@ export function renderSuppliersTab(container, shared) {
                    <option value="unpaid" ${delivSettleFilter === 'unpaid' ? 'selected' : ''}>تسویه‌نشده</option>
                    <option value="partial" ${delivSettleFilter === 'partial' ? 'selected' : ''}>تسویه جزئی</option>
                    <option value="paid" ${delivSettleFilter === 'paid' ? 'selected' : ''}>تسویه‌شده</option>
+                   <option value="returned" ${delivSettleFilter === 'returned' ? 'selected' : ''}>مرجوع به تأمین‌کننده</option>
+                   <option value="cancelled" ${delivSettleFilter === 'cancelled' ? 'selected' : ''}>لغوشده</option>
                  </select>`
               : ''
           }
@@ -1377,6 +1432,32 @@ export function renderSuppliersTab(container, shared) {
   };
 
   const onSupActionClick = async (ev) => {
+    const refundBtn = ev.target.closest('[data-sup-refund]');
+    if (refundBtn) {
+      const target = suppliers.find((x) => x.id === refundBtn.dataset.supRefund) || null;
+      openSupplierReceiveMoneyModal({
+        supplier: target,
+        suppliers,
+        accData,
+        actor,
+        masked,
+      });
+      return;
+    }
+    const chargeBtn = ev.target.closest('[data-sup-charge]');
+    if (chargeBtn) {
+      const target = suppliers.find((x) => x.id === chargeBtn.dataset.supCharge) || null;
+      openSupplierChargeModal({
+        supplier: target,
+        suppliers,
+        orders: state.orders,
+        accData,
+        actor,
+        masked,
+        onDone: () => renderSuppliersTab(container, shared),
+      });
+      return;
+    }
     const settleBtn = ev.target.closest('[data-sup-settle]');
     if (settleBtn) {
       const target = suppliers.find((x) => x.id === settleBtn.dataset.supSettle) || null;
@@ -1623,6 +1704,26 @@ export function renderSuppliersTab(container, shared) {
       accData,
       role,
       masked,
+    });
+  });
+
+  container.querySelector('#sup-refund-btn')?.addEventListener('click', () => {
+    openSupplierReceiveMoneyModal({
+      suppliers,
+      accData,
+      actor,
+      masked,
+    });
+  });
+
+  container.querySelector('#sup-charge-btn')?.addEventListener('click', () => {
+    openSupplierChargeModal({
+      suppliers,
+      orders: state.orders,
+      accData,
+      actor,
+      masked,
+      onDone: () => renderSuppliersTab(container, shared),
     });
   });
 
@@ -3058,6 +3159,36 @@ export function renderReportsAuditTab(container, shared) {
       ${renderGroupTable('🏭 سودآوری به تفکیک تأمین‌کننده', bySup)}
       ${renderGroupTable('💳 سودآوری به تفکیک روش پرداخت', byPay)}
     </div>
+    ${(() => {
+      const supReportList = (shared.supplierLedgers || Reports.computeSupplierLedgers(state.orders, accData, omMap))
+        .filter((s) => (s.cancelledOrdersCount || 0) > 0 || (s.supplierChargesCount || 0) > 0 || (s.totalSupplierChargesShare || 0) > 0);
+      return supReportList.length
+        ? `<div class="panel">
+             <div class="panel-header">
+               <h3>⚠️ گزارش کنسلی و جریمه‌های تأمین‌کنندگان</h3>
+               <span class="pill pill-info">${faNumber(supReportList.length)} تأمین‌کننده</span>
+             </div>
+             <div class="table-wrap">
+               <table>
+                 <thead><tr><th>تأمین‌کننده</th><th>تعداد کنسلی</th><th>تعداد کسر/جریمه</th><th>جمع جریمه و کسر (سهم تأمین‌کننده)</th><th>کل هزینه فروشگاه</th></tr></thead>
+                 <tbody>
+                   ${supReportList
+                     .map(
+                       (s) => `<tr>
+                         <td><strong>${esc(s.name)}</strong></td>
+                         <td>${faNumber(s.cancelledOrdersCount || 0)} مورد</td>
+                         <td>${faNumber(s.supplierChargesCount || 0)} مورد</td>
+                         <td class="toman-amt ok-text"><strong>${esc(fmt(s.totalSupplierChargesShare || 0, masked))}</strong></td>
+                         <td class="toman-amt">${esc(fmt(s.totalSupplierChargesCost || 0, masked))}</td>
+                       </tr>`
+                     )
+                     .join('')}
+                 </tbody>
+               </table>
+             </div>
+           </div>`
+        : '';
+    })()}
     <div class="two-col">
       ${renderGroupTable('📍 سودآوری به تفکیک شهر', byCity)}
       ${renderReturnReasonsCard}

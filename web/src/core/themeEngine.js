@@ -426,6 +426,66 @@ export function buildCustomThemeSpec(customHex) {
   };
 }
 
+export const MOTION_MODES = Object.freeze(['full', 'mild', 'off']);
+
+export function normalizeMotionMode(value, fallback = 'full') {
+  if (value === 'off' || value === false || value === '0' || value === 0) return 'off';
+  if (value === 'mild') return 'mild';
+  if (value === 'full' || value === true || value === '1' || value === 1) return 'full';
+  return fallback;
+}
+
+export function isOsReducedMotion() {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isLowSpecDevice() {
+  try {
+    if (typeof navigator === 'undefined') return false;
+    const cores = Number(navigator.hardwareConcurrency || 0);
+    const mem = Number(navigator.deviceMemory || 0);
+    return (cores > 0 && cores <= 4) || (mem > 0 && mem <= 2);
+  } catch {
+    return false;
+  }
+}
+
+export function resolveEffectiveMotionMode(prefMode = 'full', opts = {}) {
+  const mode = normalizeMotionMode(prefMode, 'full');
+  const osReduced = opts.osReduced ?? isOsReducedMotion();
+  if (osReduced || mode === 'off') return 'off';
+  const lowSpec = opts.lowSpec ?? isLowSpecDevice();
+  if (mode === 'full' && lowSpec) return 'mild';
+  return mode;
+}
+
+let lastAppliedThemeOpts = null;
+let motionWatcherBound = false;
+
+export function setupMotionPreferenceWatcher() {
+  if (motionWatcherBound) return;
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+  try {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = () => {
+      if (lastAppliedThemeOpts) applyThemeAppearance(lastAppliedThemeOpts);
+    };
+    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
+    else if (typeof mq.addListener === 'function') mq.addListener(onChange);
+    motionWatcherBound = true;
+  } catch {
+    // ignore unsupported environments
+  }
+}
+
 export function readSavedThemePrefs() {
   try {
     const rawPreset = window.localStorage.getItem(THEME_PRESET_KEY);
@@ -433,14 +493,15 @@ export function readSavedThemePrefs() {
     const motionRaw = window.localStorage.getItem(MOTION_3D_KEY);
     const preset = rawPreset || 'burgundy';
     const customColor = normalizeHex(rawCustom || '#500719', '#500719');
-    const motion3d = motionRaw === null ? true : motionRaw !== '0';
+    const motionMode = motionRaw === null ? 'full' : normalizeMotionMode(motionRaw, 'full');
     return {
       hasSavedPreset: rawPreset === 'custom' || Boolean(rawPreset && THEME_PRESETS[rawPreset]),
       hasSavedCustom: Boolean(rawCustom),
       hasSavedMotion: motionRaw !== null,
       preset: preset === 'custom' || THEME_PRESETS[preset] ? preset : 'burgundy',
       customColor,
-      motion3d,
+      motionMode,
+      motion3d: motionMode !== 'off',
     };
   } catch {
     return {
@@ -449,27 +510,39 @@ export function readSavedThemePrefs() {
       hasSavedMotion: false,
       preset: 'burgundy',
       customColor: '#500719',
+      motionMode: 'full',
       motion3d: true,
     };
   }
 }
 
-export function saveThemePrefs({ preset, customColor, motion3d } = {}) {
+export function saveThemePrefs({ preset, customColor, motionMode, motion3d } = {}) {
   try {
     if (preset) window.localStorage.setItem(THEME_PRESET_KEY, preset);
     if (customColor) window.localStorage.setItem(THEME_CUSTOM_KEY, normalizeHex(customColor));
-    if (typeof motion3d === 'boolean') window.localStorage.setItem(MOTION_3D_KEY, motion3d ? '1' : '0');
+    if (motionMode !== undefined) {
+      window.localStorage.setItem(MOTION_3D_KEY, normalizeMotionMode(motionMode, 'full'));
+    } else if (typeof motion3d === 'boolean') {
+      window.localStorage.setItem(MOTION_3D_KEY, motion3d ? 'full' : 'off');
+    }
   } catch {
     // ignore storage quota errors
   }
 }
 
-export function applyThemeAppearance({ themeMode = 'light', preset, customColor, motion3d } = {}) {
+export function applyThemeAppearance({ themeMode = 'light', preset, customColor, motionMode, motion3d } = {}) {
   const saved = readSavedThemePrefs();
   const activePresetId =
     preset === 'custom' || (preset && THEME_PRESETS[preset]) ? preset : saved.preset;
   const activeCustomHex = normalizeHex(customColor || saved.customColor, '#500719');
-  const activeMotion = typeof motion3d === 'boolean' ? motion3d : saved.motion3d;
+  const requestedMotionMode =
+    motionMode !== undefined
+      ? normalizeMotionMode(motionMode, 'full')
+      : typeof motion3d === 'boolean'
+        ? (motion3d ? 'full' : 'off')
+        : saved.motionMode;
+  const effectiveMotionMode = resolveEffectiveMotionMode(requestedMotionMode);
+  const activeMotion = effectiveMotionMode !== 'off';
   const isDark = themeMode === 'dark';
 
   const spec =
@@ -481,13 +554,15 @@ export function applyThemeAppearance({ themeMode = 'light', preset, customColor,
   const rootEl = document.documentElement;
   rootEl.dataset.theme = isDark ? 'dark' : 'light';
   rootEl.dataset.themePreset = spec.id;
-  rootEl.dataset.motion3d = activeMotion ? 'on' : 'off';
+  rootEl.dataset.motion3d = requestedMotionMode;
+  rootEl.dataset.motion3dEffective = effectiveMotionMode;
 
   const vars = {
     '--burgundy': spec.burgundy,
     '--wine': spec.wine,
     '--leather-red': spec.leatherRed,
     '--leather-deep': spec.leatherDeep,
+    '--espresso': spec.leatherDeep,
     '--gold': modeTokens.gold || spec.gold,
     '--gold-bright': spec.goldBright,
     '--gold-deep': spec.goldDeep,
@@ -515,6 +590,14 @@ export function applyThemeAppearance({ themeMode = 'light', preset, customColor,
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute('content', spec.burgundy);
 
+  lastAppliedThemeOpts = {
+    themeMode: isDark ? 'dark' : 'light',
+    preset: spec.id,
+    customColor: activeCustomHex,
+    motionMode: requestedMotionMode,
+  };
+  setupMotionPreferenceWatcher();
+
   try {
     if (typeof window !== 'undefined' && typeof window.EmperorAndroid?.setTopEdgeColor === 'function') {
       window.EmperorAndroid.setTopEdgeColor(spec.burgundy);
@@ -523,5 +606,13 @@ export function applyThemeAppearance({ themeMode = 'light', preset, customColor,
     // ignore non-Android environments
   }
 
-  return { preset: spec.id, customColor: activeCustomHex, motion3d: activeMotion, themeMode: isDark ? 'dark' : 'light' };
+  return {
+    preset: spec.id,
+    customColor: activeCustomHex,
+    motionMode: requestedMotionMode,
+    effectiveMotionMode,
+    motion3d: activeMotion,
+    themeMode: isDark ? 'dark' : 'light',
+  };
 }
+

@@ -16,6 +16,7 @@ import { cleanText, sanitizeCsvCell, safeUrl } from './security.js';
 import { faNumber, faOrderCode, normalizePersian, toJalaliISO, toLatinDigits } from './jalali.js';
 import { normalizeSupplierName } from './crmEngine.js';
 import { SupplierDelivery, computeOrderLinesDeliveryState, normalizeOrderPurchaseLines } from './supplierDelivery.js';
+import { SUPPLIER_CHARGE_REASON_LABELS } from './accountingModelV6.js';
 import { DEFAULT_CARRIERS } from './carriers.js';
 
 export const DISPATCH_MODES = Object.freeze(['summary', 'detailed']);
@@ -428,14 +429,33 @@ export function buildSupplierStatementData(supplierLedger, accData = {}) {
         recordedTotal: Number(d.recordedTotal || 0),
         invoiceAmount: Number(d.invoiceAmount ?? d.recordedTotal ?? 0),
         invoiceVariance: Number(d.invoiceVariance || 0),
-        payableTotal: Number(d.payableTotal ?? d.recordedTotal ?? 0),
-        paidAmount: Number(st?.paidAmount || 0),
+        payableTotal: Number(st?.effectivePayable ?? d.payableTotal ?? d.recordedTotal ?? 0),
+        returnedAmount: Number(st?.returnedAmount || 0),
+        paidAmount: Number(st?.paidAllocated ?? st?.paidAmount ?? 0),
         remainingAmount: Number(st?.remainingAmount ?? d.payableTotal ?? d.recordedTotal ?? 0),
         settlementStatus: st?.settlementStatus || 'unpaid',
         attachmentsCount: Array.isArray(d.attachments) ? d.attachments.length : 0,
         note: d.note || '',
       };
     });
+
+  const charges = (
+    Array.isArray(supplierLedger.charges) && supplierLedger.charges.length
+      ? supplierLedger.charges
+      : (accData?.supplierCharges || []).filter((c) => c && !c.deletedAt && c.supplierId === supplierLedger.id)
+  ).map((c) => ({
+    id: c.id,
+    date: c.date || '',
+    reason: c.reason || 'other',
+    reasonLabel: SUPPLIER_CHARGE_REASON_LABELS[c.reason] || c.reason || 'سایر',
+    orderId: c.orderId || '',
+    orderCode: c.orderCode || '',
+    totalCost: Math.max(0, Math.round(Number(c.totalCost || 0))),
+    supplierShare: Math.max(0, Math.round(Number(c.supplierShare || 0))),
+    shareMode: c.shareMode || 'custom',
+    status: c.status === 'voided' ? 'voided' : 'recorded',
+    note: c.note || '',
+  }));
 
   return {
     supplierId: supplierLedger.id,
@@ -445,20 +465,27 @@ export function buildSupplierStatementData(supplierLedger, accData = {}) {
     totalDelivered: Number(supplierLedger.totalDelivered ?? 0),
     pendingDelivery: Number(supplierLedger.pendingDelivery ?? 0),
     totalPaid: Number(supplierLedger.totalPaid ?? 0),
+    totalReceivedFromSupplier: Number(supplierLedger.totalReceivedFromSupplier ?? 0),
     totalReturnedAfterDelivery: Number(supplierLedger.totalReturnedAfterDelivery ?? 0),
+    totalSupplierChargesShare: Number(supplierLedger.totalSupplierChargesShare ?? 0),
+    totalSupplierChargesCost: Number(supplierLedger.totalSupplierChargesCost ?? 0),
+    cancellationChargesCount: Number(supplierLedger.cancellationChargesCount ?? 0),
+    cancelledOrdersCount: Number(supplierLedger.cancelledOrdersCount ?? 0),
     dueBalance: Number(supplierLedger.dueBalance ?? supplierLedger.balance ?? 0),
     deliveries,
+    deliveredLines: Array.isArray(supplierLedger.deliveredLines) ? supplierLedger.deliveredLines : [],
+    charges,
     generatedAt: toJalaliISO(),
   };
 }
 
 /**
- * خروجی CSV صورت‌حساب تأمین‌کننده (گام ۷)
+ * خروجی CSV صورت‌حساب تأمین‌کننده (گام ۷ و مرحله ۵)
  */
 export function buildSupplierStatementCsv(statement, { canSeePrices = true } = {}) {
   if (!statement) return buildSafeCsvText(['پیام'], [['داده‌ای یافت نشد']]);
   const headers = canSeePrices
-    ? ['بخش', 'تاریخ', 'شرح / کد', 'مبلغ تعهد/قابل پرداخت (تومان)', 'پرداختی (تومان)', 'مانده (تومان)', 'وضعیت / توضیح']
+    ? ['بخش', 'تاریخ', 'شرح / کد', 'مبلغ تعهد/قابل پرداخت (تومان)', 'پرداختی / سهم کسر (تومان)', 'مانده / وضعیت', 'وضعیت / توضیح']
     : ['بخش', 'تاریخ', 'شرح / کد', 'تعداد خط', 'مدارک', 'وضعیت / توضیح'];
 
   const rows = [];
@@ -470,9 +497,18 @@ export function buildSupplierStatementCsv(statement, { canSeePrices = true } = {
       statement.totalDelivered,
       statement.totalPaid,
       statement.dueBalance,
-      `تعهد کلی: ${statement.totalOrdered} · در انتظار تحویل: ${statement.pendingDelivery}`,
+      `تعهد کلی: ${statement.totalOrdered} · در انتظار تحویل: ${statement.pendingDelivery} · دریافتی از تأمین‌کننده: ${statement.totalReceivedFromSupplier || 0} · جمع کسر و جریمه: ${statement.totalSupplierChargesShare || 0} · تعداد کنسلی: ${statement.cancelledOrdersCount || 0}`,
     ]);
     for (const d of statement.deliveries || []) {
+      const stLbl = d.settlementStatus === 'paid'
+        ? 'تسویه‌شده'
+        : d.settlementStatus === 'partial'
+          ? 'تسویه جزئی'
+          : d.settlementStatus === 'returned'
+            ? 'مرجوع به تأمین‌کننده'
+            : d.settlementStatus === 'cancelled'
+              ? 'لغوشده'
+              : 'تسویه‌نشده';
       rows.push([
         'رسید تحویل',
         d.deliveredAt,
@@ -480,7 +516,20 @@ export function buildSupplierStatementCsv(statement, { canSeePrices = true } = {
         d.payableTotal,
         d.paidAmount,
         d.remainingAmount,
-        `${d.settlementStatus === 'paid' ? 'تسویه‌شده' : d.settlementStatus === 'partial' ? 'تسویه جزئی' : 'تسویه‌نشده'}${d.note ? ` · ${d.note}` : ''}`,
+        `${stLbl}${d.note ? ` · ${d.note}` : ''}`,
+      ]);
+    }
+    for (const c of statement.charges || []) {
+      const cStatus = c.status === 'voided' ? 'باطل' : 'ثبت‌شده';
+      const ordTxt = c.orderCode || c.orderId ? ` · سفارش #${c.orderCode || c.orderId}` : '';
+      rows.push([
+        'کسر / جریمه تأمین‌کننده',
+        c.date,
+        `${c.reasonLabel}${ordTxt}`,
+        c.totalCost,
+        c.supplierShare,
+        cStatus,
+        `${c.note || '—'}`,
       ]);
     }
   } else {

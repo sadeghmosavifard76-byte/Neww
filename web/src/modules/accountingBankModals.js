@@ -16,6 +16,8 @@ import {
   Reports,
   Reconcile,
   SupplierDelivery,
+  SUPPLIER_CHARGE_REASONS,
+  SUPPLIER_CHARGE_REASON_LABELS,
   accRepo,
 } from '../core/accountingEngine.js';
 import { saveReceiptPhoto, getReceiptPhoto } from '../services/photoStore.js';
@@ -34,6 +36,8 @@ export const CASH_TXN_SOURCE_LABELS = Object.freeze({
   refund: 'بازپرداخت مرجوعی',
   expense: 'هزینه',
   supplier_payment: 'پرداخت تأمین‌کننده',
+  supplier_refund: 'دریافت وجه از تأمین‌کننده',
+  supplier_charge: 'کسر / جریمه‌ی تأمین‌کننده',
   owner: 'برداشت / آورده مالک',
   transfer: 'انتقال بین حساب‌ها',
   cheque: 'وصول چک',
@@ -290,10 +294,11 @@ export function openSupplierSettlementModal({
           <label for="sv6-sup">تأمین‌کننده *</label>
           <select class="select" id="sv6-sup">
             ${allSups
-              .map(
-                (s) =>
-                  `<option value="${esc(s.id)}" ${s.id === initSupId ? 'selected' : ''}>${esc(s.name)} (قابل تسویه: ${esc(fmtToman(s.dueBalance ?? s.balance ?? 0, masked))})</option>`
-              )
+              .map((s) => {
+                const dBal = s.dueBalance ?? s.balance ?? 0;
+                const dLbl = dBal < 0 ? `طلب ما: ${fmtToman(Math.abs(dBal), masked)}` : `قابل تسویه: ${fmtToman(dBal, masked)}`;
+                return `<option value="${esc(s.id)}" ${s.id === initSupId ? 'selected' : ''}>${esc(s.name)} (${esc(dLbl)})</option>`;
+              })
               .join('')}
           </select>
         </div>
@@ -385,10 +390,10 @@ export function openSupplierSettlementModal({
             <strong class="kpi-value toman-amt ok-text">${esc(fmtToman(s.totalPaid ?? 0, masked))}</strong>
             <span class="kpi-sub">مرجوعی بعد تحویل: ${esc(fmtToman(s.totalReturnedAfterDelivery ?? 0, masked))}</span>
           </div>
-          <div class="kpi-card ${due > 0 ? 'bad-bar' : 'ok-bar'}">
-            <span class="kpi-label">مانده قابل تسویه</span>
-            <strong class="kpi-value toman-amt ${due > 0 ? 'bad-text' : 'ok-text'}">${esc(fmtToman(due, masked))}</strong>
-            <span class="kpi-sub">فقط بخش تحویل‌شده</span>
+          <div class="kpi-card ${due < 0 ? 'info-bar' : due > 0 ? 'bad-bar' : 'ok-bar'}">
+            <span class="kpi-label">${due < 0 ? 'طلب ما از تأمین‌کننده' : 'مانده قابل تسویه'}</span>
+            <strong class="kpi-value toman-amt ${due > 0 ? 'bad-text' : 'ok-text'}">${esc(fmtToman(due < 0 ? Math.abs(due) : due, masked))}</strong>
+            <span class="kpi-sub">${due < 0 ? 'پرداخت بیشتر یا لغو/مرجوعی' : 'فقط بخش تحویل‌شده'}</span>
           </div>
         `;
 
@@ -414,15 +419,18 @@ export function openSupplierSettlementModal({
           }
         } else if (ordUnpaid.length) {
           listEl.innerHTML = ordUnpaid
-            .map(
-              (o) => `<label class="item-check-row toolbar justify-between">
+            .map((o) => {
+              const remOrd = o.remainingAmount ?? o.buy ?? 0;
+              const isPart = (o.paidAmount || 0) > 0;
+              return `<label class="item-check-row toolbar justify-between">
                 <span>
-                  <input type="checkbox" class="sv6-ord-chk" value="${esc(o.orderId)}" data-buy="${esc(o.buy)}" />
+                  <input type="checkbox" class="sv6-ord-chk" value="${esc(o.orderId)}" data-rem="${esc(remOrd)}" data-buy="${esc(o.buy)}" data-line-id="${esc(o.lineId || '')}" />
                   📦 سفارش #${faOrderCode(o.code, o.orderId)} · ${esc(o.product)} (${esc(o.deliveredAt || o.date)})
+                  ${isPart ? `<span class="pill pill-warn">پرداخت جزئی: ${esc(fmtToman(o.paidAmount, masked))}</span>` : ''}
                 </span>
-                <strong class="toman-amt">${esc(fmtToman(o.buy, masked))}</strong>
-              </label>`
-            )
+                <strong class="toman-amt">${esc(fmtToman(remOrd, masked))}</strong>
+              </label>`;
+            })
             .join('');
         } else {
           listEl.innerHTML = '<div class="small muted">رسید تحویل یا خط تحویل‌شده‌ی تسویه‌نشده‌ای برای این تأمین‌کننده وجود ندارد (می‌توانید علی‌الحساب ثبت کنید).</div>';
@@ -441,17 +449,33 @@ export function openSupplierSettlementModal({
           return;
         }
         amtEl.value = String(amt);
-        const fifo = SupplierDelivery.allocateSupplierPaymentFIFO(amt, s?.unpaidDeliveries || []);
-        const pickedIds = new Set(fifo.allocations.map((a) => a.deliveryId));
-        body.querySelectorAll('.sv6-deliv-chk').forEach((chk) => {
-          chk.checked = pickedIds.has(chk.value);
-        });
-        showToast(
-          fifo.allocations.length
-            ? `${faNumber(fifo.allocations.length)} رسید تحویل به‌صورت FIFO انتخاب شد.`
-            : 'رسید تحویل بازی برای تخصیص FIFO وجود نداشت.',
-          'ok'
-        );
+        if ((s?.unpaidDeliveries || []).length) {
+          const fifo = SupplierDelivery.allocateSupplierPaymentFIFO(amt, s.unpaidDeliveries);
+          const pickedIds = new Set(fifo.allocations.map((a) => a.deliveryId));
+          body.querySelectorAll('.sv6-deliv-chk').forEach((chk) => {
+            chk.checked = pickedIds.has(chk.value);
+          });
+          showToast(
+            fifo.allocations.length
+              ? `${faNumber(fifo.allocations.length)} رسید تحویل به‌صورت FIFO انتخاب شد.`
+              : 'رسید تحویل بازی برای تخصیص FIFO وجود نداشت.',
+            'ok'
+          );
+        } else if ((s?.unpaidOrders || []).length) {
+          const fifo = SupplierDelivery.allocateSupplierOrdersFIFO(amt, s.unpaidOrders);
+          const pickedIds = new Set(fifo.allocations.map((a) => a.orderId));
+          body.querySelectorAll('.sv6-ord-chk').forEach((chk) => {
+            chk.checked = pickedIds.has(chk.value);
+          });
+          showToast(
+            fifo.allocations.length
+              ? `${faNumber(fifo.allocations.length)} سفارش تحویل‌شده به‌صورت FIFO انتخاب شد.`
+              : 'سفارش بازی برای تخصیص FIFO وجود نداشت.',
+            'ok'
+          );
+        } else {
+          showToast('رسید تحویل یا سفارش بازی برای تخصیص FIFO وجود نداشت.', 'warn');
+        }
       });
 
       fileEl?.addEventListener('change', async () => {
@@ -494,9 +518,24 @@ export function openSupplierSettlementModal({
             }
           }
         } else if (checkedOrds.length) {
-          allocations = checkedOrds.map((c) => ({ orderId: c.value, amount: Number(c.dataset.buy) || 0 }));
+          let rem = parsed.value;
+          for (const c of checkedOrds) {
+            if (rem <= 0) break;
+            const openAmt = Number(c.dataset.rem ?? c.dataset.buy) || 0;
+            const take = Math.min(rem, openAmt);
+            if (take > 0) {
+              allocations.push({
+                orderId: c.value,
+                ...(c.dataset.lineId ? { lineId: c.dataset.lineId } : {}),
+                amount: take,
+              });
+              rem -= take;
+            }
+          }
         } else if ((s?.unpaidDeliveries || []).length) {
           allocations = SupplierDelivery.allocateSupplierPaymentFIFO(parsed.value, s.unpaidDeliveries).allocations;
+        } else if ((s?.unpaidOrders || []).length) {
+          allocations = SupplierDelivery.allocateSupplierOrdersFIFO(parsed.value, s.unpaidOrders).allocations;
         }
 
         submitting = true;
@@ -528,3 +567,764 @@ export function openSupplierSettlementModal({
   });
 }
 
+/**
+ * مودال «دریافت پول از تأمین‌کننده» (زمانی که مانده منفی و طلب ما از تأمین‌کننده است)
+ */
+export function openSupplierReceiveMoneyModal({
+  supplier,
+  suppliers = [],
+  accData,
+  actor = 'کاربر',
+  masked = false,
+  onDone = null,
+}) {
+  const activeAccounts = (accData?.accounts || []).filter((a) => a && !a.deletedAt && a.active !== false);
+  const allSups = suppliers.length ? suppliers : supplier ? [supplier] : [];
+  if (!allSups.length || !activeAccounts.length) {
+    showToast('تأمین‌کننده یا حساب فعالی برای دریافت وجه یافت نشد.', 'warn');
+    return;
+  }
+  const initSup = supplier || allSups.find((s) => (s.dueBalance ?? s.balance ?? 0) < 0) || allSups[0];
+  const initCredit = Math.max(0, -(initSup?.dueBalance ?? initSup?.balance ?? 0));
+  let uploadedReceiptImageId = '';
+
+  openDialog({
+    title: `📥 دریافت پول از تأمین‌کننده${initSup ? ` · ${initSup.name}` : ''}`,
+    bottomSheet: true,
+    html: `
+      <form id="sup-refund-form" class="view-container gap-sm">
+        <div class="field">
+          <label for="srf-sup">تأمین‌کننده *</label>
+          <select class="select" id="srf-sup">
+            ${allSups
+              .map((s) => {
+                const due = s.dueBalance ?? s.balance ?? 0;
+                const lbl = due < 0 ? `طلب ما: ${fmtToman(Math.abs(due), masked)}` : `مانده: ${fmtToman(due, masked)}`;
+                return `<option value="${esc(s.id)}" ${s.id === initSup.id ? 'selected' : ''}>${esc(s.name)} (${esc(lbl)})</option>`;
+              })
+              .join('')}
+          </select>
+        </div>
+
+        <div id="srf-status" class="panel small"></div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="srf-to">واریز به حساب *</label>
+            <select class="select" id="srf-to">
+              ${activeAccounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="srf-amt">مبلغ دریافتی (تومان) *</label>
+            <input class="input ltr" id="srf-amt" inputmode="numeric" value="${initCredit > 0 ? esc(initCredit) : ''}" required />
+          </div>
+          <div class="field">
+            <label for="srf-date">تاریخ دریافت (شمسی) *</label>
+            <input class="input ltr" id="srf-date" value="${esc(toJalaliISO())}" required />
+          </div>
+          <div class="field">
+            <label for="srf-method">روش دریافت</label>
+            <select class="select" id="srf-method">
+              <option value="کارت‌به‌کارت">کارت‌به‌کارت</option>
+              <option value="شبا / پایا">شبا / پایا</option>
+              <option value="نقد">نقد</option>
+              <option value="چک">چک</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="srf-note">شرح / بابت</label>
+            <input class="input" id="srf-note" placeholder="بازگشت وجه لغو یا مرجوعی از تأمین‌کننده" />
+          </div>
+          <div class="field">
+            <label for="srf-file">تصویر رسید واریز (اختیاری)</label>
+            <input class="input" type="file" id="srf-file" accept="image/jpeg,image/png,image/webp" />
+          </div>
+        </div>
+        <div id="srf-img-status" class="small muted"></div>
+        <div class="field">
+          <label for="srf-rtext">متن رسید بانکی (اختیاری)</label>
+          <textarea class="input" id="srf-rtext" rows="2"></textarea>
+        </div>
+
+        <div class="toolbar justify-end">
+          <button type="submit" class="btn btn-primary">✓ ثبت دریافت پول و کسر از طلب</button>
+        </div>
+      </form>
+    `,
+    onMount(body, close) {
+      const supSel = body.querySelector('#srf-sup');
+      const statusEl = body.querySelector('#srf-status');
+      const amtEl = body.querySelector('#srf-amt');
+      const fileEl = body.querySelector('#srf-file');
+      const imgStatusEl = body.querySelector('#srf-img-status');
+
+      const updateInfo = () => {
+        const s = allSups.find((x) => x.id === supSel.value) || initSup;
+        const due = s?.dueBalance ?? s?.balance ?? 0;
+        if (due < 0) {
+          statusEl.innerHTML = `<span class="ok-text">طلب ما از «${esc(s.name)}»: <strong>${esc(fmtToman(Math.abs(due), masked))}</strong></span>`;
+        } else {
+          statusEl.innerHTML = `<span class="muted">مانده فعلی با «${esc(s.name)}»: <strong>${esc(fmtToman(due, masked))}</strong></span>`;
+        }
+      };
+      updateInfo();
+      supSel?.addEventListener('change', () => {
+        const s = allSups.find((x) => x.id === supSel.value);
+        const due = s?.dueBalance ?? s?.balance ?? 0;
+        if (due < 0) amtEl.value = String(Math.abs(due));
+        updateInfo();
+      });
+
+      fileEl?.addEventListener('change', async () => {
+        const file = fileEl.files?.[0];
+        if (!file) return;
+        imgStatusEl.textContent = 'در حال ذخیره تصویر رسید...';
+        try {
+          const saved = await saveReceiptPhoto(file);
+          uploadedReceiptImageId = saved.id;
+          imgStatusEl.innerHTML = '<span class="ok-text">✓ تصویر رسید ضمیمه شد</span>';
+        } catch (err) {
+          uploadedReceiptImageId = '';
+          imgStatusEl.innerHTML = `<span class="bad-text">${esc(err.message)}</span>`;
+        }
+      });
+
+      let submitting = false;
+      body.querySelector('#sup-refund-form')?.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        if (submitting) return;
+        const parsed = Money.parseToman(amtEl.value);
+        if (!parsed.ok || parsed.value <= 0) {
+          showToast('مبلغ دریافتی باید عدد صحیح مثبت باشد.', 'bad');
+          return;
+        }
+        submitting = true;
+        try {
+          accRepo.addPayment(
+            {
+              kind: 'supplier_refund',
+              supplierId: supSel.value,
+              to: body.querySelector('#srf-to').value,
+              amount: parsed.value,
+              date: body.querySelector('#srf-date').value,
+              method: body.querySelector('#srf-method').value,
+              note: body.querySelector('#srf-note').value || 'دریافت وجه از تأمین‌کننده',
+              receiptImageId: uploadedReceiptImageId,
+              receiptText: body.querySelector('#srf-rtext').value,
+            },
+            actor
+          );
+          showToast('دریافت پول از تأمین‌کننده در حساب ثبت و از طلب کسر شد.', 'ok');
+          close();
+          if (typeof onDone === 'function') onDone();
+        } catch (err) {
+          submitting = false;
+          showToast(err.message, 'bad');
+        }
+      });
+    },
+  });
+}
+
+/**
+ * مودال ثبت «تحویل به انبار شد» (تکی یا گروهی، تحویل جزئی، اختلاف فاکتور و عکس مدارک) — گام ۶
+ * کنترل دسترسی: اگر کاربر مجوز `acc.supplier` نداشته باشد (اپراتور انبار)، مبالغ خرید و فاکتور نمایش داده نمی‌شوند.
+ */
+export function openQuickSupplierDeliveryModal({
+  suppliers = [],
+  defaultSupplierId = '',
+  role,
+  actor = 'کاربر',
+  masked = false,
+  onDone = null,
+}) {
+  if (!suppliers.length) {
+    showToast('هیچ تأمین‌کننده‌ای ثبت نشده است.', 'warn');
+    return;
+  }
+  const canSeePrices = hasPermission(role, 'acc.supplier');
+  const initSupId = suppliers.some((s) => s.id === defaultSupplierId) ? defaultSupplierId : suppliers[0].id;
+  const attachments = [];
+
+  openDialog({
+    title: '📥 ثبت تحویل به انبار (تکی / گروهی)',
+    bottomSheet: true,
+    html: `
+      <form id="sup-deliv-quick-form" class="view-container gap-sm">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="sdq-sup">تأمین‌کننده *</label>
+            <select class="select" id="sdq-sup">
+              ${suppliers.map((s) => `<option value="${esc(s.id)}" ${s.id === initSupId ? 'selected' : ''}>${esc(s.name)} (${faNumber(s.pendingLinesCount || 0)} قلم منتظر)</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="sdq-date">تاریخ تحویل (شمسی) *</label>
+            <input class="input ltr" id="sdq-date" value="${esc(toJalaliISO())}" required />
+          </div>
+          <div class="field">
+            <label for="sdq-mode">روش تحویل</label>
+            <select class="select" id="sdq-mode">
+              <option value="warehouse">تحویل حضوری به انبار</option>
+              <option value="post">ارسال پستی</option>
+              <option value="courier">پیک / اسنپ‌باکس</option>
+              <option value="freight">باربری / تیپاکس</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sdq-track">کد رهگیری / بارنامه (اختیاری)</label>
+            <input class="input ltr" id="sdq-track" placeholder="در صورت وجود" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>انتخاب خطوط در انتظار تحویل (تعداد قابل ویرایش برای تحویل جزئی)</label>
+          <div id="sdq-lines" class="stack mt-1"></div>
+        </div>
+
+        ${
+          canSeePrices
+            ? `<div class="panel" id="sdq-price-box">
+                 <div class="form-grid-2">
+                   <div class="field">
+                     <label for="sdq-inv-amt">مبلغ فاکتور تأمین‌کننده (تومان)</label>
+                     <input class="input ltr" id="sdq-inv-amt" inputmode="numeric" placeholder="خالی = مطابق مبلغ ثبت‌شده" />
+                   </div>
+                   <div class="field">
+                     <label for="sdq-basis">مبنای تسویه در صورت اختلاف فاکتور</label>
+                     <select class="select" id="sdq-basis">
+                       <option value="recorded">قیمت ثبت‌شده در سفارش</option>
+                       <option value="invoice">مبلغ فاکتور تأمین‌کننده</option>
+                     </select>
+                   </div>
+                 </div>
+                 <div id="sdq-var-msg" class="small muted mt-1"></div>
+               </div>`
+            : ''
+        }
+
+        <div class="field">
+          <label>مدارک و عکس‌ها (فاکتور ارسالی، بارنامه، عکس کالا — چندتایی)</label>
+          <div class="form-grid-2">
+            <select class="select" id="sdq-att-kind" aria-label="نوع مدرک">
+              <option value="invoice">فاکتور ارسالی</option>
+              <option value="waybill">بارنامه / رسید ارسال</option>
+              <option value="photo">عکس کالا / بسته</option>
+              <option value="other">سایر مدارک</option>
+            </select>
+            <input class="input" type="file" id="sdq-att-file" accept="image/jpeg,image/png,image/webp" multiple />
+          </div>
+          <div id="sdq-att-list" class="stack mt-1"></div>
+        </div>
+
+        <div class="field">
+          <label for="sdq-note">توضیح / یادداشت کنترل انبار</label>
+          <input class="input" id="sdq-note" placeholder="مثلاً تحویل کامل بدون کسری" />
+        </div>
+
+        <div class="toolbar justify-end">
+          <button type="submit" class="btn btn-primary">✓ ثبت رسید تحویل به انبار</button>
+        </div>
+      </form>
+    `,
+    onMount(body, close) {
+      const supSel = body.querySelector('#sdq-sup');
+      const linesEl = body.querySelector('#sdq-lines');
+      const invAmtEl = body.querySelector('#sdq-inv-amt');
+      const basisEl = body.querySelector('#sdq-basis');
+      const varMsgEl = body.querySelector('#sdq-var-msg');
+      const attKindEl = body.querySelector('#sdq-att-kind');
+      const attFileEl = body.querySelector('#sdq-att-file');
+      const attListEl = body.querySelector('#sdq-att-list');
+
+      const calcSelectedLines = () => {
+        const s = suppliers.find((x) => x.id === supSel.value);
+        const pending = s?.pendingDeliveryLines || [];
+        const picked = [];
+        body.querySelectorAll('.sdq-line-chk:checked').forEach((chk) => {
+          const idx = Number(chk.dataset.idx);
+          const ln = pending[idx];
+          if (!ln) return;
+          const qtyInput = body.querySelector(`.sdq-line-qty[data-idx="${idx}"]`);
+          const qty = Math.max(1, Math.min(ln.pendingQty, Math.trunc(Number(qtyInput?.value) || ln.pendingQty)));
+          picked.push({
+            orderId: ln.orderId,
+            lineId: ln.lineId,
+            name: ln.product,
+            qtyDelivered: qty,
+            unitBuyPrice: ln.unitBuyPrice,
+          });
+        });
+        return picked;
+      };
+
+      const updateVariancePreview = () => {
+        if (!canSeePrices || !varMsgEl) return;
+        const picked = calcSelectedLines();
+        const recTotal = picked.reduce((a, l) => a + l.qtyDelivered * l.unitBuyPrice, 0);
+        const rawInv = invAmtEl?.value?.trim();
+        const invParsed = rawInv ? Money.parseToman(rawInv) : { ok: true, value: recTotal };
+        const invVal = invParsed.ok ? invParsed.value : recTotal;
+        const diff = invVal - recTotal;
+        if (!picked.length) {
+          varMsgEl.textContent = 'حداقل یک قلم را انتخاب کنید.';
+          return;
+        }
+        if (diff === 0) {
+          varMsgEl.innerHTML = `<span class="ok-text">✓ جمع خطوط انتخابی: <strong>${esc(fmtToman(recTotal, masked))}</strong> (بدون اختلاف با فاکتور)</span>`;
+        } else {
+          varMsgEl.innerHTML = `<span class="warn-text">⚠️ اختلاف فاکتور: ثبت‌شده <strong>${esc(fmtToman(recTotal, masked))}</strong> · فاکتور <strong>${esc(fmtToman(invVal, masked))}</strong> (اختلاف: ${esc(fmtToman(diff, masked))}) — تصمیم مبنا در لاگ ممیزی ثبت می‌شود.</span>`;
+        }
+      };
+
+      const renderLines = () => {
+        const s = suppliers.find((x) => x.id === supSel.value);
+        const pending = s?.pendingDeliveryLines || [];
+        if (!pending.length) {
+          linesEl.innerHTML = '<div class="small muted">تمام سفارش‌های این تأمین‌کننده تحویل گرفته شده‌اند.</div>';
+          updateVariancePreview();
+          return;
+        }
+        linesEl.innerHTML = pending
+          .map(
+            (ln, idx) => `<div class="item-check-row toolbar justify-between gap-sm">
+              <label class="checkbox-inline flex-1">
+                <input type="checkbox" class="sdq-line-chk" data-idx="${idx}" checked />
+                <span>#${faOrderCode(ln.code, ln.orderId)} · ${esc(ln.product)} <span class="small muted">(منتظر: ${faNumber(ln.pendingQty)} از ${faNumber(ln.orderedQty)})</span></span>
+              </label>
+              <input type="number" class="input ltr sdq-line-qty" data-idx="${idx}" min="1" max="${ln.pendingQty}" value="${ln.pendingQty}" aria-label="تعداد تحویلی" />
+              ${canSeePrices ? `<span class="small toman-amt">${esc(fmtToman(ln.unitBuyPrice, masked))}</span>` : ''}
+            </div>`
+          )
+          .join('');
+        linesEl.querySelectorAll('.sdq-line-chk, .sdq-line-qty').forEach((el) => {
+          el.addEventListener('change', updateVariancePreview);
+          el.addEventListener('input', updateVariancePreview);
+        });
+        updateVariancePreview();
+      };
+
+      const renderAttachments = () => {
+        if (!attachments.length) {
+          attListEl.innerHTML = '';
+          return;
+        }
+        attListEl.innerHTML = attachments
+          .map(
+            (a, idx) => `<div class="toolbar justify-between small">
+              <span>📎 ${esc(SupplierDelivery.ATTACHMENT_KIND_LABELS[a.kind] || a.kind)} ${a.caption ? `· ${esc(a.caption)}` : ''}</span>
+              <button type="button" class="btn btn-sm" data-rm-att="${idx}">حذف</button>
+            </div>`
+          )
+          .join('');
+        attListEl.querySelectorAll('[data-rm-att]').forEach((b) => {
+          b.addEventListener('click', () => {
+            attachments.splice(Number(b.dataset.rmAtt), 1);
+            renderAttachments();
+          });
+        });
+      };
+
+      renderLines();
+      supSel?.addEventListener('change', renderLines);
+      invAmtEl?.addEventListener('input', updateVariancePreview);
+      basisEl?.addEventListener('change', updateVariancePreview);
+
+      attFileEl?.addEventListener('change', async () => {
+        const files = Array.from(attFileEl.files || []);
+        for (const f of files) {
+          try {
+            const saved = await saveReceiptPhoto(f);
+            attachments.push({
+              kind: attKindEl?.value || 'photo',
+              imageId: saved.id,
+              caption: f.name.slice(0, 60),
+            });
+          } catch (err) {
+            showToast(err.message, 'bad');
+          }
+        }
+        attFileEl.value = '';
+        renderAttachments();
+      });
+
+      let submitting = false;
+      body.querySelector('#sup-deliv-quick-form')?.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        if (submitting) return;
+        const picked = calcSelectedLines();
+        if (!picked.length) {
+          showToast('حداقل یک خط برای تحویل انتخاب کنید.', 'bad');
+          return;
+        }
+        const recTotal = picked.reduce((a, l) => a + l.qtyDelivered * l.unitBuyPrice, 0);
+        submitting = true;
+        try {
+          accRepo.saveSupplierDelivery(
+            {
+              supplierId: supSel.value,
+              deliveredAt: body.querySelector('#sdq-date').value,
+              mode: body.querySelector('#sdq-mode').value,
+              trackingCode: body.querySelector('#sdq-track').value,
+              lines: picked,
+              invoiceAmount: canSeePrices && invAmtEl?.value?.trim() ? invAmtEl.value : recTotal,
+              invoiceVarianceBasis: canSeePrices && basisEl ? basisEl.value : 'recorded',
+              attachments,
+              note: body.querySelector('#sdq-note').value,
+              checkedBy: actor,
+            },
+            { actor }
+          );
+          showToast('رسید تحویل به انبار ثبت شد و مبلغ بخش تحویل‌شده قابل تسویه گردید.', 'ok');
+          close();
+          if (typeof onDone === 'function') onDone();
+        } catch (err) {
+          submitting = false;
+          showToast(err.message, 'bad');
+        }
+      });
+    },
+  });
+}
+
+/**
+ * مودال ثبت یا ویرایش هزینه و جریمه‌ی تأمین‌کننده (`supplierCharges`) — مرحله ۵
+ * - پشتیبانی از کل هزینه (از جمله صفر برای جریمه خالص)، سهم تأمین‌کننده با دکمه‌های هیچ/نصف/همه
+ * - هشدار تکراری روی سفارش و لینک مستقیم به مورد قبلی بدون دوباره‌شماری سود و وجه نقد
+ */
+export function openSupplierChargeModal({
+  supplier = null,
+  suppliers = [],
+  orders = [],
+  accData = null,
+  defaultOrderId = '',
+  defaultOrderCode = '',
+  defaultReason = 'shipping',
+  defaultTotalCost = '',
+  existingCharge = null,
+  actor = 'کاربر',
+  masked = false,
+  onDone = null,
+} = {}) {
+  const curAcc = accData || accRepo.getData();
+  const activeAccounts = (curAcc?.accounts || []).filter((a) => a && !a.deletedAt && a.active !== false);
+  const allSups = suppliers.length
+    ? suppliers
+    : supplier
+      ? [supplier]
+      : (curAcc?.suppliers || []).filter((s) => s && !s.deletedAt);
+  if (!allSups.length) {
+    showToast('ابتدا یک تأمین‌کننده ثبت کنید.', 'warn');
+    return;
+  }
+
+  let editing = existingCharge || null;
+  const initSupId = editing?.supplierId || supplier?.id || allSups[0].id;
+  const initOrdId = editing?.orderId || defaultOrderId || '';
+  const initOrdCode = editing?.orderCode || defaultOrderCode || '';
+  const initReason = SUPPLIER_CHARGE_REASONS.includes(editing?.reason)
+    ? editing.reason
+    : SUPPLIER_CHARGE_REASONS.includes(defaultReason)
+      ? defaultReason
+      : 'shipping';
+  const initTotalCost = editing ? String(editing.totalCost ?? 0) : String(defaultTotalCost || 0);
+  const initShareMode = editing?.shareMode || 'all';
+  const initShare = editing ? String(editing.supplierShare ?? 0) : String(defaultTotalCost || 0);
+  const initDate = editing?.date || toJalaliISO();
+  const initAccId = editing?.payFromAccountId || activeAccounts[0]?.id || '';
+  let uploadedReceiptImageId = editing?.receiptImageId || '';
+
+  const supOrders = (orders || [])
+    .filter((o) => o && !o.archived)
+    .slice(0, 250);
+
+  openDialog({
+    title: editing ? '⚠️ ویرایش کسر / جریمه‌ی تأمین‌کننده' : '⚠️ کسر / جریمه از تأمین‌کننده',
+    bottomSheet: true,
+    html: `
+      <form id="sup-charge-form" class="view-container gap-sm">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="sch-sup">تأمین‌کننده *</label>
+            <select class="select" id="sch-sup">
+              ${allSups.map((s) => `<option value="${esc(s.id)}" ${s.id === initSupId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="sch-reason">نوع هزینه / جریمه *</label>
+            <select class="select" id="sch-reason">
+              ${SUPPLIER_CHARGE_REASONS.map((r) => `<option value="${esc(r)}" ${r === initReason ? 'selected' : ''}>${esc(SUPPLIER_CHARGE_REASON_LABELS[r] || r)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="sch-order">سفارش مرتبط (اختیاری)</label>
+            ${
+              initOrdId && !supOrders.some((o) => o.id === initOrdId)
+                ? `<input class="input" id="sch-order-lbl" value="#${esc(initOrdCode || initOrdId)}" readonly />
+                   <input type="hidden" id="sch-order" value="${esc(initOrdId)}" />`
+                : `<select class="select" id="sch-order">
+                     <option value="">— بدون سفارش مشخص —</option>
+                     ${
+                       initOrdId && !supOrders.some((o) => o.id === initOrdId)
+                         ? `<option value="${esc(initOrdId)}" selected>#${esc(initOrdCode || initOrdId)}</option>`
+                         : ''
+                     }
+                     ${supOrders
+                       .map((o) => {
+                         const oCode = String(o.oc || o.code || o.id);
+                         return `<option value="${esc(o.id)}" data-code="${esc(oCode)}" ${o.id === initOrdId ? 'selected' : ''}>#${esc(oCode)} · ${esc(o.customerName || '')} (${esc(o.product || '')})</option>`;
+                       })
+                       .join('')}
+                   </select>`
+            }
+          </div>
+          <div class="field">
+            <label for="sch-date">تاریخ (شمسی) *</label>
+            <input class="input ltr" id="sch-date" value="${esc(initDate)}" required />
+          </div>
+        </div>
+
+        <div id="sch-dup-warn" class="panel small" hidden></div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="sch-total">کل هزینه پرداختی فروشگاه (تومان — می‌تواند ۰ باشد)</label>
+            <input class="input ltr" id="sch-total" inputmode="numeric" value="${esc(initTotalCost)}" required />
+          </div>
+          <div class="field">
+            <label>سهم تأمین‌کننده (کسر از بدهی او)</label>
+            <div class="toolbar gap-xs">
+              <button type="button" class="btn btn-sm ${initShareMode === 'none' ? 'btn-primary' : ''}" data-sch-mode="none">هیچ (۰)</button>
+              <button type="button" class="btn btn-sm ${initShareMode === 'half' ? 'btn-primary' : ''}" data-sch-mode="half">نصف (۵۰٪)</button>
+              <button type="button" class="btn btn-sm ${initShareMode === 'all' ? 'btn-primary' : ''}" data-sch-mode="all">همه (۱۰۰٪)</button>
+              <button type="button" class="btn btn-sm ${initShareMode === 'custom' ? 'btn-primary' : ''}" data-sch-mode="custom">دلخواه</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="sch-share">مبلغ سهم تأمین‌کننده (تومان) *</label>
+            <input class="input ltr" id="sch-share" inputmode="numeric" value="${esc(initShare)}" required />
+          </div>
+          <div class="field" id="sch-acc-wrap">
+            <label for="sch-acc">حساب پرداخت هزینه (وقتی کل هزینه > ۰)</label>
+            <select class="select" id="sch-acc">
+              ${activeAccounts.map((a) => `<option value="${esc(a.id)}" ${a.id === initAccId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div id="sch-impact-box" class="panel small"></div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="sch-note">توضیح</label>
+            <input class="input" id="sch-note" value="${esc(editing?.note || '')}" placeholder="مثلاً جریمه تأخیر ۴ روزه یا هزینه ارسال مجدد" />
+          </div>
+          <div class="field">
+            <label for="sch-file">عکس مدرک / فیش (اختیاری)</label>
+            <input class="input" type="file" id="sch-file" accept="image/jpeg,image/png,image/webp" />
+          </div>
+        </div>
+        <div id="sch-img-status" class="small muted">${uploadedReceiptImageId ? '<span class="ok-text">✓ عکس مدرک ثبت شده است</span>' : ''}</div>
+
+        <div class="toolbar justify-between">
+          ${
+            editing && editing.status !== 'voided'
+              ? '<button type="button" class="btn btn-sm btn-danger" id="sch-void-btn">🚫 ابطال این مورد</button>'
+              : '<span></span>'
+          }
+          <button type="submit" class="btn btn-primary">${editing ? 'ذخیره تغییرات' : '✓ ثبت کسر / جریمه'}</button>
+        </div>
+      </form>
+    `,
+    onMount(body, close) {
+      const supSel = body.querySelector('#sch-sup');
+      const reasonSel = body.querySelector('#sch-reason');
+      const orderEl = body.querySelector('#sch-order');
+      const totalInp = body.querySelector('#sch-total');
+      const shareInp = body.querySelector('#sch-share');
+      const accSel = body.querySelector('#sch-acc');
+      const accWrap = body.querySelector('#sch-acc-wrap');
+      const dupBox = body.querySelector('#sch-dup-warn');
+      const impactBox = body.querySelector('#sch-impact-box');
+      const fileEl = body.querySelector('#sch-file');
+      const imgStatusEl = body.querySelector('#sch-img-status');
+      let shareMode = initShareMode;
+      let allowDuplicate = false;
+
+      const setShareMode = (mode) => {
+        shareMode = mode;
+        body.querySelectorAll('[data-sch-mode]').forEach((b) => {
+          b.classList.toggle('btn-primary', b.dataset.schMode === mode);
+        });
+        const totP = Money.parseToman(totalInp.value);
+        const tot = totP.ok ? Math.max(0, totP.value) : 0;
+        if (mode === 'none') shareInp.value = '0';
+        else if (mode === 'half') shareInp.value = String(Math.round(tot / 2));
+        else if (mode === 'all') shareInp.value = String(tot);
+        updateImpact();
+      };
+
+      const updateImpact = () => {
+        const totP = Money.parseToman(totalInp.value);
+        const shP = Money.parseToman(shareInp.value);
+        const tot = totP.ok ? Math.max(0, totP.value) : 0;
+        const sh = shP.ok ? Math.max(0, shP.value) : 0;
+        const profitDelta = sh - tot;
+        if (accWrap) accWrap.hidden = tot <= 0;
+        if (!impactBox) return;
+        impactBox.innerHTML = `
+          <div class="toolbar justify-between">
+            <span>کسر از بدهی تأمین‌کننده: <strong class="toman-amt ok-text">${esc(fmtToman(sh, masked))}</strong></span>
+            <span>اثر روی سود فروشگاه: <strong class="toman-amt ${profitDelta >= 0 ? 'ok-text' : 'bad-text'}">${profitDelta > 0 ? '+' : ''}${esc(fmtToman(profitDelta, masked))}</strong></span>
+          </div>
+          <div class="small muted mt-1">${tot > 0 ? 'یک‌بار خروج وجه از حساب انتخابی ثبت می‌شود (بدون دوباره‌شماری).' : 'بدون خروج وجه نقدی از حساب‌های ما (کسر مستقیم از حساب تأمین‌کننده).'}</div>
+        `;
+      };
+
+      const checkDup = () => {
+        if (!dupBox) return;
+        if (editing) {
+          dupBox.hidden = true;
+          return;
+        }
+        const oid = orderEl?.value || '';
+        const dup = oid
+          ? accRepo.findDuplicateSupplierCharge({
+              supplierId: supSel?.value || '',
+              orderId: oid,
+              reason: reasonSel?.value || '',
+            })
+          : null;
+        if (!dup) {
+          dupBox.hidden = true;
+          dupBox.innerHTML = '';
+          return;
+        }
+        dupBox.hidden = false;
+        dupBox.innerHTML = `
+          <div class="warn-text">⚠️ این هزینه قبلاً برای این سفارش ثبت شده است (${esc(dup.date)} · سهم تأمین‌کننده: <strong>${esc(fmtToman(dup.supplierShare, masked))}</strong>).</div>
+          <div class="toolbar gap-xs mt-1">
+            <button type="button" class="btn btn-sm btn-gold" id="sch-open-existing">✏️ باز کردن مورد قبلی</button>
+            <label class="checkbox-inline small">
+              <input type="checkbox" id="sch-allow-dup" ${allowDuplicate ? 'checked' : ''} />
+              <span>مورد جدیدی است، با این حال ثبت شود</span>
+            </label>
+          </div>
+        `;
+        dupBox.querySelector('#sch-open-existing')?.addEventListener('click', () => {
+          openSupplierChargeModal({
+            supplier,
+            suppliers: allSups,
+            orders,
+            accData: accRepo.getData(),
+            existingCharge: dup,
+            actor,
+            masked,
+            onDone,
+          });
+        });
+        dupBox.querySelector('#sch-allow-dup')?.addEventListener('change', (ev) => {
+          allowDuplicate = Boolean(ev.target.checked);
+        });
+      };
+
+      body.querySelectorAll('[data-sch-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => setShareMode(btn.dataset.schMode));
+      });
+      totalInp?.addEventListener('input', () => {
+        if (shareMode !== 'custom') setShareMode(shareMode);
+        else updateImpact();
+      });
+      shareInp?.addEventListener('input', () => {
+        shareMode = 'custom';
+        body.querySelectorAll('[data-sch-mode]').forEach((b) => {
+          b.classList.toggle('btn-primary', b.dataset.schMode === 'custom');
+        });
+        updateImpact();
+      });
+      supSel?.addEventListener('change', checkDup);
+      reasonSel?.addEventListener('change', checkDup);
+      orderEl?.addEventListener('change', checkDup);
+
+      fileEl?.addEventListener('change', async () => {
+        const file = fileEl.files?.[0];
+        if (!file) return;
+        imgStatusEl.textContent = 'در حال ذخیره تصویر مدرک...';
+        try {
+          const saved = await saveReceiptPhoto(file);
+          uploadedReceiptImageId = saved.id;
+          imgStatusEl.innerHTML = '<span class="ok-text">✓ تصویر مدرک ضمیمه شد</span>';
+        } catch (err) {
+          imgStatusEl.innerHTML = `<span class="bad-text">${esc(err.message)}</span>`;
+        }
+      });
+
+      body.querySelector('#sch-void-btn')?.addEventListener('click', () => {
+        if (!editing) return;
+        try {
+          accRepo.voidSupplierCharge(editing.id, { reason: 'ابطال توسط کاربر', actor });
+          showToast('کسر/جریمه باطل شد و در صورت خروج وجه به حساب برگشت.', 'ok');
+          close();
+          if (typeof onDone === 'function') onDone();
+        } catch (err) {
+          showToast(err.message, 'bad');
+        }
+      });
+
+      updateImpact();
+      checkDup();
+
+      let submitting = false;
+      body.querySelector('#sup-charge-form')?.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        if (submitting) return;
+        const oid = orderEl?.value || '';
+        const selectedOpt = orderEl?.tagName === 'SELECT' ? orderEl.selectedOptions?.[0] : null;
+        const oCode = selectedOpt?.dataset?.code || initOrdCode || '';
+        const supObj = allSups.find((s) => s.id === supSel.value);
+        submitting = true;
+        try {
+          accRepo.saveSupplierCharge(
+            {
+              ...(editing ? { id: editing.id } : {}),
+              supplierId: supSel.value,
+              supplierName: supObj?.name || '',
+              orderId: oid,
+              orderCode: oCode,
+              reason: reasonSel.value,
+              totalCost: totalInp.value,
+              shareMode,
+              supplierShare: shareInp.value,
+              payFromAccountId: accSel?.value || '',
+              date: body.querySelector('#sch-date').value,
+              note: body.querySelector('#sch-note').value,
+              receiptImageId: uploadedReceiptImageId,
+            },
+            {
+              expectedVersion: editing?.version ?? null,
+              allowDuplicate,
+              actor,
+            }
+          );
+          showToast(editing ? 'کسر/جریمه‌ی تأمین‌کننده به‌روزرسانی شد.' : 'کسر/جریمه‌ی تأمین‌کننده ثبت شد.', 'ok');
+          close();
+          if (typeof onDone === 'function') onDone();
+        } catch (err) {
+          submitting = false;
+          if (err?.code === 'DUPLICATE_SUPPLIER_CHARGE') checkDup();
+          showToast(err.message, 'bad');
+        }
+      });
+    },
+  });
+}

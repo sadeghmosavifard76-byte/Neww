@@ -61,6 +61,7 @@ export const V6_ARRAY_ENTITY_KEYS = Object.freeze([
   'supplierDeliveries',
   'supplierPurchases',
   'supplierDispatches',
+  'supplierCharges',
   'discountBatches',
   'reminders',
   'delegations',
@@ -74,12 +75,35 @@ export const CASH_TXN_SOURCE_TYPES = Object.freeze([
   'refund',
   'expense',
   'supplier_payment',
+  'supplier_refund',
+  'supplier_charge',
   'owner',
   'transfer',
   'cheque',
   'manual',
   'discount_refund',
 ]);
+
+export const SUPPLIER_CHARGE_REASONS = Object.freeze([
+  'cancellation',
+  'shipping',
+  'return_fee',
+  'delay_fine',
+  'damaged_wrong',
+  'other',
+]);
+
+export const SUPPLIER_CHARGE_REASON_LABELS = Object.freeze({
+  cancellation: 'کنسلی سفارش',
+  shipping: 'هزینه‌ی ارسال',
+  return_fee: 'هزینه‌ی برگشت',
+  delay_fine: 'جریمه‌ی تأخیر',
+  damaged_wrong: 'کالای خراب / اشتباه',
+  other: 'سایر',
+});
+
+export const SUPPLIER_CHARGE_SHARE_MODES = Object.freeze(['none', 'half', 'all', 'custom']);
+export const SUPPLIER_CHARGE_STATUSES = Object.freeze(['recorded', 'voided']);
 
 export const SETTLE_CYCLES = Object.freeze(['weekly', 'monthly', 'both']);
 export const MATCH_STATUSES = Object.freeze([
@@ -290,6 +314,62 @@ export function validateStrictBp(raw, { fieldLabel = 'نرخ کارمزد' } = {
     return { ok: false, error: `${fieldLabel} باید بین ۰ تا ۱۰۰۰۰ بیس‌پوینت (۰ تا ۱۰۰٪) باشد.` };
   }
   return { ok: true, value: num };
+}
+
+/** اعتبارسنجی سخت‌گیرانه‌ی هزینه/جریمه‌ی تأمین‌کننده (عدد صحیح تومان) */
+export function validateSupplierChargeV6(input) {
+  const supplierId = cleanText(input?.supplierId || '', 80);
+  if (!supplierId) return { ok: false, error: 'انتخاب تأمین‌کننده الزامی است.' };
+
+  const reason = SUPPLIER_CHARGE_REASONS.includes(input?.reason) ? input.reason : 'other';
+  const parsedDate = parseJalaliV6(input?.date || toJalaliISO());
+  if (!parsedDate) return { ok: false, error: 'تاریخ معتبر شمسی وارد کنید (مثال: 1404/02/15).' };
+
+  const totalCostCheck = validateStrictIntToman(input?.totalCost ?? 0, {
+    allowZero: true,
+    allowNegative: false,
+    fieldLabel: 'کل هزینه',
+  });
+  if (!totalCostCheck.ok) return { ok: false, error: totalCostCheck.error };
+
+  const shareMode = SUPPLIER_CHARGE_SHARE_MODES.includes(input?.shareMode) ? input.shareMode : 'custom';
+  let supplierShareVal = input?.supplierShare;
+  if (shareMode === 'none') supplierShareVal = 0;
+  else if (shareMode === 'all') supplierShareVal = totalCostCheck.value;
+  else if (shareMode === 'half') supplierShareVal = Math.round(totalCostCheck.value / 2);
+
+  const shareCheck = validateStrictIntToman(supplierShareVal ?? 0, {
+    allowZero: true,
+    allowNegative: false,
+    fieldLabel: 'سهم تأمین‌کننده',
+  });
+  if (!shareCheck.ok) return { ok: false, error: shareCheck.error };
+
+  if (totalCostCheck.value === 0 && shareCheck.value === 0) {
+    return { ok: false, error: 'حداقل یکی از «کل هزینه» یا «سهم تأمین‌کننده» باید بزرگ‌تر از صفر باشد.' };
+  }
+
+  const payFromAccountId = totalCostCheck.value > 0 ? cleanText(input?.payFromAccountId || '', 60) : '';
+  const status = input?.status === 'voided' ? 'voided' : 'recorded';
+
+  return {
+    ok: true,
+    value: {
+      supplierId,
+      supplierName: cleanText(input?.supplierName || '', 80),
+      orderId: cleanText(input?.orderId || '', 80),
+      orderCode: cleanText(input?.orderCode || '', 40),
+      reason,
+      totalCost: totalCostCheck.value,
+      shareMode,
+      supplierShare: shareCheck.value,
+      payFromAccountId,
+      date: parsedDate.iso,
+      note: cleanText(input?.note || '', 260),
+      receiptImageId: cleanText(input?.receiptImageId || '', 120),
+      status,
+    },
+  };
 }
 
 /* ============================================================================
@@ -904,6 +984,25 @@ export function migrateAccData(raw, { orders = null, omMap = null, defaultSettin
   const supplierDeliveries = ensureEntityList(src.supplierDeliveries);
   const supplierPurchases = ensureEntityList(src.supplierPurchases);
   const supplierDispatches = ensureEntityList(src.supplierDispatches);
+  const supplierCharges = ensureEntityList(src.supplierCharges).map((ch) => ({
+    ...ch,
+    supplierId: cleanText(ch.supplierId || '', 80),
+    supplierName: cleanText(ch.supplierName || '', 80),
+    orderId: cleanText(ch.orderId || '', 80),
+    orderCode: cleanText(ch.orderCode || '', 40),
+    reason: SUPPLIER_CHARGE_REASONS.includes(ch.reason) ? ch.reason : 'other',
+    totalCost: Math.max(0, Math.round(Number(ch.totalCost || 0))),
+    shareMode: SUPPLIER_CHARGE_SHARE_MODES.includes(ch.shareMode) ? ch.shareMode : 'custom',
+    supplierShare: Math.max(0, Math.round(Number(ch.supplierShare || 0))),
+    payFromAccountId: cleanText(ch.payFromAccountId || '', 60),
+    date: cleanText(ch.date || toJalaliISO(), 20),
+    note: cleanText(ch.note || '', 260),
+    receiptImageId: cleanText(ch.receiptImageId || '', 120),
+    status: ch.status === 'voided' ? 'voided' : 'recorded',
+    voidReason: cleanText(ch.voidReason || '', 200),
+    voidedAt: ch.voidedAt ?? null,
+    voidedBy: cleanText(ch.voidedBy || '', 60),
+  }));
   const discountBatches = ensureEntityList(src.discountBatches);
   const reminders = ensureEntityList(src.reminders);
   const delegations = ensureEntityList(src.delegations).map((d) => ({
@@ -1026,6 +1125,23 @@ export function migrateAccData(raw, { orders = null, omMap = null, defaultSettin
         note: pNote || 'آورده مالک',
         receiptImageId: '',
         receiptText: '',
+        status: 'confirmed',
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        updatedBy: actor,
+        deletedAt: null,
+      }).list;
+    } else if (p.kind === 'supplier_refund') {
+      cashTxns = upsertIdempotentCashTxn(cashTxns, {
+        accountId: cleanText(p.to || defaultBankId, 60),
+        direction: 'in',
+        amount: amt,
+        date: pDate,
+        source: { type: 'supplier_refund', id: p.id },
+        note: pNote || 'دریافت پول / بازگشت وجه از تأمین‌کننده',
+        receiptImageId: cleanText(p.receiptImageId || '', 120),
+        receiptText: cleanText(p.receiptText || '', 500),
         status: 'confirmed',
         version: 1,
         createdAt: now,
@@ -1222,6 +1338,7 @@ export function migrateAccData(raw, { orders = null, omMap = null, defaultSettin
     supplierDeliveries,
     supplierPurchases,
     supplierDispatches,
+    supplierCharges,
     discountBatches,
     reminders,
     delegations,

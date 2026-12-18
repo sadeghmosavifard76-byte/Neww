@@ -176,12 +176,38 @@ button {
   }
 }
 
+/* سه‌بعدی ظریف و کنترل سه‌حالته حرکت: کامل (full) / ملایم (mild) / خاموش (off) */
+[data-motion3d-effective="mild"] .hero-banner::after,
+[data-motion3d-effective="mild"] .brand-splash-logo,
+[data-motion3d-effective="mild"] .hc-dial-fab,
+[data-motion3d-effective="mild"] .quick-dial-fab,
+[data-motion3d-effective="mild"] .bnav-item.active .bnav-ic {
+  animation: none !important;
+}
+
+[data-motion3d-effective="mild"] *,
+[data-motion3d-effective="mild"] *::before,
+[data-motion3d-effective="mild"] *::after {
+  transition-duration: 120ms !important;
+}
+
+[data-motion3d-effective="mild"] .btn:hover,
+[data-motion3d-effective="mild"] .order-card:hover,
+[data-motion3d-effective="mild"] .kpi-card:hover,
+[data-motion3d-effective="mild"] .brand-badge:hover {
+  transform: none !important;
+}
+
 [data-motion3d="off"] *,
 [data-motion3d="off"] *::before,
-[data-motion3d="off"] *::after {
+[data-motion3d="off"] *::after,
+[data-motion3d-effective="off"] *,
+[data-motion3d-effective="off"] *::before,
+[data-motion3d-effective="off"] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,0 +1,547 @@
+/**
+ * کارت مشترک اپراتور («مشتری و تماس» + «پروفایل مشتری»)
+ *
+ * نمایش اطلاعات ضروری در یک نگاه:
+ * - شماره تماس + کپی سریع، برچسب دلیل تماس، برچسب منبع (مثلاً ورودی از تلفنچی)
+ * - آخرین سفارش و وضعیت ارسال، مانده، سطح باشگاه، سلیقه، تولد، آخرین تماس، وعده‌های باز
+ * - دکمه‌های یکپارچه: تماس · واتساپ · پیامک · ارسال وضعیت سفارش · ثبت نتیجه (پاسخ داد / جواب نداد / بعداً / ناموفق) · ثبت وعده · پروفایل
+ */
+
+import { esc, cleanText, uid } from '../core/security.js';
+import {
+  faNumber,
+  formatToman,
+  displayJalali,
+  toJalaliISO,
+} from '../core/jalali.js';
+import {
+  crmRepo,
+  toCanonicalPhone,
+  formatDisplayPhone,
+  addDaysToJalali,
+  daysBetweenJalali,
+  DEFAULT_PROMISE_HOURS,
+  PROMISE_TYPES,
+  PROMISE_CHANNELS,
+  isPromiseOverdue,
+  isPromiseDueToday,
+  addCustomerPromise,
+  completeCustomerPromise,
+  snoozeCustomerPromise,
+  markQueueCustomerHandled,
+} from '../core/crmEngine.js';
+import { ORDER_STATUSES } from '../core/store.js';
+import { renderTierBadgeButton } from '../core/tiers.js';
+import { openDialog, showToast } from './feedback.js';
+import { contactActionsHtml } from './contactActions.js';
+
+export const QUICK_OUTCOMES = Object.freeze([
+  { key: 'answered', label: '✓ پاسخ داد', result: 'پاسخ داده شد', missed: false, followUpDone: true, cls: 'is-ok' },
+  { key: 'no_answer', label: '📵 جواب نداد', result: 'بی‌پاسخ', missed: true, followUpDone: false, cls: 'is-bad' },
+  { key: 'later', label: '⏳ بعداً', result: 'نیاز به پیگیری', missed: false, followUpDone: false, cls: 'is-warn' },
+  { key: 'failed', label: '✕ ناموفق', result: 'ناموفق / انصراف', missed: false, followUpDone: true, cls: 'is-muted' },
+]);
+
+const VIA_BADGE_MAP = Object.freeze({
+  telefonchy: { label: '📞 ورودی از تلفنچی', cls: 'via-badge via-telefonchy' },
+  support_chat: { label: '💬 چت پشتیبانی', cls: 'via-badge via-support' },
+  orders: { label: '🛍️ سفارش', cls: 'via-badge via-orders' },
+  crm: { label: '🗂️ CRM', cls: 'via-badge via-crm' },
+});
+
+function formatShipStatusLabel(order) {
+  if (!order) return 'ثبت‌نشده';
+  if (order.om?.cancelled || order.status === 'cancelled') return 'کنسل‌شده';
+  if (order.parcel?.barcode || order.barcode) {
+    return `ارسال‌شده (${order.parcel?.barcode || order.barcode})`;
+  }
+  return ORDER_STATUSES[order.status]?.label || 'در حال آماده‌سازی';
+}
+
+function formatDueCountdown(pr, nowMs = Date.now()) {
+  if (!pr || !pr.dueAt) return '';
+  const diffMin = Math.round((Number(pr.dueAt) - nowMs) / 60000);
+  if (diffMin < 0) {
+    const absH = Math.ceil(Math.abs(diffMin) / 60);
+    return absH >= 24
+      ? `${faNumber(Math.ceil(absH / 24))} روز تأخیر`
+      : `${faNumber(absH)} ساعت تأخیر`;
+  }
+  const hrs = Math.max(1, Math.round(diffMin / 60));
+  return hrs >= 24 ? `${faNumber(Math.round(hrs / 24))} روز مانده` : `${faNumber(hrs)} ساعت مانده`;
+}
+
+export function buildOrderStatusPresetText(profile) {
+  const name = profile?.name || 'مشتری عزیز';
+  const latest = profile?.orders?.[0] || null;
+  if (!latest) {
+    return `سلام ${name} عزیز 🌹\nاز تیم امپراطور چرم مزاحم می‌شویم. برای پیگیری سفارش یا مشاوره پاسخگوی شما هستیم.`;
+  }
+  const code = latest.stableCode || latest.code || '';
+  const barcode = latest.parcel?.barcode || latest.barcode || '';
+  if (barcode) {
+    return `سلام ${name} عزیز 🌹\nسفارش #${faNumber(code)} (${latest.product || 'محصول چرم'}) ارسال شد.\nکد رهگیری مرسوله: ${barcode}\nسپاس از خرید شما از امپراطور چرم`;
+  }
+  const statusLabel = formatShipStatusLabel(latest);
+  return `سلام ${name} عزیز 🌹\nسفارش #${faNumber(code)} (${latest.product || 'محصول چرم'}) در وضعیت «${statusLabel}» قرار دارد و پس از آماده شدن ارسال اطلاع‌رسانی می‌کنیم.`;
+}
+
+export function openOrderStatusMessage(ctx, profile) {
+  const latest = profile?.orders?.[0] || null;
+  const phone = profile?.displayPhone || formatDisplayPhone(profile?.phone || '');
+  const name = profile?.name || 'مشتری';
+  if (!ctx?.actions?.openMessageCenter) {
+    showToast('مرکز ارسال پیام در دسترس نیست.', 'warn');
+    return;
+  }
+  if (latest) {
+    const barcode = latest.parcel?.barcode || latest.barcode || '';
+    ctx.actions.openMessageCenter({
+      order: latest,
+      phone,
+      name,
+      templateId: barcode ? 'tpl_barcode' : 'tpl_waiting',
+      extraContext: {
+        status: formatShipStatusLabel(latest),
+      },
+    });
+    return;
+  }
+  ctx.actions.openMessageCenter({
+    phone,
+    name,
+    templateId: 'tpl_waiting',
+    extraContext: {
+      product: profile?.taste?.favProduct || 'سفارش شما',
+      status: 'در حال بررسی',
+    },
+  });
+}
+
+export function openPromiseModal(ctx, { phone, name = '', channel = 'phone', onSaved } = {}) {
+  const canon = toCanonicalPhone(phone);
+  if (!canon) {
+    showToast('شماره تماس معتبر نیست.', 'warn');
+    return;
+  }
+  const actor = ctx?.store?.getState?.()?.settings?.operatorName || 'اپراتور';
+  openDialog({
+    title: `🤝 ثبت وعده به مشتری · ${name || formatDisplayPhone(canon)}`,
+    bottomSheet: true,
+    html: `
+      <form id="op-promise-form" class="stack">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="prm-type">نوع وعده</label>
+            <select class="select" id="prm-type">
+              ${Object.entries(PROMISE_TYPES)
+                .map(([k, lbl]) => `<option value="${esc(k)}">${esc(lbl)}</option>`)
+                .join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="prm-channel">کانال پیگیری</label>
+            <select class="select" id="prm-channel">
+              ${Object.entries(PROMISE_CHANNELS)
+                .map(([k, lbl]) => `<option value="${esc(k)}" ${k === channel ? 'selected' : ''}>${esc(lbl)}</option>`)
+                .join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="prm-due">مهلت انجام</label>
+            <select class="select" id="prm-due">
+              <option value="2">۲ ساعت آینده</option>
+              <option value="6">۶ ساعت آینده</option>
+              <option value="${DEFAULT_PROMISE_HOURS}" selected>۲۴ ساعت آینده (پیش‌فرض)</option>
+              <option value="48">۴۸ ساعت آینده</option>
+              <option value="72">۳ روز آینده</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="prm-phone">مشتری</label>
+            <input class="input ltr" id="prm-phone" readonly value="${esc(formatDisplayPhone(canon))}" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="prm-text">شرح وعده *</label>
+          <input class="input" id="prm-text" required placeholder="مثلاً تماس مجدد برای سایز و ارسال کد رهگیری" />
+        </div>
+        <div class="toolbar justify-end">
+          <button type="button" class="btn" id="prm-cancel">انصراف</button>
+          <button type="submit" class="btn btn-primary">✓ ثبت وعده</button>
+        </div>
+      </form>
+    `,
+    onMount(body, close) {
+      let submitting = false;
+      body.querySelector('#prm-cancel')?.addEventListener('click', close);
+      body.querySelector('#op-promise-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (submitting) return;
+        const text = cleanText(body.querySelector('#prm-text')?.value, 220);
+        if (!text) {
+          showToast('شرح وعده را وارد کنید.', 'bad');
+          body.querySelector('#prm-text')?.focus();
+          return;
+        }
+        submitting = true;
+        const prType = body.querySelector('#prm-type')?.value || 'callback';
+        const prChannel = body.querySelector('#prm-channel')?.value || 'phone';
+        const dueHours = Number(body.querySelector('#prm-due')?.value) || DEFAULT_PROMISE_HOURS;
+
+        const saved = addCustomerPromise({
+          customerId: canon,
+          channel: prChannel,
+          type: prType,
+          text,
+          dueHours,
+          byUser: actor,
+        });
+        if (!saved) {
+          submitting = false;
+          showToast('ثبت وعده انجام نشد.', 'bad');
+          return;
+        }
+        crmRepo.mutate((d) => {
+          crmRepo.ensureCustomerCode(canon);
+          if (name && !d.cx[canon]?.name) {
+            d.cx[canon] = { ...(d.cx[canon] || { expenses: [], del: false }), name: cleanText(name, 80) };
+          }
+        });
+        ctx?.store?.update?.(() => {}, `ثبت وعده به مشتری (${name || formatDisplayPhone(canon)}): ${text}`);
+        close();
+        showToast('وعده پیگیری ثبت شد.', 'ok');
+        if (typeof onSaved === 'function') onSaved(saved);
+      });
+    },
+  });
+}
+
+export function handleQuickCallOutcome(
+  ctx,
+  { phone, name = '', outcome = 'answered', topic = 'پیگیری سفارش و ارسال', onDone } = {}
+) {
+  const canon = toCanonicalPhone(phone);
+  if (!canon) return false;
+  const meta = QUICK_OUTCOMES.find((o) => o.key === outcome) || QUICK_OUTCOMES[0];
+  const now = new Date();
+  const today = toJalaliISO(now);
+  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const state = ctx?.store?.getState?.() || {};
+  const actor = state.settings?.operatorName || 'اپراتور';
+  const displayName = cleanText(name, 80) || 'مشتری';
+
+  ctx?.store?.update?.((s) => {
+    s.calls.unshift({
+      id: uid('call'),
+      date: today,
+      time: timeStr,
+      ts: now.getTime(),
+      direction: 'outbound',
+      operator: actor,
+      customerName: displayName,
+      phone: formatDisplayPhone(canon),
+      topic: cleanText(topic, 80) || 'پیگیری سفارش و ارسال',
+      result: meta.result,
+      durationSec: meta.key === 'answered' ? 60 : 0,
+      followUpDate: meta.key === 'later' ? addDaysToJalali(today, 1) : '',
+      followUpDone: meta.followUpDone,
+      missed: meta.missed,
+      summary: `ثبت سریع نتیجه: ${meta.result}`,
+    });
+  }, `ثبت سریع تماس (${meta.result}) برای ${displayName}`);
+
+  crmRepo.mutate((d) => {
+    crmRepo.ensureCustomerCode(canon);
+    for (const r of d.rem || []) {
+      if (r && !r.done && toCanonicalPhone(r.phone) === canon) {
+        const diff = daysBetweenJalali(r.date, today);
+        if (meta.key === 'later') {
+          r.date = addDaysToJalali(today, 1);
+        } else if (diff !== null && diff >= 0) {
+          r.done = true;
+        }
+      }
+    }
+    const nowMs = now.getTime();
+    for (const pr of d.promises || []) {
+      if (!pr || pr.doneAt) continue;
+      if (toCanonicalPhone(pr.customerId) !== canon) continue;
+      if (meta.key === 'later') {
+        const base = Math.max(nowMs, Number(pr.dueAt) || nowMs);
+        pr.dueAt = base + DEFAULT_PROMISE_HOURS * 3600 * 1000;
+      } else if (meta.key === 'answered' || meta.key === 'failed') {
+        pr.doneAt = nowMs;
+        pr.completedBy = actor;
+      }
+    }
+  });
+
+  markQueueCustomerHandled(canon, { outcome: meta.key, byUser: actor, todayIso: today });
+  showToast(`نتیجه «${meta.result}» ثبت و مورد از صف امروز برداشته شد.`, 'ok');
+  if (typeof onDone === 'function') onDone({ phone: canon, outcome: meta.key });
+  return true;
+}
+
+export function renderOpenPromisesHtml(promises = [], { canManage = true, nowMs = Date.now(), compact = false } = {}) {
+  const open = (promises || []).filter((pr) => pr && !pr.doneAt);
+  if (!open.length) return '';
+  const shown = compact ? open.slice(0, 2) : open;
+  return `
+    <div class="op-promises-list stack gap-xs">
+      ${shown
+        .map((pr) => {
+          const overdue = isPromiseOverdue(pr, nowMs);
+          const todayDue = !overdue && isPromiseDueToday(pr, nowMs);
+          const cls = overdue ? 'promise-card promise-overdue' : todayDue ? 'promise-card promise-today' : 'promise-card';
+          const chLabel = PROMISE_CHANNELS[pr.channel] || pr.channel || 'تلفن';
+          const typeLabel = PROMISE_TYPES[pr.type] || 'وعده';
+          return `
+            <div class="${cls}" data-promise-id="${esc(pr.id)}">
+              <div class="toolbar justify-between gap-xs">
+                <div class="small min-w-0">
+                  <strong>${overdue ? '🔴 موعدرسیده:' : '🤝'} ${esc(typeLabel)} (${esc(chLabel)})</strong>
+                  <span>— ${esc(pr.text || 'پیگیری مشتری')}</span>
+                </div>
+                <span class="pill ${overdue ? 'pill-bad' : todayDue ? 'pill-warn' : 'pill-info'}">
+                  ${esc(formatDueCountdown(pr, nowMs))}
+                </span>
+              </div>
+              ${
+                canManage
+                  ? `<div class="toolbar gap-xs mt-1">
+                      <button type="button" class="btn btn-xs btn-primary" data-prm-complete="${esc(pr.id)}">✓ انجام شد</button>
+                      <button type="button" class="btn btn-xs" data-prm-snooze="${esc(pr.id)}">⏳ +۲۴ ساعت</button>
+                    </div>`
+                  : ''
+              }
+            </div>
+          `;
+        })
+        .join('')}
+      ${compact && open.length > 2 ? `<span class="small muted">+${faNumber(open.length - 2)} وعده‌ی باز دیگر</span>` : ''}
+    </div>
+  `;
+}
+
+/**
+ * رندر کارت اپراتور مشترک (در «صف من» و داخل «پروفایل مشتری»)
+ */
+export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
+  const isQueueItem = Boolean(itemOrProfile && ('primaryReason' in itemOrProfile || 'reasonKeys' in itemOrProfile));
+  const p = isQueueItem ? itemOrProfile.profile : itemOrProfile;
+  const q = isQueueItem ? itemOrProfile : null;
+
+  const phone = q?.phone || p?.phone || '';
+  const displayPhone = q?.displayPhone || p?.displayPhone || formatDisplayPhone(phone);
+  const name = q?.name || p?.name || 'مخاطب';
+  const primary = q?.primaryReason || null;
+  const extraReasons = (q?.reasons || []).slice(1, 4);
+  const vias = Array.isArray(q?.vias) ? q.vias : [];
+  const openPromises = p?.openPromises || [];
+  const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
+  const hasOverduePromise = Boolean(q?.hasOverduePromise || openPromises.some((pr) => isPromiseOverdue(pr, nowMs)));
+
+  const canCreateCall = opts.canCreateCall !== false;
+  const canMessage = opts.canMessage !== false;
+  const hideProfileBtn = Boolean(opts.hideProfileBtn);
+  const compactMode = Boolean(opts.compactMode);
+
+  const latestOrder = p?.orders?.[0] || null;
+  const shipText = formatShipStatusLabel(latestOrder);
+  const tasteSummary = [p?.taste?.favProduct, p?.taste?.color, p?.taste?.budget].filter(Boolean).join(' · ');
+  const bdayText = p?.birthday?.mmdd
+    ? p.daysToBirthday === 0
+      ? `امروز 🎂 (${p.birthday.mmdd})`
+      : p.daysToBirthday !== null && p.daysToBirthday <= 30
+        ? `${faNumber(p.daysToBirthday)} روز دیگر (${p.birthday.mmdd})`
+        : p.birthday.mmdd
+    : 'ثبت‌نشده';
+  const lastCall = p?.callsStats?.lastCall || null;
+  const lastCallText = lastCall
+    ? `${displayJalali(lastCall.date)}${lastCall.result ? ` (${lastCall.result})` : ''}`
+    : p?.callsStats?.total
+      ? `${faNumber(p.callsStats.total)} تماس`
+      : 'ثبت‌نشده';
+
+  const cardTone = hasOverduePromise
+    ? 'is-overdue-card'
+    : primary?.tone === 'bad'
+      ? 'is-bad'
+      : primary?.tone === 'warn'
+        ? 'is-warn'
+        : primary?.tone === 'gold'
+          ? 'is-gold'
+          : 'is-info';
+
+  return `
+    <article class="op-card ${cardTone}" data-op-phone="${esc(phone)}">
+      <div class="op-card-head">
+        <div class="op-card-ident min-w-0">
+          <div class="toolbar gap-xs">
+            <strong class="op-card-name">${esc(name)}</strong>
+            ${p?.code ? `<span class="u-code-pill">#${faNumber(p.code)}</span>` : ''}
+            ${p ? renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, customerName: name }) : ''}
+          </div>
+          <div class="toolbar gap-xs small muted">
+            <span class="ltr mono">${esc(displayPhone)}</span>
+            <button type="button" class="oc-mini-btn" data-copy="${esc(displayPhone)}" data-copy-label="تلفن" aria-label="کپی شماره" title="کپی شماره">📋</button>
+            ${p?.city ? `<span>· 📍 ${esc(p.city)}</span>` : ''}
+          </div>
+        </div>
+        <div class="op-card-badges toolbar gap-xs">
+          ${vias
+            .map((v) => {
+              const vm = VIA_BADGE_MAP[v];
+              return vm ? `<span class="${esc(vm.cls)}">${esc(vm.label)}</span>` : '';
+            })
+            .join('')}
+          ${primary ? `<span class="pill pill-${esc(primary.tone)}">${esc(primary.label)}</span>` : ''}
+        </div>
+      </div>
+
+      ${primary?.text ? `<div class="op-reason-line small"><strong>علت پیگیری:</strong> ${esc(primary.text)}</div>` : ''}
+      ${
+        extraReasons.length
+          ? `<div class="toolbar gap-xs">
+              ${extraReasons.map((r) => `<span class="pill pill-${esc(r.tone)}">${esc(r.label)}</span>`).join('')}
+            </div>`
+          : ''
+      }
+
+      ${
+        !compactMode
+          ? `<div class="op-facts-grid small">
+              <div class="op-fact">
+                <span class="muted">🛍️ آخرین سفارش و ارسال:</span>
+                <strong>${latestOrder ? `#${faNumber(latestOrder.stableCode)} ${esc(latestOrder.product)} · ${esc(shipText)}` : 'بدون سفارش'}</strong>
+              </div>
+              <div class="op-fact">
+                <span class="muted">💳 مانده حساب:</span>
+                <strong class="${(p?.totalRemaining || 0) > 0 ? 'text-bad' : 'text-ok'}">${(p?.totalRemaining || 0) > 0 ? formatToman(p.totalRemaining) : 'تسویه'}</strong>
+              </div>
+              <div class="op-fact">
+                <span class="muted">🎨 سلیقه:</span>
+                <strong>${esc(tasteSummary || 'ثبت‌نشده')}</strong>
+              </div>
+              <div class="op-fact">
+                <span class="muted">🎂 تولد / 📞 آخرین تماس:</span>
+                <strong>${esc(bdayText)} · ${esc(lastCallText)}</strong>
+              </div>
+            </div>`
+          : ''
+      }
+
+      ${renderOpenPromisesHtml(openPromises, { canManage: canCreateCall, nowMs, compact: !hideProfileBtn })}
+
+      <div class="op-card-actions stack gap-xs">
+        <div class="toolbar gap-xs">
+          ${contactActionsHtml({ phone: displayPhone, name, canMessage, compact: false, primaryCall: true })}
+          ${
+            canMessage
+              ? `<button type="button" class="btn btn-sm" data-op-order-msg="${esc(phone)}" data-op-name="${esc(name)}">📦 وضعیت سفارش</button>`
+              : ''
+          }
+          ${
+            canCreateCall
+              ? `<button type="button" class="btn btn-sm btn-gold" data-op-promise="${esc(phone)}" data-op-name="${esc(name)}">🤝 ثبت وعده</button>`
+              : ''
+          }
+          ${
+            !hideProfileBtn
+              ? `<button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(phone)}">👤 پروفایل</button>`
+              : ''
+          }
+        </div>
+        ${
+          canCreateCall
+            ? `<div class="op-quick-outcomes" role="group" aria-label="ثبت سریع نتیجه تماس">
+                <span class="small muted">نتیجه سریع:</span>
+                ${QUICK_OUTCOMES.map(
+                  (o) => `<button type="button" class="btn btn-xs op-outcome-btn ${esc(o.cls)}" data-op-outcome="${esc(o.key)}" data-op-phone="${esc(phone)}" data-op-name="${esc(name)}" data-op-topic="${esc(primary?.suggestedTopic || 'پیگیری سفارش و ارسال')}">${esc(o.label)}</button>`
+                ).join('')}
+              </div>`
+            : ''
+        }
+      </div>
+    </article>
+  `;
+}
+
+export function bindOperatorCardEvents(container, ctx, { profilesByPhone = new Map(), onChanged, onRowRemoved } = {}) {
+  if (!container || container.dataset.opBound === '1') return;
+  container.dataset.opBound = '1';
+
+  container.addEventListener('click', (e) => {
+    const outBtn = e.target instanceof Element ? e.target.closest('[data-op-outcome]') : null;
+    if (outBtn) {
+      e.stopPropagation();
+      const phone = outBtn.dataset.opPhone;
+      const outcome = outBtn.dataset.opOutcome;
+      const name = outBtn.dataset.opName || '';
+      const topic = outBtn.dataset.opTopic || 'پیگیری سفارش و ارسال';
+      handleQuickCallOutcome(ctx, {
+        phone,
+        name,
+        outcome,
+        topic,
+        onDone: () => {
+          const card = outBtn.closest('[data-op-phone], tr[data-op-row]');
+          card?.remove();
+          if (typeof onRowRemoved === 'function') onRowRemoved(phone, outcome);
+          else if (typeof onChanged === 'function') onChanged();
+        },
+      });
+      return;
+    }
+
+    const prmBtn = e.target instanceof Element ? e.target.closest('[data-op-promise]') : null;
+    if (prmBtn) {
+      e.stopPropagation();
+      openPromiseModal(ctx, {
+        phone: prmBtn.dataset.opPromise,
+        name: prmBtn.dataset.opName || '',
+        onSaved: () => {
+          if (typeof onChanged === 'function') onChanged();
+        },
+      });
+      return;
+    }
+
+    const ordMsgBtn = e.target instanceof Element ? e.target.closest('[data-op-order-msg]') : null;
+    if (ordMsgBtn) {
+      e.stopPropagation();
+      const phone = toCanonicalPhone(ordMsgBtn.dataset.opOrderMsg) || ordMsgBtn.dataset.opOrderMsg;
+      const prof = profilesByPhone.get(phone) || {
+        phone,
+        displayPhone: formatDisplayPhone(phone),
+        name: ordMsgBtn.dataset.opName || 'مشتری',
+        orders: [],
+      };
+      openOrderStatusMessage(ctx, prof);
+      return;
+    }
+
+    const donePrmBtn = e.target instanceof Element ? e.target.closest('[data-prm-complete]') : null;
+    if (donePrmBtn) {
+      e.stopPropagation();
+      const id = donePrmBtn.dataset.prmComplete;
+      const actor = ctx?.store?.getState?.()?.settings?.operatorName || 'اپراتور';
+      if (completeCustomerPromise(id, { byUser: actor })) {
+        showToast('وعده انجام‌شده ثبت شد.', 'ok');
+        if (typeof onChanged === 'function') onChanged();
+      }
+      return;
+    }
+
+    const snzPrmBtn = e.target instanceof Element ? e.target.closest('[data-prm-snooze]') : null;
+    if (snzPrmBtn) {
+      e.stopPropagation();
+      const id = snzPrmBtn.dataset.prmSnooze;
+      if (snoozeCustomerPromise(id, DEFAULT_PROMISE_HOURS)) {
+        showToast('موعد وعده ۲۴ ساعت به تعویق افتاد.', 'info');
+        if (typeof onChanged === 'function') onChanged();
+      }
+    }
+  });
+}

@@ -5,6 +5,7 @@
 import { esc } from '../core/security.js';
 
 export function showToast(message, tone = 'default', durationMs = 3200) {
+  if (typeof document === 'undefined') return;
   const stack = document.getElementById('toast-stack');
   if (!stack) return;
   const el = document.createElement('div');

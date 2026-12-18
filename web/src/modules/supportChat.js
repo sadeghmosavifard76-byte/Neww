@@ -44,24 +44,26 @@ function formatMsgTime(ts) {
   }
 }
 
-export function openSupportChatModal(ctx = null) {
+export function mountSupportChatInto(
+  bodyEl,
+  ctx = null,
+  { close = () => {}, embedded = false, onStatsChange = null, initialView = '' } = {}
+) {
   const roleCheck = ctx?.store?.getRoleState?.();
   if (roleCheck && !hasPermission(roleCheck, 'chat.use')) {
-    openDialog({
-      title: '🎧 پشتیبانی مشتری‌ها',
-      html: '<div class="empty-state"><strong>🔒 دسترسی به پشتیبانی محدود است</strong><p class="small muted">نقش فعلی شما مجوز مشاهده چت پشتیبانی را ندارد.</p></div>',
-    });
-    return;
+    bodyEl.innerHTML =
+      '<div class="empty-state"><strong>🔒 دسترسی به پشتیبانی محدود است</strong><p class="small muted">نقش فعلی شما مجوز مشاهده چت پشتیبانی را ندارد.</p></div>';
+    return () => {};
   }
   const SUP_PAGE_SIZE = 50;
   const initialThreads = store.getState().supportChat?.threads || [];
   let activeThreadId = initialThreads[0]?.id || '';
-  let mobileView = initialThreads.length ? 'list' : 'chat'; // 'list' | 'chat' | 'new'
+  let mobileView = initialView || (initialThreads.length ? 'list' : 'chat'); // 'list' | 'chat' | 'new'
   let filterStatus = 'all'; // 'all' | 'open' | 'resolved'
   let threadsLimit = SUP_PAGE_SIZE;
   let msgLimit = SUP_PAGE_SIZE;
 
-  const renderModal = (bodyEl, close) => {
+  const renderModal = (hostEl, closeFn) => {
     const state = store.getState();
     const threads = state.supportChat?.threads || [];
     if (!threads.some((t) => t.id === activeThreadId)) {
@@ -71,6 +73,7 @@ export function openSupportChatModal(ctx = null) {
 
     const openCount = threads.filter((t) => !t.resolved).length;
     const totalMessages = threads.reduce((acc, t) => acc + (t.messages?.length || 0), 0);
+    onStatsChange?.({ openCount, totalMessages });
 
     const visibleThreads = threads.filter((t) => {
       if (filterStatus === 'open') return !t.resolved;
@@ -93,6 +96,7 @@ export function openSupportChatModal(ctx = null) {
             <button type="button" class="fs-pill-btn ${filterStatus === 'all' ? 'active' : ''}" data-sup-flt="all">همه (${faNumber(threads.length)})</button>
             <button type="button" class="fs-pill-btn ${filterStatus === 'open' ? 'active' : ''}" data-sup-flt="open">باز (${faNumber(openCount)})</button>
             <button type="button" class="fs-pill-btn ${filterStatus === 'resolved' ? 'active' : ''}" data-sup-flt="resolved">حل‌شده (${faNumber(threads.length - openCount)})</button>
+            ${embedded ? '<button type="button" class="fs-pill-btn is-gold-pill" id="sup-new-thread">＋ جدید</button>' : ''}
           </div>
         </div>
         <div class="fs-thread-scroll">
@@ -280,8 +284,9 @@ export function openSupportChatModal(ctx = null) {
       `;
     }
 
-    bodyEl.innerHTML = `
-      <div class="fs-chat-shell">
+    const headerHtml = embedded
+      ? ''
+      : `
         <header class="fs-chat-header">
           <div class="fs-chat-brand">
             <span class="fs-chat-icon"><img src="./assets/emperor-logo.webp" srcset="./assets/emperor-logo-192.webp 192w, ./assets/emperor-logo-512.webp 512w" sizes="38px" alt="لوگوی امپراطور چرم" class="fs-chat-logo" width="38" height="38" decoding="async" /></span>
@@ -297,6 +302,11 @@ export function openSupportChatModal(ctx = null) {
             <button type="button" class="fs-hdr-close" id="sup-close-fs" aria-label="بستن پشتیبانی">✕</button>
           </div>
         </header>
+      `;
+
+    hostEl.innerHTML = `
+      <div class="fs-chat-shell ${embedded ? 'is-embedded' : ''}">
+        ${headerHtml}
         <div class="fs-chat-body">
           ${listHtml}
           ${mainPaneHtml}
@@ -304,57 +314,57 @@ export function openSupportChatModal(ctx = null) {
       </div>
     `;
 
-    const feedEl = bodyEl.querySelector('#sup-feed');
+    const feedEl = hostEl.querySelector('#sup-feed');
     if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
 
-    bodyEl.querySelector('#sup-close-fs')?.addEventListener('click', close);
+    hostEl.querySelector('#sup-close-fs')?.addEventListener('click', closeFn);
 
-    bodyEl.querySelector('#sup-threads-more')?.addEventListener('click', () => {
+    hostEl.querySelector('#sup-threads-more')?.addEventListener('click', () => {
       threadsLimit += SUP_PAGE_SIZE;
-      renderModal(bodyEl, close);
+      renderModal(hostEl, closeFn);
     });
 
-    bodyEl.querySelector('#sup-msg-more')?.addEventListener('click', () => {
+    hostEl.querySelector('#sup-msg-more')?.addEventListener('click', () => {
       msgLimit += SUP_PAGE_SIZE;
-      renderModal(bodyEl, close);
+      renderModal(hostEl, closeFn);
     });
 
-    bodyEl.querySelectorAll('[data-sup-flt]').forEach((btn) => {
+    hostEl.querySelectorAll('[data-sup-flt]').forEach((btn) => {
       btn.addEventListener('click', () => {
         filterStatus = btn.dataset.supFlt;
         threadsLimit = SUP_PAGE_SIZE;
-        renderModal(bodyEl, close);
+        renderModal(hostEl, closeFn);
       });
     });
 
-    bodyEl.querySelectorAll('[data-sup-thread]').forEach((btn) => {
+    hostEl.querySelectorAll('[data-sup-thread]').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeThreadId = btn.dataset.supThread;
         mobileView = 'chat';
         msgLimit = SUP_PAGE_SIZE;
-        renderModal(bodyEl, close);
+        renderModal(hostEl, closeFn);
       });
     });
 
-    bodyEl.querySelector('#sup-back-list')?.addEventListener('click', () => {
+    hostEl.querySelector('#sup-back-list')?.addEventListener('click', () => {
       mobileView = 'list';
-      renderModal(bodyEl, close);
+      renderModal(hostEl, closeFn);
     });
 
-    bodyEl.querySelector('#sup-new-thread')?.addEventListener('click', () => {
+    hostEl.querySelector('#sup-new-thread')?.addEventListener('click', () => {
       mobileView = 'new';
-      renderModal(bodyEl, close);
+      renderModal(hostEl, closeFn);
     });
 
     const cancelNew = () => {
       mobileView = activeThreadId ? 'chat' : 'list';
-      renderModal(bodyEl, close);
+      renderModal(hostEl, closeFn);
     };
-    bodyEl.querySelector('#sup-cancel-new')?.addEventListener('click', cancelNew);
-    bodyEl.querySelector('#sup-cancel-new-2')?.addEventListener('click', cancelNew);
+    hostEl.querySelector('#sup-cancel-new')?.addEventListener('click', cancelNew);
+    hostEl.querySelector('#sup-cancel-new-2')?.addEventListener('click', cancelNew);
 
     let supSubmitting = false;
-    bodyEl.querySelector('#sup-create-form')?.addEventListener('submit', (e) => {
+    hostEl.querySelector('#sup-create-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       if (supSubmitting) return;
       const fd = new FormData(e.target);
@@ -387,26 +397,26 @@ export function openSupportChatModal(ctx = null) {
       showToast('گفتگوی پشتیبانی ایجاد شد.', 'ok');
       activeThreadId = id;
       mobileView = 'chat';
-      renderModal(bodyEl, close);
+      renderModal(hostEl, closeFn);
     });
 
-    bodyEl.querySelector('#sup-open-profile')?.addEventListener('click', () => {
+    hostEl.querySelector('#sup-open-profile')?.addEventListener('click', () => {
       if (current?.phone) ctx?.actions?.openCustomerProfile?.(current.phone);
     });
 
-    bodyEl.querySelector('#sup-toggle-resolved')?.addEventListener('click', () => {
+    hostEl.querySelector('#sup-toggle-resolved')?.addEventListener('click', () => {
       if (!current) return;
       store.update((s) => {
         const t = s.supportChat.threads.find((x) => x.id === current.id);
         if (t) t.resolved = !t.resolved;
       });
-      renderModal(bodyEl, close);
+      renderModal(hostEl, closeFn);
     });
 
-    bodyEl.querySelectorAll('[data-sup-quick]').forEach((btn) => {
+    hostEl.querySelectorAll('[data-sup-quick]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const reply = SMART_REPLIES[Number(btn.dataset.supQuick)];
-        const input = bodyEl.querySelector('#sup-input');
+        const input = hostEl.querySelector('#sup-input');
         if (reply && input) {
           input.value = reply.text;
           input.focus();
@@ -414,10 +424,10 @@ export function openSupportChatModal(ctx = null) {
       });
     });
 
-    bodyEl.querySelectorAll('[data-sup-insert-order]').forEach((btn) => {
+    hostEl.querySelectorAll('[data-sup-insert-order]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const o = relatedOrders.find((x) => x.id === btn.dataset.supInsertOrder);
-        const input = bodyEl.querySelector('#sup-input');
+        const input = hostEl.querySelector('#sup-input');
         if (!o || !input) return;
         const customCarriers = store.getState()?.settings?.carriers;
         const cId = resolveOrderCarrierId(o);
@@ -431,8 +441,8 @@ export function openSupportChatModal(ctx = null) {
       });
     });
 
-    bodyEl.querySelector('#sup-log-customer')?.addEventListener('click', () => {
-      const input = bodyEl.querySelector('#sup-input');
+    hostEl.querySelector('#sup-log-customer')?.addEventListener('click', () => {
+      const input = hostEl.querySelector('#sup-input');
       const text = cleanText(input?.value, 800);
       if (!text || !current) {
         showToast('ابتدا متن پیام مشتری را در کادر پایین بنویسید.', 'warn');
@@ -446,11 +456,11 @@ export function openSupportChatModal(ctx = null) {
           t.updatedAt = Date.now();
         }
       });
-      renderModal(bodyEl, close);
+      renderModal(hostEl, closeFn);
     });
 
-    bodyEl.querySelector('#sup-send-wa')?.addEventListener('click', async () => {
-      const text = cleanText(bodyEl.querySelector('#sup-input')?.value, 800);
+    hostEl.querySelector('#sup-send-wa')?.addEventListener('click', async () => {
+      const text = cleanText(hostEl.querySelector('#sup-input')?.value, 800);
       if (!current?.phone) return;
       if (text) await copyToClipboard(text);
       const url = buildMessengerUrl('whatsapp', current.phone, text || 'سلام از پشتیبانی امپراطور چرم 🌹');
@@ -460,15 +470,15 @@ export function openSupportChatModal(ctx = null) {
       }
     });
 
-    const inputEl = bodyEl.querySelector('#sup-input');
+    const inputEl = hostEl.querySelector('#sup-input');
     inputEl?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        bodyEl.querySelector('#sup-send-form')?.requestSubmit();
+        hostEl.querySelector('#sup-send-form')?.requestSubmit();
       }
     });
 
-    bodyEl.querySelector('#sup-send-form')?.addEventListener('submit', (e) => {
+    hostEl.querySelector('#sup-send-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const text = cleanText(inputEl?.value, 800);
       if (!text || !current) return;
@@ -488,16 +498,36 @@ export function openSupportChatModal(ctx = null) {
       if (store.getState().settings.alerts?.sound !== false) {
         playNotificationChime('chat');
       }
-      renderModal(bodyEl, close);
-      bodyEl.querySelector('#sup-input')?.focus();
+      renderModal(hostEl, closeFn);
+      hostEl.querySelector('#sup-input')?.focus();
     });
   };
+
+  renderModal(bodyEl, close);
+  return {
+    openNewThread: () => {
+      mobileView = 'new';
+      renderModal(bodyEl, close);
+    },
+    refresh: () => renderModal(bodyEl, close),
+  };
+}
+
+export function openSupportChatModal(ctx = null) {
+  const roleCheck = ctx?.store?.getRoleState?.();
+  if (roleCheck && !hasPermission(roleCheck, 'chat.use')) {
+    openDialog({
+      title: '🎧 پشتیبانی مشتری‌ها',
+      html: '<div class="empty-state"><strong>🔒 دسترسی به پشتیبانی محدود است</strong><p class="small muted">نقش فعلی شما مجوز مشاهده چت پشتیبانی را ندارد.</p></div>',
+    });
+    return;
+  }
 
   openDialog({
     title: 'چت پشتیبانی مشتریان',
     html: '',
     fullScreen: true,
     hideDefaultHeader: true,
-    onMount: (bodyEl, close) => renderModal(bodyEl, close),
+    onMount: (bodyEl, close) => mountSupportChatInto(bodyEl, ctx, { close, embedded: false }),
   });
 }

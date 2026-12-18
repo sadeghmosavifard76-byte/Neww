@@ -50,7 +50,7 @@
   width: 44px;
   height: 44px;
   border-radius: 13px;
-  background: radial-gradient(circle at 30% 25%, #241014, #090706);
+  background: radial-gradient(circle at 30% 25%, var(--leather-deep), #090706);
   border: 1.5px solid color-mix(in srgb, var(--gold) 74%, transparent);
   color: var(--gold);
   display: grid;
@@ -61,11 +61,11 @@
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.3),
     0 6px 16px rgba(0, 0, 0, 0.34);
-  transition: transform 0.22s var(--ease-lux), box-shadow 0.22s ease;
+  transition: transform 0.22s var(--ease-lux), opacity 0.22s ease;
 }
 
 .brand-badge:hover {
-  transform: perspective(400px) rotateY(-8deg) scale(1.04);
+  transform: perspective(400px) rotateY(-6deg) scale(1.03);
 }
 
 .brand-logo-img {
@@ -145,21 +145,21 @@
 
 .topbar .conn-pill:hover {
   background: rgba(255, 252, 248, 0.20);
-  border-color: rgba(197, 161, 91, 0.6);
+  border-color: color-mix(in srgb, var(--gold) 65%, transparent);
 }
 
 .topbar .btn-primary {
-  background: linear-gradient(135deg, #c5a15b, #d8ba7c);
+  background: linear-gradient(135deg, var(--gold), var(--gold-bright));
   border-color: rgba(255, 252, 248, 0.35);
-  color: #2a0d14;
+  color: var(--ink-on-gold, #27180e);
   font-weight: 800;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.20);
 }
 
 .topbar .btn-primary:hover {
-  background: linear-gradient(135deg, #d5b36d, #e4ca90);
+  background: linear-gradient(135deg, var(--gold-bright), color-mix(in srgb, var(--gold-bright) 84%, #fff));
   border-color: var(--warm-white);
-  color: #2a0d14;
+  color: var(--ink-on-gold, #27180e);
 }
 
 /* User Account Menu (ناحیه کاربری) */
@@ -174,13 +174,13 @@
   min-height: 38px;
   padding: 4px 10px 4px 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid rgba(197, 161, 91, 0.45);
+  border: 1px solid color-mix(in srgb, var(--gold) 48%, transparent);
   background: rgba(255, 252, 248, 0.13);
   color: var(--warm-white);
   font-size: 0.79rem;
   font-weight: 700;
   backdrop-filter: blur(8px);
-  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+  transition: transform var(--dur-fast) ease, opacity var(--dur-fast) ease;
 }
 
 .user-menu-btn:hover {
@@ -192,8 +192,8 @@
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--gold), #e2c588);
-  color: #2a0d14;
+  background: linear-gradient(135deg, var(--gold), var(--gold-bright));
+  color: var(--ink-on-gold, #27180e);
   font-size: 0.78rem;
   font-weight: 800;
   display: grid;
@@ -799,7 +799,7 @@ body.hc-edge-left .main-content {
     border: 1.5px solid color-mix(in srgb, var(--gold) 62%, transparent);
     box-shadow:
       inset 0 1.5px 1px rgba(255, 255, 255, 0.24),
-      0 3px 0 #1f0208,
+      0 3px 0 var(--leather-deep),
       0 5px 12px rgba(0, 0, 0, 0.34);
   }
   .topbar .icon-btn .badge-dot {
@@ -828,7 +828,7 @@ body.hc-edge-left .main-content {
     border: 1.5px solid color-mix(in srgb, var(--gold) 54%, transparent);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.22),
-      0 3px 0 #1f0208,
+      0 3px 0 var(--leather-deep),
       0 5px 12px rgba(0, 0, 0, 0.30);
   }
   .user-menu-btn {
@@ -909,7 +909,16 @@ body.hc-edge-left .main-content {
     box-shadow:
       inset 0 1.5px 0 rgba(255, 255, 255, 0.24),
       0 -10px 30px color-mix(in srgb, var(--burgundy) 32%, rgba(0, 0, 0, 0.42));
-    padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px));
+    padding: 7px 8px calc(7px + env(safe-area-inset-bottom, 0px));
+  }
+  .bottom-nav[data-bnav-cols="4"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .bottom-nav[data-bnav-cols="5"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .bottom-nav[data-bnav-cols="6"] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
   .bnav-item {
     position: relative;
@@ -1104,11 +1113,11 @@ body.hc-edge-left .main-content {
 
 @media (max-width: 600px) {
   .topbar {
-    min-height: calc(46px + env(safe-area-inset-top, 0px));
+    min-height: calc(44px + env(safe-area-inset-top, 0px));
     padding: calc(1px + env(safe-area-inset-top, 0px)) 8px 1px;
     border-bottom-width: 1px;
-    border-bottom-left-radius: 18px;
-    border-bottom-right-radius: 18px;
+    border-bottom-left-radius: 14px;
+    border-bottom-right-radius: 14px;
     gap: 6px;
   }
   .topbar-start {
@@ -1117,19 +1126,19 @@ body.hc-edge-left .main-content {
     flex: 1 1 auto;
   }
   .brand-badge {
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
     padding: 1px;
   }
   .brand-logo-img {
-    border-radius: 8px;
+    border-radius: 7px;
   }
   .brand-copy {
     min-width: 0;
   }
   .brand-copy h1 {
-    font-size: 0.92rem;
+    font-size: 0.9rem;
     line-height: 1.2;
     margin: 0;
     white-space: nowrap;
@@ -1137,7 +1146,8 @@ body.hc-edge-left .main-content {
     text-overflow: ellipsis;
   }
   .brand-sub,
-  #brand-date {
+  #brand-date,
+  [data-tool-card="account"] .auth-brand-logo {
     display: none;
   }
   .topbar-end {
@@ -1235,6 +1245,19 @@ body.hc-edge-left .main-content {
 }
 
 @media (max-width: 380px) {
+  .brand-badge {
+    width: 34px;
+    height: 34px;
+  }
+  .brand-copy h1 {
+    font-size: 0.84rem;
+  }
+  .topbar .conn-pill {
+    min-width: 34px;
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
   #conn-label {
     display: none;
   }

@@ -165,20 +165,22 @@ function ensureChannelsList(rawChannels) {
   return merged;
 }
 
-export function openTeamChatModal(ctx, initialTab = '') {
+export function mountTeamChatInto(
+  hostEl,
+  ctx,
+  { initialTab = '', close = () => {}, embedded = false, onStatsChange = null, onTabChange = null } = {}
+) {
   const roleCheck = ctx?.store?.getRoleState?.();
   if (roleCheck && !can(roleCheck, 'chat.use')) {
-    openDialog({
-      title: '💬 چت تیمی',
-      html: '<div class="empty-state"><strong>🔒 دسترسی به چت تیمی محدود است</strong><p class="small muted">نقش فعلی شما مجوز استفاده از چت تیمی را ندارد.</p></div>',
-    });
-    return;
+    hostEl.innerHTML =
+      '<div class="empty-state"><strong>🔒 دسترسی به چت تیمی محدود است</strong><p class="small muted">نقش فعلی شما مجوز استفاده از چت تیمی را ندارد.</p></div>';
+    return () => {};
   }
   if (initialTab) activeTab = initialTab;
   mobilePane = 'list';
   feedLimit = TC_FEED_PAGE_SIZE;
 
-  const renderInto = (bodyEl, close) => {
+  const renderInto = (bodyEl, closeFn) => {
     const state = ctx.store.getState();
     const role = ctx.store.getRoleState();
     const isAdmin = Boolean(role?.isAdmin || role?.role === 'admin' || can(role, 'admin.roles'));
@@ -695,8 +697,11 @@ export function openTeamChatModal(ctx, initialTab = '') {
       `;
     }
 
-    bodyEl.innerHTML = `
-      <div class="fs-chat-shell">
+    onStatsChange?.({ openTasksCount, messagesCount: messages.length, dmsCount: dms.length, activeTab });
+
+    const teamHeaderHtml = embedded
+      ? ''
+      : `
         <header class="fs-chat-header">
           <div class="fs-chat-brand">
             <span class="fs-chat-icon" aria-hidden="true">${headerIcon}</span>
@@ -709,6 +714,11 @@ export function openTeamChatModal(ctx, initialTab = '') {
             <button type="button" class="fs-hdr-close" id="tc-close-fs" aria-label="بستن">✕</button>
           </div>
         </header>
+      `;
+
+    bodyEl.innerHTML = `
+      <div class="fs-chat-shell ${embedded ? 'is-embedded' : ''}">
+        ${teamHeaderHtml}
 
         <nav class="fs-mode-bar" aria-label="بخش‌های ارتباط تیمی">
           <button type="button" class="fs-mode-btn ${activeTab === 'channels' ? 'active' : ''}" data-tc-tab="channels">
@@ -729,11 +739,11 @@ export function openTeamChatModal(ctx, initialTab = '') {
     const feedEl = bodyEl.querySelector('#tc-feed');
     if (feedEl) feedEl.scrollTop = feedEl.scrollHeight;
 
-    bodyEl.querySelector('#tc-close-fs')?.addEventListener('click', close);
+    bodyEl.querySelector('#tc-close-fs')?.addEventListener('click', closeFn);
 
     bodyEl.querySelector('#tc-feed-more')?.addEventListener('click', () => {
       feedLimit += TC_FEED_PAGE_SIZE;
-      renderInto(bodyEl, close);
+      renderInto(bodyEl, closeFn);
     });
 
     bodyEl.querySelectorAll('[data-tc-tab]').forEach((btn) => {
@@ -741,7 +751,8 @@ export function openTeamChatModal(ctx, initialTab = '') {
         activeTab = btn.dataset.tcTab;
         mobilePane = 'list';
         feedLimit = TC_FEED_PAGE_SIZE;
-        renderInto(bodyEl, close);
+        onTabChange?.(activeTab);
+        renderInto(bodyEl, closeFn);
       });
     });
 
@@ -971,11 +982,33 @@ export function openTeamChatModal(ctx, initialTab = '') {
     });
   };
 
+  renderInto(hostEl, close);
+  return {
+    setTab: (nextTab) => {
+      if (nextTab) activeTab = nextTab;
+      mobilePane = 'list';
+      feedLimit = TC_FEED_PAGE_SIZE;
+      renderInto(hostEl, close);
+    },
+    refresh: () => renderInto(hostEl, close),
+  };
+}
+
+export function openTeamChatModal(ctx, initialTab = '') {
+  const roleCheck = ctx?.store?.getRoleState?.();
+  if (roleCheck && !can(roleCheck, 'chat.use')) {
+    openDialog({
+      title: '💬 چت تیمی',
+      html: '<div class="empty-state"><strong>🔒 دسترسی به چت تیمی محدود است</strong><p class="small muted">نقش فعلی شما مجوز استفاده از چت تیمی را ندارد.</p></div>',
+    });
+    return;
+  }
+
   openDialog({
     title: 'چت تیمی، گروه و وظایف',
     html: '',
     fullScreen: true,
     hideDefaultHeader: true,
-    onMount: (bodyEl, close) => renderInto(bodyEl, close),
+    onMount: (bodyEl, close) => mountTeamChatInto(bodyEl, ctx, { initialTab, close, embedded: false }),
   });
 }

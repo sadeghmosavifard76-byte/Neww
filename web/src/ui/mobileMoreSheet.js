@@ -4,10 +4,106 @@
  */
 import { esc, hasPermission, can } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
+import { NAV_ROUTES, DIAL_PERMS, getVisibleBottomNavSlots } from '../core/navMap.js';
 import { openDialog, showToast } from './feedback.js';
 
 const MORE_PINS_KEY = 'emperor_more_pins_v1';
-export const DEFAULT_MORE_PINS = ['phone-lookup', 'accounting', 'customers', 'import-receipt', 'analytics'];
+export const DEFAULT_MORE_PINS = ['phone-lookup', 'packing', 'customers', 'import-receipt', 'notes'];
+
+export function openChatChooserSheet(ctx) {
+  const state = ctx.store.getState();
+  const mc = ctx.store.getMetaCounts?.();
+  const openTasks = mc ? Number(mc.openTasks || 0) : (state.teamChat?.tasks || []).filter((t) => !t.done).length;
+  const openSupport = mc ? Number(mc.openSupport || 0) : (state.supportChat?.threads || []).filter((t) => !t.resolved).length;
+  openDialog({
+    title: '💬 گفتگو و پشتیبانی',
+    bottomSheet: true,
+    html: `
+      <div class="acc-overflow-list" data-chat-chooser="1">
+        <button type="button" class="acc-ov-item" id="btn-support-chat">
+          <span>🎧</span>
+          <span>پشتیبانی مشتری‌ها ${openSupport > 0 ? `(${faNumber(openSupport)} باز)` : ''}</span>
+        </button>
+        <button type="button" class="acc-ov-item" id="btn-team-chat">
+          <span>👥</span>
+          <span>چت تیم و وظایف ${openTasks > 0 ? `(${faNumber(openTasks)} کار باز)` : ''}</span>
+        </button>
+      </div>
+    `,
+    onMount(body, close) {
+      body.querySelector('#btn-support-chat')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openSupportChat?.();
+      });
+      body.querySelector('#btn-team-chat')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openTeamChat?.();
+      });
+    },
+  });
+}
+
+export function openMobileMoreSheetFromApp({ store, ctx, navigate, currentRoute = '' }) {
+  const state = store.getState();
+  const role = store.getRoleState();
+  const isDark = (state.settings.theme || 'light') === 'dark';
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 360;
+  const bottomRoutes = new Set(getVisibleBottomNavSlots(role, hasPermission, vw).map((s) => s.targetRoute));
+  const hasRoute = (r) => NAV_ROUTES[r] && hasPermission(role, NAV_ROUTES[r].permission);
+  const canDial = (act) => !DIAL_PERMS[act] || hasPermission(role, DIAL_PERMS[act]);
+  const canLinks = hasPermission(role, 'o.review') || hasPermission(role, 'orders.create');
+  const newLinks = (state.linkOrders || []).filter((l) => l.status === 'new').length;
+  const mc = store.getMetaCounts?.();
+  const unshippedCount = (state.orders || []).filter((o) => !o.archived && (o.status === 'pending' || o.status === 'packing')).length;
+  const openTasks = mc ? mc.openTasks : (state.teamChat?.tasks || []).filter((t) => !t.done).length;
+  const openSupport = mc ? mc.openSupport : (state.supportChat?.threads || []).filter((t) => !t.resolved).length;
+
+  const catalog = [
+    { key: 'packing', grp: 'orders', route: 'packing', ok: hasRoute('packing') && !bottomRoutes.has('packing'), icon: NAV_ROUTES.packing.icon, title: NAV_ROUTES.packing.title, attr: 'data-more-go="packing"', badge: unshippedCount },
+    { key: 'parcels', grp: 'orders', route: 'parcels', ok: hasRoute('parcels') && !bottomRoutes.has('parcels'), icon: NAV_ROUTES.parcels.icon, title: NAV_ROUTES.parcels.title, attr: 'data-more-go="parcels"' },
+    { key: 'import-receipt', grp: 'orders', ok: canDial('import-receipt'), icon: '📄', title: 'ورود رسید پست', attr: 'data-more-dial="import-receipt"' },
+    { key: 'import-excel', grp: 'orders', ok: canDial('import-excel'), icon: '📥', title: 'ورود اکسل', attr: 'data-more-dial="import-excel"' },
+    { key: 'link-orders', grp: 'orders', ok: canLinks, icon: '🔗', title: 'سفارش لینکی', id: 'more-link-orders', sel: '#more-link-orders', badge: newLinks },
+    { key: 'flagged', grp: 'orders', ok: hasPermission(role, 'orders.view'), icon: '⭐', title: 'نشان‌شده‌ها', id: 'more-flagged', sel: '#more-flagged' },
+    { key: 'archive', grp: 'orders', ok: hasPermission(role, 'o.listdel'), icon: '🗄️', title: 'بایگانی', id: 'more-archive', sel: '#more-archive' },
+    { key: 'customers', grp: 'customers', route: 'customers', ok: hasRoute('customers') && !bottomRoutes.has('customers'), icon: NAV_ROUTES.customers.icon, title: NAV_ROUTES.customers.title, attr: 'data-more-go="customers"' },
+    { key: 'phone-lookup', grp: 'customers', ok: canDial('phone-lookup'), icon: '🔍', title: 'جستجو شماره', attr: 'data-more-dial="phone-lookup"' },
+    { key: 'notes', grp: 'customers', ok: hasPermission(role, 'customers.view'), icon: '📝', title: 'یادداشت‌ها', id: 'more-notes', sel: '#more-notes' },
+    { key: 'bulk-msg', grp: 'customers', ok: canDial('bulk-msg'), icon: '📨', title: 'پیام انبوه', attr: 'data-more-dial="bulk-msg"' },
+    { key: 'support-chat', grp: 'customers', ok: canDial('support-chat'), icon: '🎧', title: 'پشتیبانی', attr: 'data-more-dial="support-chat"', badge: openSupport },
+    { key: 'team-chat', grp: 'customers', ok: canDial('team-chat'), icon: '💬', title: 'چت تیم', attr: 'data-more-dial="team-chat"', badge: openTasks },
+    { key: 'accounting', grp: 'finance', route: 'accounting', ok: hasRoute('accounting') && !bottomRoutes.has('accounting'), icon: NAV_ROUTES.accounting.icon, title: NAV_ROUTES.accounting.title, attr: 'data-more-go="accounting"' },
+    { key: 'foot-pricing', grp: 'finance', ok: true, icon: '📏', title: 'سایز پا و قیمت', id: 'more-foot-pricing', sel: '#more-foot-pricing' },
+    { key: 'analytics', grp: 'finance', route: 'analytics', ok: hasRoute('analytics') && !bottomRoutes.has('analytics'), icon: NAV_ROUTES.analytics.icon, title: 'تحلیل و گزارش‌ها', attr: 'data-more-go="analytics"' },
+    { key: 'data', grp: 'settings', route: 'data', ok: hasRoute('data'), icon: NAV_ROUTES.data.icon, title: NAV_ROUTES.data.title, attr: 'data-more-go="data"' },
+    { key: 'tools', grp: 'settings', route: 'tools', ok: hasRoute('tools'), icon: NAV_ROUTES.tools.icon, title: NAV_ROUTES.tools.title, attr: 'data-more-go="tools"' },
+    { key: 'widget-cfg', grp: 'settings', ok: true, icon: '✨', title: 'ویجت من', id: 'more-widget-cfg', sel: '#more-widget-cfg' },
+    { key: 'telefonchy', grp: 'settings', ok: role.role === 'admin' || Boolean(role.isAdmin), icon: '📞', title: 'تنظیمات تلفنچی', id: 'more-telefonchy', sel: '#more-telefonchy' },
+    { key: 'appearance', grp: 'settings', ok: true, icon: '🎨', title: 'رنگ و تم برنامه', id: 'more-appearance', sel: '#more-appearance' },
+    ...(typeof window !== 'undefined' && typeof window.EmperorAndroid?.openServerSettings === 'function'
+      ? [{ key: 'android-server', grp: 'settings', ok: true, icon: '📡', title: 'تنظیمات سرور اپ', id: 'more-android-server', sel: '#more-android-server' }]
+      : []),
+    { key: 'sound', grp: 'settings', ok: true, icon: window.localStorage?.getItem('emperor_ui_sound_v1') === '0' ? '🔇' : '🔊', title: 'صدای دکمه‌ها', id: 'more-sound-toggle', sel: '#more-sound-toggle' },
+    { key: 'theme', grp: 'settings', ok: true, icon: isDark ? '☀️' : '🌙', title: isDark ? 'حالت روشن' : 'حالت تاریک', id: 'more-theme-toggle', sel: '#more-theme-toggle' },
+  ];
+  const groups = [
+    { key: 'orders', icon: '📦', title: 'سفارش‌ها و ارسال' },
+    { key: 'customers', icon: '👥', title: 'مشتری‌ها' },
+    { key: 'finance', icon: '🧮', title: 'مالی' },
+    { key: 'settings', icon: '⚙️', title: 'تنظیمات، سرور و پشتیبان' },
+  ];
+  return renderMobileMoreSheet({
+    catalog,
+    groups,
+    dialPerms: DIAL_PERMS,
+    store,
+    ctx,
+    navigate,
+    currentRoute,
+    gridClass: 'old-menu-grid',
+    headClass: 'old-cat-head',
+  });
+}
 
 export function loadMorePins() {
   try {

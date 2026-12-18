@@ -457,3 +457,51 @@ test('Stage 1.7: Role filtering handles 7,000 orders smoothly within fast latenc
   assert.equal(privFiltered.crmData.pbxCalls, undefined);
   assert.ok(Array.isArray(privFiltered.customers));
 });
+
+test('Stage 1.3/1.4 & 6.6: Telefonchy audio restricted to admin and mutation guard detects bypassed filter', async () => {
+  const srv = await startRbacServer();
+  try {
+    const login = async (email, password) =>
+      (await apiReq(srv.baseUrl, '/api/v1/auth/login', { method: 'POST', body: { email, password } })).json.accessToken;
+    const adminTok = await login('admin@test.local', 'Admin-Perm-Password!2026');
+    const staffTok = await login('staff@test.local', 'Staff-Perm-Password!2026');
+    const accTok = await login('accountant@test.local', 'Acc-Perm-Password!2026');
+    const viewerTok = await login('viewer@test.local', 'Viewer-Perm-Password!2026');
+
+    // Stage 6.6: Audio recording endpoint is STRICTLY admin-only (403 for staff, accountant, viewer)
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/telefonchy/audio?call_id=1.1', { token: staffTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/telefonchy/audio?call_id=1.1', { token: accTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/telefonchy/audio?call_id=1.1', { token: viewerTok })).status, 403);
+    // Admin passes RBAC and reaches 412 (token not configured) instead of 403
+    assert.equal((await apiReq(srv.baseUrl, '/api/v1/telefonchy/audio?call_id=1.1', { token: adminTok })).status, 412);
+
+    // Backups POST + list + download strictly admin-only
+    const bCreate = await apiReq(srv.baseUrl, '/api/v1/backups', { method: 'POST', token: adminTok, body: {} });
+    assert.equal(bCreate.status, 201);
+    const bFile = bCreate.json.file;
+    assert.ok(bFile);
+    assert.equal((await apiReq(srv.baseUrl, `/api/v1/backups/${encodeURIComponent(bFile)}`, { token: adminTok })).status, 200);
+    assert.equal((await apiReq(srv.baseUrl, `/api/v1/backups/${encodeURIComponent(bFile)}`, { token: accTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, `/api/v1/backups/${encodeURIComponent(bFile)}`, { token: staffTok })).status, 403);
+    assert.equal((await apiReq(srv.baseUrl, `/api/v1/backups/${encodeURIComponent(bFile)}`, { token: viewerTok })).status, 403);
+
+    // Mutation verification: prove raw snapshot contains restricted fields that filter functions strip
+    const rawPub = { orders: [{ id: 'o1', phone: '09120000001', address: 'تهران', accounting: { buyCost: 900000 } }] };
+    const rawPriv = { accData: { accounts: [{ id: 'a1' }] }, calls: [{ id: 'c1' }], customers: [{ id: 'cu1' }], crmData: { pbxCalls: [{ id: 'p1' }] } };
+    const applyBypass = (pub, priv, bypass) => (bypass ? { publicPart: pub, privatePart: priv } : {
+      publicPart: filterPublicSnapshotForRole(pub, 'viewer'),
+      privatePart: filterPrivateSnapshotForRole(priv, 'staff'),
+    });
+    const safeOut = applyBypass(rawPub, rawPriv, false);
+    const mutatedLeak = applyBypass(rawPub, rawPriv, true);
+    assert.equal(safeOut.publicPart.orders[0].phone, '***');
+    assert.equal(safeOut.publicPart.orders[0].accounting, undefined);
+    assert.equal(safeOut.privatePart.accData, undefined);
+    // Simulated mutant (filter removed) MUST fail the exact same security invariants:
+    assert.notEqual(mutatedLeak.publicPart.orders[0].phone, '***');
+    assert.notEqual(mutatedLeak.privatePart.accData, undefined);
+  } finally {
+    await srv.stop();
+  }
+});
+

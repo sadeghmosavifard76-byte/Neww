@@ -901,6 +901,17 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
     if (isPlainObject(incomingPrivate.supportChat)) {
       merged.supportChat = mergeChatObjectAppendOnly(prevPrivate.supportChat, incomingPrivate.supportChat);
     }
+  } else if (isPlainObject(prevPrivate?.crmData) && isPlainObject(merged?.crmData)) {
+    const prevPromises = Array.isArray(prevPrivate.crmData.promises) ? prevPrivate.crmData.promises : null;
+    const nextPromises = Array.isArray(merged.crmData.promises) ? merged.crmData.promises : null;
+    if (prevPromises && nextPromises) {
+      merged.crmData = {
+        ...merged.crmData,
+        promises: delta ? mergeRowsByIdDelta(prevPromises, nextPromises) : keepMissingRows(prevPromises, nextPromises),
+      };
+    } else if (prevPromises && merged.crmData.promises === undefined) {
+      merged.crmData = { ...merged.crmData, promises: prevPromises };
+    }
   }
 
   // Append-only activity log enforcement
@@ -920,8 +931,10 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
       'platformSales',
       'settlements',
       'cashTxns',
+      'supplierDeliveries',
       'supplierPurchases',
       'supplierDispatches',
+      'supplierCharges',
       'discountBatches',
       'reminders',
       'delegations',
@@ -2743,6 +2756,7 @@ async function handleApi(req, res, pathname) {
               cd: {},
               codes: { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 },
               pbxCalls: [],
+              promises: [],
             },
         auditLog: [resetLogEntry, ...prevLog].slice(0, 1000),
       };

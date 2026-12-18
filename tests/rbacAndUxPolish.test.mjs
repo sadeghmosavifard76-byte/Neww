@@ -46,6 +46,7 @@ import { ROLE_ACCESS_MATRIX } from '../web/src/modules/tools.js';
 
 const floatingWidgetJs = fs.readFileSync('web/src/modules/floatingWidget.js', 'utf8');
 const appJs = fs.readFileSync('web/src/app.js', 'utf8');
+const mobileMoreSheetJs = fs.readFileSync('web/src/ui/mobileMoreSheet.js', 'utf8');
 const layoutCss = fs.readFileSync('web/styles/layout.css', 'utf8');
 const componentsCss = fs.readFileSync('web/styles/components.css', 'utf8');
 
@@ -136,11 +137,11 @@ test('Stage 2: 410px mobile ergonomics CSS and 4-topic non-duplicate menu struct
   assert.ok(componentsCss.includes('.hc-off-banner'), 'Widget off-banner styling must exist');
   assert.ok(componentsCss.includes('.rbac-matrix-table'), 'RBAC access matrix table styling must exist');
 
-  // Topic-grouped mobile More menu with clean Persian headings
-  assert.ok(appJs.includes("'سفارش‌ها و ارسال'"));
-  assert.ok(appJs.includes("'مشتری‌ها'"));
-  assert.ok(appJs.includes("'مالی'"));
-  assert.ok(appJs.includes("'تنظیمات، سرور و پشتیبان'"));
+  // Topic-grouped mobile More menu with clean Persian headings (extracted to mobileMoreSheet.js in Stage 8)
+  assert.ok(mobileMoreSheetJs.includes("'سفارش‌ها و ارسال'"));
+  assert.ok(mobileMoreSheetJs.includes("'مشتری‌ها'"));
+  assert.ok(mobileMoreSheetJs.includes("'مالی'"));
+  assert.ok(mobileMoreSheetJs.includes("'تنظیمات، سرور و پشتیبان'"));
 
   // Duplicate #um-members removed from User Menu
   assert.equal(appJs.includes('id="um-members"'), false, 'User menu must not duplicate Team & Settings link');

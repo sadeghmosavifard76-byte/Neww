@@ -36,6 +36,14 @@ import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { attachTomanFormatter, attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { showToast } from '../ui/feedback.js';
 import { contactActionsHtml } from '../ui/contactActions.js';
+import {
+  QUICK_OUTCOMES,
+  openOrderStatusMessage,
+  openPromiseModal,
+  handleQuickCallOutcome,
+  renderOpenPromisesHtml,
+} from '../ui/operatorCard.js';
+import { completeCustomerPromise, snoozeCustomerPromise, DEFAULT_PROMISE_HOURS } from '../core/crmEngine.js';
 
 let activeProfileDialog = null;
 let activeProfilePhone = '';
@@ -371,6 +379,32 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             <span class="small muted">${p.openReminders.length ? `${faNumber(p.openReminders.length)} یادآوری` : `${faNumber(p.callsStats.total)} تماس`}</span>
           </div>
         </div>
+      </section>
+
+      <!-- 1.6. میز اپراتور و وعده‌های باز مشتری -->
+      <section class="card op-profile-strip stack ${p.overduePromises?.length ? 'is-overdue-card' : ''}" id="prof-operator-strip">
+        <div class="toolbar justify-between gap-xs">
+          <strong class="small">🎧 میز اپراتور · وعده‌ها و نتیجه تماس</strong>
+          <div class="toolbar gap-xs">
+            ${canMessage ? '<button type="button" class="btn btn-xs" id="prof-order-status-btn">📦 ارسال وضعیت سفارش</button>' : ''}
+            ${canCreateCall ? '<button type="button" class="btn btn-xs btn-gold" id="prof-add-promise-btn">🤝 ثبت وعده</button>' : ''}
+          </div>
+        </div>
+        ${
+          p.openPromises?.length
+            ? renderOpenPromisesHtml(p.openPromises, { canManage: canCreateCall })
+            : '<p class="small muted">وعده‌ی پیگیری باز ثبت نشده است.</p>'
+        }
+        ${
+          canCreateCall
+            ? `<div class="op-quick-outcomes" role="group" aria-label="ثبت سریع نتیجه تماس">
+                <span class="small muted">ثبت نتیجه:</span>
+                ${QUICK_OUTCOMES.map(
+                  (o) => `<button type="button" class="btn btn-xs op-outcome-btn ${esc(o.cls)}" data-prof-outcome="${esc(o.key)}">${esc(o.label)}</button>`
+                ).join('')}
+              </div>`
+            : ''
+        }
       </section>
 
       <!-- 2. پنج کارت KPI مالی -->
@@ -880,6 +914,44 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
 
   dialog.querySelector('#prof-msg-btn')?.addEventListener('click', () => {
     ctx.actions.openMessageCenter({ phone: p.displayPhone, name: p.name });
+  });
+  dialog.querySelector('#prof-order-status-btn')?.addEventListener('click', () => {
+    openOrderStatusMessage(ctx, p);
+  });
+  dialog.querySelector('#prof-add-promise-btn')?.addEventListener('click', () => {
+    openPromiseModal(ctx, {
+      phone: p.displayPhone,
+      name: p.name,
+      onSaved: () => renderProfileIntoDialog(dialog, canonPhone, ctx),
+    });
+  });
+  dialog.querySelectorAll('[data-prof-outcome]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      handleQuickCallOutcome(ctx, {
+        phone: p.displayPhone,
+        name: p.name,
+        outcome: btn.dataset.profOutcome,
+        topic: 'پیگیری سفارش و ارسال',
+        onDone: () => renderProfileIntoDialog(dialog, canonPhone, ctx),
+      });
+    });
+  });
+  dialog.querySelectorAll('[data-prm-complete]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const actor = state.settings.operatorName || 'اپراتور';
+      if (completeCustomerPromise(btn.dataset.prmComplete, { byUser: actor })) {
+        showToast('وعده انجام‌شده ثبت شد.', 'ok');
+        renderProfileIntoDialog(dialog, canonPhone, ctx);
+      }
+    });
+  });
+  dialog.querySelectorAll('[data-prm-snooze]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (snoozeCustomerPromise(btn.dataset.prmSnooze, DEFAULT_PROMISE_HOURS)) {
+        showToast('موعد وعده ۲۴ ساعت به تعویق افتاد.', 'info');
+        renderProfileIntoDialog(dialog, canonPhone, ctx);
+      }
+    });
   });
 
   const smartToggle = dialog.querySelector('#prof-smart-toggle');

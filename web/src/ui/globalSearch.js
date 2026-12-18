@@ -133,7 +133,7 @@ export function openGlobalSearchSheet(ctx) {
         out.querySelectorAll('[data-gs-id]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const item = getSearchItemById(btn.dataset.gsId);
-            if (!item) return;
+            if (!item || !isSearchItemAllowed(item, role)) return;
             pushRecent(item.id);
             closeDialog();
             setTimeout(() => go(ctx, item), 60);

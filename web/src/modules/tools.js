@@ -19,15 +19,17 @@ import { accRepo } from '../core/accountingEngine.js';
 import { getCarriersList, validateTrackingTemplate, isBuiltInCarrierId } from '../core/carriers.js';
 import { THEME_PRESETS, readSavedThemePrefs } from '../core/themeEngine.js';
 import { buildAppearanceMarkup, bindAppearanceControls } from '../ui/appearanceModal.js';
+import { renderUnifiedSettingsHeaderHtml, bindUnifiedSettingsHeaderEvents } from './settingsHub.js';
 
 const openToolCards = new Set(['perms']);
 let pendingScrollCard = '';
 
 export function openToolsCard(cardKey) {
   if (!cardKey) return;
+  const mapped = cardKey === 'connections' ? 'carriers' : cardKey;
   openToolCards.clear();
-  openToolCards.add(cardKey);
-  pendingScrollCard = cardKey;
+  openToolCards.add(mapped);
+  pendingScrollCard = mapped;
 }
 
 /* ============================================================================
@@ -801,7 +803,16 @@ export async function renderToolsView(root, ctx) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
   const isAuthed = sessionStore.isAuthenticated();
-  const isAdmin = role.role === 'admin' || can(role, 'admin.roles');
+  const isAdmin = role?.role === 'admin' || Boolean(role?.isAdmin) || can(role, 'admin.roles');
+  if (role && !isAdmin) {
+    root.innerHTML = `
+      <section class="panel empty-state">
+        <strong>🔒 دسترسی به تیم و تنظیمات محدود است</strong>
+        <p class="small muted">این بخش فقط برای مدیر کل قابل مشاهده است.</p>
+      </section>
+    `;
+    return;
+  }
   const alerts = state.settings.alerts || { enabled: true, sound: true, showUnshipped: true, showMissed: true, showBirthdays: true };
   const dial = state.settings.dial || { enabled: true, side: 'left' };
   const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
@@ -820,11 +831,14 @@ export async function renderToolsView(root, ctx) {
     </div>
   `;
 
+  const activeCardKey = Array.from(openToolCards)[0] || 'perms';
   root.innerHTML = `
     <div class="ws-link-strip" role="navigation" aria-label="بخش‌های سیستم">
       <button type="button" class="ws-link-pill" id="tools-nav-data">💾 پشتیبان و سرور</button>
       <span class="ws-link-pill is-active">⚙️ تیم و تنظیمات</span>
     </div>
+
+    ${renderUnifiedSettingsHeaderHtml({ activeRoute: 'tools', activeCard: activeCardKey, role })}
 
     <div class="tools-stack">
       ${secHead('👥', 'تیم، دسترسی‌ها و نقش‌ها')}
@@ -1180,7 +1194,7 @@ export async function renderToolsView(root, ctx) {
         </div>
       </details>
 
-      <!-- ۱۱. شرکت‌های ارسال و لینک رهگیری -->
+      <!-- ۱۱. اتصالات، شرکت‌های ارسال و تلفنچی -->
       ${(() => {
         const carriersAll = getCarriersList(state.settings?.carriers);
         const enabledCnt = carriersAll.filter((c) => c.enabled !== false).length;
@@ -1188,8 +1202,8 @@ export async function renderToolsView(root, ctx) {
       <details class="tool-acc" data-tool-card="carriers" ${isOpen('carriers') ? 'open' : ''}>
         <summary class="tool-acc-head">
           <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">🚚</span>
-            <span>شرکت‌های ارسال و لینک رهگیری</span>
+            <span class="tool-acc-icon" aria-hidden="true">🔗</span>
+            <span>اتصالات، شرکت‌های ارسال و تلفنچی</span>
           </span>
           <span class="tool-acc-end">
             <span class="tool-status">${faNumber(enabledCnt)} شرکت فعال</span>
@@ -1197,6 +1211,19 @@ export async function renderToolsView(root, ctx) {
           </span>
         </summary>
         <div class="tool-acc-body">
+          ${
+            isAdmin
+              ? `<div class="order-card mb-2">
+                   <div class="order-card-top">
+                     <div>
+                       <strong>📞 اتصال تلفنچی و مرکز تماس</strong>
+                       <div class="small muted">تنظیم توکن وب‌سرویس تلفنچی، خطوط و نگاشت اپراتورها (فقط مدیر)</div>
+                     </div>
+                     <button type="button" class="btn btn-gold btn-sm" id="tools-telefonchy-btn">تنظیمات تلفنچی ←</button>
+                   </div>
+                 </div>`
+              : ''
+          }
           <p class="small muted">
             لینک رهگیری مستقیم هر شرکت ارسال را مدیریت کنید. برای شرکت‌هایی که لینک مستقیم با کد ندارند، هنگام باز کردن صفحه رهگیری کد به‌صورت خودکار کپی می‌شود.
           </p>
@@ -1270,9 +1297,13 @@ export async function renderToolsView(root, ctx) {
     </div>
   `;
 
-  // جابه‌جایی سریع به صفحه «پشتیبان و سرور»
+  // جابه‌جایی سریع به صفحه «پشتیبان و سرور» و نوار یکپارچه تنظیمات
+  bindUnifiedSettingsHeaderEvents(root, ctx, 'tools', (card) => {
+    openToolCards.add(card);
+  });
   root.querySelector('#tools-nav-data')?.addEventListener('click', () => ctx.navigate('data'));
   root.querySelector('#tools-go-data-backup')?.addEventListener('click', () => ctx.actions.openDataBackupSection('status'));
+  root.querySelector('#tools-telefonchy-btn')?.addEventListener('click', () => ctx.actions.openTelefonchySettings?.());
 
   // حفظ وضعیت باز/بسته کارت‌ها حین کار کاربر
   root.querySelectorAll('details[data-tool-card]').forEach((det) => {

@@ -413,14 +413,16 @@ test('Long lists & tab analytics: debounced search, pagination, and lazy sub-tab
   assert.ok(ordersSrc.includes('const PAGE_SIZE = 40;'));
   assert.ok(ordersSrc.includes('clearTimeout(ordersSearchTimer)'));
 
-  // customers.js: call analytics gated inside ui.subTab === 'calls', no static supabaseSyncModal import
-  assert.ok(customersSrc.includes("if (ui.subTab === 'calls') {\n    const crmData = crmRepo.getData();"));
+  // customers.js & contacts.js: call analytics gated inside stats tabs only, no static supabaseSyncModal import
+  const contactsSrc = fs.readFileSync(path.join(WEB_DIR, 'src', 'modules', 'contacts.js'), 'utf8');
+  assert.ok(contactsSrc.includes("if (activeTab === 'stats' || activeTab === 'sales_impact' || activeTab === 'calls_stats')"));
   assert.equal(customersSrc.includes("from './supabaseSyncModal.js'"), false);
+  assert.equal(contactsSrc.includes("from './supabaseSyncModal.js'"), false);
 
-  // crm.js: lazy analytics per subTab, pagination limits + Load More buttons, debounced cards search
-  assert.ok(crmSrc.includes("if (crmUi.subTab === 'stats' || crmUi.subTab === 'sales_impact')"));
-  assert.ok(crmSrc.includes('id="crm-queue-more"'));
-  assert.ok(crmSrc.includes('id="crm-calls-more"'));
+  // crm.js + contacts.js: lazy analytics per tab, pagination limits + Load More buttons, debounced cards search
+  assert.ok(contactsSrc.includes("activeTab === 'stats' || activeTab === 'sales_impact'"));
+  assert.ok(contactsSrc.includes('crm-queue-more'));
+  assert.ok(contactsSrc.includes('crm-calls-more'));
   assert.ok(crmSrc.includes('id="crm-cards-more"'));
   assert.ok(crmSrc.includes('clearTimeout(crmCardsSearchTimer)'));
 });

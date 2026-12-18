@@ -468,6 +468,12 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
       totalReturnedAfterDelivery: 0,
       pendingDelivery: 0,
       totalPaid: 0,
+      totalReceivedFromSupplier: 0,
+      totalSupplierChargesShare: 0,
+      totalSupplierChargesCost: 0,
+      supplierChargesCount: 0,
+      cancellationChargesCount: 0,
+      cancelledOrdersCount: 0,
       dueBalance: openBal,
       balance: openBal, // alias = مانده قابل تسویه (فقط تحویل‌شده − پرداختی)
       ordersCount: 0,
@@ -480,6 +486,7 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
       deliveredLines: [],
       deliveries: [],
       unpaidDeliveries: [],
+      charges: [],
     };
     map.set(sup.id, entry);
     nameToId.set(normalizePersian(sup.name), sup.id);
@@ -504,6 +511,12 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
         totalReturnedAfterDelivery: 0,
         pendingDelivery: 0,
         totalPaid: 0,
+        totalReceivedFromSupplier: 0,
+        totalSupplierChargesShare: 0,
+        totalSupplierChargesCost: 0,
+        supplierChargesCount: 0,
+        cancellationChargesCount: 0,
+        cancelledOrdersCount: 0,
         dueBalance: 0,
         balance: 0,
         ordersCount: 0,
@@ -516,6 +529,7 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
         deliveredLines: [],
         deliveries: [],
         unpaidDeliveries: [],
+        charges: [],
       });
       nameToId.set(normalizePersian(normName), dynId);
     }
@@ -523,23 +537,44 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
   };
 
   const activeDeliveries = (accData?.supplierDeliveries || []).filter((d) => d && !d.deletedAt);
-  const activePayments = (accData?.payments || []).filter((p) => p && !p.deletedAt && p.kind === 'supplier');
+  const deliveriesById = new Map(activeDeliveries.map((d) => [d.id, d]));
+  const allPayments = (accData?.payments || []).filter((p) => p && !p.deletedAt);
+  const activePayments = allPayments.filter((p) => p.kind === 'supplier');
+  const activeRefunds = allPayments.filter((p) => p.kind === 'supplier_refund');
   const activeOrders = (orders || []).filter((o) => o && !o.archived);
+  const activeOrderById = new Map(activeOrders.map((o) => [o.id, o]));
 
-  // نگاشت پرداخت‌های تخصیص‌یافته به هر deliveryId
+  // نگاشت پرداخت‌های تخصیص‌یافته به هر deliveryId و orderId (از جمله سفارش‌های داخل رسید تحویل)
   const paidByDeliveryId = new Map();
+  const paidByOrderId = new Map();
   const paidOrderIdsFromPayments = new Set();
   for (const p of activePayments) {
     for (const al of p.allocations || []) {
+      const alAmt = Math.max(0, roundInt(al?.amount));
       if (al?.deliveryId) {
-        paidByDeliveryId.set(al.deliveryId, (paidByDeliveryId.get(al.deliveryId) || 0) + Math.max(0, roundInt(al.amount)));
+        paidByDeliveryId.set(al.deliveryId, (paidByDeliveryId.get(al.deliveryId) || 0) + alAmt);
+        const deliv = deliveriesById.get(al.deliveryId);
+        for (const dl of deliv?.lines || []) {
+          if (dl?.orderId) paidOrderIdsFromPayments.add(dl.orderId);
+        }
+        for (const oid of deliv?.orderIds || []) {
+          if (oid) paidOrderIdsFromPayments.add(oid);
+        }
       }
-      if (al?.orderId) paidOrderIdsFromPayments.add(al.orderId);
+      if (al?.orderId) {
+        paidOrderIdsFromPayments.add(al.orderId);
+        if (alAmt > 0) {
+          paidByOrderId.set(al.orderId, (paidByOrderId.get(al.orderId) || 0) + alAmt);
+        }
+      }
     }
   }
 
   // ۱) پردازش همه‌ی سفارش‌های فعال و خطوط تأمین‌کننده
   const touchedOrderBySup = new Set();
+  const lineReturnStateByKey = new Map();
+  const paidOrderCreditRemaining = new Map(paidByOrderId);
+
   for (const o of activeOrders) {
     const om = omMap?.[o.id] || {};
     const fin = accData?.orderFin?.[o.id] || {};
@@ -562,12 +597,31 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
           sup.ordersCount += 1;
           sup.profit += orderProfit;
           if (om.type === 'return' || om.type === 'exchange') sup.returnCount += 1;
+        } else {
+          sup.cancelledOrdersCount += 1;
         }
       }
 
       if (!isCancelled) {
         sup.totalOrdered += ln.orderedAmount;
         sup.totalPurchases = sup.totalOrdered;
+      }
+
+      lineReturnStateByKey.set(`${o.id}::${ln.lineId}`, {
+        isCancelled,
+        deliveryState: ln.deliveryState,
+        deliveredQty: ln.deliveredQty,
+        returnedQty: ln.returnedQty,
+      });
+
+      const hasSeparatePaymentDoc = paidOrderIdsFromPayments.has(o.id);
+      const legacyPaidAmt = ln.orderedAmount > 0
+        ? ln.orderedAmount
+        : Math.max(0, roundInt(fin?.buy ?? o?.accounting?.buyCost ?? 0));
+
+      // اگر با تیک قدیمی پرداخت شده (بدون سند payment جدا)، حتی در کنسلی یا مرجوعی کامل باید «طلب ما» حفظ شود
+      if (fin.supplierPaid && !hasSeparatePaymentDoc && legacyPaidAmt > 0) {
+        sup.totalPaid += legacyPaidAmt;
       }
 
       if (ln.deliveredPayableAmount > 0) {
@@ -593,20 +647,26 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
           deliveryIds: ln.deliveryIds,
         });
 
-        // سازگاری با سفارش‌های legacy که مستقیماً تیک supplierPaid خورده‌اند ولی سند payment جدا ندارند
-        if (fin.supplierPaid && !paidOrderIdsFromPayments.has(o.id)) {
-          sup.totalPaid += ln.netDueAmount;
-        } else if (ln.netDueAmount > 0 && !fin.supplierPaid) {
-          sup.unpaidOrders.push({
-            orderId: o.id,
-            lineId: ln.lineId,
-            code: o.code,
-            date: o.date,
-            deliveredAt: ln.deliveredAt,
-            product: ln.name || o.product,
-            buy: ln.netDueAmount,
-            deliveryState: ln.deliveryState,
-          });
+        if (ln.netDueAmount > 0 && !fin.supplierPaid && !isCancelled) {
+          const availCredit = paidOrderCreditRemaining.get(o.id) || 0;
+          const paidApplied = Math.min(ln.netDueAmount, availCredit);
+          if (paidApplied > 0) paidOrderCreditRemaining.set(o.id, availCredit - paidApplied);
+          const remAmt = Math.max(0, ln.netDueAmount - paidApplied);
+          if (remAmt > 0) {
+            sup.unpaidOrders.push({
+              orderId: o.id,
+              lineId: ln.lineId,
+              code: o.code,
+              date: o.date,
+              deliveredAt: ln.deliveredAt,
+              product: ln.name || o.product,
+              buy: ln.netDueAmount,
+              paidAmount: paidApplied,
+              remainingAmount: remAmt,
+              settlementStatus: paidApplied > 0 ? 'partial' : 'unpaid',
+              deliveryState: ln.deliveryState,
+            });
+          }
         }
       }
 
@@ -631,44 +691,117 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
     }
   }
 
-  // ۲) فهرست رسیدهای تحویل (`supplierDeliveries`) و وضعیت تسویه هر رسید
+  // ۲) فهرست رسیدهای تحویل (`supplierDeliveries`) با کسر دقیق مرجوعی و کنسلی از مانده قابل تسویه
   for (const d of activeDeliveries) {
     const sup = ensureSupplier(d.supplierId, '');
     const calc = computeDeliveryPayableAmounts(d);
+    let returnedAmount = 0;
+    let cancelledCount = 0;
+    let returnedCount = 0;
+
+    for (const dl of calc.lines) {
+      const ord = activeOrderById.get(dl.orderId);
+      const om = omMap?.[dl.orderId] || {};
+      const lState = lineReturnStateByKey.get(`${dl.orderId}::${dl.lineId}`);
+      const isCancelled = Boolean(
+        lState?.isCancelled ||
+        !ord ||
+        om?.cancelled ||
+        ord?.status === 'cancelled' ||
+        ord?.status === 'canceled'
+      );
+      if (isCancelled) {
+        cancelledCount += 1;
+        returnedAmount += dl.payableAmount;
+      } else if (lState?.deliveryState === 'returned_to_supplier') {
+        returnedCount += 1;
+        returnedAmount += dl.payableAmount;
+      } else if (lState && lState.returnedQty > 0 && lState.deliveredQty > 0) {
+        returnedCount += 1;
+        const retShare = lState.returnedQty >= lState.deliveredQty
+          ? dl.payableAmount
+          : Math.round((dl.payableAmount * Math.min(dl.qtyDelivered, lState.returnedQty)) / Math.max(1, lState.deliveredQty));
+        returnedAmount += retShare;
+      }
+    }
+
+    returnedAmount = Math.min(calc.payableTotal, Math.max(0, returnedAmount));
+    const effectivePayable = Math.max(0, calc.payableTotal - returnedAmount);
     const paidAlloc = paidByDeliveryId.get(d.id) || 0;
-    const remaining = Math.max(0, calc.payableTotal - paidAlloc);
-    const settlementStatus =
-      calc.payableTotal <= 0 || remaining === 0
-        ? 'paid'
-        : paidAlloc > 0
-          ? 'partial'
-          : 'unpaid';
+    const remaining = Math.max(0, effectivePayable - paidAlloc);
+
+    let settlementStatus;
+    if (calc.payableTotal > 0 && effectivePayable === 0) {
+      settlementStatus = cancelledCount > 0 && returnedCount === 0 ? 'cancelled' : 'returned';
+    } else if (effectivePayable <= 0 || remaining === 0) {
+      settlementStatus = 'paid';
+    } else if (paidAlloc > 0) {
+      settlementStatus = 'partial';
+    } else {
+      settlementStatus = 'unpaid';
+    }
+
     const item = {
       ...d,
       recordedTotal: calc.recordedTotal,
       payableTotal: calc.payableTotal,
+      returnedAmount,
+      effectivePayable,
       paidAllocated: paidAlloc,
       remainingAmount: remaining,
       settlementStatus,
     };
     sup.deliveries.push(item);
-    if (remaining > 0) sup.unpaidDeliveries.push(item);
+    if (remaining > 0 && settlementStatus !== 'returned' && settlementStatus !== 'cancelled') {
+      sup.unpaidDeliveries.push(item);
+    }
   }
 
-  // ۳) پرداخت‌های ثبت‌شده به تأمین‌کنندگان (`payments` با `kind === 'supplier'`)
+  // ۳) پرداخت‌های ثبت‌شده به تأمین‌کنندگان (`kind === 'supplier'`) و دریافت وجه از تأمین‌کننده (`kind === 'supplier_refund'`)
   for (const p of activePayments) {
     const sup = map.get(p.supplierId);
     if (!sup) continue;
     const amt = Math.max(0, roundInt(p.amount));
     sup.totalPaid += amt;
   }
+  for (const p of activeRefunds) {
+    const sup = map.get(p.supplierId);
+    if (!sup) continue;
+    const amt = Math.max(0, roundInt(p.amount));
+    sup.totalReceivedFromSupplier += amt;
+  }
 
-  // ۴) محاسبه مانده نهایی قابل تسویه برای هر تأمین‌کننده
+  // ۳-ب) هزینه و جریمه‌های ثبت‌شده برای تأمین‌کننده (`supplierCharges` — فقط ثبت‌شده‌های غیرباطل از بدهی کم می‌شوند)
+  for (const ch of accData?.supplierCharges || []) {
+    if (!ch || ch.deletedAt) continue;
+    const sup = map.get(ch.supplierId) || ensureSupplier(ch.supplierId, ch.supplierName || '');
+    if (!sup) continue;
+    sup.charges.push({ ...ch });
+    if (ch.status !== 'voided') {
+      const share = Math.max(0, roundInt(ch.supplierShare));
+      const cost = Math.max(0, roundInt(ch.totalCost));
+      sup.totalSupplierChargesShare += share;
+      sup.totalSupplierChargesCost += cost;
+      sup.supplierChargesCount += 1;
+      if (ch.reason === 'cancellation') sup.cancellationChargesCount += 1;
+    }
+  }
+
+  // ۴) محاسبه مانده نهایی قابل تسویه برای هر تأمین‌کننده:
+  // مانده‌ی تأمین‌کننده = مانده‌ی اول + تحویل‌شده − برگشتی − پرداختی + دریافتی از او − سهم هزینه‌ها
   const list = Array.from(map.values())
     .map((s) => {
-      const dueBalance = s.openingBalance + s.totalDelivered - s.totalReturnedAfterDelivery - s.totalPaid;
+      const dueBalance =
+        s.openingBalance +
+        s.totalDelivered -
+        s.totalReturnedAfterDelivery -
+        s.totalPaid +
+        s.totalReceivedFromSupplier -
+        s.totalSupplierChargesShare;
       s.deliveries.sort((a, b) => String(b.deliveredAt || '').localeCompare(String(a.deliveredAt || '')));
       s.unpaidDeliveries.sort((a, b) => String(a.deliveredAt || '').localeCompare(String(b.deliveredAt || '')));
+      s.unpaidOrders.sort((a, b) => String(a.deliveredAt || a.date || '').localeCompare(String(b.deliveredAt || b.date || '')));
+      s.charges.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.createdAt || 0) - Number(a.createdAt || 0)));
       return {
         ...s,
         dueBalance,
@@ -686,17 +819,47 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
  */
 export function allocateSupplierPaymentFIFO(paymentAmount, unpaidDeliveries = []) {
   let rem = Math.max(0, roundInt(paymentAmount));
-  const sorted = [...(unpaidDeliveries || [])].sort((a, b) =>
-    String(a.deliveredAt || '').localeCompare(String(b.deliveredAt || ''))
-  );
+  const sorted = [...(unpaidDeliveries || [])]
+    .filter((d) => d && d.settlementStatus !== 'returned' && d.settlementStatus !== 'cancelled')
+    .sort((a, b) => String(a.deliveredAt || '').localeCompare(String(b.deliveredAt || '')));
   const allocations = [];
   for (const d of sorted) {
     if (rem <= 0) break;
-    const openAmt = Math.max(0, roundInt(d.remainingAmount ?? d.payableTotal ?? 0));
+    const openAmt = Math.max(0, roundInt(d.remainingAmount ?? d.effectivePayable ?? d.payableTotal ?? 0));
     if (openAmt <= 0) continue;
     const take = Math.min(rem, openAmt);
     allocations.push({
       deliveryId: d.id,
+      amount: take,
+      expectedRemaining: openAmt,
+      fullySettled: take >= openAmt,
+    });
+    rem -= take;
+  }
+  return {
+    allocations,
+    allocatedTotal: Math.max(0, roundInt(paymentAmount)) - rem,
+    unallocatedAmount: rem,
+  };
+}
+
+/**
+ * تخصیص FIFO مبلغ پرداختی به سفارش‌های تحویل‌شده‌ی تسویه‌نشده (پشتیبانی از پرداخت جزئی)
+ */
+export function allocateSupplierOrdersFIFO(paymentAmount, unpaidOrders = []) {
+  let rem = Math.max(0, roundInt(paymentAmount));
+  const sorted = [...(unpaidOrders || [])].sort((a, b) =>
+    String(a.deliveredAt || a.date || '').localeCompare(String(b.deliveredAt || b.date || ''))
+  );
+  const allocations = [];
+  for (const o of sorted) {
+    if (rem <= 0) break;
+    const openAmt = Math.max(0, roundInt(o.remainingAmount ?? o.buy ?? 0));
+    if (openAmt <= 0) continue;
+    const take = Math.min(rem, openAmt);
+    allocations.push({
+      orderId: o.orderId,
+      lineId: o.lineId || '',
       amount: take,
       expectedRemaining: openAmt,
       fullySettled: take >= openAmt,
@@ -824,6 +987,7 @@ export const SupplierDelivery = Object.freeze({
   computeOrderLinesDeliveryState,
   computeSupplierLedgersV6,
   allocateSupplierPaymentFIFO,
+  allocateSupplierOrdersFIFO,
   buildDailySupplierDueNotifications,
   computeOpenCommitmentReport,
 });

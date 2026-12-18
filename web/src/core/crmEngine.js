@@ -9,7 +9,7 @@
  * - ذخیره جداگانه در localStorage (کلیدهای crm، rem، cx، om، calls، cd، codes، tpl) + همگام با store
  */
 
-import { cleanText, sanitizeCsvCell, safeJsonParse } from './security.js';
+import { cleanText, sanitizeCsvCell, safeJsonParse, uid } from './security.js';
 import {
   toLatinDigits,
   faNumber,
@@ -31,7 +31,27 @@ const CRM_KEYS = Object.freeze({
   cd: 'emperor_cd_v4',
   codes: 'emperor_codes_v4',
   uiDetails: 'emperor_profile_details_v4',
+  promises: 'emperor_promises_v1',
+  dailyHandled: 'emperor_daily_handled_v1',
 });
+
+export const DEFAULT_PROMISE_HOURS = 24;
+export const PROMISE_TYPES = Object.freeze([
+  { key: 'callback', label: '📞 تماس پیگیری' },
+  { key: 'send_photo', label: '📸 ارسال عکس/نمونه' },
+  { key: 'price_quote', label: '💰 اعلام قیمت/موجودی' },
+  { key: 'ship_tracking', label: '📦 پیگیری ارسال/کد رهگیری' },
+  { key: 'follow_up', label: '🤝 پیگیری قرار/وعده' },
+  { key: 'other', label: '📝 سایر' },
+]);
+export const PROMISE_CHANNELS = Object.freeze([
+  { key: 'phone', label: 'تلفن' },
+  { key: 'whatsapp', label: 'واتساپ' },
+  { key: 'sms', label: 'پیامک' },
+  { key: 'bale', label: 'بله' },
+  { key: 'telegram', label: 'تلگرام' },
+  { key: 'in_person', label: 'حضوری' },
+]);
 
 /** کلید منسوخ CRM که هیچ بخشی از برنامه آن را نمی‌خواند یا نمی‌نویسد */
 export const DEAD_CRM_LS_KEYS = Object.freeze(['emperor_tpl_v4']);
@@ -166,6 +186,51 @@ export function normalizePbxCallRecord(c) {
   if (c.via === 'telefonchy') out.via = 'telefonchy';
   if (typeof c.op === 'string' && c.op) out.op = c.op.slice(0, 60);
   return out;
+}
+
+export function normalizePromiseRecord(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawCust = String(raw.customerId || raw.phone || '').trim();
+  const canon = toCanonicalPhone(rawCust);
+  const customerId = canon || cleanText(rawCust, 60);
+  if (!customerId) return null;
+  const createdAt =
+    Number.isFinite(Number(raw.createdAt)) && Number(raw.createdAt) > 0
+      ? Math.round(Number(raw.createdAt))
+      : Date.now();
+  const dueAt =
+    Number.isFinite(Number(raw.dueAt)) && Number(raw.dueAt) > 0
+      ? Math.round(Number(raw.dueAt))
+      : createdAt + DEFAULT_PROMISE_HOURS * 3600 * 1000;
+  const doneAt =
+    Number.isFinite(Number(raw.doneAt)) && Number(raw.doneAt) > 0
+      ? Math.round(Number(raw.doneAt))
+      : null;
+  return {
+    id: cleanText(raw.id || uid('prm'), 80),
+    customerId,
+    channel: cleanText(raw.channel || 'phone', 30) || 'phone',
+    type: cleanText(raw.type || 'callback', 40) || 'callback',
+    text: cleanText(raw.text || '', 300),
+    createdAt,
+    dueAt,
+    doneAt,
+    byUser: cleanText(raw.byUser || '', 60),
+  };
+}
+
+export function isPromiseOverdue(promise, nowMs = Date.now()) {
+  if (!promise || promise.doneAt) return false;
+  const due = Number(promise.dueAt || 0);
+  return Number.isFinite(due) && due > 0 && due <= nowMs;
+}
+
+export function isPromiseDueToday(promise, nowMs = Date.now()) {
+  if (!promise || promise.doneAt) return false;
+  const due = Number(promise.dueAt || 0);
+  if (!Number.isFinite(due) || due <= 0) return false;
+  if (due <= nowMs) return true;
+  return toJalaliISO(new Date(due)) === toJalaliISO(new Date(nowMs));
 }
 
 export function pbxCallCompositeKey(c) {
@@ -466,6 +531,8 @@ function createSeedCrmData() {
       cd: {},
       codes: { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 },
       pbxCalls: [],
+      promises: [],
+      dailyHandled: {},
     };
   }
   const today = toJalaliISO();
@@ -649,6 +716,8 @@ function createSeedCrmData() {
         extName: 'داخلی ۱۰۱ (فرشته)',
       },
     ],
+    promises: [],
+    dailyHandled: {},
   };
 }
 
@@ -681,6 +750,8 @@ class CrmRepository {
       this.#persistAll(seed);
       return seed;
     }
+    const rawPromises = readLs(CRM_KEYS.promises, seed.promises);
+    const rawHandled = readLs(CRM_KEYS.dailyHandled, {});
     return {
       crm: readLs(CRM_KEYS.crm, seed.crm),
       rem: readLs(CRM_KEYS.rem, seed.rem),
@@ -689,6 +760,8 @@ class CrmRepository {
       cd: readLs(CRM_KEYS.cd, seed.cd),
       codes: readLs(CRM_KEYS.codes, seed.codes),
       pbxCalls: readLs(CRM_KEYS.calls, seed.pbxCalls),
+      promises: Array.isArray(rawPromises) ? rawPromises.map(normalizePromiseRecord).filter(Boolean) : [],
+      dailyHandled: rawHandled && typeof rawHandled === 'object' && !Array.isArray(rawHandled) ? rawHandled : {},
     };
   }
 
@@ -700,6 +773,8 @@ class CrmRepository {
     writeLs(CRM_KEYS.cd, d.cd);
     writeLs(CRM_KEYS.codes, d.codes);
     writeLs(CRM_KEYS.calls, d.pbxCalls);
+    writeLs(CRM_KEYS.promises, Array.isArray(d.promises) ? d.promises : []);
+    writeLs(CRM_KEYS.dailyHandled, d.dailyHandled && typeof d.dailyHandled === 'object' ? d.dailyHandled : {});
   }
 
   getData() {
@@ -741,6 +816,11 @@ class CrmRepository {
           ? clone(snap.codes, { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 })
           : { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 };
         d.pbxCalls = Array.isArray(snap.pbxCalls) ? clone(snap.pbxCalls, []) : [];
+        d.promises = Array.isArray(snap.promises) ? snap.promises.map(normalizePromiseRecord).filter(Boolean) : [];
+        d.dailyHandled =
+          snap.dailyHandled && typeof snap.dailyHandled === 'object' && !Array.isArray(snap.dailyHandled)
+            ? clone(snap.dailyHandled, {})
+            : {};
         return;
       }
 
@@ -956,6 +1036,49 @@ class CrmRepository {
           nextPbx.push(norm);
         }
         d.pbxCalls = nextPbx;
+      }
+
+      // 8) promises[] (وعده‌های مشتری — با حفظ سازگاری کامل با اسنپ‌شات‌های قدیمی بدون promises)
+      if (Array.isArray(snap.promises)) {
+        const byId = new Map();
+        for (const existing of d.promises || []) {
+          const norm = normalizePromiseRecord(existing);
+          if (norm) byId.set(norm.id, norm);
+        }
+        for (const raw of snap.promises) {
+          const norm = normalizePromiseRecord(raw);
+          if (!norm) continue;
+          const prev = byId.get(norm.id);
+          if (!prev) {
+            byId.set(norm.id, norm);
+          } else {
+            byId.set(norm.id, {
+              ...norm,
+              ...prev,
+              doneAt: prev.doneAt || norm.doneAt || null,
+              dueAt: Math.max(Number(prev.dueAt) || 0, Number(norm.dueAt) || 0) || prev.dueAt,
+            });
+          }
+        }
+        d.promises = Array.from(byId.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      } else if (!Array.isArray(d.promises)) {
+        d.promises = [];
+      }
+
+      // 9) dailyHandled (تاریخچه رسیدگی روزانه در صف اپراتور)
+      if (snap.dailyHandled && typeof snap.dailyHandled === 'object' && !Array.isArray(snap.dailyHandled)) {
+        const todayIso = toJalaliISO();
+        const prevMap = d.dailyHandled && typeof d.dailyHandled === 'object' ? d.dailyHandled : {};
+        const nextHandled = {};
+        for (const [dayKey, dayEntries] of Object.entries({ ...snap.dailyHandled, ...prevMap })) {
+          const diff = daysBetweenJalali(dayKey, todayIso);
+          if (diff === null || diff > 2 || diff < -1) continue;
+          if (!dayEntries || typeof dayEntries !== 'object') continue;
+          nextHandled[dayKey] = { ...(snap.dailyHandled[dayKey] || {}), ...(prevMap[dayKey] || {}) };
+        }
+        d.dailyHandled = nextHandled;
+      } else if (!d.dailyHandled || typeof d.dailyHandled !== 'object') {
+        d.dailyHandled = {};
       }
     });
   }
@@ -1341,6 +1464,9 @@ class CustomerProfile {
     this.pbxCalls = EMPTY_ARR;
     this.reminders = EMPTY_ARR;
     this.openReminders = EMPTY_ARR;
+    this.promises = EMPTY_ARR;
+    this.openPromises = EMPTY_ARR;
+    this.overduePromises = EMPTY_ARR;
     this.tags = EMPTY_ARR;
     this.isBuyer = false;
     this.isPhoneOnlyLead = false;
@@ -1562,6 +1688,17 @@ function buildAllCustomerProfilesUncached(appState) {
   const callsByPhone = groupByPhoneAndCollect(appCalls, phoneSet);
   const pbxByPhone = groupByPhoneAndCollect(data.pbxCalls || EMPTY_ARR, phoneSet);
   const remByPhone = groupByPhoneAndCollect(data.rem || EMPTY_ARR, phoneSet);
+  const promisesByPhone = new Map();
+  for (let i = 0; i < (data.promises || EMPTY_ARR).length; i += 1) {
+    const rawPr = data.promises[i];
+    if (!rawPr) continue;
+    const p = toCanonicalPhone(rawPr.customerId || rawPr.phone);
+    if (!p) continue;
+    phoneSet.add(p);
+    const list = promisesByPhone.get(p);
+    if (list) list.push(rawPr);
+    else promisesByPhone.set(p, [rawPr]);
+  }
 
   const cxKeys = Object.keys(data.cx || EMPTY_OBJ);
   for (let i = 0; i < cxKeys.length; i += 1) {
@@ -2088,6 +2225,14 @@ function buildAllCustomerProfilesUncached(appState) {
     profileObj.pbxCalls = myPbx.length ? myPbx : EMPTY_ARR;
     profileObj.reminders = myReminders.length ? myReminders : EMPTY_ARR;
     profileObj.openReminders = openReminders;
+    const rawMyPromises = promisesByPhone.get(phone);
+    const myPromises = rawMyPromises ? rawMyPromises.slice().sort((a, b) => (a.dueAt || 0) - (b.dueAt || 0)) : EMPTY_ARR;
+    const openProm = myPromises.length > 0 ? myPromises.filter((pr) => !pr.doneAt) : EMPTY_ARR;
+    const nowMs = Date.now();
+    const overdueProm = openProm.length > 0 ? openProm.filter((pr) => isPromiseOverdue(pr, nowMs)) : EMPTY_ARR;
+    profileObj.promises = myPromises;
+    profileObj.openPromises = openProm;
+    profileObj.overduePromises = overdueProm;
     profileObj.isBuyer = orderCount > 0;
     profileObj._codeStr = code ? String(code) : '';
     profileObj._todayRef = today;
@@ -2495,6 +2640,387 @@ export function buildDailyCallQueue(profiles) {
     CALL_QUEUE_CACHE.set(profiles, { today, ver: crmRepo.version, value: buckets });
   }
   return buckets;
+}
+
+/* ---------- وعده‌های مشتری و صف یکپارچه‌ی بدون تکرار اپراتور (مرحله ۹) ---------- */
+
+export function addCustomerPromise({
+  customerId,
+  channel = 'phone',
+  type = 'callback',
+  text = '',
+  dueAt = null,
+  dueHours = DEFAULT_PROMISE_HOURS,
+  byUser = '',
+} = {}) {
+  const canon = toCanonicalPhone(customerId) || cleanText(customerId || '', 60);
+  if (!canon) return null;
+  const now = Date.now();
+  const hrs = Math.max(1, Number(dueHours) || DEFAULT_PROMISE_HOURS);
+  const rec = normalizePromiseRecord({
+    id: uid('prm'),
+    customerId: canon,
+    channel,
+    type,
+    text,
+    createdAt: now,
+    dueAt: Number(dueAt) > 0 ? Number(dueAt) : now + hrs * 3600 * 1000,
+    doneAt: null,
+    byUser,
+  });
+  if (!rec) return null;
+  crmRepo.mutate((d) => {
+    d.promises = Array.isArray(d.promises) ? d.promises : [];
+    d.promises.unshift(rec);
+  });
+  return rec;
+}
+
+export function completeCustomerPromise(promiseId, { byUser = '' } = {}) {
+  if (!promiseId) return false;
+  let updated = false;
+  crmRepo.mutate((d) => {
+    d.promises = Array.isArray(d.promises) ? d.promises : [];
+    const target = d.promises.find((p) => p && p.id === promiseId);
+    if (target && !target.doneAt) {
+      target.doneAt = Date.now();
+      if (byUser && !target.completedBy) target.completedBy = cleanText(byUser, 60);
+      updated = true;
+    }
+  });
+  return updated;
+}
+
+export function snoozeCustomerPromise(promiseId, hours = DEFAULT_PROMISE_HOURS) {
+  if (!promiseId) return false;
+  let updated = false;
+  const hrs = Math.max(1, Number(hours) || DEFAULT_PROMISE_HOURS);
+  crmRepo.mutate((d) => {
+    d.promises = Array.isArray(d.promises) ? d.promises : [];
+    const target = d.promises.find((p) => p && p.id === promiseId);
+    if (target && !target.doneAt) {
+      const base = Math.max(Date.now(), Number(target.dueAt) || Date.now());
+      target.dueAt = base + hrs * 3600 * 1000;
+      updated = true;
+    }
+  });
+  return updated;
+}
+
+export function markQueueCustomerHandled(phoneOrId, { outcome = 'answered', byUser = '', todayIso = toJalaliISO() } = {}) {
+  const canon = toCanonicalPhone(phoneOrId) || cleanText(phoneOrId || '', 60);
+  if (!canon) return false;
+  const now = Date.now();
+  crmRepo.mutate((d) => {
+    const map = d.dailyHandled && typeof d.dailyHandled === 'object' ? { ...d.dailyHandled } : {};
+    // نگهداری حداکثر ۲ روز اخیر
+    for (const dayKey of Object.keys(map)) {
+      const diff = daysBetweenJalali(dayKey, todayIso);
+      if (diff === null || diff > 2 || diff < -1) delete map[dayKey];
+    }
+    const dayMap = map[todayIso] && typeof map[todayIso] === 'object' ? { ...map[todayIso] } : {};
+    dayMap[canon] = { at: now, outcome: cleanText(outcome, 30), byUser: cleanText(byUser, 60) };
+    map[todayIso] = dayMap;
+    d.dailyHandled = map;
+  });
+  return true;
+}
+
+export function isCustomerHandledToday(phoneOrId, crmData = crmRepo.getData(), todayIso = toJalaliISO()) {
+  const canon = toCanonicalPhone(phoneOrId) || cleanText(phoneOrId || '', 60);
+  if (!canon) return null;
+  const entry = crmData?.dailyHandled?.[todayIso]?.[canon];
+  return entry && typeof entry === 'object' ? entry : null;
+}
+
+const UNIFIED_REASON_META = Object.freeze({
+  promise_overdue: { key: 'promise_overdue', bucket: 'reminder', label: '🤝 وعده موعدرسیده', tone: 'bad', priority: 1, isTodayTask: true },
+  promise_today: { key: 'promise_today', bucket: 'reminder', label: '🤝 وعده امروز', tone: 'warn', priority: 3, isTodayTask: true },
+  unanswered_msg: { key: 'unanswered_msg', bucket: 'reminder', label: '💬 پیام بی‌جواب', tone: 'bad', priority: 2, isTodayTask: true },
+  reminder: { key: 'reminder', bucket: 'reminder', label: '🔔 یادآوری', tone: 'warn', priority: 3, isTodayTask: true },
+  pbx_missed: { key: 'pbx_missed', bucket: 'pbx_missed', label: '📵 جواب نداده', tone: 'bad', priority: 4, isTodayTask: true },
+  birthday: { key: 'birthday', bucket: 'birthday', label: '🎂 تولد', tone: 'gold', priority: 5, isTodayTask: false },
+  unshipped: { key: 'unshipped', bucket: 'unshipped', label: '📦 ارسال‌نشده دیرکرده', tone: 'info', priority: 6, isTodayTask: true },
+  retry: { key: 'retry', bucket: 'retry', label: '🔁 جواب نداده (تلاش مجدد)', tone: 'warn', priority: 7, isTodayTask: false },
+  balance_due: { key: 'balance_due', bucket: 'unshipped', label: '💳 بیعانه / مانده', tone: 'warn', priority: 8, isTodayTask: false },
+  post_purchase: { key: 'post_purchase', bucket: 'post_purchase', label: '✨ پس از خرید', tone: 'ok', priority: 9, isTodayTask: false },
+  feedback: { key: 'feedback', bucket: 'post_purchase', label: '💡 پیشنهاد و انتقاد', tone: 'info', priority: 10, isTodayTask: false },
+  churn: { key: 'churn', bucket: 'churn', label: '⚠️ ریزش', tone: 'bad', priority: 11, isTodayTask: false },
+  lapsed: { key: 'lapsed', bucket: 'lapsed', label: '🕰️ مشتری قدیمی', tone: 'warn', priority: 12, isTodayTask: false },
+  lead: { key: 'lead', bucket: 'lead', label: '🎯 سرنخ', tone: 'gold', priority: 13, isTodayTask: false },
+});
+
+/**
+ * صف یکپارچه‌ی «مشتری و تماس» (هر شماره حداکثر یک ردیف)
+ * ترکیب وعده‌های باز، پیام‌های بی‌جواب پشتیبانی، یادآوری‌ها، تماس بی‌پاسخ تلفنچی،
+ * تولدها، ارسال‌نشده‌های دیرکرده، بیعانه/مانده، پس از خرید، پیشنهاد/انتقاد، ریزش و سرنخ‌ها
+ */
+export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
+  const crmData = opts.crmData || crmRepo.getData();
+  const today = opts.todayIso || toJalaliISO();
+  const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
+  const handledMap = crmData?.dailyHandled?.[today] || {};
+  const list = Array.isArray(profiles) ? profiles : [];
+
+  const buckets = buildDailyCallQueue(list);
+  const byPhone = new Map();
+
+  const ensureEntry = (phone, profile, fallbackName = 'شماره ناشناس') => {
+    let entry = byPhone.get(phone);
+    if (!entry) {
+      entry = {
+        phone,
+        displayPhone: profile?.displayPhone || formatDisplayPhone(phone),
+        name: profile?.name || fallbackName,
+        profile: profile || null,
+        reasons: [],
+        reasonKeys: new Set(),
+        vias: new Set(),
+        isTelefonchy: false,
+        hasOverduePromise: false,
+        hasTodayTask: false,
+        priority: 99,
+        primaryReason: null,
+        latestEventMs: 0,
+      };
+      byPhone.set(phone, entry);
+    }
+    return entry;
+  };
+
+  const addReason = (entry, typeKey, text, { isTodayTask = false, suggestedTopic = '', eventMs = 0, metaOverride = null } = {}) => {
+    const meta = metaOverride || UNIFIED_REASON_META[typeKey] || { key: typeKey, bucket: typeKey, label: typeKey, tone: 'info', priority: 20 };
+    entry.reasons.push({
+      key: meta.key,
+      bucket: meta.bucket,
+      label: meta.label,
+      tone: meta.tone,
+      text,
+      suggestedTopic: suggestedTopic || 'پیگیری سفارش و ارسال',
+      priority: meta.priority,
+    });
+    entry.reasonKeys.add(meta.key);
+    entry.reasonKeys.add(meta.bucket);
+    if (isTodayTask || meta.isTodayTask) entry.hasTodayTask = true;
+    if (eventMs > entry.latestEventMs) entry.latestEventMs = eventMs;
+    if (meta.priority < entry.priority) {
+      entry.priority = meta.priority;
+      entry.primaryReason = {
+        key: meta.key,
+        bucket: meta.bucket,
+        label: meta.label,
+        tone: meta.tone,
+        text,
+        suggestedTopic: suggestedTopic || 'پیگیری سفارش و ارسال',
+      };
+    }
+  };
+
+  // ۱) شاخص پیام‌های بی‌جواب پشتیبانی به تفکیک شماره
+  const unansweredByPhone = new Map();
+  for (const th of appState?.supportChat?.threads || []) {
+    if (!th || th.resolved) continue;
+    const msgs = Array.isArray(th.messages) ? th.messages : [];
+    const lastMsg = msgs[msgs.length - 1];
+    if (lastMsg && lastMsg.senderRole && lastMsg.senderRole !== 'customer' && lastMsg.from !== 'customer') continue;
+    const p = toCanonicalPhone(th.customerPhone || th.phone);
+    if (!p) continue;
+    const prev = unansweredByPhone.get(p);
+    const ts = Number(lastMsg?.at || th.updatedAt || th.createdAt || 0);
+    if (!prev || ts > prev.ts) {
+      unansweredByPhone.set(p, {
+        text: cleanText(lastMsg?.text || th.subject || 'پیام مشتری در انتظار پاسخ', 110),
+        ts,
+      });
+    }
+  }
+
+  // ۲) افزودن ردیف‌های صف ۸گانه بدون تکرار
+  for (const [bucketKey, rows] of Object.entries(buckets)) {
+    for (const r of rows || []) {
+      const canon = toCanonicalPhone(r.phone) || r.phone;
+      if (!canon) continue;
+      const entry = ensureEntry(canon, r.profile, r.name || 'شماره ناشناس');
+      if (bucketKey === 'telefonchy_in') {
+        entry.isTelefonchy = true;
+        entry.vias.add('telefonchy');
+        if (!entry.reasons.length) {
+          addReason(entry, 'pbx_missed', r.reason, {
+            isTodayTask: String(r.reason || '').includes(today),
+            suggestedTopic: r.suggestedTopic,
+            metaOverride: { key: 'telefonchy_in', bucket: 'pbx_missed', label: '📞 ورودی از تلفنچی', tone: 'info', priority: 6 },
+          });
+        }
+        continue;
+      }
+      if (bucketKey === 'pbx_missed' && String(r.reason || '').includes('تلفنچی')) {
+        entry.isTelefonchy = true;
+        entry.vias.add('telefonchy');
+      }
+      if (bucketKey === 'unshipped' || bucketKey === 'post_purchase') {
+        entry.vias.add('orders');
+      } else {
+        entry.vias.add('crm');
+      }
+      const isBdayToday = bucketKey === 'birthday' && r.profile?.daysToBirthday === 0;
+      const isMissedToday = bucketKey === 'pbx_missed' && String(r.reason || '').includes(today);
+      const isRemToday = bucketKey === 'reminder';
+      const isUnshipped = bucketKey === 'unshipped';
+      addReason(entry, bucketKey, r.reason, {
+        isTodayTask: isBdayToday || isMissedToday || isRemToday || isUnshipped,
+        suggestedTopic: r.suggestedTopic,
+      });
+    }
+  }
+
+  // ۳) وعده‌های باز (موعدرسیده قرمز یا امروز)، پیام‌های بی‌جواب، بیعانه/مانده، پیشنهاد/انتقاد، و برچسب منبع تلفنچی
+  for (let i = 0; i < list.length; i += 1) {
+    const p = list[i];
+    const hasRecentTf = p.pbxCalls.some((c) => {
+      if (c.via !== 'telefonchy') return false;
+      const d = daysBetweenJalali(c.date, today);
+      return d !== null && d >= 0 && d <= 7;
+    });
+    const openProms = p.openPromises || EMPTY_ARR;
+    const unans = unansweredByPhone.get(p.phone);
+    const hasUnpaid = p.totalRemaining > 0 && p.openBalanceOrdersCount > 0;
+    const hasFeedback = Boolean(p.feedback) && !p.calls.some((c) => {
+      const d = daysBetweenJalali(c.date, today);
+      return d !== null && d >= 0 && d <= 14;
+    });
+
+    const entry = byPhone.get(p.phone);
+    if (!entry && !openProms.length && !unans && !hasUnpaid && !hasFeedback) continue;
+    const target = entry || ensureEntry(p.phone, p, p.name);
+    if (hasRecentTf) {
+      target.isTelefonchy = true;
+      target.vias.add('telefonchy');
+    }
+
+    for (let j = 0; j < openProms.length; j += 1) {
+      const pr = openProms[j];
+      if (isPromiseOverdue(pr, nowMs)) {
+        target.hasOverduePromise = true;
+        addReason(target, 'promise_overdue', `وعده موعدرسیده: ${pr.text || 'تماس و پیگیری'}`, {
+          isTodayTask: true,
+          suggestedTopic: 'پیگیری سفارش و ارسال',
+          eventMs: Number(pr.dueAt || pr.createdAt || 0),
+        });
+      } else if (isPromiseDueToday(pr, nowMs)) {
+        addReason(target, 'promise_today', `وعده امروز: ${pr.text || 'تماس و پیگیری'}`, {
+          isTodayTask: true,
+          suggestedTopic: 'پیگیری سفارش و ارسال',
+          eventMs: Number(pr.createdAt || 0),
+        });
+      }
+    }
+
+    if (unans) {
+      target.vias.add('support_chat');
+      addReason(target, 'unanswered_msg', `پیام پشتیبانی: ${unans.text}`, {
+        isTodayTask: true,
+        suggestedTopic: 'پاسخ پیام پشتیبانی',
+        eventMs: unans.ts,
+      });
+    }
+
+    if (hasUnpaid) {
+      target.vias.add('orders');
+      addReason(
+        target,
+        'balance_due',
+        `مانده بیعانه ${formatToman(p.totalRemaining)} (${faNumber(p.openBalanceOrdersCount)} سفارش)`,
+        { isTodayTask: false, suggestedTopic: 'پیگیری سفارش و ارسال' }
+      );
+    }
+
+    if (hasFeedback) {
+      target.vias.add('crm');
+      addReason(target, 'feedback', `پیشنهاد/انتقاد: ${p.feedback.slice(0, 75)}`, {
+        isTodayTask: false,
+        suggestedTopic: 'پیگیری پس از خرید',
+      });
+    }
+  }
+
+  // ۴) حذف مواردی که امروز نتیجه تماسشان ثبت شده (مگر رویداد جدیدتر بعد از ثبت)
+  const items = [];
+  let todayTaskCount = 0;
+  let overduePromiseCount = 0;
+  const bucketCounts = {
+    all: 0,
+    pbx_missed: 0,
+    reminder: 0,
+    unshipped: 0,
+    birthday: 0,
+    post_purchase: 0,
+    lapsed: 0,
+    churn: 0,
+    retry: 0,
+    lead: 0,
+  };
+  const viaCounts = {
+    all: 0,
+    telefonchy: 0,
+    orders: 0,
+    support_chat: 0,
+    crm: 0,
+  };
+
+  for (const entry of byPhone.values()) {
+    if (!entry.reasons.length || !entry.primaryReason) continue;
+    const handled = handledMap[entry.phone];
+    if (handled && handled.at && entry.latestEventMs <= Number(handled.at)) {
+      continue;
+    }
+    const viaArr = Array.from(entry.vias);
+    if (!viaArr.length) viaArr.push('crm');
+    const finalItem = {
+      ...entry,
+      reasonKeys: Array.from(entry.reasonKeys),
+      vias: viaArr,
+      netSales: entry.profile?.netSales || 0,
+    };
+    items.push(finalItem);
+    bucketCounts.all += 1;
+    viaCounts.all += 1;
+    for (const k of finalItem.reasonKeys) {
+      if (k in bucketCounts && k !== 'all') bucketCounts[k] += 1;
+    }
+    for (const v of viaArr) {
+      if (v in viaCounts) viaCounts[v] += 1;
+    }
+    if (finalItem.hasTodayTask) todayTaskCount += 1;
+    if (finalItem.hasOverduePromise) overduePromiseCount += 1;
+  }
+
+  items.sort((a, b) => {
+    if (a.hasOverduePromise !== b.hasOverduePromise) return a.hasOverduePromise ? -1 : 1;
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    if (a.hasTodayTask !== b.hasTodayTask) return a.hasTodayTask ? -1 : 1;
+    return (b.netSales || 0) - (a.netSales || 0);
+  });
+
+  return {
+    items,
+    todayTaskCount,
+    overduePromiseCount,
+    bucketCounts,
+    viaCounts,
+  };
+}
+
+export function countTodayOperatorTasks(profiles, appState = {}, opts = {}) {
+  const crmData = opts.crmData || crmRepo.getData();
+  const today = opts.todayIso || toJalaliISO();
+  const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
+  const unified = buildUnifiedContactQueue(profiles, appState, { crmData, todayIso: today, nowMs });
+  const count = unified.todayTaskCount;
+  return {
+    count,
+    overduePromiseCount: unified.overduePromiseCount,
+    badgeText: count > 99 ? '۹۹+' : faNumber(count),
+  };
 }
 
 /* ---------- جمع‌آوری آمار سلیقه‌ها و پیشنهادهای datalist (۲۵ مورد) ---------- */

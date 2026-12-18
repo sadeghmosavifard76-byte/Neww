@@ -89,16 +89,17 @@ test('Stage 1: Brand logo assets, FAB + menu (all 8 actions), More sheet, and Fl
   assert.ok(appJs.includes('!dialWrap.contains(e.target)'));
   assert.ok(appJs.includes("e.key === 'Escape' && menu && !menu.hidden"));
 
-  // More sheet ("منوی کامل و ابزارها") has categorized 2-column compact grids and wired buttons
-  assert.ok(appJs.includes('old-menu-grid'));
-  assert.ok(appJs.includes('old-cat-head'));
-  assert.ok(appJs.includes('data-more-go'));
-  assert.ok(appJs.includes('#more-link-orders'));
-  assert.ok(appJs.includes('#more-notes'));
-  assert.ok(appJs.includes('#more-flagged'));
-  assert.ok(appJs.includes('#more-archive'));
-  assert.ok(appJs.includes('#more-theme-toggle'));
-  assert.ok(appJs.includes('#um-widget'));
+  // More sheet ("منوی کامل و ابزارها") lives in lazy mobileMoreSheet.js with 2/3-column compact grids and wired buttons
+  const mobileMoreJs = fs.readFileSync('web/src/ui/mobileMoreSheet.js', 'utf8');
+  assert.ok(mobileMoreJs.includes('old-menu-grid'));
+  assert.ok(mobileMoreJs.includes('old-cat-head'));
+  assert.ok(mobileMoreJs.includes('data-more-go'));
+  assert.ok(mobileMoreJs.includes('#more-link-orders'));
+  assert.ok(mobileMoreJs.includes('#more-notes'));
+  assert.ok(mobileMoreJs.includes('#more-flagged'));
+  assert.ok(mobileMoreJs.includes('#more-archive'));
+  assert.ok(mobileMoreJs.includes('#more-theme-toggle'));
+  assert.ok(mobileMoreJs.includes('#um-widget'));
 
   // Floating widget: all 12 catalog items have switch handlers in floatingWidget.js
   const fwCode = fs.readFileSync('web/src/modules/floatingWidget.js', 'utf8');
@@ -182,13 +183,16 @@ test('Stage 3: Barcode Enter-key protection, 1001+ numbering, and unified Custom
   assert.equal(leadHtml.includes('avatar-crown'), false);
 });
 
-test('Stage 4: Accounting responsive wrappers, 9 sub-tabs, single-source deposit/remaining math, and card/list views', () => {
+test('Stage 4: Accounting responsive wrappers, unified 5 tabs + 9 inner/legacy targets, single-source deposit/remaining math, and card/list views', () => {
   const accCode = fs.readFileSync('web/src/modules/accounting.js', 'utf8');
   const accSubCode = fs.readFileSync('web/src/modules/accountingSubTabs.js', 'utf8');
 
-  // All 9 accounting sub-tabs exist and are routed
-  for (const tab of ['summary', 'orders', 'expenses', 'receivables', 'suppliers', 'bank', 'ledger', 'reports', 'settings']) {
-    assert.ok(accCode.includes(`uiState.subTab === '${tab}'`), `Accounting missing tab "${tab}"`);
+  // Unified 5 main tabs exist and all 9 legacy/inner tabs resolve cleanly
+  for (const tab of ['summary', 'sales', 'suppliers', 'money', 'more']) {
+    assert.ok(accCode.includes(`id: '${tab}'`), `Accounting missing main tab "${tab}"`);
+  }
+  for (const legacy of ['summary', 'orders', 'expenses', 'receivables', 'suppliers', 'bank', 'ledger', 'reports', 'settings']) {
+    assert.ok(accCode.includes(`${legacy}:`), `Accounting missing target mapping for "${legacy}"`);
   }
   // Direct month input change listener works
   assert.ok(accCode.includes("#acc-month-inp')?.addEventListener('change'"));
@@ -223,11 +227,12 @@ test('All Buttons, Forms, Routes, and Actions Audit: zero dead buttons, zero unh
     assert.ok(bound, `Button/link #${id} in web/index.html has no JS handler`);
   }
 
-  // 2. Every data-route in index.html maps to a defined route in ROUTES
-  const routesInHtml = new Set([...indexHtml.matchAll(/data-route="([^"]+)"/g)].map((m) => m[1]));
-  assert.ok(routesInHtml.size >= 9);
-  for (const r of routesInHtml) {
-    assert.ok(appJs.includes(`${r}: { permission:`), `Route "${r}" in index.html is not defined in ROUTES`);
+  // 2. Every route in navMap.js has a module loader in app.js
+  const navMapJs = fs.readFileSync('web/src/core/navMap.js', 'utf8');
+  const routeKeys = [...navMapJs.matchAll(/^\s{2}(\w+): \{ id: '\1', permission:/gm)].map((m) => m[1]);
+  assert.ok(routeKeys.length >= 10);
+  for (const r of routeKeys) {
+    assert.ok(appJs.includes(`${r}: () => loadModule`), `Route "${r}" in navMap.js is missing MODULE_LOADERS entry in app.js`);
   }
 
   // 3. Every <form id="..."> across all modules has a submit handler

@@ -5,6 +5,7 @@ import { esc, hasPermission, can, sessionStore } from './core/security.js';
 import { faNumber, todayLongPersian, daysUntilJalaliBirthday, toJalaliISO } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
 import { showToast, closeDialog, pushOverlayHistory } from './ui/feedback.js';
+import { NAV_ROUTES, DIAL_PERMS, resolveRouteKey, buildPrimaryNavHtml, buildBottomNavHtml } from './core/navMap.js';
 
 const moduleCache = new Map();
 const pendingLoads = new Map();
@@ -27,29 +28,48 @@ async function loadModule(key, loader) {
   return promise;
 }
 
-const ROUTES = Object.freeze({
-  today: { permission: 'today.view', title: 'امروز', exportName: 'renderTodayView', repos: [], sections: [], load: () => loadModule('mod:today', () => import('./modules/today.js')) },
-  orders: { permission: 'orders.view', title: 'سفارش‌ها', exportName: 'renderOrdersView', repos: ['orders', 'crm', 'acc'], sections: ['orders', 'customers', 'parcels'], load: () => loadModule('mod:orders', () => import('./modules/orders.js')) },
-  packing: { permission: 'packing.view', title: 'صف ارسال', exportName: 'renderPackingView', repos: ['orders'], sections: ['orders', 'parcels'], load: () => loadModule('mod:packing', () => import('./modules/packing.js')) },
-  parcels: { permission: 'parcels.view', title: 'ارسال و پست', exportName: 'renderParcelsView', repos: ['orders'], sections: ['orders', 'parcels'], load: () => loadModule('mod:parcels', () => import('./modules/parcels.js')) },
-  customers: { permission: 'customers.view', title: 'مشتری‌ها', exportName: 'renderCustomersView', repos: ['crm'], sections: ['orders', 'customers', 'calls'], load: () => loadModule('mod:customers', () => import('./modules/customers.js')) },
-  crm: { permission: 'crm.view', title: 'ارتباط با مشتری', exportName: 'renderCrmView', repos: ['crm'], sections: ['orders', 'customers', 'calls'], load: () => loadModule('mod:crm', () => import('./modules/crm.js')) },
-  analytics: { permission: 'analytics.view', title: 'گزارش‌ها و آمار', exportName: 'renderAnalyticsView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'customers', 'expenses'], load: () => loadModule('mod:analytics', () => import('./modules/analytics.js')) },
-  accounting: { permission: 'accounting.view', title: 'حسابداری', exportName: 'renderAccountingView', repos: ['acc'], sections: ['orders', 'customers', 'expenses'], load: () => loadModule('mod:accounting', () => import('./modules/accounting.js')) },
-  data: { permission: 'data.view', title: 'پشتیبان و سرور', exportName: 'renderDataBackupView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'customers', 'calls', 'parcels', 'expenses', 'teamChat', 'supportChat', 'legacyArchive', 'auditLog'], load: () => loadModule('mod:data', () => import('./modules/dataBackup.js')) },
-  tools: { permission: 'admin.roles', title: 'تیم و تنظیمات', exportName: 'renderToolsView', repos: ['crm', 'acc', 'orders'], sections: ['orders', 'legacyArchive', 'auditLog'], load: () => loadModule('mod:tools', () => import('./modules/tools.js')) },
-});
+const loadContactsMod = () => loadModule('mod:contacts', () => import('./modules/contacts.js'));
+const loadAnalyticsHubMod = () => loadModule('mod:analyticsHub', () => import('./modules/analyticsHub.js'));
 
-const DIAL_PERMS = Object.freeze({
-  'phone-lookup': 'customers.view',
-  'new-order': 'orders.create',
-  'import-excel': 'o.import',
-  'new-call': 'crm.create',
-  'import-receipt': 'parcels.import',
-  'bulk-msg': 'orders.message',
-  'support-chat': 'chat.use',
-  'team-chat': 'chat.use',
-});
+const MODULE_LOADERS = {
+  today: () => loadModule('mod:today', () => import('./modules/today.js')),
+  orders: () => loadModule('mod:orders', () => import('./modules/orders.js')),
+  packing: () => loadModule('mod:packing', () => import('./modules/packing.js')),
+  parcels: () => loadModule('mod:parcels', () => import('./modules/parcels.js')),
+  customers: () => loadModule('mod:customers:entry', async () => {
+    const [mod, contactsMod] = await Promise.all([
+      loadModule('mod:customers', () => import('./modules/customers.js')),
+      loadContactsMod(),
+    ]);
+    mod.setCustomersContactsModule?.(contactsMod);
+    return mod;
+  }),
+  crm: () => loadModule('mod:crm:entry', async () => {
+    const [mod, contactsMod] = await Promise.all([
+      loadModule('mod:crm', () => import('./modules/crm.js')),
+      loadContactsMod(),
+    ]);
+    mod.setCrmContactsModule?.(contactsMod);
+    return mod;
+  }),
+  analytics: () => loadModule('mod:analytics:entry', async () => {
+    const [mod, hubMod] = await Promise.all([
+      loadModule('mod:analytics', () => import('./modules/analytics.js')),
+      loadAnalyticsHubMod(),
+    ]);
+    mod.setAnalyticsHubModule?.(hubMod);
+    return mod;
+  }),
+  accounting: () => loadModule('mod:accounting', () => import('./modules/accounting.js')),
+  data: () => loadModule('mod:data', () => import('./modules/dataBackup.js')),
+  tools: () => loadModule('mod:tools', () => import('./modules/tools.js')),
+};
+
+const ROUTES = Object.freeze(
+  Object.fromEntries(
+    Object.entries(NAV_ROUTES).map(([k, def]) => [k, { ...def, load: MODULE_LOADERS[k] }])
+  )
+);
 
 const loadOrdersMod = () => ROUTES.orders.load();
 const loadParcelsMod = () => ROUTES.parcels.load();
@@ -62,6 +82,7 @@ const loadCustomerProfileMod = () => loadModule('mod:customerProfile', () => imp
 const loadTeamChatMod = () => loadModule('mod:teamChat', () => import('./modules/teamChat.js'));
 const loadBulkMessagingMod = () => loadModule('mod:bulkMessaging', () => import('./modules/bulkMessaging.js'));
 const loadSupportChatMod = () => loadModule('mod:supportChat', () => import('./modules/supportChat.js'));
+const loadChatHubMod = () => loadModule('mod:chatHub', () => import('./modules/chatHub.js'));
 const loadPhoneLookupMod = () => loadModule('mod:phoneLookup', () => import('./modules/phoneLookup.js'));
 const loadSupabaseSyncMod = () => loadModule('mod:supabaseSync', () => import('./modules/supabaseSyncModal.js'));
 const loadFloatingWidgetMod = () => loadModule('mod:floatingWidget', () => import('./modules/floatingWidget.js'));
@@ -161,13 +182,15 @@ const ctx = {
     openReceiptImport: () =>
       runLazyAction(loadParcelsMod, (m) => m.openReceiptImportModal(ctx)),
     openTeamChat: () =>
-      runLazyAction(() => Promise.all([store.ensureSectionsLoaded?.(['teamChat']), loadTeamChatMod()]).then(([, m]) => m), (m) => m.openTeamChatModal(ctx, 'channels')),
+      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'team', initialTeamTab: 'channels' })),
     openTeamTasks: () =>
-      runLazyAction(() => Promise.all([store.ensureSectionsLoaded?.(['teamChat']), loadTeamChatMod()]).then(([, m]) => m), (m) => m.openTeamChatModal(ctx, 'tasks')),
+      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'team', initialTeamTab: 'tasks' })),
     openBulkMessaging: (seg) =>
       runLazyAction(loadBulkMessagingMod, (m) => m.openBulkMessagingModal(seg)),
     openSupportChat: () =>
-      runLazyAction(() => Promise.all([store.ensureSectionsLoaded?.(['supportChat']), loadSupportChatMod()]).then(([, m]) => m), (m) => m.openSupportChatModal(ctx)),
+      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'support' })),
+    openChatHub: () =>
+      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'support' })),
     openCustomerNotes: () =>
       runLazyAction(loadCustomersMod, (m) => {
         m.setCustomersSubTab('notes');
@@ -210,6 +233,7 @@ const ctx = {
     openGlobalSearch: () =>
       runLazyAction(loadGlobalSearchMod, (m) => m.openGlobalSearchSheet(ctx)),
     rerenderCurrentView: () => renderCurrentView(),
+    refreshHeaderBadges: () => updateHeaderAndBadges(),
     refreshConnectionBadge,
     applyShellPreferences,
   },
@@ -225,8 +249,10 @@ function applyTheme() {
       const saved = readSavedThemePrefs();
       const preset = saved.hasSavedPreset ? saved.preset : (s.themePreset || 'burgundy');
       const customColor = saved.hasSavedCustom ? saved.customColor : (s.themeCustomColor || '#500719');
-      const motion3d = saved.hasSavedMotion ? saved.motion3d : (typeof s.motion3d === 'boolean' ? s.motion3d : true);
-      applyThemeAppearance({ themeMode: s.theme || 'light', preset, customColor, motion3d });
+      const motionMode = saved.hasSavedMotion
+        ? saved.motionMode
+        : (s.motionMode || (typeof s.motion3d === 'boolean' ? (s.motion3d ? 'full' : 'off') : 'full'));
+      applyThemeAppearance({ themeMode: s.theme || 'light', preset, customColor, motionMode });
     })
     .catch(() => {});
 }
@@ -287,7 +313,9 @@ function computeUrgentCountsFast(state) {
       const c = calls[i];
       if (!c.followUpDone) {
         if (c.missed) missed += 1;
-        if (c.followUpDate || c.missed) openFollowUps += 1;
+        if ((c.followUpDate && c.followUpDate <= todayIso) || (c.missed && (!c.date || c.date === todayIso))) {
+          openFollowUps += 1;
+        }
       }
     }
   } else {
@@ -296,19 +324,24 @@ function computeUrgentCountsFast(state) {
   }
 
   let result;
-  if (crmMod?.buildAllCustomerProfiles && crmMod?.buildDailyCallQueue) {
+  if (crmMod?.buildAllCustomerProfiles && crmMod?.countTodayOperatorTasks) {
     const profiles = crmMod.buildAllCustomerProfiles(state);
-    const queueBuckets = crmMod.buildDailyCallQueue(profiles);
-    const queueCount =
-      (queueBuckets.birthday?.length || 0) +
-      (queueBuckets.reminder?.length || 0) +
-      (queueBuckets.pbx_missed?.length || 0) +
-      (queueBuckets.telefonchy_in?.length || 0);
+    const todayTasks = crmMod.countTodayOperatorTasks(profiles, state, { todayIso });
+    const queueBuckets = crmMod.buildDailyCallQueue ? crmMod.buildDailyCallQueue(profiles) : {};
+    const tfMissedToday =
+      (queueBuckets.pbx_missed || []).filter((r) => String(r.reason || '').includes(todayIso)).length +
+      (queueBuckets.telefonchy_in || []).filter((r) => String(r.reason || '').includes(todayIso)).length;
     let bdays = 0;
     for (let i = 0; i < profiles.length; i += 1) {
-      if (profiles[i].daysToBirthday !== null && profiles[i].daysToBirthday <= 3) bdays += 1;
+      if (profiles[i].daysToBirthday === 0) bdays += 1;
     }
-    result = { activeCount, unshipped, queueCount, missed: missed + (queueBuckets.pbx_missed?.length || 0), bdays };
+    result = {
+      activeCount,
+      unshipped,
+      queueCount: todayTasks.count,
+      missed: Math.max(missed, tfMissedToday),
+      bdays,
+    };
   } else {
     let bdays = 0;
     if (!mc || mc.customersLoaded) {
@@ -316,7 +349,7 @@ function computeUrgentCountsFast(state) {
         const c = customers[i];
         if (!c || c.archived || !c.birthday) continue;
         const d = daysUntilJalaliBirthday(c.birthday);
-        if (d !== null && d <= 3) bdays += 1;
+        if (d === 0) bdays += 1;
       }
     } else if (mc.bdaysDate === todayIso) {
       bdays = mc.bdays3Count || 0;
@@ -403,7 +436,7 @@ function updateHeaderAndBadges() {
 
   const crmCountEl = document.getElementById('nav-count-crm');
   if (crmCountEl) {
-    crmCountEl.textContent = faNumber(queueCount);
+    crmCountEl.textContent = queueCount > 99 ? '۹۹+' : faNumber(queueCount);
     crmCountEl.hidden = queueCount === 0;
   }
 
@@ -419,51 +452,24 @@ function updateHeaderAndBadges() {
     linkBadge.hidden = newLinks === 0;
   }
 
-  const chatBadge = document.getElementById('chat-unread-badge');
-  if (chatBadge) {
-    chatBadge.textContent = faNumber(openTasks);
-    chatBadge.hidden = openTasks === 0;
+  const totalChatUnread = Number(openTasks || 0) + Number(openSupport || 0);
+  const chatHubBadge = document.getElementById('chat-hub-unread-badge');
+  if (chatHubBadge) {
+    chatHubBadge.textContent = totalChatUnread > 99 ? '۹۹+' : faNumber(totalChatUnread);
+    chatHubBadge.hidden = totalChatUnread === 0;
   }
 
-  const supBadge = document.getElementById('support-unread-badge');
-  if (supBadge) {
-    supBadge.textContent = faNumber(openSupport);
-    supBadge.hidden = openSupport === 0;
-  }
-
-  const urgentTotal = unshippedCount + missedCount + bdaysCount;
-  const bellBadge = document.getElementById('alerts-bell-badge');
-  if (bellBadge) {
-    bellBadge.textContent = urgentTotal > 99 ? '۹۹+' : faNumber(urgentTotal);
-    bellBadge.hidden = urgentTotal === 0;
-  }
-
-  // اعمال نمایش دکمه‌های هدر و ناوبری بر اساس نقش کاربری
+  // اعمال نمایش دکمه‌های هدر و ناوبری بر اساس نقش کاربری و navMap.js
   const setHidden = (id, hide) => {
     const el = document.getElementById(id);
     if (el) el.hidden = Boolean(hide);
   };
   setHidden('btn-quick-new-order', !hasPermission(role, 'orders.create'));
-  setHidden('btn-team-chat', !hasPermission(role, 'chat.use'));
-  setHidden('btn-support-chat', !hasPermission(role, 'chat.use'));
+  setHidden('btn-chat-hub', !hasPermission(role, 'chat.use'));
   setHidden('btn-link-orders', !(hasPermission(role, 'o.review') || hasPermission(role, 'orders.create')));
   setHidden('btn-phone-lookup', !hasPermission(role, 'customers.view'));
 
-  document.querySelectorAll('[data-route]').forEach((btn) => {
-    const routeKey = btn.dataset.route;
-    const def = ROUTES[routeKey];
-    if (!def) return;
-    const allowed = hasPermission(role, def.permission);
-    btn.hidden = !allowed;
-    btn.classList.toggle('active', routeKey === currentRoute);
-  });
-
-  // فعال‌کردن دکمه «بیشتر» در نوار پایین هنگام مشاهده بخش‌های زیرمجموعه «بیشتر» (الگوی فایل مرجع)
-  const MORE_ROUTES = ['parcels', 'customers', 'analytics', 'accounting', 'data', 'tools'];
-  const bnavMoreBtn = document.getElementById('bnav-more-btn');
-  if (bnavMoreBtn) {
-    bnavMoreBtn.classList.toggle('active', MORE_ROUTES.includes(currentRoute));
-  }
+  syncNavFromMap(role, queueCount);
 
   document.querySelectorAll('.nav-group-sep[data-sep-for]').forEach((sep) => {
     const grp = sep.dataset.sepFor;
@@ -560,11 +566,49 @@ function syncRouteSectionInBackground(routeKey) {
   return task;
 }
 
+function syncNavFromMap(role, queueCount = 0) {
+  const pNav = document.getElementById('primary-nav');
+  if (pNav && !pNav.dataset.built) {
+    pNav.innerHTML = buildPrimaryNavHtml();
+    pNav.dataset.built = '1';
+  }
+  pNav?.querySelectorAll('[data-route]').forEach((btn) => {
+    const rk = btn.dataset.route;
+    const def = ROUTES[rk];
+    if (!def) return;
+    btn.hidden = !hasPermission(role, def.permission);
+    btn.classList.toggle('active', rk === currentRoute);
+  });
+
+  const bNav = document.getElementById('bottom-nav');
+  if (bNav) {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const res = buildBottomNavHtml(role, hasPermission, vw, currentRoute);
+    const sig = `${role.role}:${vw <= 360 ? 'xs' : 'sm'}`;
+    if (bNav.dataset.sig !== sig) {
+      bNav.innerHTML = res.html;
+      bNav.dataset.sig = sig;
+      bNav.dataset.bnavCols = String(res.cols);
+    }
+    bNav.querySelectorAll('[data-route]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.route === currentRoute);
+    });
+    const bnavMoreBtn = document.getElementById('bnav-more-btn');
+    if (bnavMoreBtn) bnavMoreBtn.classList.toggle('active', !res.visibleRoutes.has(currentRoute));
+    const bnavCrmBadge = document.getElementById('bnav-badge-crm');
+    if (bnavCrmBadge) {
+      bnavCrmBadge.textContent = queueCount > 99 ? '۹۹+' : faNumber(queueCount);
+      bnavCrmBadge.hidden = queueCount === 0;
+    }
+  }
+}
+
 const routeHistoryStack = ['today'];
 
-function navigate(routeKey, { pushHistory = true } = {}) {
-  const def = ROUTES[routeKey] || ROUTES.today;
+function navigate(rawRouteKey, { pushHistory = true } = {}) {
   const role = store.getRoleState();
+  const routeKey = resolveRouteKey(rawRouteKey, role, hasPermission);
+  const def = ROUTES[routeKey] || ROUTES.today;
   if (!hasPermission(role, def.permission)) {
     showToast('سطح دسترسی فعلی اجازه مشاهده این بخش را ندارد.', 'warn');
     return;
@@ -645,80 +689,32 @@ function renderCurrentView() {
 }
 
 function openMobileMoreSheet() {
-  // اگر شیت «بیشتر» هم‌اکنون باز است، لمس مجدد دکمه «بیشتر» آن را می‌بندد
   if (document.querySelector('#app-dialog[open] [data-more-sheet="1"]')) {
     closeDialog();
     return;
   }
-  const state = store.getState();
-  const role = store.getRoleState();
-  const isDark = (state.settings.theme || 'light') === 'dark';
-  const hasRoute = (r) => ROUTES[r] && hasPermission(role, ROUTES[r].permission);
-  const canDial = (act) => !DIAL_PERMS[act] || hasPermission(role, DIAL_PERMS[act]);
-  const canLinks = hasPermission(role, 'o.review') || hasPermission(role, 'orders.create');
-  const newLinks = (state.linkOrders || []).filter((l) => l.status === 'new').length;
-  const { openTasks, openSupport } = store.getMetaCounts
-    ? store.getMetaCounts()
-    : {
-        openTasks: (state.teamChat?.tasks || []).filter((t) => !t.done).length,
-        openSupport: (state.supportChat?.threads || []).filter((t) => !t.resolved).length,
-      };
-
-  const catalog = [
-    { key: 'parcels', grp: 'orders', route: 'parcels', ok: hasRoute('parcels'), icon: '📮', title: 'ارسال و پست', attr: 'data-more-go="parcels"' },
-    { key: 'import-receipt', grp: 'orders', ok: canDial('import-receipt'), icon: '📄', title: 'ورود رسید پست', attr: 'data-more-dial="import-receipt"' },
-    { key: 'import-excel', grp: 'orders', ok: canDial('import-excel'), icon: '📥', title: 'ورود اکسل', attr: 'data-more-dial="import-excel"' },
-    { key: 'link-orders', grp: 'orders', ok: canLinks, icon: '🔗', title: 'سفارش لینکی', id: 'more-link-orders', sel: '#more-link-orders', badge: newLinks },
-    { key: 'flagged', grp: 'orders', ok: hasPermission(role, 'orders.view'), icon: '⭐', title: 'نشان‌شده‌ها', id: 'more-flagged', sel: '#more-flagged' },
-    { key: 'archive', grp: 'orders', ok: hasPermission(role, 'o.listdel'), icon: '🗄️', title: 'بایگانی', id: 'more-archive', sel: '#more-archive' },
-    { key: 'customers', grp: 'customers', route: 'customers', ok: hasRoute('customers'), icon: '👥', title: 'مشتری‌ها', attr: 'data-more-go="customers"' },
-    { key: 'phone-lookup', grp: 'customers', ok: canDial('phone-lookup'), icon: '🔍', title: 'جستجو شماره', attr: 'data-more-dial="phone-lookup"' },
-    { key: 'notes', grp: 'customers', ok: hasPermission(role, 'customers.view'), icon: '📝', title: 'یادداشت‌ها', id: 'more-notes', sel: '#more-notes' },
-    { key: 'bulk-msg', grp: 'customers', ok: canDial('bulk-msg'), icon: '📨', title: 'پیام انبوه', attr: 'data-more-dial="bulk-msg"' },
-    { key: 'support-chat', grp: 'customers', ok: canDial('support-chat'), icon: '🎧', title: 'پشتیبانی', attr: 'data-more-dial="support-chat"', badge: openSupport },
-    { key: 'team-chat', grp: 'customers', ok: canDial('team-chat'), icon: '💬', title: 'چت تیم', attr: 'data-more-dial="team-chat"', badge: openTasks },
-    { key: 'accounting', grp: 'finance', route: 'accounting', ok: hasRoute('accounting'), icon: '🧮', title: 'حسابداری', attr: 'data-more-go="accounting"' },
-    { key: 'foot-pricing', grp: 'finance', ok: true, icon: '📏', title: 'سایز پا و قیمت', id: 'more-foot-pricing', sel: '#more-foot-pricing' },
-    { key: 'analytics', grp: 'finance', route: 'analytics', ok: hasRoute('analytics'), icon: '📊', title: 'گزارش و آمار', attr: 'data-more-go="analytics"' },
-    { key: 'data', grp: 'settings', route: 'data', ok: hasRoute('data'), icon: '💾', title: 'پشتیبان و سرور', attr: 'data-more-go="data"' },
-    { key: 'tools', grp: 'settings', route: 'tools', ok: hasRoute('tools'), icon: '⚙️', title: 'تیم و تنظیمات', attr: 'data-more-go="tools"' },
-    { key: 'widget-cfg', grp: 'settings', ok: true, icon: '✨', title: 'ویجت من', id: 'more-widget-cfg', sel: '#more-widget-cfg' },
-    { key: 'telefonchy', grp: 'settings', ok: role.role === 'admin' || Boolean(role.isAdmin), icon: '📞', title: 'تنظیمات تلفنچی', id: 'more-telefonchy', sel: '#more-telefonchy' },
-    { key: 'appearance', grp: 'settings', ok: true, icon: '🎨', title: 'رنگ و تم برنامه', id: 'more-appearance', sel: '#more-appearance' },
-    ...(typeof window !== 'undefined' && typeof window.EmperorAndroid?.openServerSettings === 'function'
-      ? [{ key: 'android-server', grp: 'settings', ok: true, icon: '📡', title: 'تنظیمات سرور اپ', id: 'more-android-server', sel: '#more-android-server' }]
-      : []),
-    { key: 'sound', grp: 'settings', ok: true, icon: window.localStorage?.getItem('emperor_ui_sound_v1') === '0' ? '🔇' : '🔊', title: 'صدای دکمه‌ها', id: 'more-sound-toggle', sel: '#more-sound-toggle' },
-    { key: 'theme', grp: 'settings', ok: true, icon: isDark ? '☀️' : '🌙', title: isDark ? 'حالت روشن' : 'حالت تاریک', id: 'more-theme-toggle', sel: '#more-theme-toggle' },
-  ];
-  const groups = [
-    { key: 'orders', icon: '📦', title: 'سفارش‌ها و ارسال' },
-    { key: 'customers', icon: '👥', title: 'مشتری‌ها' },
-    { key: 'finance', icon: '🧮', title: 'مالی' },
-    { key: 'settings', icon: '⚙️', title: 'تنظیمات، سرور و پشتیبان' },
-  ];
   runLazyAction(loadMobileMoreMod, (m) =>
-    m.renderMobileMoreSheet({
-      catalog,
-      groups,
-      dialPerms: DIAL_PERMS,
-      store,
-      ctx,
-      navigate,
-      currentRoute,
-      gridClass: 'old-menu-grid',
-      headClass: 'old-cat-head',
-    })
+    m.openMobileMoreSheetFromApp({ store, ctx, navigate, currentRoute })
   );
 }
 
 function bindGlobalEvents() {
-  // Navigation
-  document.querySelectorAll('[data-route]').forEach((btn) => {
-    btn.addEventListener('click', () => navigate(btn.dataset.route));
-  });
-
-  document.getElementById('bnav-more-btn')?.addEventListener('click', () => openMobileMoreSheet());
+  syncNavFromMap(store.getRoleState(), 0);
+  const handleNavTap = (e) => {
+    const moreBtn = e.target.closest('#bnav-more-btn');
+    if (moreBtn) { openMobileMoreSheet(); return; }
+    const routeBtn = e.target.closest('[data-route]');
+    if (routeBtn) navigate(routeBtn.dataset.route);
+  };
+  document.getElementById('primary-nav')?.addEventListener('click', handleNavTap);
+  document.getElementById('bottom-nav')?.addEventListener('click', handleNavTap);
+  if (typeof window !== 'undefined') {
+    let lastXs = window.innerWidth <= 360;
+    window.addEventListener('resize', () => {
+      const xs = window.innerWidth <= 360;
+      if (xs !== lastXs) { lastXs = xs; updateHeaderAndBadges(); }
+    });
+  }
 
   // دکمه بازگشت مرورگر/موبایل: ابتدا ویجت/پنجره/شیت/منو/پنل باز را می‌بندد، سپس به صفحه قبلی برمی‌گردد
   window.addEventListener('popstate', (e) => {
@@ -802,13 +798,9 @@ function bindGlobalEvents() {
     if (!hasPermission(store.getRoleState(), 'orders.create')) return;
     ctx.actions.openOrderForm();
   });
-  document.getElementById('btn-team-chat')?.addEventListener('click', () => {
+  document.getElementById('btn-chat-hub')?.addEventListener('click', () => {
     if (!hasPermission(store.getRoleState(), 'chat.use')) return;
-    ctx.actions.openTeamChat();
-  });
-  document.getElementById('btn-support-chat')?.addEventListener('click', () => {
-    if (!hasPermission(store.getRoleState(), 'chat.use')) return;
-    ctx.actions.openSupportChat();
+    ctx.actions.openChatHub();
   });
   document.getElementById('btn-link-orders')?.addEventListener('click', () => {
     const r = store.getRoleState();

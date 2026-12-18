@@ -7,11 +7,20 @@ import { esc } from '../core/security.js';
 import {
   THEME_PRESETS,
   normalizeHex,
+  normalizeMotionMode,
+  isOsReducedMotion,
+  isLowSpecDevice,
   readSavedThemePrefs,
   saveThemePrefs,
   applyThemeAppearance,
 } from '../core/themeEngine.js';
 import { openDialog, showToast } from './feedback.js';
+
+const MOTION_LABELS = Object.freeze({
+  full: '✨ کامل',
+  mild: '🌤 ملایم',
+  off: '⏸ خاموش',
+});
 
 export function buildAppearanceMarkup(stateSettings = {}) {
   const saved = readSavedThemePrefs();
@@ -21,9 +30,21 @@ export function buildAppearanceMarkup(stateSettings = {}) {
     saved.hasSavedCustom ? saved.customColor : (stateSettings.themeCustomColor || '#500719'),
     '#500719'
   );
-  const motion3d = saved.hasSavedMotion
-    ? saved.motion3d
-    : (typeof stateSettings.motion3d === 'boolean' ? stateSettings.motion3d : true);
+  const motionMode = saved.hasSavedMotion
+    ? saved.motionMode
+    : stateSettings.motionMode
+      ? normalizeMotionMode(stateSettings.motionMode, 'full')
+      : typeof stateSettings.motion3d === 'boolean'
+        ? (stateSettings.motion3d ? 'full' : 'off')
+        : 'full';
+  const motion3d = motionMode !== 'off';
+  const osReduced = isOsReducedMotion();
+  const lowSpec = isLowSpecDevice();
+  const motionHint = osReduced
+    ? 'تنظیم «کاهش حرکت» گوشی شما فعال است و انیمیشن‌ها به‌صورت خودکار خاموش شده‌اند.'
+    : lowSpec && motionMode === 'full'
+      ? 'برای روانی بیشتر روی این دستگاه، حالت ملایم به‌طور خودکار اعمال می‌شود.'
+      : 'فقط با تغییرهای سبک گرافیکی (transform و opacity) بدون افت سرعت.';
   const presetList = Object.values(THEME_PRESETS);
 
   return `
@@ -95,6 +116,20 @@ export function buildAppearanceMarkup(stateSettings = {}) {
           <span>✨ انیمیشن‌های سه‌بعدی و درخشش طلاکوب</span>
           <input type="checkbox" id="appearance-motion-3d" ${motion3d ? 'checked' : ''} />
         </label>
+        <div class="theme-motion-modes" role="group" aria-label="شدت انیمیشن‌های سه‌بعدی">
+          ${['full', 'mild', 'off']
+            .map(
+              (m) => `
+            <button
+              type="button"
+              class="theme-motion-btn ${motionMode === m ? 'is-active' : ''}"
+              data-motion-mode="${m}"
+              aria-pressed="${motionMode === m ? 'true' : 'false'}"
+            >${MOTION_LABELS[m]}</button>`
+            )
+            .join('')}
+        </div>
+        <p class="theme-motion-hint">${esc(motionHint)}</p>
       </div>
     </div>
   `;
@@ -134,19 +169,24 @@ export function bindAppearanceControls({ container, ctx, onAfterChange } = {}) {
           : (curSettings.themeCustomColor || '#500719'),
       '#500719'
     );
-    const nextMotion =
-      typeof patch.motion3d === 'boolean'
-        ? patch.motion3d
-        : curSaved.hasSavedMotion
-          ? curSaved.motion3d
-          : (typeof curSettings.motion3d === 'boolean' ? curSettings.motion3d : true);
+    const nextMotionMode =
+      patch.motionMode !== undefined
+        ? normalizeMotionMode(patch.motionMode, 'full')
+        : typeof patch.motion3d === 'boolean'
+          ? (patch.motion3d ? 'full' : 'off')
+          : curSaved.hasSavedMotion
+            ? curSaved.motionMode
+            : curSettings.motionMode
+              ? normalizeMotionMode(curSettings.motionMode, 'full')
+              : (typeof curSettings.motion3d === 'boolean' ? (curSettings.motion3d ? 'full' : 'off') : 'full');
+    const nextMotion = nextMotionMode !== 'off';
 
-    saveThemePrefs({ preset: nextPreset, customColor: nextCustom, motion3d: nextMotion });
+    saveThemePrefs({ preset: nextPreset, customColor: nextCustom, motionMode: nextMotionMode });
     applyThemeAppearance({
       themeMode: nextThemeMode,
       preset: nextPreset,
       customColor: nextCustom,
-      motion3d: nextMotion,
+      motionMode: nextMotionMode,
     });
 
     if (ctx?.store?.update) {
@@ -155,11 +195,11 @@ export function bindAppearanceControls({ container, ctx, onAfterChange } = {}) {
         s.settings.theme = nextThemeMode;
         s.settings.themePreset = nextPreset;
         s.settings.themeCustomColor = nextCustom;
+        s.settings.motionMode = nextMotionMode;
         s.settings.motion3d = nextMotion;
       });
     }
 
-    // Update UI active states smoothly inside current container
     container.querySelectorAll('[data-theme-mode]').forEach((btn) => {
       const act = btn.dataset.themeMode === nextThemeMode;
       btn.classList.toggle('is-active', act);
@@ -177,10 +217,21 @@ export function bindAppearanceControls({ container, ctx, onAfterChange } = {}) {
     }
     const motionChk = container.querySelector('#appearance-motion-3d');
     if (motionChk) motionChk.checked = nextMotion;
+    container.querySelectorAll('[data-motion-mode]').forEach((btn) => {
+      const act = btn.dataset.motionMode === nextMotionMode;
+      btn.classList.toggle('is-active', act);
+      btn.setAttribute('aria-pressed', act ? 'true' : 'false');
+    });
     syncCustomSwatch(nextCustom);
 
     if (toastMsg) showToast(toastMsg, 'ok');
-    onAfterChange?.({ theme: nextThemeMode, preset: nextPreset, customColor: nextCustom, motion3d: nextMotion });
+    onAfterChange?.({
+      theme: nextThemeMode,
+      preset: nextPreset,
+      customColor: nextCustom,
+      motionMode: nextMotionMode,
+      motion3d: nextMotion,
+    });
   };
 
   container.querySelectorAll('[data-theme-mode]').forEach((btn) => {
@@ -206,12 +257,12 @@ export function bindAppearanceControls({ container, ctx, onAfterChange } = {}) {
     const hex = normalizeHex(colorInput.value, '#500719');
     syncCustomSwatch(hex);
     const curMode = ctx?.store?.getState?.()?.settings?.theme || 'light';
-    const curMotion = container.querySelector('#appearance-motion-3d')?.checked ?? true;
+    const curMotionMode = readSavedThemePrefs().motionMode;
     applyThemeAppearance({
       themeMode: curMode,
       preset: 'custom',
       customColor: hex,
-      motion3d: curMotion,
+      motionMode: curMotionMode,
     });
   });
 
@@ -223,9 +274,22 @@ export function bindAppearanceControls({ container, ctx, onAfterChange } = {}) {
   container.querySelector('#appearance-motion-3d')?.addEventListener('change', (e) => {
     const enabled = Boolean(e.target.checked);
     commitAppearance(
-      { motion3d: enabled },
+      { motionMode: enabled ? 'full' : 'off' },
       enabled ? '✨ انیمیشن‌های سه‌بعدی روشن شد.' : 'انیمیشن‌های سه‌بعدی خاموش شد.'
     );
+  });
+
+  container.querySelectorAll('[data-motion-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = normalizeMotionMode(btn.dataset.motionMode, 'full');
+      const msg =
+        mode === 'off'
+          ? 'انیمیشن‌های سه‌بعدی خاموش شد.'
+          : mode === 'mild'
+            ? 'حالت انیمیشن ملایم (کم‌مصرف) فعال شد.'
+            : '✨ انیمیشن‌های سه‌بعدی کامل فعال شد.';
+      commitAppearance({ motionMode: mode }, msg);
+    });
   });
 }
 
@@ -248,3 +312,4 @@ export function openAppearanceModal(ctx) {
     },
   });
 }
+

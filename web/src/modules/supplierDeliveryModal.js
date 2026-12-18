@@ -12,7 +12,7 @@
 
 import { esc, cleanText, safeImageDataUrl, hasPermission } from '../core/security.js';
 import { faNumber, faOrderCode, toJalaliISO, normalizePersian } from '../core/jalali.js';
-import { accRepo, Money, SupplierDelivery, SupplierDispatch } from '../core/accountingEngine.js';
+import { accRepo, Money, SupplierDelivery, SupplierDispatch, SUPPLIER_CHARGE_REASON_LABELS } from '../core/accountingEngine.js';
 import { downloadBlob } from '../services/importExport.js';
 import { saveReceiptPhoto, getReceiptPhoto } from '../services/photoStore.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
@@ -675,8 +675,8 @@ export function openDeliveryGalleryModal({
         <div class="panel stack gap-xs small">
           <div class="toolbar justify-between">
             <strong>📅 تاریخ تحویل: ${esc(delivery.deliveredAt || '—')}</strong>
-            <span class="pill ${settlementStatus === 'paid' ? 'pill-ok' : settlementStatus === 'partial' ? 'pill-warn' : 'pill-bad'}">
-              ${settlementStatus === 'paid' ? 'تسویه‌شده' : settlementStatus === 'partial' ? 'تسویه جزئی' : 'تسویه‌نشده'}
+            <span class="pill ${settlementStatus === 'paid' ? 'pill-ok' : settlementStatus === 'partial' ? 'pill-warn' : settlementStatus === 'returned' || settlementStatus === 'cancelled' ? 'pill-info' : 'pill-bad'}">
+              ${settlementStatus === 'paid' ? 'تسویه‌شده' : settlementStatus === 'partial' ? 'تسویه جزئی' : settlementStatus === 'returned' ? 'مرجوع به تأمین‌کننده' : settlementStatus === 'cancelled' ? 'لغوشده' : 'تسویه‌نشده'}
             </span>
           </div>
           <div class="toolbar gap-xs">
@@ -786,7 +786,9 @@ export function openSupplierStatementModal({
   defaultSupplierId = '',
   accData = {},
   role,
+  actor = 'کاربر',
   masked = false,
+  onDone = null,
 } = {}) {
   if (!suppliers.length) {
     showToast('هیچ تأمین‌کننده‌ای یافت نشد.', 'warn');
@@ -827,6 +829,8 @@ export function openSupplierStatementModal({
       const renderStatement = () => {
         const st = getStatement();
         if (!st || !box) return;
+        const isCredit = st.dueBalance < 0;
+        const delivLines = st.deliveredLines || [];
         box.innerHTML = `
           ${
             canSeePrices
@@ -838,14 +842,16 @@ export function openSupplierStatementModal({
                    <div class="kpi-card info-bar">
                      <span class="kpi-label">تحویل‌گرفته / بارکددار</span>
                      <strong class="kpi-value toman-amt">${esc(fmtToman(st.totalDelivered, masked))}</strong>
+                     ${st.totalReturnedAfterDelivery > 0 ? `<span class="kpi-sub">مرجوعی بعد تحویل: ${esc(fmtToman(st.totalReturnedAfterDelivery, masked))}</span>` : ''}
                    </div>
                    <div class="kpi-card ok-bar">
                      <span class="kpi-label">جمع پرداختی</span>
                      <strong class="kpi-value toman-amt ok-text">${esc(fmtToman(st.totalPaid, masked))}</strong>
+                     ${st.totalReceivedFromSupplier > 0 ? `<span class="kpi-sub">دریافتی از او: ${esc(fmtToman(st.totalReceivedFromSupplier, masked))}</span>` : ''}
                    </div>
-                   <div class="kpi-card ${st.dueBalance > 0 ? 'bad-bar' : 'ok-bar'}">
-                     <span class="kpi-label">مانده قابل تسویه</span>
-                     <strong class="kpi-value toman-amt ${st.dueBalance > 0 ? 'bad-text' : 'ok-text'}">${esc(fmtToman(st.dueBalance, masked))}</strong>
+                   <div class="kpi-card ${isCredit ? 'info-bar' : st.dueBalance > 0 ? 'bad-bar' : 'ok-bar'}">
+                     <span class="kpi-label">${isCredit ? 'طلب ما از تأمین‌کننده' : 'مانده قابل تسویه'}</span>
+                     <strong class="kpi-value toman-amt ${st.dueBalance > 0 ? 'bad-text' : 'ok-text'}">${esc(fmtToman(isCredit ? Math.abs(st.dueBalance) : st.dueBalance, masked))}</strong>
                    </div>
                  </div>`
               : ''
@@ -855,10 +861,11 @@ export function openSupplierStatementModal({
             ${
               st.deliveries.length
                 ? st.deliveries
-                    .map(
-                      (d) => `<div class="panel small toolbar justify-between">
+                    .map((d) => {
+                      const dLbl = d.settlementStatus === 'paid' ? 'تسویه‌شده' : d.settlementStatus === 'partial' ? 'تسویه جزئی' : d.settlementStatus === 'returned' ? 'مرجوع به تأمین‌کننده' : d.settlementStatus === 'cancelled' ? 'لغوشده' : 'تسویه‌نشده';
+                      return `<div class="panel small toolbar justify-between">
                         <div>
-                          <strong>${esc(d.deliveredAt)}</strong> · ${esc(SupplierDelivery.DELIVERY_MODE_LABELS[d.mode] || d.mode)} (${faNumber(d.linesCount)} خط)
+                          <strong>${esc(d.deliveredAt)}</strong> · ${esc(SupplierDelivery.DELIVERY_MODE_LABELS[d.mode] || d.mode)} (${faNumber(d.linesCount)} خط · ${esc(dLbl)})
                           ${d.note ? `<div class="muted">${esc(d.note)}</div>` : ''}
                         </div>
                         ${
@@ -869,17 +876,141 @@ export function openSupplierStatementModal({
                                </div>`
                             : ''
                         }
-                      </div>`
-                    )
+                      </div>`;
+                    })
                     .join('')
                 : '<div class="empty-state">رسید تحویلی برای این تأمین‌کننده ثبت نشده است.</div>'
             }
           </div>
+          ${
+            canSeePrices
+              ? `<div class="stack gap-xs">
+                   <div class="toolbar justify-between">
+                     <strong class="small">⚠️ کسرها و جریمه‌های تأمین‌کننده (${faNumber((st.charges || []).length)} · کنسلی: ${faNumber(st.cancelledOrdersCount || 0)} · جمع کسر: ${esc(fmtToman(st.totalSupplierChargesShare || 0, masked))})</strong>
+                     <button type="button" class="btn btn-sm" id="st-add-charge-btn">⚠️ کسر از تأمین‌کننده</button>
+                   </div>
+                   ${
+                     (st.charges || []).length
+                       ? st.charges
+                           .map((ch) => {
+                             const isVoid = ch.status === 'voided';
+                             return `<div class="panel small toolbar justify-between gap-xs">
+                               <div>
+                                 <strong>${esc(ch.reasonLabel || SUPPLIER_CHARGE_REASON_LABELS[ch.reason] || ch.reason)}</strong>
+                                 ${ch.orderCode || ch.orderId ? ` · سفارش #${faOrderCode(ch.orderCode, ch.orderId)}` : ''}
+                                 <div class="muted">${esc(ch.date)}${ch.note ? ` · ${esc(ch.note)}` : ''}${isVoid ? ' · باطل‌شده' : ''}</div>
+                               </div>
+                               <div class="toolbar gap-xs">
+                                 <div class="toman-amt">
+                                   <strong class="${isVoid ? 'muted' : 'ok-text'}">کسر: ${esc(fmtToman(ch.supplierShare, masked))}</strong>
+                                   <div class="small muted">کل هزینه: ${esc(fmtToman(ch.totalCost, masked))}</div>
+                                 </div>
+                                 ${
+                                   !isVoid
+                                     ? `<button type="button" class="btn btn-sm" data-st-void-charge="${esc(ch.id)}">ابطال</button>`
+                                     : `<button type="button" class="btn btn-sm" data-st-restore-charge="${esc(ch.id)}">بازگردانی</button>`
+                                 }
+                               </div>
+                             </div>`;
+                           })
+                           .join('')
+                       : '<div class="small muted">کسر یا جریمه‌ای ثبت نشده است.</div>'
+                   }
+                 </div>`
+              : ''
+          }
+          ${
+            canSeePrices && delivLines.length
+              ? `<div class="stack gap-xs">
+                   <strong class="small">اقلام تحویل‌شده به تأمین‌کننده (${faNumber(delivLines.length)})</strong>
+                   ${delivLines
+                     .slice(0, 30)
+                     .map((ln) => {
+                       const canReturn = (ln.deliveredQty || 0) > (ln.returnedQty || 0) && ln.deliveryState !== 'cancelled' && ln.deliveryState !== 'returned_to_supplier';
+                       return `<div class="panel small toolbar justify-between gap-xs">
+                         <div>
+                           <strong>#${faOrderCode(ln.code, ln.orderId)}</strong> · ${esc(ln.product)} (${faNumber(ln.deliveredQty)} عدد)
+                           <div class="muted">${esc(ln.deliveredAt || ln.date || '')} · ${esc(SupplierDelivery.DELIVERY_STATE_LABELS[ln.deliveryState] || ln.deliveryState)}</div>
+                         </div>
+                         <div class="toolbar gap-xs">
+                           <span class="toman-amt"><strong>${esc(fmtToman(ln.netDueAmount, masked))}</strong></span>
+                           ${canReturn ? `<button type="button" class="btn btn-sm" data-st-sup-return-oid="${esc(ln.orderId)}" data-st-sup-return-lid="${esc(ln.lineId)}">↩️ برگشت به تأمین‌کننده</button>` : ''}
+                         </div>
+                       </div>`;
+                     })
+                     .join('')}
+                 </div>`
+              : ''
+          }
         `;
       };
 
       renderStatement();
       sel?.addEventListener('change', renderStatement);
+
+      box?.addEventListener('click', (ev) => {
+        const addChgBtn = ev.target.closest('#st-add-charge-btn');
+        if (addChgBtn) {
+          const curSup = suppliers.find((s) => s.id === sel.value) || suppliers[0];
+          import('./accountingBankModals.js')
+            .then((m) =>
+              m.openSupplierChargeModal({
+                supplier: curSup,
+                suppliers,
+                accData: accRepo.getData(),
+                actor,
+                masked,
+                onDone: () => {
+                  if (typeof onDone === 'function') onDone();
+                  openSupplierStatementModal({ suppliers, defaultSupplierId: curSup?.id, accData: accRepo.getData(), role, actor, masked, onDone });
+                },
+              })
+            )
+            .catch(() => showToast('خطا در باز کردن فرم کسر از تأمین‌کننده', 'bad'));
+          return;
+        }
+        const voidBtn = ev.target.closest('[data-st-void-charge]');
+        if (voidBtn) {
+          try {
+            accRepo.voidSupplierCharge(voidBtn.dataset.stVoidCharge, { actor });
+            showToast('کسر باطل شد.', 'ok');
+            renderStatement();
+            if (typeof onDone === 'function') onDone();
+          } catch (err) {
+            showToast(err.message || 'خطا در ابطال', 'bad');
+          }
+          return;
+        }
+        const resBtn = ev.target.closest('[data-st-restore-charge]');
+        if (resBtn) {
+          try {
+            accRepo.restoreSupplierCharge(resBtn.dataset.stRestoreCharge, { actor });
+            showToast('کسر بازگردانی شد.', 'ok');
+            renderStatement();
+            if (typeof onDone === 'function') onDone();
+          } catch (err) {
+            showToast(err.message || 'خطا در بازگردانی', 'bad');
+          }
+          return;
+        }
+        const retBtn = ev.target.closest('[data-st-sup-return-oid]');
+        if (!retBtn) return;
+        const oid = retBtn.dataset.stSupReturnOid;
+        const lid = retBtn.dataset.stSupReturnLid;
+        try {
+          accRepo.recordSupplierReturnAfterDelivery(oid, {
+            lineId: lid,
+            reason: 'مرجوعی به تأمین‌کننده از صورت‌حساب',
+            actor,
+          });
+          showToast('برگشت کالا به تأمین‌کننده ثبت و از بدهی کسر شد.', 'ok');
+          retBtn.disabled = true;
+          retBtn.textContent = 'برگشت ثبت شد ✓';
+          if (typeof onDone === 'function') onDone();
+        } catch (err) {
+          showToast(err.message || 'خطا در ثبت برگشت به تأمین‌کننده', 'bad');
+        }
+      });
 
       body.querySelector('#st-csv-btn')?.addEventListener('click', () => {
         const st = getStatement();
@@ -892,6 +1023,7 @@ export function openSupplierStatementModal({
       body.querySelector('#st-pdf-btn')?.addEventListener('click', async () => {
         const st = getStatement();
         try {
+          const isCredit = st.dueBalance < 0;
           const rows = [
             { text: `تأمین‌کننده: ${st.supplierName}${st.phone ? ` (${st.phone})` : ''}`, heading: true },
             { text: `تاریخ صدور صورت‌حساب: ${st.generatedAt}`, muted: true },
@@ -900,18 +1032,31 @@ export function openSupplierStatementModal({
             rows.push(
               { text: `تعهد کلی (سفارش‌ها): ${fmtToman(st.totalOrdered, masked)}` },
               { text: `تحویل‌گرفته / بارکددار: ${fmtToman(st.totalDelivered, masked)}` },
+              { text: `مرجوعی پس از تحویل: ${fmtToman(st.totalReturnedAfterDelivery, masked)}` },
               { text: `در انتظار تحویل: ${fmtToman(st.pendingDelivery, masked)}` },
               { text: `جمع پرداختی: ${fmtToman(st.totalPaid, masked)}` },
-              { text: `مانده قابل تسویه: ${fmtToman(st.dueBalance, masked)}`, heading: true }
+              { text: `دریافتی از تأمین‌کننده: ${fmtToman(st.totalReceivedFromSupplier || 0, masked)}` },
+              { text: `جمع کسر و جریمه‌ها: ${fmtToman(st.totalSupplierChargesShare || 0, masked)} (تعداد کنسلی: ${faNumber(st.cancelledOrdersCount || 0)})` },
+              { text: `${isCredit ? 'طلب ما از تأمین‌کننده' : 'مانده قابل تسویه'}: ${fmtToman(isCredit ? Math.abs(st.dueBalance) : st.dueBalance, masked)}`, heading: true }
             );
           }
           rows.push({ text: `فهرست رسیدهای تحویل (${faNumber(st.deliveries.length)})`, heading: true, divider: true });
           for (const d of st.deliveries) {
+            const dLbl = d.settlementStatus === 'paid' ? 'تسویه‌شده' : d.settlementStatus === 'partial' ? 'تسویه جزئی' : d.settlementStatus === 'returned' ? 'مرجوع به تأمین‌کننده' : d.settlementStatus === 'cancelled' ? 'لغوشده' : 'تسویه‌نشده';
             rows.push({
               text: canSeePrices
-                ? `${d.deliveredAt} · ${SupplierDelivery.DELIVERY_MODE_LABELS[d.mode] || d.mode} · مبلغ ${fmtToman(d.payableTotal, masked)} · مانده ${fmtToman(d.remainingAmount, masked)}`
+                ? `${d.deliveredAt} · ${SupplierDelivery.DELIVERY_MODE_LABELS[d.mode] || d.mode} (${dLbl}) · مبلغ ${fmtToman(d.payableTotal, masked)} · مانده ${fmtToman(d.remainingAmount, masked)}`
                 : `${d.deliveredAt} · ${SupplierDelivery.DELIVERY_MODE_LABELS[d.mode] || d.mode} (${faNumber(d.linesCount)} خط)`,
             });
+          }
+          if (canSeePrices && Array.isArray(st.charges) && st.charges.length) {
+            rows.push({ text: `کسرها و جریمه‌های تأمین‌کننده (${faNumber(st.charges.length)})`, heading: true, divider: true });
+            for (const c of st.charges) {
+              const ordTxt = c.orderCode || c.orderId ? ` · سفارش #${c.orderCode || c.orderId}` : '';
+              rows.push({
+                text: `${c.date} · ${c.reasonLabel}${ordTxt}${c.status === 'voided' ? ' [باطل]' : ''} · کل ${fmtToman(c.totalCost, masked)} · کسر از تأمین‌کننده ${fmtToman(c.supplierShare, masked)}${c.note ? ` (${c.note})` : ''}`,
+              });
+            }
           }
           const pdfBytes = await generatePersianPdfBytes({
             title: `صورت‌حساب تأمین‌کننده · ${st.supplierName}`,

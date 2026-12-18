@@ -327,6 +327,7 @@ export function filterPrivateSnapshotForRole(privatePart = {}, roleOrUser, scope
       const restCrm = { ...privatePart.crmData };
       delete restCrm.pbxCalls;
       delete restCrm.calls;
+      delete restCrm.promises;
       out.crmData = restCrm;
     }
     return out;
@@ -423,7 +424,7 @@ export function getAllowedRouteRoles() {
     'GET:/api/v1/supabase/status': ['admin', 'accountant'],
     'POST:/api/v1/supabase/customers/extract': ['admin'],
     'GET:/api/v1/telefonchy/call': ['admin', 'staff'],
-    'GET:/api/v1/telefonchy/audio': ['admin', 'staff'],
+    'GET:/api/v1/telefonchy/audio': ['admin'],
     'GET:/api/v1/telefonchy/config': ['admin', 'staff'],
     'PUT:/api/v1/telefonchy/config': ['admin'],
     'GET:/api/v1/delegations/record': ['admin', 'accountant', 'staff'],

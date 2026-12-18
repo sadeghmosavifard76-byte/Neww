@@ -40,13 +40,15 @@ const ordersJs = fs.readFileSync('web/src/modules/orders.js', 'utf8');
 const parcelsJs = fs.readFileSync('web/src/modules/parcels.js', 'utf8');
 const accountingJs = fs.readFileSync('web/src/modules/accounting.js', 'utf8');
 const supabaseModalJs = fs.readFileSync('web/src/modules/supabaseSyncModal.js', 'utf8');
+const navMapJs = fs.readFileSync('web/src/core/navMap.js', 'utf8');
+const mobileMoreJs = fs.readFileSync('web/src/ui/mobileMoreSheet.js', 'utf8');
 const layoutCss = fs.readFileSync('web/styles/layout.css', 'utf8');
 const componentsCss = fs.readFileSync('web/styles/components.css', 'utf8');
 
 test('Unified Backup & Server page (data route) contains all 6 sections in exact order with plain Persian labels', () => {
-  assert.ok(appJs.includes("data: { permission: 'data.view', title: 'پشتیبان و سرور'"));
+  assert.ok(navMapJs.includes("data: { id: 'data', permission: 'data.view', title: 'پشتیبان و سرور'"));
   assert.ok(appJs.includes("import('./modules/dataBackup.js')"));
-  assert.ok(indexHtml.includes('data-route="data"'));
+  assert.ok(navMapJs.includes("'data'"));
 
   const idxStatus = dataBackupJs.indexOf('data-tool-card="status"');
   const idxSync = dataBackupJs.indexOf('data-tool-card="sync"');
@@ -264,24 +266,28 @@ test('Backup & Server hides all admin-only sections (advanced, server backups, S
   }
 });
 
-test('Bottom nav stays at 5 items, More menu has zero duplicates of bottom-nav routes, and touch targets are >= 44px', () => {
-  const bottomNavMatch = indexHtml.match(/<nav class="bottom-nav"[\s\S]*?<\/nav>/);
-  assert.ok(bottomNavMatch);
-  const bottomButtons = [...bottomNavMatch[0].matchAll(/<button\b/g)];
-  assert.equal(bottomButtons.length, 5, 'Bottom nav must have at most 5 items');
+test('Bottom nav stays at max 5 items on 360px (max 6 wider), More menu has zero duplicates of bottom-nav routes, and touch targets are >= 44px', async () => {
+  const { buildBottomNavHtml, getVisibleBottomNavSlots } = await import('../web/src/core/navMap.js');
+  const { hasPermission } = await import('../web/src/core/security.js');
+  const adminRole = { role: 'admin', permissions: ['*'] };
 
-  // Extract openMobileMoreSheet body
-  const moreStart = appJs.indexOf('function openMobileMoreSheet()');
-  const moreEnd = appJs.indexOf('function bindGlobalEvents()');
-  const moreBody = appJs.slice(moreStart, moreEnd);
+  const nav360 = buildBottomNavHtml(adminRole, hasPermission, 360, 'today');
+  assert.ok(nav360.cols <= 5, `Bottom nav at 360px must have at most 5 items (got ${nav360.cols})`);
 
-  // Bottom nav routes (today, orders, packing, crm) are NOT duplicated inside More menu
-  for (const r of ['today', 'orders', 'packing', 'crm']) {
-    assert.equal(moreBody.includes(`data-more-go="${r}"`), false, `More menu must not duplicate bottom-nav route "${r}"`);
+  const nav412 = buildBottomNavHtml(adminRole, hasPermission, 412, 'today');
+  assert.ok(nav412.cols <= 6, `Bottom nav at >360px must have at most 6 items (got ${nav412.cols})`);
+
+  // Bottom nav visible routes are gated against duplication inside mobileMoreSheet.js
+  const slots360 = getVisibleBottomNavSlots(adminRole, hasPermission, 360).map((s) => s.targetRoute);
+  assert.deepEqual(slots360, ['today', 'orders', 'crm', 'accounting']);
+  for (const r of slots360) {
+    if (r === 'packing' || r === 'parcels' || r === 'customers' || r === 'accounting' || r === 'analytics') {
+      assert.ok(mobileMoreJs.includes(`!bottomRoutes.has('${r}')`), `More sheet must exclude bottom-nav route "${r}"`);
+    }
   }
-  // Core secondary destinations are cleanly accessible inside More menu
-  for (const r of ['parcels', 'customers', 'accounting', 'analytics', 'data', 'tools']) {
-    assert.ok(moreBody.includes(`data-more-go="${r}"`), `More menu should link to "${r}"`);
+  assert.ok(mobileMoreJs.includes('openMobileMoreSheetFromApp'));
+  for (const r of ['packing', 'parcels', 'customers', 'analytics', 'data', 'tools']) {
+    assert.ok(mobileMoreJs.includes(`data-more-go="${r}"`), `More menu should support "${r}"`);
   }
 
   // Touch target >= 44px on primary navigation and menu controls

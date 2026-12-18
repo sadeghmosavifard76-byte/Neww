@@ -253,6 +253,14 @@ test(
 
         for (const w of [390, 412, 360]) {
           await page.setViewportSize({ width: w, height: 780 });
+          // نوار پایین بعد از resize با تأخیر بازسازی می‌شود؛ تا پایدار شدن صبر کن
+          await page
+            .waitForFunction(
+              (limit) => document.querySelectorAll('#bottom-nav .bnav-item').length <= limit,
+              w <= 360 ? 5 : 6,
+              { timeout: 3000 }
+            )
+            .catch(() => {});
           const hdrCheck = await page.evaluate(() => {
             const topbar = document.querySelector('header.topbar');
             const btns = Array.from(document.querySelectorAll('.topbar-end > button, .topbar-end .user-menu-btn')).filter((el) => {
@@ -263,10 +271,12 @@ test(
             return {
               h: topbar ? Math.round(topbar.getBoundingClientRect().height) : 999,
               rowSpread: tops.length ? Math.max(...tops) - Math.min(...tops) : 0,
+              bnavCount: document.querySelectorAll('#bottom-nav .bnav-item').length,
             };
           });
           assert.ok(hdrCheck.h <= 48, `Topbar height at ${w}px is ${hdrCheck.h}px > 48px`);
           assert.ok(hdrCheck.rowSpread <= 4, `Topbar buttons wrapped at ${w}px`);
+          assert.ok(hdrCheck.bnavCount <= (w <= 360 ? 5 : 6), `Bottom nav exceeded limit at ${w}px: ${hdrCheck.bnavCount}`);
           await assertNoHorizontalOverflow(page, `today:width-${w}`);
         }
 
@@ -316,7 +326,7 @@ test(
           const hasNotes = Boolean(dlg?.querySelector('#more-notes'));
           const hasFlagged = Boolean(dlg?.querySelector('#more-flagged'));
           const hasArchive = Boolean(dlg?.querySelector('#more-archive'));
-          const bnavPackBadgeVisible = !document.querySelector('#bnav-badge-packing')?.hidden;
+          const packTileBadge = Boolean(dlg?.querySelector('[data-more-go="packing"] .old-menu-badge'));
           return {
             isBottomSheet: dlg?.classList.contains('dialog-bottom-sheet'),
             cols,
@@ -331,7 +341,7 @@ test(
             hasNotes,
             hasFlagged,
             hasArchive,
-            bnavPackBadgeVisible,
+            packTileBadge,
           };
         });
         assert.equal(sheetCheck.isBottomSheet, true);
@@ -347,7 +357,7 @@ test(
         assert.equal(sheetCheck.hasNotes, true, 'Notes shortcut must exist');
         assert.equal(sheetCheck.hasFlagged, true, 'Flagged shortcut must exist');
         assert.equal(sheetCheck.hasArchive, true, 'Archive shortcut must exist');
-        assert.equal(sheetCheck.bnavPackBadgeVisible, true, 'Live packing badge must show seeded unshipped order');
+        assert.equal(sheetCheck.packTileBadge, true, 'Live packing badge in More sheet must show seeded unshipped order');
 
         // Enter pin edit mode and pin "parcels", then verify reset button height >= 44px
         await page.click('#more-pin-edit-btn');
@@ -378,7 +388,7 @@ test(
         assert.equal(moreActiveOnToday, false, '#bnav-more-btn must clear active state on bottom-nav routes');
       });
 
-      await t.test('3) Accounting mobile 360px redesign: single-line header, 5 tabs + More, 2x2 KPIs, bottom-sheets & 0 overflow on all 9 tabs', async () => {
+      await t.test('3) Accounting mobile 360px redesign: single-line header, unified 5 tabs, 2x2 KPIs, bottom-sheets & 0 overflow across all sections', async () => {
         await navMobileRoute(page, 'accounting');
         await assertNoHorizontalOverflow(page, 'accounting:summary');
 
@@ -404,6 +414,7 @@ test(
             mobTabCount: document.querySelectorAll('.acc-mob-tabs .acc-mtab').length,
             kpiCols,
             tomanWrap,
+            hasTodayTasks: Boolean(document.querySelector('#acc-today-tasks-panel')),
             minHeaderBtnH: Math.min(
               h('#acc-mob-prev-m'),
               h('#acc-mob-next-m'),
@@ -419,6 +430,7 @@ test(
         assert.equal(accShell.mobTabCount, 5);
         assert.equal(accShell.kpiCols, 2, `Expected 2-column KPI grid on mobile, got ${accShell.kpiCols}`);
         assert.equal(accShell.tomanWrap, 'nowrap', 'Toman amounts must never wrap across lines');
+        assert.equal(accShell.hasTodayTasks, true, 'Summary tab must display Today tasks panel');
         assert.ok(accShell.minHeaderBtnH >= 44, `Accounting header touch target ${accShell.minHeaderBtnH} < 44px`);
 
         // Tap KPI to toggle short/full number
@@ -440,37 +452,7 @@ test(
         await page.click('#dialog-close-btn');
         await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 5000 });
 
-        // Primary mobile tabs: orders, expenses, receivables
-        for (const tab of ['orders', 'expenses', 'receivables']) {
-          await page.click(`.acc-mob-tabs [data-acc-mob-tab="${tab}"]`);
-          await page.waitForTimeout(120);
-          await assertNoHorizontalOverflow(page, `accounting:${tab}`);
-        }
-
-        // Receivables KPI tap toggles full exact Toman
-        const recKpi = page.locator('#acc-tab-body .acc-kpi-tap').first();
-        if (await recKpi.count()) {
-          await recKpi.click();
-          assert.equal(await recKpi.evaluate((el) => el.classList.contains('is-full-amt')), true);
-        }
-
-        // Test New Expense bottom-sheet on expenses tab
-        await page.click('.acc-mob-tabs [data-acc-mob-tab="expenses"]');
-        await page.waitForSelector('#exp-add-btn', { timeout: 5000 });
-        await page.click('#exp-add-btn');
-        await page.waitForSelector('#app-dialog[open].dialog-bottom-sheet #exp-new-form', { timeout: 5000 });
-        await page.click('#dialog-close-btn');
-        await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 5000 });
-
-        // Secondary mobile tabs via "بیشتر ▾"
-        for (const sub of ['bank', 'suppliers', 'ledger', 'reports', 'settings']) {
-          await page.click('#acc-mob-more-tabs-btn');
-          await page.waitForSelector(`#app-dialog[open].dialog-bottom-sheet [data-acc-more-pick="${sub}"]`, { timeout: 5000 });
-          await page.click(`#app-dialog [data-acc-more-pick="${sub}"]`);
-          await page.waitForTimeout(120);
-          await assertNoHorizontalOverflow(page, `accounting:${sub}`);
-
-          // Verify zero visible raw <table> on mobile accounting tabs (all converted to mobile cards)
+        const checkNoRawTables = async (label) => {
           const visibleTables = await page.evaluate(() =>
             Array.from(document.querySelectorAll('#acc-tab-body table')).filter((tbl) => {
               const st = getComputedStyle(tbl);
@@ -479,27 +461,68 @@ test(
               return st.display !== 'none' && !wrapHidden && tbl.getBoundingClientRect().height > 0;
             }).length
           );
-          assert.equal(visibleTables, 0, `Accounting mobile tab "${sub}" must render cards instead of raw <table>`);
+          assert.equal(visibleTables, 0, `Accounting mobile tab "${label}" must render cards instead of raw <table>`);
+        };
 
-          if (sub === 'bank') {
-            // Cheque & Transfer forms open as bottom-sheets
-            await page.click('#chq-add-btn');
-            await page.waitForSelector('#app-dialog[open].dialog-bottom-sheet #chq-form', { timeout: 5000 });
-            await page.click('#dialog-close-btn');
-            await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 5000 });
+        // Sales tab: orders & receivables
+        await page.click('.acc-mob-tabs [data-acc-mob-tab="sales"]');
+        await page.waitForTimeout(120);
+        await assertNoHorizontalOverflow(page, 'accounting:sales:orders');
+        await checkNoRawTables('sales:orders');
 
-            await page.click('#acc-move-btn');
-            await page.waitForSelector('#app-dialog[open].dialog-bottom-sheet #move-form', { timeout: 5000 });
-            await page.click('#dialog-close-btn');
-            await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 5000 });
-          }
+        await page.click('[data-acc-inner-tab="receivables"]');
+        await page.waitForTimeout(120);
+        await assertNoHorizontalOverflow(page, 'accounting:sales:receivables');
+        const recKpi = page.locator('#acc-tab-body .acc-kpi-tap').first();
+        if (await recKpi.count()) {
+          await recKpi.click();
+          assert.equal(await recKpi.evaluate((el) => el.classList.contains('is-full-amt')), true);
+        }
 
-          if (sub === 'reports') {
-            // Sort controls present on seller commissions, profitability groups, and LTV
-            for (const selId of ['#rep-comm-sort', '#rep-grp-sort', '#rep-ltv-sort']) {
-              assert.equal(await page.locator(selId).count(), 1, `Missing sort control ${selId} in reports tab`);
-            }
-          }
+        // Suppliers simplified tab
+        await page.click('.acc-mob-tabs [data-acc-mob-tab="suppliers"]');
+        await page.waitForTimeout(120);
+        await assertNoHorizontalOverflow(page, 'accounting:suppliers');
+        await checkNoRawTables('suppliers');
+
+        // Money tab: bank & expenses
+        await page.click('.acc-mob-tabs [data-acc-mob-tab="money"]');
+        await page.waitForTimeout(120);
+        await assertNoHorizontalOverflow(page, 'accounting:money:bank');
+        await checkNoRawTables('money:bank');
+
+        await page.click('#chq-add-btn');
+        await page.waitForSelector('#app-dialog[open].dialog-bottom-sheet #chq-form', { timeout: 5000 });
+        await page.click('#dialog-close-btn');
+        await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 5000 });
+
+        await page.click('#acc-move-btn');
+        await page.waitForSelector('#app-dialog[open].dialog-bottom-sheet #move-form', { timeout: 5000 });
+        await page.click('#dialog-close-btn');
+        await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 5000 });
+
+        await page.click('[data-acc-inner-tab="expenses"]');
+        await page.waitForSelector('#exp-add-btn', { timeout: 5000 });
+        await assertNoHorizontalOverflow(page, 'accounting:money:expenses');
+        await page.click('#exp-add-btn');
+        await page.waitForSelector('#app-dialog[open].dialog-bottom-sheet #exp-new-form', { timeout: 5000 });
+        await page.click('#dialog-close-btn');
+        await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 5000 });
+
+        // More tab: reports, ledger, settings
+        await page.click('.acc-mob-tabs [data-acc-mob-tab="more"]');
+        await page.waitForTimeout(120);
+        await assertNoHorizontalOverflow(page, 'accounting:more:reports');
+        await checkNoRawTables('more:reports');
+        for (const selId of ['#rep-comm-sort', '#rep-grp-sort', '#rep-ltv-sort']) {
+          assert.equal(await page.locator(selId).count(), 1, `Missing sort control ${selId} in reports tab`);
+        }
+
+        for (const sub of ['ledger', 'settings']) {
+          await page.click(`[data-acc-inner-tab="${sub}"]`);
+          await page.waitForTimeout(120);
+          await assertNoHorizontalOverflow(page, `accounting:more:${sub}`);
+          await checkNoRawTables(`more:${sub}`);
         }
       });
 

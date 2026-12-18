@@ -50,9 +50,9 @@ import {
 } from '../ui/lazyList.js';
 import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
-const CUS_PAGE_SIZE = 50;
+export const CUS_PAGE_SIZE = 50;
 
-const ui = {
+export const customersUi = {
   subTab: 'list', // 'list' | 'birthdays' | 'club' | 'sales' | 'report' | 'notes' | 'calls'
   query: '',
   segment: 'all',
@@ -66,6 +66,7 @@ const ui = {
   notesLimit: CUS_PAGE_SIZE,
   callRange: { preset: '30d', from: '', to: '' },
 };
+const ui = customersUi;
 
 let searchTimer = null;
 
@@ -87,11 +88,15 @@ export function getCustomerSegmentStats(allProfiles) {
     Gold: 0,
     Pro: 0,
     VIP: 0,
+    bday_7d: 0,
+    has_taste: 0,
   };
 
   for (let i = 0; i < allProfiles.length; i += 1) {
     const p = allProfiles[i];
     if (!p.isPhoneOnlyLead) segCounts.all += 1;
+    if (p.daysToBirthday !== null && p.daysToBirthday <= 7) segCounts.bday_7d += 1;
+    if (p.hasTaste) segCounts.has_taste += 1;
     if (p.isBuyer) {
       buyersCnt += 1;
       segCounts.buyer += 1;
@@ -122,16 +127,18 @@ export function setCustomersSubTab(tab = 'list') {
   ui.subTab = allowed.has(tab) ? tab : 'list';
 }
 
-const SEGMENT_CHIPS = [
+export const SEGMENT_CHIPS = [
   { key: 'all', label: 'همه' },
   { key: 'buyer', label: 'خریدار' },
   { key: 'Gold', label: 'Gold' },
   { key: 'Pro', label: 'Pro' },
   { key: 'VIP', label: 'VIP' },
+  { key: 'bday_7d', label: '🎂 تولد نزدیک' },
+  { key: 'has_taste', label: '🎨 دارای سلیقه' },
+  { key: 'churn', label: '⚠️ در خطر ریزش' },
   { key: 'big_spender', label: 'پرخرید' },
   { key: 'loyal', label: 'وفادار' },
   { key: 'lapsed_buyer', label: 'خریدار قدیمی' },
-  { key: 'churn', label: 'در خطر ریزش' },
   { key: 'new', label: 'جدید' },
   { key: 'ret_ex', label: 'مرجوعی/تعویض' },
   { key: 'sales_lead', label: 'سرنخ فروش' },
@@ -201,7 +208,16 @@ function matchesSegment(p, seg) {
   if (seg === 'all') return !p.isPhoneOnlyLead;
   if (seg === 'buyer') return p.isBuyer;
   if (seg === 'Gold' || seg === 'Pro' || seg === 'VIP') return p.isBuyer && p.tier === seg;
+  if (seg === 'bday_7d') return p.daysToBirthday !== null && p.daysToBirthday <= 7;
+  if (seg === 'has_taste') return Boolean(p.hasTaste);
   return p.tags.some((t) => t.key === seg);
+}
+
+let cachedContactsMod = null;
+let pendingContactsLoad = null;
+
+export function setCustomersContactsModule(mod) {
+  if (mod && typeof mod.renderContactsView === 'function') cachedContactsMod = mod;
 }
 
 export function renderCustomersView(root, ctx) {
@@ -214,279 +230,16 @@ export function renderCustomersView(root, ctx) {
     `;
     return;
   }
-
-  const state = ctx.store.getState();
-  const role = ctx.store.getRoleState();
-  const canEdit = hasPermission(role, 'customers.edit');
-  const canExportCsv = role.isAdmin || hasPermission(role, 'crm.export_csv') || hasPermission(role, 'customers.view');
-
-  const allProfiles = buildAllCustomerProfiles(state);
-  const queue = buildDailyCallQueue(allProfiles);
-
-  const shortcutBar = `
-    <section class="mob-dropdown-bar cus-mob-jump-bar">
-      <label class="mob-dropdown-lbl" for="cus-jump-queue-select">⚡ پرش سریع به صف:</label>
-      <select class="select mob-dropdown-select" id="cus-jump-queue-select" aria-label="پرش سریع به صف تماس">
-        <option value="">— انتخاب صف تماس امروز —</option>
-        <option value="birthday">🎂 تولد ۷ روز (${faNumber(queue.birthday.length)})</option>
-        <option value="reminder">🔔 پیگیری امروز (${faNumber(queue.reminder.length)})</option>
-        <option value="churn">⚠️ خطر ریزش (${faNumber(queue.churn.length)})</option>
-        <option value="unshipped">📦 ارسال‌نشده ۷ روز+ (${faNumber(queue.unshipped.length)})</option>
-      </select>
-    </section>
-    <div class="scroll-fade-wrap desk-only-grid">
-      <section class="kpi-grid cus-shortcut-strip scroll-fade-x">
-        <button type="button" class="kpi-card gold-bar" data-jump-queue="birthday">
-          <span class="kpi-label">🎂 تولد ۷ روز</span>
-          <strong class="kpi-value">${faNumber(queue.birthday.length)}</strong>
-          <span class="kpi-sub">صف تماس تولد</span>
-        </button>
-        <button type="button" class="kpi-card warn" data-jump-queue="reminder">
-          <span class="kpi-label">🔔 پیگیری امروز</span>
-          <strong class="kpi-value">${faNumber(queue.reminder.length)}</strong>
-          <span class="kpi-sub">یادآوری‌های باز</span>
-        </button>
-        <button type="button" class="kpi-card bad" data-jump-queue="churn">
-          <span class="kpi-label">⚠️ خطر ریزش</span>
-          <strong class="kpi-value">${faNumber(queue.churn.length)}</strong>
-          <span class="kpi-sub">بیشترین فروش</span>
-        </button>
-        <button type="button" class="kpi-card info" data-jump-queue="unshipped">
-          <span class="kpi-label">📦 ارسال‌نشده</span>
-          <strong class="kpi-value">${faNumber(queue.unshipped.length)}</strong>
-          <span class="kpi-sub">۷ روز+ بدون پیگیری</span>
-        </button>
-      </section>
-    </div>
-  `;
-
-  const CUS_MORE_TABS = [
-    { key: 'sales', icon: '💰', label: 'آمار فروش' },
-    { key: 'report', icon: '📊', label: 'گزارش' },
-    { key: 'notes', icon: '📝', label: 'یادداشت‌ها' },
-    { key: 'calls', icon: '📞', label: 'آمار تماس‌ها' },
-  ];
-  const activeCusMore = CUS_MORE_TABS.find((t) => t.key === ui.subTab) || null;
-
-  const subTabsBar = `
-    <div class="chip-bar desk-subtabs" id="cus-subtabs">
-      <button type="button" class="chip ${ui.subTab === 'list' ? 'active' : ''}" data-csub="list">👥 مشتریان</button>
-      <button type="button" class="chip ${ui.subTab === 'birthdays' ? 'active' : ''}" data-csub="birthdays">🎂 تولدها</button>
-      <button type="button" class="chip ${ui.subTab === 'club' ? 'active' : ''}" data-csub="club">🏅 باشگاه</button>
-      <button type="button" class="chip ${ui.subTab === 'sales' ? 'active' : ''}" data-csub="sales">💰 آمار فروش</button>
-      <button type="button" class="chip ${ui.subTab === 'report' ? 'active' : ''}" data-csub="report">📊 گزارش</button>
-      <button type="button" class="chip ${ui.subTab === 'notes' ? 'active' : ''}" data-csub="notes">📝 یادداشت‌ها</button>
-      <button type="button" class="chip ${ui.subTab === 'calls' ? 'active' : ''}" data-csub="calls">📞 آمار تماس‌ها</button>
-    </div>
-    <div class="mob-subtabs-4" role="tablist">
-      <button type="button" class="mob-stab ${ui.subTab === 'list' ? 'active' : ''}" data-mob-csub="list">مشتریان</button>
-      <button type="button" class="mob-stab ${ui.subTab === 'birthdays' ? 'active' : ''}" data-mob-csub="birthdays">تولدها</button>
-      <button type="button" class="mob-stab ${ui.subTab === 'club' ? 'active' : ''}" data-mob-csub="club">باشگاه</button>
-      <button type="button" class="mob-stab ${activeCusMore ? 'active' : ''}" id="cus-mob-more-tabs">
-        ${activeCusMore ? esc(activeCusMore.label) : 'بیشتر'} ▾
-      </button>
-    </div>
-  `;
-
-  let filteredCalls = null;
-  let analyticsBundle = null;
-  if (ui.subTab === 'calls') {
-    const crmData = crmRepo.getData();
-    const cachedCalls = getCachedCallAnalyticsBundle(state, crmData, crmRepo.version, ui.callRange, 'cusca');
-    filteredCalls = cachedCalls.filteredCalls;
-    analyticsBundle = cachedCalls.analyticsBundle;
+  const initialTab = ui.subTab && ui.subTab !== 'list' ? ui.subTab : 'customers';
+  if (cachedContactsMod?.renderContactsView) {
+    cachedContactsMod.renderContactsView(root, ctx, { mode: 'customers', initialTab });
+    return;
   }
-
-  const canImportData = hasPermission(role, 'data.view');
-  const canMsg = hasPermission(role, 'orders.message') || hasPermission(role, 'o.sms');
-  const canCrm = hasPermission(role, 'crm.view');
-
-  let bodyHtml = '';
-  let listCtx = null;
-  if (ui.subTab === 'list') {
-    const built = renderListTab(allProfiles, canEdit, canExportCsv, canImportData);
-    bodyHtml = built.html;
-    listCtx = built;
-  } else if (ui.subTab === 'birthdays') {
-    const built = renderBirthdaysTab(allProfiles, canMsg);
-    bodyHtml = built.html;
-    listCtx = built;
-  } else if (ui.subTab === 'club') {
-    const built = renderClubTab(allProfiles, canMsg);
-    bodyHtml = built.html;
-    listCtx = built;
-  } else if (ui.subTab === 'sales') bodyHtml = renderSalesTab(allProfiles);
-  else if (ui.subTab === 'report') bodyHtml = renderReportTab(allProfiles);
-  else if (ui.subTab === 'notes') {
-    const built = renderNotesTab(allProfiles);
-    bodyHtml = built.html;
-    listCtx = built;
-  } else bodyHtml = renderCallStatsTab(filteredCalls || [], analyticsBundle);
-
-  const cusAlerts = [];
-  if (canCrm && queue.pbx_missed.length > 0) {
-    cusAlerts.push({
-      level: 'bad',
-      text: `${faNumber(queue.pbx_missed.length)} تماس از دست رفته خط در انتظار پیگیری`,
-      attrs: 'data-cus-alert-q="pbx_missed"',
-    });
-  }
-  if (canCrm && queue.reminder.length > 0) {
-    cusAlerts.push({
-      level: 'warn',
-      text: `${faNumber(queue.reminder.length)} یادآوری پیگیری مشتری سررسید شده`,
-      attrs: 'data-cus-alert-q="reminder"',
-    });
-  }
-  if (queue.churn.length > 0) {
-    cusAlerts.push({
-      level: 'warn',
-      text: `${faNumber(queue.churn.length)} مشتری وفادار در خطر ریزش`,
-      attrs: 'data-cus-alert-seg="churn"',
-    });
-  }
-  const unpaidProfilesCnt = allProfiles.filter((p) => p.totalRemaining > 0).length;
-  if (unpaidProfilesCnt > 0) {
-    cusAlerts.push({
-      level: 'info',
-      text: `${faNumber(unpaidProfilesCnt)} مشتری دارای مانده حساب تسویه‌نشده`,
-      attrs: 'data-cus-alert-seg="buyer"',
-    });
-  }
-  if (queue.birthday.length > 0) {
-    cusAlerts.push({
-      level: 'info',
-      text: `${faNumber(queue.birthday.length)} تولد مشتری در ۷ روز آینده`,
-      attrs: 'data-cus-alert-tab="birthdays"',
-    });
-  }
-
-  root.innerHTML = `
-    <div class="ws-link-strip" aria-label="فضای کاری مشتری‌ها و ارتباط">
-      <button type="button" class="ws-link-pill is-active" data-cus-ws="customers">👥 مشتری‌ها</button>
-      ${canCrm ? '<button type="button" class="ws-link-pill" data-cus-ws="crm">💬 ارتباط با مشتری</button>' : ''}
-      <button type="button" class="ws-link-pill" data-cus-ws="orders">🛍️ سفارش‌ها</button>
-    </div>
-    ${canCrm ? shortcutBar : ''}
-    <section class="panel pad-sm">
-      ${subTabsBar}
-    </section>
-    ${renderSectionAlertsHtml(cusAlerts, 'هشدار مشتری‌ها')}
-    <div id="cus-tab-body" class="stack">${bodyHtml}</div>
-  `;
-
-  root.querySelectorAll('[data-cus-ws]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.cusWs;
-      if (target && target !== 'customers') ctx.navigate(target);
-    });
+  pendingContactsLoad = pendingContactsLoad || import('./contacts.js');
+  pendingContactsLoad.then((mod) => {
+    cachedContactsMod = mod;
+    mod.renderContactsView(root, ctx, { mode: 'customers', initialTab });
   });
-
-  root.querySelectorAll('[data-cus-alert-q]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ctx.actions.openCrmQueueBucket?.(btn.dataset.cusAlertQ);
-    });
-  });
-  root.querySelectorAll('[data-cus-alert-seg]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ui.subTab = 'list';
-      ui.segment = btn.dataset.cusAlertSeg || 'all';
-      ui.limit = CUS_PAGE_SIZE;
-      renderCustomersView(root, ctx);
-    });
-  });
-  root.querySelectorAll('[data-cus-alert-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ui.subTab = btn.dataset.cusAlertTab || 'list';
-      renderCustomersView(root, ctx);
-    });
-  });
-
-  // پرش به صف تماس در CRM
-  root.querySelector('#cus-jump-queue-select')?.addEventListener('change', (e) => {
-    const val = e.target.value;
-    if (val) ctx.actions.openCrmQueueBucket?.(val);
-  });
-  root.querySelectorAll('[data-jump-queue]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ctx.actions.openCrmQueueBucket?.(btn.dataset.jumpQueue);
-    });
-  });
-
-  // تغییر زیرتب
-  root.querySelectorAll('[data-csub], [data-mob-csub]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ui.subTab = btn.dataset.csub || btn.dataset.mobCsub;
-      ui.birthdaysLimit = CUS_PAGE_SIZE;
-      ui.notesLimit = CUS_PAGE_SIZE;
-      renderCustomersView(root, ctx);
-    });
-  });
-
-  root.querySelector('#cus-mob-more-tabs')?.addEventListener('click', () => {
-    openDialog({
-      title: '👥 بخش‌های دیگر مشتری‌ها',
-      bottomSheet: true,
-      html: `
-        <div class="old-menu-grid">
-          ${CUS_MORE_TABS.map(
-            (t) => `<button type="button" class="old-menu-tile ${ui.subTab === t.key ? 'is-fav-tile' : ''}" data-cus-mpick="${esc(t.key)}">
-              <span class="old-menu-ic" aria-hidden="true">${t.icon}</span>
-              <span class="old-menu-lbl">${esc(t.label)}</span>
-            </button>`
-          ).join('')}
-        </div>
-      `,
-      onMount(body, close) {
-        body.querySelectorAll('[data-cus-mpick]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            ui.subTab = btn.dataset.cusMpick;
-            ui.birthdaysLimit = CUS_PAGE_SIZE;
-            ui.notesLimit = CUS_PAGE_SIZE;
-            close();
-            renderCustomersView(root, ctx);
-          });
-        });
-      },
-    });
-  });
-
-  // رویدادهای واگذار‌شده (Event Delegation) برای پروفایل، تبریک تولد و پیام باشگاه
-  root.querySelector('#cus-tab-body')?.addEventListener('click', (e) => {
-    const bdayBtn = e.target.closest('[data-bday-msg]');
-    if (bdayBtn) {
-      const p = allProfiles.find((x) => x.phone === bdayBtn.dataset.bdayMsg);
-      if (p) ctx.actions.openMessageCenter({ phone: p.displayPhone, name: p.name, templateId: 'tpl_birthday' });
-      return;
-    }
-    const clubBtn = e.target.closest('[data-club-msg]');
-    if (clubBtn) {
-      const p = allProfiles.find((x) => x.phone === clubBtn.dataset.clubMsg);
-      if (!p) return;
-      ctx.actions.openMessageCenter({
-        phone: p.displayPhone,
-        name: p.name,
-        templateId: 'tpl_club',
-        extraContext: {
-          tier: p.tier,
-          points: faNumber(p.points),
-          nextGap:
-            p.nextTier && p.nextTier.remaining > 0
-              ? `${faNumber(p.nextTier.remaining)} امتیاز تا سطح ${p.nextTier.name}`
-              : 'بالاترین سطح باشگاه (Gold) 👑',
-          code: p.code,
-        },
-      });
-      return;
-    }
-    if (e.target.closest('[data-tier-breakdown]')) return;
-    const profEl = e.target.closest('[data-open-profile]');
-    if (profEl) {
-      ctx.actions.openCustomerProfile?.(profEl.dataset.openProfile);
-    }
-  });
-
-  bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx);
 }
 
 function renderCustomerCardHtml(p) {
@@ -535,7 +288,7 @@ function renderCustomerTableRowHtml(p) {
   </tr>`;
 }
 
-function renderListTab(allProfiles, canEdit, canExportCsv, canImportData = false) {
+export function renderListTab(allProfiles, canEdit, canExportCsv, canImportData = false) {
   const compiledSearch = compileCustomerSearch(ui.query);
   const seg = ui.segment;
   const dateFrom = ui.dateFrom;
@@ -698,7 +451,7 @@ function renderBirthdayCardHtml(p, canMsg = true) {
     </article>`;
 }
 
-function renderBirthdaysTab(allProfiles, canMsg = true) {
+export function renderBirthdaysTab(allProfiles, canMsg = true) {
   const withBday = [];
   let todayCnt = 0;
   let d7Cnt = 0;
@@ -788,7 +541,7 @@ function renderClubCardHtml(p, rankIdx, canMsg = true) {
   });
 }
 
-function renderClubTab(allProfiles, canMsg = true) {
+export function renderClubTab(allProfiles, canMsg = true) {
   const buyers = [];
   let goldCnt = 0;
   let proCnt = 0;
@@ -864,7 +617,7 @@ function renderClubTab(allProfiles, canMsg = true) {
   return { html, items: filtered, shown: visible.length, canMsg };
 }
 
-function renderSalesTab(allProfiles) {
+export function renderSalesTab(allProfiles) {
   let cached = SALES_TAB_CACHE.get(allProfiles);
   if (!cached) {
     let gross = 0;
@@ -913,7 +666,7 @@ function renderSalesTab(allProfiles) {
   `;
 }
 
-function renderReportTab(allProfiles) {
+export function renderReportTab(allProfiles) {
   let cached = REPORT_TAB_CACHE.get(allProfiles);
   if (!cached) {
     const { segCounts: cachedSegCounts } = getCustomerSegmentStats(allProfiles);
@@ -959,7 +712,7 @@ function renderNoteCardHtml(it) {
     </article>`;
 }
 
-function renderNotesTab(allProfiles) {
+export function renderNotesTab(allProfiles) {
   const items = [];
   for (const p of allProfiles) {
     if (p.note) items.push({ phone: p.phone, name: p.name, kind: 'یادداشت پروفایل', date: '', text: p.note });
@@ -993,7 +746,7 @@ function renderNotesTab(allProfiles) {
   return { html, items, shown: visibleItems.length };
 }
 
-function renderCallStatsTab(filteredCalls, analyticsBundle) {
+export function renderCallStatsTab(filteredCalls, analyticsBundle) {
   const topicMap = new Map();
   for (const c of filteredCalls) {
     const t = c.topic || 'سایر';
@@ -1012,13 +765,15 @@ function renderCallStatsTab(filteredCalls, analyticsBundle) {
   `;
 }
 
-function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = null) {
+export function bindCustomerSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = null, opts = {}) {
+  const rerender = typeof opts.onRerender === 'function' ? opts.onRerender : () => renderCustomersView(root, ctx);
+  const subKey = opts.activeSubTab || ui.subTab;
   attachJalaliPickers(root);
-  bindViewToggleEvents(root, 'customers', () => renderCustomersView(root, ctx));
-  if (ui.subTab === 'calls' && analyticsBundle) {
+  bindViewToggleEvents(root, 'customers', rerender);
+  if (subKey === 'calls' && analyticsBundle) {
     bindCallAnalyticsDashboardEvents(root, {
       ...analyticsBundle,
-      onRerender: () => renderCustomersView(root, ctx),
+      onRerender: rerender,
       onOpenProfile: (phone) => ctx.actions.openCustomerProfile?.(phone),
       onRegisterCallback: (preset) => ctx.actions.openCallForm?.(preset),
     });
@@ -1033,7 +788,7 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = nul
     searchTimer = setTimeout(() => {
       ui.query = val;
       ui.limit = CUS_PAGE_SIZE;
-      renderCustomersView(root, ctx);
+      rerender();
       const next = root.querySelector('#cus-search');
       if (next) {
         next.focus();
@@ -1066,33 +821,33 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = nul
 
   root.querySelector('#cus-sort')?.addEventListener('change', (e) => {
     ui.sortBy = e.target.value;
-    renderCustomersView(root, ctx);
+    rerender();
   });
   root.querySelector('#cus-dfrom')?.addEventListener('change', (e) => {
     ui.dateFrom = e.target.value.trim();
-    renderCustomersView(root, ctx);
+    rerender();
   });
   root.querySelector('#cus-dto')?.addEventListener('change', (e) => {
     ui.dateTo = e.target.value.trim();
-    renderCustomersView(root, ctx);
+    rerender();
   });
 
   root.querySelector('#cus-seg-select')?.addEventListener('change', (e) => {
     ui.segment = e.target.value || 'all';
     ui.limit = CUS_PAGE_SIZE;
-    renderCustomersView(root, ctx);
+    rerender();
   });
 
   root.querySelectorAll('[data-cseg]').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.segment = btn.dataset.cseg;
       ui.limit = CUS_PAGE_SIZE;
-      renderCustomersView(root, ctx);
+      rerender();
     });
   });
 
   // بارگذاری تدریجی با اسکرول و دکمه «نمایش ۵۰ تای بعدی» بدون بازسازی کل صفحه
-  if (ui.subTab === 'list' && listCtx) {
+  if (subKey === 'list' && listCtx) {
     bindProgressiveList({
       root,
       buttonSelector: '#cus-load-more',
@@ -1111,7 +866,7 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = nul
         box.insertAdjacentHTML('beforeend', html);
       },
     });
-  } else if (ui.subTab === 'birthdays' && listCtx) {
+  } else if (subKey === 'birthdays' && listCtx) {
     bindProgressiveList({
       root,
       buttonSelector: '#cus-bday-more',
@@ -1128,7 +883,7 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = nul
         );
       },
     });
-  } else if (ui.subTab === 'club' && listCtx) {
+  } else if (subKey === 'club' && listCtx) {
     bindProgressiveList({
       root,
       buttonSelector: '#club-load-more',
@@ -1149,7 +904,7 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = nul
         );
       },
     });
-  } else if (ui.subTab === 'notes' && listCtx) {
+  } else if (subKey === 'notes' && listCtx) {
     bindProgressiveList({
       root,
       buttonSelector: '#cus-notes-more',
@@ -1207,12 +962,12 @@ function bindSubTabEvents(root, ctx, allProfiles, analyticsBundle, listCtx = nul
     btn.addEventListener('click', () => {
       ui.clubTier = btn.dataset.clubTier;
       ui.clubLimit = CUS_PAGE_SIZE;
-      renderCustomersView(root, ctx);
+      rerender();
     });
   });
 }
 
-function openNewContactModal(ctx) {
+export function openNewContactModal(ctx) {
   openDialog({
     title: '＋ افزودن مخاطب جدید به پروفایل یکپارچه',
     html: `

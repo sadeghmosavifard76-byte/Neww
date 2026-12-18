@@ -1,8 +1,8 @@
 /**
- * ماژول جامع «🧮 حسابداری امپراطور چرم» (۹ زیرتب یکپارچه + قفل دوره + حالت نمایش عمومی + چاپ A4)
+ * ماژول جامع «🧮 حسابداری امپراطور چرم» (۵ تب یکسان موبایل/دسکتاپ + قفل دوره + حالت نمایش عمومی + چاپ A4)
  *
- * تب‌های داخلی:
- * خلاصه · سفارش‌ها · هزینه‌ها · مطالبات · تأمین‌کننده‌ها · صندوق و چک · دفتر · گزارش‌ها · تنظیمات
+ * تب‌های اصلی (۵ تب):
+ * خلاصه · فروش (سفارش‌ها + مطالبات و بیعانه‌ها) · تأمین‌کننده‌ها · پول (صندوق، بانک، چک + هزینه‌ها) · بیشتر (گزارش‌ها، دفتر روزنامه، تنظیمات)
  */
 
 import { esc, safeImageDataUrl, cleanText, hasPermission } from '../core/security.js';
@@ -45,17 +45,59 @@ import {
   renderReportsAuditTab,
 } from './accountingSubTabs.js';
 
-const SUB_TABS = Object.freeze([
-  { id: 'summary', label: '📊 خلاصه' },
-  { id: 'orders', label: '🧾 سفارش‌ها' },
-  { id: 'expenses', label: '💸 هزینه‌ها' },
-  { id: 'receivables', label: '💳 مطالبات' },
-  { id: 'suppliers', label: '🏭 تأمین‌کننده‌ها' },
-  { id: 'bank', label: '🏦 صندوق و چک' },
-  { id: 'ledger', label: '📒 دفتر' },
-  { id: 'reports', label: '📈 گزارش‌ها' },
-  { id: 'settings', label: '⚙️ تنظیمات' },
+export const ACC_MAIN_TABS = Object.freeze([
+  { id: 'summary', label: '📊 خلاصه', mobLabel: 'خلاصه', icon: '📊' },
+  { id: 'sales', label: '🧾 فروش', mobLabel: 'فروش', icon: '🧾' },
+  { id: 'suppliers', label: '🏭 تأمین‌کننده‌ها', mobLabel: 'تأمین', icon: '🏭' },
+  { id: 'money', label: '💰 پول', mobLabel: 'پول', icon: '💰' },
+  { id: 'more', label: '⋯ بیشتر', mobLabel: 'بیشتر', icon: '⋯' },
 ]);
+
+export const ACC_INNER_TABS = Object.freeze({
+  sales: [
+    { id: 'orders', label: '🧾 سفارش‌ها' },
+    { id: 'receivables', label: '💳 مطالبات و بیعانه‌ها' },
+  ],
+  money: [
+    { id: 'bank', label: '🏦 صندوق، بانک و چک' },
+    { id: 'expenses', label: '💸 هزینه‌ها' },
+  ],
+  more: [
+    { id: 'reports', label: '📈 گزارش‌ها' },
+    { id: 'ledger', label: '📒 دفتر روزنامه' },
+    { id: 'settings', label: '⚙️ تنظیمات مالی' },
+  ],
+});
+
+const LEGACY_TAB_MAP = Object.freeze({
+  summary: { subTab: 'summary' },
+  sales: { subTab: 'sales' },
+  orders: { subTab: 'sales', innerKey: 'salesTab', innerVal: 'orders' },
+  receivables: { subTab: 'sales', innerKey: 'salesTab', innerVal: 'receivables' },
+  suppliers: { subTab: 'suppliers' },
+  money: { subTab: 'money' },
+  bank: { subTab: 'money', innerKey: 'moneyTab', innerVal: 'bank' },
+  expenses: { subTab: 'money', innerKey: 'moneyTab', innerVal: 'expenses' },
+  more: { subTab: 'more' },
+  reports: { subTab: 'more', innerKey: 'moreTab', innerVal: 'reports' },
+  ledger: { subTab: 'more', innerKey: 'moreTab', innerVal: 'ledger' },
+  settings: { subTab: 'more', innerKey: 'moreTab', innerVal: 'settings' },
+});
+
+export function resolveAccountingTabTarget(tabId = 'summary', innerTab = '') {
+  const raw = String(tabId || 'summary').trim();
+  const parts = raw.split(':');
+  const head = parts[0] || 'summary';
+  const tail = innerTab || parts[1] || '';
+  const mapped = LEGACY_TAB_MAP[head] || LEGACY_TAB_MAP.summary;
+  const subTab = mapped.subTab;
+  const res = { subTab, innerKey: mapped.innerKey || null, innerVal: mapped.innerVal || null };
+  if (tail && ACC_INNER_TABS[subTab]?.some((t) => t.id === tail)) {
+    res.innerKey = `${subTab}Tab`;
+    res.innerVal = tail;
+  }
+  return res;
+}
 
 const PAY_LABEL = Object.fromEntries(PAYMENT_METHOD_KEYS.map((p) => [p.key, p.label]));
 const EXP_MAP = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c.key, c]));
@@ -82,23 +124,11 @@ const BREAKDOWN_DIMS = Object.freeze([
 
 const ACC_PAGE_STEP = 20;
 
-const MOBILE_PRIMARY_TABS = Object.freeze([
-  { id: 'summary', label: 'خلاصه', icon: '📊' },
-  { id: 'orders', label: 'سفارش‌ها', icon: '🧾' },
-  { id: 'expenses', label: 'هزینه‌ها', icon: '💸' },
-  { id: 'receivables', label: 'مطالبات', icon: '💳' },
-]);
-
-const MOBILE_MORE_TABS = Object.freeze([
-  { id: 'bank', label: 'صندوق و چک', icon: '🏦' },
-  { id: 'suppliers', label: 'تأمین‌کننده‌ها', icon: '🏭' },
-  { id: 'ledger', label: 'دفتر روزنامه', icon: '📒' },
-  { id: 'reports', label: 'گزارش‌ها', icon: '📈' },
-  { id: 'settings', label: 'تنظیمات', icon: '⚙️' },
-]);
-
 const uiState = {
   subTab: 'summary',
+  salesTab: 'orders',
+  moneyTab: 'bank',
+  moreTab: 'reports',
   month: toJalaliISO().slice(0, 7),
   startDate: '',
   endDate: '',
@@ -119,6 +149,15 @@ const uiState = {
   breakdownSortCol: 'profit',
   breakdownSortDir: 'desc',
 };
+
+export function getAccountingUiState() {
+  return {
+    subTab: uiState.subTab,
+    salesTab: uiState.salesTab,
+    moneyTab: uiState.moneyTab,
+    moreTab: uiState.moreTab,
+  };
+}
 
 function fmt(n, masked, approx = false) {
   return Money.format(n, { masked, approx });
@@ -149,14 +188,15 @@ function fmtShort(n, masked, approx = false) {
   return `${prefix}${sign}${faNumber(Math.round(abs))} تومان`;
 }
 
-function detectAlertTargetTab(alertText) {
-  const t = String(alertText || '');
-  if (t.includes('قیمت خرید') || t.includes('ناقص')) return 'orders';
-  if (t.includes('مطالبات') || t.includes('بیعانه') || t.includes('اقساط')) return 'receivables';
-  if (t.includes('چک') || t.includes('صندوق') || t.includes('موجودی')) return 'bank';
+export function detectAlertTargetTab(alertText) {
+  const raw = typeof alertText === 'object' && alertText !== null ? (alertText.text || alertText.msg || '') : alertText;
+  const t = String(raw || '');
+  if (t.includes('قیمت خرید') || t.includes('ناقص')) return 'sales:orders';
+  if (t.includes('مطالبات') || t.includes('بیعانه') || t.includes('اقساط') || t.includes('واریز') || t.includes('دیجی‌کالا') || t.includes('اسنپ')) return 'sales:receivables';
+  if (t.includes('چک') || t.includes('صندوق') || t.includes('موجودی')) return 'money:bank';
   if (t.includes('تأمین') || t.includes('بدهی')) return 'suppliers';
-  if (t.includes('بودجه') || t.includes('هزینه')) return 'expenses';
-  if (t.includes('حاشیه سود') || t.includes('مرجوعی') || t.includes('پورسانت')) return 'reports';
+  if (t.includes('بودجه') || t.includes('هزینه')) return 'money:expenses';
+  if (t.includes('حاشیه سود') || t.includes('مرجوعی') || t.includes('پورسانت')) return 'more:reports';
   return 'summary';
 }
 
@@ -471,9 +511,11 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
  * رندر اصلی ماژول حسابداری
  * ============================================================================ */
 
-export function setAccountingSubTab(tabId = 'summary') {
-  if (SUB_TABS.some((t) => t.id === tabId)) {
-    uiState.subTab = tabId;
+export function setAccountingSubTab(tabId = 'summary', innerTab = '') {
+  const resolved = resolveAccountingTabTarget(tabId, innerTab);
+  uiState.subTab = resolved.subTab;
+  if (resolved.innerKey && resolved.innerVal) {
+    uiState[resolved.innerKey] = resolved.innerVal;
   }
 }
 
@@ -535,10 +577,10 @@ export function renderAccountingView(root, ctx) {
     includeReceivables: true,
     includeLtv: true,
     includeAlerts: true,
-    includeSuppliers: uiState.subTab === 'suppliers',
-    includeAccountBalances: uiState.subTab === 'bank',
-    includeLedger: uiState.subTab === 'ledger',
-    includeReports: uiState.subTab === 'reports',
+    includeSuppliers: isSummaryTab || uiState.subTab === 'suppliers',
+    includeAccountBalances: uiState.subTab === 'money' && uiState.moneyTab === 'bank',
+    includeLedger: uiState.subTab === 'more' && uiState.moreTab === 'ledger',
+    includeReports: uiState.subTab === 'more' && uiState.moreTab === 'reports',
   });
   const {
     summary,
@@ -572,9 +614,10 @@ export function renderAccountingView(root, ctx) {
     uiState.supplier,
     uiState.payMethod,
   ].filter(Boolean).length;
-  const activeMoreTab = MOBILE_MORE_TABS.find((t) => t.id === uiState.subTab) || null;
   const canClose = hasPermission(role, 'acc.close');
   const canUnlock = hasPermission(role, 'acc.unlock');
+  const activeInnerTabs = ACC_INNER_TABS[uiState.subTab] || null;
+  const activeInnerKey = uiState.subTab === 'sales' ? uiState.salesTab : uiState.subTab === 'money' ? uiState.moneyTab : uiState.subTab === 'more' ? uiState.moreTab : '';
 
   const openFilterSheet = () => {
     openDialog({
@@ -662,32 +705,6 @@ export function renderAccountingView(root, ctx) {
           uiState.expensesLimit = ACC_PAGE_STEP;
           close();
           renderAccountingView(root, ctx);
-        });
-      },
-    });
-  };
-
-  const openMoreTabsSheet = () => {
-    openDialog({
-      title: '🧮 بخش‌های دیگر حسابداری',
-      bottomSheet: true,
-      html: `
-        <div class="old-menu-grid">
-          ${MOBILE_MORE_TABS.map(
-            (t) => `<button type="button" class="old-menu-tile ${uiState.subTab === t.id ? 'is-fav-tile' : ''}" data-acc-more-pick="${esc(t.id)}">
-              <span class="old-menu-ic" aria-hidden="true">${t.icon}</span>
-              <span class="old-menu-lbl">${esc(t.label)}</span>
-            </button>`
-          ).join('')}
-        </div>
-      `,
-      onMount(body, close) {
-        body.querySelectorAll('[data-acc-more-pick]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            uiState.subTab = btn.dataset.accMorePick;
-            close();
-            renderAccountingView(root, ctx);
-          });
         });
       },
     });
@@ -852,9 +869,9 @@ export function renderAccountingView(root, ctx) {
           </div>
         </div>
 
-        <!-- ۹ تب داخلی حسابداری (دسکتاپ) -->
+        <!-- ۵ تب اصلی یکپارچه حسابداری (دسکتاپ) -->
         <div class="subtabs mt-2 acc-desk-tabs" role="tablist">
-          ${SUB_TABS.map(
+          ${ACC_MAIN_TABS.map(
             (t) => `<button type="button" class="subtab-btn ${uiState.subTab === t.id ? 'active' : ''}" data-acc-tab="${esc(t.id)}" role="tab">${esc(t.label)}</button>`
           ).join('')}
         </div>
@@ -883,17 +900,26 @@ export function renderAccountingView(root, ctx) {
           : ''
       }
 
-      <!-- نوار ۵ تب چسبان موبایل (خلاصه، سفارش‌ها، هزینه‌ها، مطالبات، بیشتر ▾) -->
+      <!-- نوار ۵ تب یکسان چسبان موبایل (خلاصه، فروش، تأمین، پول، بیشتر) -->
       <nav class="acc-mob-tabs no-print" aria-label="زیربخش‌های حسابداری">
-        ${MOBILE_PRIMARY_TABS.map(
+        ${ACC_MAIN_TABS.map(
           (t) => `<button type="button" class="acc-mtab ${uiState.subTab === t.id ? 'active' : ''}" data-acc-mob-tab="${esc(t.id)}">
-            <span>${esc(t.label)}</span>
+            <span>${t.icon} ${esc(t.mobLabel)}</span>
           </button>`
         ).join('')}
-        <button type="button" class="acc-mtab ${activeMoreTab ? 'active' : ''}" id="acc-mob-more-tabs-btn" aria-haspopup="dialog">
-          <span>${activeMoreTab ? esc(activeMoreTab.label) : 'بیشتر'} ▾</span>
-        </button>
       </nav>
+
+      ${
+        activeInnerTabs
+          ? `<div class="acc-sub-segment no-print" role="tablist" aria-label="بخش‌های داخلی">
+               ${activeInnerTabs
+                 .map(
+                   (it) => `<button type="button" class="acc-seg-btn ${activeInnerKey === it.id ? 'active' : ''}" data-acc-inner-tab="${esc(it.id)}" role="tab">${esc(it.label)}</button>`
+                 )
+                 .join('')}
+             </div>`
+          : ''
+      }
 
       <!-- بدنه تب فعال -->
       <div id="acc-tab-body" class="view-container"></div>
@@ -937,7 +963,6 @@ export function renderAccountingView(root, ctx) {
   root.querySelector('#acc-mob-filter-btn')?.addEventListener('click', openFilterSheet);
   root.querySelector('#acc-desk-filter-btn')?.addEventListener('click', openFilterSheet);
   root.querySelector('#acc-mob-more-menu')?.addEventListener('click', openOverflowSheet);
-  root.querySelector('#acc-mob-more-tabs-btn')?.addEventListener('click', openMoreTabsSheet);
 
   root.querySelector('#acc-month-inp')?.addEventListener('change', (ev) => {
     const mVal = String(ev.target?.value || '').trim();
@@ -968,14 +993,23 @@ export function renderAccountingView(root, ctx) {
 
   root.querySelectorAll('[data-acc-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      uiState.subTab = btn.dataset.accTab;
+      setAccountingSubTab(btn.dataset.accTab);
       renderAccountingView(root, ctx);
     });
   });
   root.querySelectorAll('[data-acc-mob-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      uiState.subTab = btn.dataset.accMobTab;
+      setAccountingSubTab(btn.dataset.accMobTab);
       renderAccountingView(root, ctx);
+    });
+  });
+  root.querySelectorAll('[data-acc-inner-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const innerId = btn.dataset.accInnerTab;
+      if (innerId) {
+        setAccountingSubTab(uiState.subTab, innerId);
+        renderAccountingView(root, ctx);
+      }
     });
   });
   root.querySelectorAll('[data-alert-go]').forEach((btn) => {
@@ -983,8 +1017,8 @@ export function renderAccountingView(root, ctx) {
       const tgt = btn.dataset.alertGo;
       const bar = btn.closest('details.acc-alerts-bar');
       if (bar) bar.open = false;
-      if (tgt && tgt !== uiState.subTab) {
-        uiState.subTab = tgt;
+      if (tgt) {
+        setAccountingSubTab(tgt);
         renderAccountingView(root, ctx);
       }
     });
@@ -993,6 +1027,7 @@ export function renderAccountingView(root, ctx) {
   const bodyEl = root.querySelector('#acc-tab-body');
   const shared = {
     ctx,
+    root,
     state,
     summary,
     accData,
@@ -1002,6 +1037,7 @@ export function renderAccountingView(root, ctx) {
     actor,
     masked,
     insights,
+    alerts,
     isClosed,
     viewMode,
     receivables,
@@ -1019,14 +1055,18 @@ export function renderAccountingView(root, ctx) {
   };
 
   if (uiState.subTab === 'summary') renderSummaryTab(bodyEl, shared);
-  else if (uiState.subTab === 'orders') renderOrdersTab(bodyEl, shared);
-  else if (uiState.subTab === 'expenses') renderExpensesTab(bodyEl, shared);
-  else if (uiState.subTab === 'receivables') renderReceivablesTab(bodyEl, shared);
-  else if (uiState.subTab === 'suppliers') renderSuppliersTab(bodyEl, shared);
-  else if (uiState.subTab === 'bank') renderBankChequeTab(bodyEl, shared);
-  else if (uiState.subTab === 'ledger') renderLedgerTab(bodyEl, shared);
-  else if (uiState.subTab === 'reports') renderReportsAuditTab(bodyEl, shared);
-  else if (uiState.subTab === 'settings') renderSettingsTab(bodyEl, shared);
+  else if (uiState.subTab === 'sales') {
+    if (uiState.salesTab === 'receivables') renderReceivablesTab(bodyEl, shared);
+    else renderOrdersTab(bodyEl, shared);
+  } else if (uiState.subTab === 'suppliers') renderSuppliersTab(bodyEl, shared);
+  else if (uiState.subTab === 'money') {
+    if (uiState.moneyTab === 'expenses') renderExpensesTab(bodyEl, shared);
+    else renderBankChequeTab(bodyEl, shared);
+  } else if (uiState.subTab === 'more') {
+    if (uiState.moreTab === 'ledger') renderLedgerTab(bodyEl, shared);
+    else if (uiState.moreTab === 'settings') renderSettingsTab(bodyEl, shared);
+    else renderReportsAuditTab(bodyEl, shared);
+  }
 }
 
 /* ============================================================================
@@ -1093,6 +1133,63 @@ function renderSummaryTab(container, shared) {
   const pendingSubCount = pendingDelegations.pendingSubmissions.length;
   const pendingAccCount = pendingDelegations.pendingAccessApprovals.length;
 
+  const supLedgers = shared.supplierLedgers || [];
+  const totalSupplierDebt = supLedgers.reduce((s, x) => s + Math.max(0, x.dueBalance ?? x.balance ?? 0), 0);
+  const totalSupplierCredit = supLedgers.reduce((s, x) => s + Math.max(0, -(x.dueBalance ?? x.balance ?? 0)), 0);
+  const debtSuppliersCount = supLedgers.filter((x) => (x.dueBalance ?? x.balance ?? 0) > 0).length;
+
+  const platformPending = Number(shared.receivables?.totalPending || 0);
+  const openDeposits = Number(summary.openDepositsTotal || 0);
+  const moneyInTransit = platformPending + openDeposits;
+
+  const todayIso = toJalaliISO();
+  const soonIso = Dates.addDays ? Dates.addDays(todayIso, 3) : todayIso;
+  const dueCheques = (accData.cheques || []).filter(
+    (c) => c && !c.deletedAt && c.status !== 'cleared' && c.status !== 'bounced' && c.due && String(c.due) <= soonIso
+  );
+
+  const canMiss = hasPermission(role, 'acc.miss');
+  const todayTaskItems = [];
+  if (summary.missingBuyCount > 0) {
+    todayTaskItems.push({
+      tone: 'is-warn',
+      icon: '⚠️',
+      title: `${faNumber(summary.missingBuyCount)} سفارش بدون قیمت خرید`,
+      sub: 'برای محاسبه سود واقعی باید قیمت خرید ثبت شود.',
+      btnHtml: canMiss
+        ? '<button type="button" class="btn btn-xs btn-gold" id="acc-sum-quick-buy">⚡ تکمیل سریع</button>'
+        : '<button type="button" class="btn btn-xs" data-acc-go-target="sales:orders">مشاهده سفارش‌ها</button>',
+    });
+  }
+  if (dueCheques.length > 0) {
+    todayTaskItems.push({
+      tone: 'is-bad',
+      icon: '💳',
+      title: `${faNumber(dueCheques.length)} چک نزدیک به سررسید یا سررسیدشده`,
+      sub: `نیاز به بررسی تا ${esc(soonIso)}`,
+      btnHtml: '<button type="button" class="btn btn-xs" data-acc-go-target="money:bank">بررسی چک‌ها</button>',
+    });
+  }
+  if (totalSupplierDebt > 0) {
+    todayTaskItems.push({
+      tone: 'is-warn',
+      icon: '🏭',
+      title: `بدهی قابل تسویه به ${faNumber(debtSuppliersCount)} تأمین‌کننده`,
+      sub: `جمع: ${esc(fmtShort(totalSupplierDebt, masked))}`,
+      btnHtml: '<button type="button" class="btn btn-xs btn-primary" data-acc-go-target="suppliers">مدیریت پرداخت</button>',
+    });
+  }
+  if (moneyInTransit > 0) {
+    todayTaskItems.push({
+      tone: 'is-info',
+      icon: '💸',
+      title: 'وصول مطالبات پلتفرم‌ها و مانده بیعانه‌ها',
+      sub: `${esc(fmtShort(moneyInTransit, masked))} پولِ در راه`,
+      btnHtml: '<button type="button" class="btn btn-xs" data-acc-go-target="sales:receivables">پیگیری مطالبات</button>',
+    });
+  }
+  const todayTotalCount = pendingSubCount + pendingAccCount + todayTaskItems.length;
+
   container.innerHTML = `
     <!-- سربرگ چاپ A4 -->
     <div class="print-only-header">
@@ -1111,21 +1208,27 @@ function renderSummaryTab(container, shared) {
         <strong class="kpi-value toman-amt ${displayFinalProfit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmtShort(displayFinalProfit, masked, summary.estimatedCount > 0))}</strong>
         <span class="kpi-sub">حاشیه: <strong>${Money.formatPctFromBp(summary.marginBp)}</strong></span>
       </button>
-      <button type="button" class="kpi-card warn-bar acc-kpi-tap" data-kpi-full="${esc(fmt(summary.expensesTotal + summary.customerCostsTotal, masked))}" data-kpi-short="${esc(fmtShort(summary.expensesTotal + summary.customerCostsTotal, masked))}" data-kpi-label="هزینه‌های دوره">
-        <span class="kpi-label">هزینه‌ها</span>
-        <strong class="kpi-value toman-amt">${esc(fmtShort(summary.expensesTotal + summary.customerCostsTotal, masked))}</strong>
-        <span class="kpi-sub">متفرقه: ${esc(fmtShort(summary.expensesTotal, masked))}</span>
+      <button type="button" class="kpi-card ${totalSupplierDebt > 0 ? 'bad-bar' : 'ok-bar'} acc-kpi-tap" data-kpi-full="${esc(fmt(totalSupplierDebt, masked))}" data-kpi-short="${esc(fmtShort(totalSupplierDebt, masked))}" data-kpi-label="بدهی به تأمین‌کننده‌ها">
+        <span class="kpi-label">بدهی به تأمین‌کننده‌ها</span>
+        <strong class="kpi-value toman-amt ${totalSupplierDebt > 0 ? 'bad-text' : 'ok-text'}">${esc(fmtShort(totalSupplierDebt, masked))}</strong>
+        <span class="kpi-sub">${
+          totalSupplierCredit > 0
+            ? `طلب ما: ${esc(fmtShort(totalSupplierCredit, masked))}`
+            : debtSuppliersCount > 0
+              ? `${faNumber(debtSuppliersCount)} تأمین‌کننده`
+              : 'تسویه کامل ✓'
+        }</span>
       </button>
-      <button type="button" class="kpi-card ${(shared.receivables?.totalPending || 0) > 0 ? 'warn-bar' : 'ok-bar'} acc-kpi-tap" data-kpi-full="${esc(fmt(shared.receivables?.totalPending || 0, masked))}" data-kpi-short="${esc(fmtShort(shared.receivables?.totalPending || 0, masked))}" data-kpi-label="مطالبات باز">
-        <span class="kpi-label">مطالبات</span>
-        <strong class="kpi-value toman-amt">${esc(fmtShort(shared.receivables?.totalPending || 0, masked))}</strong>
-        <span class="kpi-sub">${faNumber(shared.receivables?.pending?.length || 0)} سفارش اقساطی</span>
+      <button type="button" class="kpi-card ${moneyInTransit > 0 ? 'warn-bar' : 'ok-bar'} acc-kpi-tap" data-kpi-full="${esc(fmt(moneyInTransit, masked))}" data-kpi-short="${esc(fmtShort(moneyInTransit, masked))}" data-kpi-label="پولِ در راه (مطالبات و بیعانه)">
+        <span class="kpi-label">پولِ در راه</span>
+        <strong class="kpi-value toman-amt">${esc(fmtShort(moneyInTransit, masked))}</strong>
+        <span class="kpi-sub">پلتفرم: ${esc(fmtShort(platformPending, masked))} · بیعانه: ${esc(fmtShort(openDeposits, masked))}</span>
       </button>
     </div>
 
     <div class="panel pad-sm no-print">
       <div class="toolbar justify-between">
-        <span class="small muted">سود سفارش‌ها: <strong class="toman-amt">${esc(fmtShort(summary.ordersProfit, masked, summary.estimatedCount > 0))}</strong> · میانگین قطعی: <strong class="toman-amt">${esc(fmtShort(curMonthly.avgProfitConfirmed, masked))}</strong></span>
+        <span class="small muted">سود سفارش‌ها: <strong class="toman-amt">${esc(fmtShort(summary.ordersProfit, masked, summary.estimatedCount > 0))}</strong> · هزینه‌ها: <strong class="toman-amt">${esc(fmtShort(summary.expensesTotal + summary.customerCostsTotal, masked))}</strong> · میانگین قطعی: <strong class="toman-amt">${esc(fmtShort(curMonthly.avgProfitConfirmed, masked))}</strong></span>
         <label class="small toolbar">
           <input type="checkbox" id="sum-deduct-comm" ${uiState.deductCommission ? 'checked' : ''} />
           کسر پورسانت (<span class="toman-amt">${esc(fmtShort(periodSellerComm, masked))}</span>)
@@ -1133,48 +1236,67 @@ function renderSummaryTab(container, shared) {
       </div>
     </div>
 
-    ${
-      pendingSubCount > 0 || pendingAccCount > 0
-        ? `<div class="panel pad-sm no-print stack gap-xs" id="acc-delegation-approvals-panel">
-             <div class="toolbar justify-between">
-               <strong>⏳ تاییدیه‌های منتظر حسابدار (${faNumber(pendingSubCount + pendingAccCount)})</strong>
-               <span class="pill pill-warn">${faNumber(pendingSubCount)} رسید/نتیجه · ${faNumber(pendingAccCount)} درخواست دسترسی</span>
-             </div>
-             ${pendingDelegations.pendingAccessApprovals
-               .map(
-                 (d) => `<div class="toolbar justify-between small rem-due-card is-warn">
-                   <div class="min-w-0">
-                     <strong>🔑 درخواست دسترسی موقت: ${esc(d.title || d.scope?.refId)}</strong>
-                     <div class="muted">همکار: ${esc(d.assigneeName || d.assigneeId)} · پیشنهاد از: ${esc(d.grantedBy)}</div>
-                   </div>
-                   <div class="toolbar gap-xs">
-                     <button type="button" class="btn btn-xs btn-primary" data-acc-del-activate="${esc(d.id)}">✓ تأیید دسترسی</button>
-                     <button type="button" class="btn btn-xs btn-danger" data-acc-del-revoke="${esc(d.id)}">✕ رد</button>
-                   </div>
-                 </div>`
-               )
-               .join('')}
-             ${pendingDelegations.pendingSubmissions
-               .map((d) => {
-                 const sub = d.pendingSubmission;
-                 return `<div class="toolbar justify-between small rem-due-card is-info">
-                   <div class="min-w-0">
-                     <strong>🧾 نتیجه ثبت‌شده: ${esc(d.title || d.scope?.refId)}</strong>
-                     <div class="muted">
-                       همکار: ${esc(sub.submittedBy)}
-                       ${sub.amount > 0 ? ` · مبلغ: <strong>${esc(fmt(sub.amount, masked))}</strong>` : ''}
-                       ${sub.note ? ` · ${esc(sub.note)}` : ''}
+    <div class="panel pad-sm no-print stack gap-xs" id="acc-today-tasks-panel">
+      <div class="toolbar justify-between">
+        <strong>📋 کارهای امروز (${faNumber(todayTotalCount)})</strong>
+        ${pendingSubCount + pendingAccCount > 0 ? `<span class="pill pill-warn">${faNumber(pendingSubCount)} رسید · ${faNumber(pendingAccCount)} درخواست دسترسی</span>` : ''}
+      </div>
+      ${
+        pendingSubCount > 0 || pendingAccCount > 0
+          ? `<div class="stack gap-xs" id="acc-delegation-approvals-panel">
+               ${pendingDelegations.pendingAccessApprovals
+                 .map(
+                   (d) => `<div class="toolbar justify-between small rem-due-card is-warn">
+                     <div class="min-w-0">
+                       <strong>🔑 درخواست دسترسی موقت: ${esc(d.title || d.scope?.refId)}</strong>
+                       <div class="muted">همکار: ${esc(d.assigneeName || d.assigneeId)} · پیشنهاد از: ${esc(d.grantedBy)}</div>
                      </div>
-                   </div>
-                   <div class="toolbar gap-xs">
-                     <button type="button" class="btn btn-xs btn-primary" data-acc-del-review="${esc(d.id)}">🧾 بررسی و تأیید حسابدار</button>
-                   </div>
-                 </div>`;
-               })
-               .join('')}
-           </div>`
-        : ''
-    }
+                     <div class="toolbar gap-xs">
+                       <button type="button" class="btn btn-xs btn-primary" data-acc-del-activate="${esc(d.id)}">✓ تأیید دسترسی</button>
+                       <button type="button" class="btn btn-xs btn-danger" data-acc-del-revoke="${esc(d.id)}">✕ رد</button>
+                     </div>
+                   </div>`
+                 )
+                 .join('')}
+               ${pendingDelegations.pendingSubmissions
+                 .map((d) => {
+                   const sub = d.pendingSubmission;
+                   return `<div class="toolbar justify-between small rem-due-card is-info">
+                     <div class="min-w-0">
+                       <strong>🧾 نتیجه ثبت‌شده: ${esc(d.title || d.scope?.refId)}</strong>
+                       <div class="muted">
+                         همکار: ${esc(sub.submittedBy)}
+                         ${sub.amount > 0 ? ` · مبلغ: <strong>${esc(fmt(sub.amount, masked))}</strong>` : ''}
+                         ${sub.note ? ` · ${esc(sub.note)}` : ''}
+                       </div>
+                     </div>
+                     <div class="toolbar gap-xs">
+                       <button type="button" class="btn btn-xs btn-primary" data-acc-del-review="${esc(d.id)}">🧾 بررسی و تأیید حسابدار</button>
+                     </div>
+                   </div>`;
+                 })
+                 .join('')}
+             </div>`
+          : ''
+      }
+      ${
+        todayTaskItems.length
+          ? todayTaskItems
+              .map(
+                (t) => `<div class="toolbar justify-between small rem-due-card ${esc(t.tone)} acc-today-task-row">
+                  <div class="min-w-0">
+                    <strong>${t.icon} ${esc(t.title)}</strong>
+                    <div class="muted">${esc(t.sub)}</div>
+                  </div>
+                  <div class="toolbar gap-xs">${t.btnHtml}</div>
+                </div>`
+              )
+              .join('')
+          : pendingSubCount === 0 && pendingAccCount === 0
+            ? '<div class="small muted">✅ کار فوری مالی برای امروز باقی نمانده است.</div>'
+            : ''
+      }
+    </div>
 
     <div class="tools-stack analytics-acc-stack">
       <details class="tool-acc">
@@ -1399,6 +1521,19 @@ function renderSummaryTab(container, shared) {
       </details>
     </div>
   `;
+
+  container.querySelector('#acc-sum-quick-buy')?.addEventListener('click', () => {
+    const missingRows = summary.rows.filter((r) => r.missingBuy);
+    openBulkMissingBuyModal(ctx, missingRows, actor);
+  });
+
+  container.querySelectorAll('[data-acc-go-target]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setAccountingSubTab(btn.dataset.accGoTarget);
+      if (shared.root) renderAccountingView(shared.root, ctx);
+      else ctx.navigate('accounting');
+    });
+  });
 
   container.querySelectorAll('[data-acc-del-activate]').forEach((btn) => {
     btn.addEventListener('click', () => {

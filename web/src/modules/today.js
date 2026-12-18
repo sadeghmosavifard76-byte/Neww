@@ -4,6 +4,7 @@
 
 import { esc, can } from '../core/security.js';
 import { faNumber, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali, toJalaliISO } from '../core/jalali.js';
+import { NAV_ROUTES, TODAY_SHORTCUT_SPECS, TODAY_WS_ROUTE_KEYS } from '../core/navMap.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 
 let TODAY_STATS_CACHE = { key: '', value: null };
@@ -98,11 +99,14 @@ export function computeTodayStats(state, metaCounts = null, crmData = null) {
   const linkOrders = state.linkOrders || [];
   const customers = state.customers || [];
   const pbxCalls = Array.isArray(crmData?.pbxCalls) ? crmData.pbxCalls : [];
+  const promises = Array.isArray(crmData?.promises) ? crmData.promises : [];
   const ordersHistoryLoaded = !metaCounts || metaCounts.ordersHistoryLoaded !== false;
   const callsLoaded = !metaCounts || metaCounts.callsLoaded !== false;
   const customersLoaded = !metaCounts || metaCounts.customersLoaded !== false;
   const todayIso = toJalaliISO();
-  const key = `${state.rev}|${state.updatedAt}|${orders.length}|${calls.length}|${pbxCalls.length}|${linkOrders.length}|${customers.length}|${ordersHistoryLoaded ? 1 : 0}|${callsLoaded ? 1 : 0}|${customersLoaded ? 1 : 0}|${todayIso}`;
+  const nowDate = new Date();
+  const endOfTodayMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 23, 59, 59, 999).getTime();
+  const key = `${state.rev}|${state.updatedAt}|${orders.length}|${calls.length}|${pbxCalls.length}|${promises.length}|${linkOrders.length}|${customers.length}|${ordersHistoryLoaded ? 1 : 0}|${callsLoaded ? 1 : 0}|${customersLoaded ? 1 : 0}|${todayIso}`;
   if (TODAY_STATS_CACHE.value && TODAY_STATS_CACHE.key === key) {
     return TODAY_STATS_CACHE.value;
   }
@@ -133,7 +137,7 @@ export function computeTodayStats(state, metaCounts = null, crmData = null) {
   if (callsLoaded) {
     for (let i = 0; i < calls.length; i += 1) {
       const c = calls[i];
-      if (!c.followUpDone && (c.followUpDate || c.missed)) {
+      if (!c.followUpDone && ((c.followUpDate && c.followUpDate <= todayIso) || (c.missed && (!c.date || c.date <= todayIso)))) {
         openFollowUpsCount += 1;
         if (topFollowUps.length < 2) topFollowUps.push(c);
       }
@@ -146,6 +150,9 @@ export function computeTodayStats(state, metaCounts = null, crmData = null) {
   const unfollowedPbxMissed = countUnfollowedMissedPbx(pbxCalls, calls);
   const unfollowedPbxCount = unfollowedPbxMissed.length;
   openFollowUpsCount += unfollowedPbxCount;
+
+  const duePromises = promises.filter((pr) => pr && !pr.doneAt && Number(pr.dueAt) > 0 && Number(pr.dueAt) <= endOfTodayMs);
+  openFollowUpsCount += duePromises.length;
 
   let newLinkOrdersCount = 0;
   for (let i = 0; i < linkOrders.length; i += 1) {
@@ -177,6 +184,7 @@ export function computeTodayStats(state, metaCounts = null, crmData = null) {
     openFollowUpsCount,
     unfollowedPbxCount,
     unfollowedPbxMissed: unfollowedPbxMissed.slice(0, 3),
+    duePromisesCount: duePromises.length,
     topFollowUps,
     newLinkOrdersCount,
     upcomingBirthdays,
@@ -437,22 +445,27 @@ export function renderTodayView(root, ctx) {
     ? Number(metaCounts.openTasks || 0)
     : (state.teamChat?.tasks || []).filter((t) => !t.done).length;
 
-  // فهرست کامل کلیدهای سریع قابل انتخاب و جابه‌جایی صفحه امروز (آیکون‌های سه‌بعدی طلایی/مخصوص)
-  const shortcutCatalog = [
-    { key: 'new-order', icon: '＋', svgIcon: today3dIcon('plus'), label: 'سفارش جدید', accent: true, ok: canCreateOrder },
-    { key: 'new-call', icon: '☎️', svgIcon: today3dIcon('phone'), label: 'ثبت تماس', ok: canCrmCreate },
-    { key: 'go-packing', icon: '📦', svgIcon: today3dIcon('box'), label: `صف ارسال (${faNumber(unshippedCount)})`, ok: canPacking },
-    { key: 'foot-pricing', icon: '📏', svgIcon: today3dIcon('ruler'), label: 'سایز پا و قیمت', ok: true },
-    { key: 'import-excel', icon: '📥', svgIcon: today3dIcon('excel'), label: 'ورود اکسل', ok: canImportExcel },
-    { key: 'import-receipt', icon: '📄', svgIcon: today3dIcon('post'), label: 'ورود رسید پست', ok: canImportReceipt },
-    { key: 'bulk-msg', icon: '📨', svgIcon: today3dIcon('bubble'), label: 'پیام انبوه', ok: canMsg },
-    { key: 'go-orders', icon: '🛍️', svgIcon: today3dIcon('box'), label: 'سفارش‌ها', ok: canOrders },
-    { key: 'go-parcels', icon: '📮', svgIcon: today3dIcon('post'), label: 'ارسال و پست', ok: canParcels },
-    { key: 'go-customers', icon: '👥', svgIcon: today3dIcon('team'), label: 'مشتری‌ها', ok: canCustomers },
-    { key: 'go-crm', icon: '💬', svgIcon: today3dIcon('bubble'), label: 'ارتباط با مشتری', ok: canCrm },
-    { key: 'go-accounting', icon: '🧮', svgIcon: today3dIcon('wallet'), label: 'حسابداری', ok: canAccounting },
-    { key: 'go-analytics', icon: '📊', svgIcon: today3dIcon('bars'), label: 'گزارش و آمار', ok: canAnalytics },
-  ].filter((it) => it.ok);
+  // فهرست کامل کلیدهای سریع قابل انتخاب و جابه‌جایی صفحه امروز از navMap.js
+  const shortcutCatalog = TODAY_SHORTCUT_SPECS.map((sp) => {
+    const r = sp.route ? NAV_ROUTES[sp.route] : null;
+    const permOk = sp.perm
+      ? can(role, sp.perm)
+      : sp.anyPerms
+        ? sp.anyPerms.some((p) => can(role, p))
+        : r
+          ? can(role, r.permission)
+          : true;
+    const labelBase = sp.label || r?.title || '';
+    const label = sp.badgeFn ? `${labelBase} (${faNumber(unshippedCount)})` : labelBase;
+    return {
+      key: sp.key,
+      icon: sp.icon || r?.icon || '•',
+      svgIcon: today3dIcon(sp.icon3d),
+      label,
+      accent: Boolean(sp.accent),
+      ok: permOk,
+    };
+  }).filter((it) => it.ok);
 
   const savedOrder = loadTodayShortcuts();
   const catalogByKey = new Map(shortcutCatalog.map((it) => [it.key, it]));
@@ -466,12 +479,10 @@ export function renderTodayView(root, ctx) {
       `<button type="button" class="quick-tile ${it.accent ? 'accent' : ''}" data-today-act="${esc(it.key)}"><span class="quick-tile-ic" aria-hidden="true">${it.svgIcon || it.icon}</span><span class="quick-tile-lbl">${esc(it.label)}</span></button>`
   );
 
-  const wsPills = [
-    canOrders ? '<button type="button" class="ws-link-pill" data-today-act="go-orders">🛍️ سفارش‌ها</button>' : '',
-    canParcels ? '<button type="button" class="ws-link-pill" data-today-act="go-parcels">📮 ارسال و پست</button>' : '',
-    canCustomers ? '<button type="button" class="ws-link-pill" data-today-act="go-customers">👥 مشتری‌ها</button>' : '',
-    canAccounting ? '<button type="button" class="ws-link-pill" data-today-act="go-accounting">🧮 حسابداری</button>' : '',
-  ].filter(Boolean);
+  const wsPills = TODAY_WS_ROUTE_KEYS
+    .map((rk) => NAV_ROUTES[rk])
+    .filter((r) => r && can(role, r.permission))
+    .map((r) => `<button type="button" class="ws-link-pill" data-today-act="go-${r.id}">${r.icon} ${r.title}</button>`);
 
   root.innerHTML = `
     ${today3dSvgDefs()}
@@ -925,11 +936,19 @@ async function hydrateTodayRemindersPanel(root, ctx) {
     const overdue = filterBucket(bundle.overdue);
     const todayList = filterBucket(bundle.today);
     const upcoming = filterBucket(bundle.upcoming);
-    const activeDueCount = overdue.length + todayList.length;
+
+    const nowMs = Date.now();
+    const canSeePromises = can(role, 'crm.view');
+    const openPromises = canSeePromises ? (crmSnap.promises || []).filter((pr) => pr && !pr.doneAt) : [];
+    const overduePromises = openPromises.filter((pr) => crmMod.isPromiseOverdue(pr, nowMs));
+    const todayPromises = openPromises.filter(
+      (pr) => !crmMod.isPromiseOverdue(pr, nowMs) && crmMod.isPromiseDueToday(pr, nowMs)
+    );
+    const activeDueCount = overdue.length + todayList.length + overduePromises.length + todayPromises.length;
 
     if (badge) {
       badge.textContent = `${faNumber(activeDueCount)} سررسید امروز/عقب‌افتاده`;
-      badge.className = `pill ${overdue.length ? 'pill-bad' : todayList.length ? 'pill-warn' : 'pill-ok'}`;
+      badge.className = `pill ${overdue.length || overduePromises.length ? 'pill-bad' : todayList.length || todayPromises.length ? 'pill-warn' : 'pill-ok'}`;
     }
 
     const navTodayBadge = document.getElementById('nav-count-today');
@@ -941,8 +960,8 @@ async function hydrateTodayRemindersPanel(root, ctx) {
     const allVisible = [...overdue, ...todayList, ...upcoming];
     const remById = new Map(allVisible.map((r) => [r.id, r]));
 
-    if (!allVisible.length) {
-      body.innerHTML = '<p class="muted small">🎉 هیچ سررسید یا قسط معوق و نزدیکی وجود ندارد.</p>';
+    if (!allVisible.length && !overduePromises.length && !todayPromises.length) {
+      body.innerHTML = '<p class="muted small">🎉 هیچ سررسید، قسط یا وعده مشتری معوق و نزدیکی وجود ندارد.</p>';
       return;
     }
 
@@ -1029,8 +1048,51 @@ async function hydrateTodayRemindersPanel(root, ctx) {
       `;
     };
 
+    const renderPromiseGroup = () => {
+      const combined = [...overduePromises.map((pr) => ({ pr, overdue: true })), ...todayPromises.map((pr) => ({ pr, overdue: false }))];
+      if (!combined.length) return '';
+      return `
+        <div class="rem-due-group">
+          <div class="toolbar justify-between">
+            <strong class="small">🤝 وعده‌های مشتری (${faNumber(combined.length)})</strong>
+          </div>
+          ${combined
+            .slice(0, 6)
+            .map(({ pr, overdue: isOver }) => {
+              const cx = crmSnap.cx?.[pr.customerId];
+              const dispPhone = crmMod.formatDisplayPhone(pr.customerId);
+              const cname = cx?.name || dispPhone;
+              const diffHrs = Math.max(1, Math.round(Math.abs(nowMs - Number(pr.dueAt || nowMs)) / 3600000));
+              return `
+                <div class="rem-due-card ${isOver ? 'is-bad promise-overdue' : 'is-warn promise-today'} stack gap-xs">
+                  <div class="toolbar justify-between">
+                    <div class="min-w-0">
+                      <strong>${isOver ? '🔴 وعده موعدرسیده:' : '🤝 وعده امروز:'} ${esc(cname)}</strong>
+                      <div class="small muted">${esc(pr.text || 'پیگیری مشتری')} · <span class="ltr">${esc(dispPhone)}</span></div>
+                    </div>
+                    <span class="pill ${isOver ? 'pill-bad' : 'pill-warn'}">${isOver ? `${faNumber(diffHrs)} ساعت تأخیر` : `${faNumber(diffHrs)} ساعت مانده`}</span>
+                  </div>
+                  <div class="toolbar justify-between gap-xs">
+                    <div class="toolbar gap-xs">
+                      ${contactMod.contactActionsHtml({ phone: dispPhone, name: cname, canMessage: canMsg, compact: true })}
+                    </div>
+                    <div class="toolbar gap-xs">
+                      <button type="button" class="btn btn-xs btn-primary" data-today-prm-done="${esc(pr.id)}">✓ انجام شد</button>
+                      <button type="button" class="btn btn-xs" data-today-prm-snooze="${esc(pr.id)}">⏳ +۲۴ ساعت</button>
+                      <button type="button" class="btn btn-xs" data-today-prm-profile="${esc(pr.customerId)}">👤 پروفایل</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    };
+
     body.innerHTML = `
       <div class="stack gap-sm">
+        ${renderPromiseGroup()}
         ${renderGroup('🔴 عقب‌افتاده', overdue, 'bad')}
         ${renderGroup('🟡 سررسید امروز', todayList, 'warn')}
         ${renderGroup('🔵 روزهای آینده', upcoming, 'info')}
@@ -1039,6 +1101,26 @@ async function hydrateTodayRemindersPanel(root, ctx) {
 
     const refresh = () => hydrateTodayRemindersPanel(root, ctx);
     const actorName = state.settings.operatorName || 'کاربر';
+
+    body.querySelectorAll('[data-today-prm-done]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (crmMod.completeCustomerPromise(btn.dataset.todayPrmDone, { byUser: actorName })) {
+          showToast('وعده مشتری انجام‌شده ثبت شد.', 'ok');
+          refresh();
+        }
+      });
+    });
+    body.querySelectorAll('[data-today-prm-snooze]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (crmMod.snoozeCustomerPromise(btn.dataset.todayPrmSnooze, crmMod.DEFAULT_PROMISE_HOURS)) {
+          showToast('موعد وعده ۲۴ ساعت به تعویق افتاد.', 'info');
+          refresh();
+        }
+      });
+    });
+    body.querySelectorAll('[data-today-prm-profile]').forEach((btn) => {
+      btn.addEventListener('click', () => ctx.actions.openCustomerProfile?.(btn.dataset.todayPrmProfile));
+    });
 
     body.querySelectorAll('[data-rem-done]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1161,15 +1243,21 @@ export async function syncTodayReminderBadgeAndNotify(ctx, { notifyOnce = false 
     ]);
     const state = ctx.store.getState();
     const role = ctx.store.getRoleState?.() || { permissions: ['*'], isAdmin: true };
-    const accSnap = accMod.accRepo.getData();
+    const crmSnap = crmMod.crmRepo.getData();
     const bundle = remMod.Reminders.computeDue(toJalaliISO(), {
       accData: accSnap,
       orders: state.orders || [],
-      omMap: crmMod.crmRepo.getData().om || {},
+      omMap: crmSnap.om || {},
     });
     const overdue = bundle.overdue.map((r) => remMod.Reminders.sanitizeReminderForRole(r, role)).filter(Boolean);
     const todayDue = bundle.today.map((r) => remMod.Reminders.sanitizeReminderForRole(r, role)).filter(Boolean);
-    const activeDueCount = overdue.length + todayDue.length;
+    const nowMs = Date.now();
+    const openPromises = can(role, 'crm.view') ? (crmSnap.promises || []).filter((pr) => pr && !pr.doneAt) : [];
+    const overduePromisesCount = openPromises.filter((pr) => crmMod.isPromiseOverdue(pr, nowMs)).length;
+    const todayPromisesCount = openPromises.filter(
+      (pr) => !crmMod.isPromiseOverdue(pr, nowMs) && crmMod.isPromiseDueToday(pr, nowMs)
+    ).length;
+    const activeDueCount = overdue.length + todayDue.length + overduePromisesCount + todayPromisesCount;
 
     const navTodayBadge = document.getElementById('nav-count-today');
     if (navTodayBadge) {

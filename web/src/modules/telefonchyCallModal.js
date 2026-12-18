@@ -217,8 +217,15 @@ export function openTelefonchyCallModal(callId, { title = 'جزئیات تماس
       };
 
       if (hasCall) {
-        addAudioControl('call', '🎧 پخش صدای مکالمه', '⬇️ دانلود مکالمه');
-        addAudioControl('voicemail', '📼 پخش صندوق صوتی', '⬇️ دانلود صوتی');
+        if (isAdmin) {
+          addAudioControl('call', '🎧 پخش صدای مکالمه', '⬇️ دانلود مکالمه');
+          addAudioControl('voicemail', '📼 پخش صندوق صوتی', '⬇️ دانلود صوتی');
+        } else {
+          const note = document.createElement('p');
+          note.className = 'small muted';
+          note.textContent = '🎧 شنیدن و دانلود صدای مکالمه فقط برای مدیر سیستم فعال است.';
+          audioEl.appendChild(note);
+        }
       } else {
         stateEl.textContent = 'توکن و اپراتورهای تلفنچی را از اینجا تنظیم کنید.';
       }

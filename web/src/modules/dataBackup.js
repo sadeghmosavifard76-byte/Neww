@@ -38,6 +38,7 @@ import {
   rollbackSafeDataCleanup,
   PRE_CLEANUP_SNAPSHOT_KEY,
 } from '../core/dataHygiene.js';
+import { renderUnifiedSettingsHeaderHtml, bindUnifiedSettingsHeaderEvents } from './settingsHub.js';
 
 let pendingMigrationPreview = null;
 let pendingMigrationFileName = '';
@@ -271,11 +272,14 @@ export async function renderDataBackupView(root, ctx) {
     </div>
   `;
 
+  const activeDataCard = Array.from(openDataCards).find((c) => c !== 'status') || 'status';
   root.innerHTML = `
     <div class="ws-link-strip" role="navigation" aria-label="بخش‌های سیستم">
       <span class="ws-link-pill is-active">💾 پشتیبان و سرور</span>
       ${isAdmin ? '<button type="button" class="ws-link-pill" id="db-nav-account">⚙️ تیم و تنظیمات</button>' : ''}
     </div>
+
+    ${renderUnifiedSettingsHeaderHtml({ activeRoute: 'data', activeCard: activeDataCard, role: { ...role, isAdmin } })}
 
     <div class="tools-stack">
       <!-- ۱. وضعیت و حساب سرور -->
@@ -992,7 +996,10 @@ export async function renderDataBackupView(root, ctx) {
     </div>
   `;
 
-  // جابه‌جایی سریع به صفحه «تیم و تنظیمات» و تنظیمات سرور اپ اندروید
+  // جابه‌جایی سریع به صفحه «تیم و تنظیمات»، نوار یکپارچه تنظیمات و تنظیمات سرور اپ اندروید
+  bindUnifiedSettingsHeaderEvents(root, ctx, 'data', (card) => {
+    openDataCards.add(card);
+  });
   root.querySelector('#db-nav-account')?.addEventListener('click', () => ctx.navigate('tools'));
   root.querySelector('#db-go-account-footer')?.addEventListener('click', () => ctx.navigate('tools'));
   root.querySelector('#db-android-server-btn')?.addEventListener('click', () => {

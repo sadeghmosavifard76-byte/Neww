@@ -141,11 +141,15 @@ private class EmperorJsBridge(
 
     @JavascriptInterface
     fun saveTextFile(filename: String, content: String, mimeType: String) {
+        if (!isTrusted()) return
         try {
             val safeName = filename.replace(Regex("[^a-zA-Z0-9._\\-\\u0600-\\u06FF]"), "_")
+                .trimStart('.')
                 .ifBlank { "emperor-export.csv" }
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val outFile = File(exportDir, safeName)
+            val baseCanonical = exportDir.canonicalFile
+            val outFile = File(baseCanonical, safeName).canonicalFile
+            if (!outFile.path.startsWith(baseCanonical.path + File.separator)) return
             outFile.writeText(content, Charsets.UTF_8)
 
             val uri = FileProvider.getUriForFile(

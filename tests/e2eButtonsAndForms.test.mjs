@@ -213,13 +213,15 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
         assert.ok(childCount > 0, `Route ${route} should render content`);
       }
 
-      // Customers sub-tabs
+      // Customers sub-tabs (Stage 9 Contacts Hub: list, club, birthdays, plus queue shortcut -> CRM)
       await navigateRoute(page, 'customers');
       const csubCount = await page.locator('[data-csub]').count();
-      assert.ok(csubCount >= 2, 'Customers page should have sub-tabs');
-      for (let i = 0; i < csubCount; i++) {
-        await page.locator('[data-csub]').nth(i).click();
+      assert.ok(csubCount >= 3, 'Customers page should have sub-tabs');
+      for (const tab of ['list', 'club', 'birthdays']) {
+        await page.locator(`[data-csub="${tab}"]`).click();
       }
+      await page.locator('[data-csub="queue"]').click();
+      await page.waitForSelector('[data-ksub]', { timeout: 5000 });
 
       // Accounting sub-tabs
       await navigateRoute(page, 'accounting');
@@ -229,13 +231,22 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
         await page.locator('[data-acc-tab]').nth(i).click();
       }
 
-      // Topbar modals
-      for (const sel of ['#btn-phone-lookup', '#btn-link-orders', '#btn-support-chat', '#btn-team-chat', '#btn-quick-new-order']) {
+      // Topbar modals (support & team chat now sit inside unified #btn-chat-hub chooser)
+      for (const sel of ['#btn-phone-lookup', '#btn-link-orders', '#btn-quick-new-order']) {
         await closeAllDialogs(page);
         await page.click(sel);
         await page.waitForSelector('dialog[open]', { timeout: 5000 });
         await closeAllDialogs(page);
       }
+      // Unified Chat Hub modal (#btn-chat-hub opens Stage 10 2-tab Support/Team modal directly)
+      await closeAllDialogs(page);
+      await page.click('#btn-chat-hub');
+      await page.waitForSelector('[data-chathub="1"] [data-chathub-tab="support"]', { timeout: 5000 });
+      await page.click('[data-chathub="1"] [data-chathub-tab="team"]');
+      await page.waitForSelector('[data-chathub="1"] [data-chathub-tab="team"][aria-selected="true"]', { timeout: 5000 });
+      await page.click('[data-chathub="1"] [data-chathub-tab="support"]');
+      await page.waitForSelector('[data-chathub="1"] [data-chathub-tab="support"][aria-selected="true"]', { timeout: 5000 });
+      await closeAllDialogs(page);
 
       // Theme toggle
       const themeBefore = await page.evaluate(() => document.documentElement.getAttribute('data-theme') || '');
@@ -355,7 +366,7 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
 
     await t.test('3) Customer creation, profile modal validation (empty reminder & negative expense), CRM call & Accounting expense', async () => {
       await navigateRoute(page, 'customers');
-      await page.locator('[data-csub]').first().click();
+      await page.locator('[data-csub="list"]').click();
       await page.waitForSelector('#cus-add-contact', { state: 'visible', timeout: 5000 });
       await page.click('#cus-add-contact');
       await page.waitForSelector('#nc-form', { timeout: 5000 });
@@ -445,7 +456,8 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
 
       // Accounting expense form: reject empty title & negative amount, then save valid expense
       await navigateRoute(page, 'accounting');
-      await page.click('[data-acc-tab="expenses"]');
+      await page.click('[data-acc-tab="money"]');
+      await page.click('[data-acc-inner-tab="expenses"]');
       await page.click('#exp-add-btn');
       await page.waitForSelector('#exp-new-form', { timeout: 5000 });
 
@@ -514,10 +526,10 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
       assert.match(usrOk, /کاربر|عضو|اضافه/, 'Adding team member should succeed without errors');
       await closeAllDialogs(page);
 
-      // Support chat new thread validation
-      await page.click('#btn-support-chat');
-      await page.waitForSelector('#sup-new-thread', { timeout: 5000 });
-      await page.click('#sup-new-thread');
+      // Support chat new thread validation (opened directly via Stage 10 unified #btn-chat-hub)
+      await page.click('#btn-chat-hub');
+      await page.waitForSelector('[data-chathub="1"] #sup-new-thread', { timeout: 5000 });
+      await page.click('[data-chathub="1"] #sup-new-thread');
       await page.waitForSelector('#sup-create-form', { timeout: 5000 });
       await clearToasts(page);
       await page.fill('#sup-create-form input[name="customerName"]', 'مشتری پشتیبانی آزمایشی');
