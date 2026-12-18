@@ -9594,3 +9594,7 @@ input[type="search"].input::placeholder,
 .cs-toggle { display: flex; gap: 10px; align-items: flex-start; padding: 8px 4px; font-size: 14px; }
 .cs-toggle small { display: block; opacity: 0.75; font-size: 12px; margin-top: 2px; }
 .cs-toggle input { margin-top: 4px; width: 20px; height: 20px; flex: none; }
+
+.op-more{margin:4px 0}
+.op-more>summary{cursor:pointer;font-size:.85rem;color:var(--muted,#888);padding:4px 0;list-style:none}
+.op-more>summary::-webkit-details-marker{display:none}

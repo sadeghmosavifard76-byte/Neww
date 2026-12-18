@@ -654,7 +654,7 @@ export function renderTodayView(root, ctx) {
         canCrm || canCustomers
           ? `<details class="panel today-list-panel od-acc" ${topBirthdays.length || topFollowUps.length ? 'open' : ''}>
               <summary class="panel-header">
-                <h3 id="today-bday-followups-title">🎂 تولدها و پیگیری‌های امروز (${faNumber(upcomingBirthdays.length + openFollowUpsCount)})</h3>
+                <h3 id="today-bday-followups-title">🎂 تولدها و پیگیری‌های امروز</h3>
                 ${canCrm ? '<button type="button" class="btn btn-sm btn-soft" data-today-act="go-crm">ارتباط با مشتری</button>' : ''}
               </summary>
               <div class="stack gap-xs mt-2">
@@ -903,9 +903,7 @@ async function hydrateTodayRemindersPanel(root, ctx) {
       if (kpiFollow) kpiFollow.textContent = faNumber(pbxStats.openFollowUpsCount);
       const bdayTitle = root.querySelector('#today-bday-followups-title');
       if (bdayTitle) {
-        bdayTitle.textContent = `🎂 تولدها و پیگیری‌های امروز (${faNumber(
-          pbxStats.upcomingBirthdays.length + pbxStats.openFollowUpsCount
-        )})`;
+        bdayTitle.textContent = '🎂 تولدها و پیگیری‌های امروز';
       }
       const pbxSlot = root.querySelector('#today-pbx-missed-slot');
       if (pbxSlot && pbxStats.unfollowedPbxCount > 0) {

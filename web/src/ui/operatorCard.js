@@ -401,6 +401,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
       </div>
 
       ${primary?.text ? `<div class="op-reason-line small"><strong>علت پیگیری:</strong> ${esc(primary.text)}</div>` : ''}
+      <details class="op-more"><summary>جزئیات بیشتر ▾</summary>
       ${
         extraReasons.length
           ? `<div class="toolbar gap-xs">
@@ -431,6 +432,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
             </div>`
           : ''
       }
+      </details>
 
       ${renderOpenPromisesHtml(openPromises, { canManage: canCreateCall, nowMs, compact: !hideProfileBtn })}
 
@@ -455,12 +457,12 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
         </div>
         ${
           canCreateCall
-            ? `<div class="op-quick-outcomes" role="group" aria-label="ثبت سریع نتیجه تماس">
+            ? `<details class="op-more"><summary>ثبت سریع نتیجه تماس ▾</summary><div class="op-quick-outcomes" role="group" aria-label="ثبت سریع نتیجه تماس">
                 <span class="small muted">نتیجه سریع:</span>
                 ${QUICK_OUTCOMES.map(
                   (o) => `<button type="button" class="btn btn-xs op-outcome-btn ${esc(o.cls)}" data-op-outcome="${esc(o.key)}" data-op-phone="${esc(phone)}" data-op-name="${esc(name)}" data-op-topic="${esc(primary?.suggestedTopic || 'پیگیری سفارش و ارسال')}">${esc(o.label)}</button>`
                 ).join('')}
-              </div>`
+              </div></details>`
             : ''
         }
       </div>
