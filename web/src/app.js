@@ -205,6 +205,8 @@ const ctx = {
       runLazyAction(loadFootPricingMod, (m) => m.openFootPricingModal(ctx, tab || 'foot')),
     openSupabaseSync: () =>
       runLazyAction(loadSupabaseSyncMod, (m) => m.openSupabaseCustomerSyncModal(ctx)),
+    openConnStatus: () =>
+      runLazyAction(() => import('./ui/connStatus.js'), (m) => m.openConnStatusSheet(ctx)),
     openGlobalSearch: () =>
       runLazyAction(loadGlobalSearchMod, (m) => m.openGlobalSearchSheet(ctx)),
     rerenderCurrentView: () => renderCurrentView(),
@@ -481,45 +483,12 @@ function updateHeaderAndBadges() {
   }
 }
 
-async function refreshConnectionBadge() {
-  const btn = document.getElementById('conn-status-btn');
-  const dot = document.getElementById('conn-dot');
-  const label = document.getElementById('conn-label');
+async function refreshConnectionBadge(opts = {}) {
   const localBanner = document.getElementById('local-mode-banner');
-  const state = store.getState();
-  const isLocal = state.settings.backendMode !== 'rest';
-  if (localBanner) {
-    localBanner.hidden = !isLocal;
-  }
-  if (!dot || !label) return;
-  const adapter = getActiveAdapter();
-  const status = await adapter.healthCheck();
-  const isAuthed = sessionStore.isAuthenticated();
-
-  let shortLabel = 'محلی';
-  let fullTitle = 'ذخیره روی همین دستگاه';
-  let dotClass = 'conn-dot';
-
-  if (isLocal) {
-    shortLabel = 'محلی';
-    fullTitle = 'حالت محلی (ذخیره روی دستگاه)';
-    dotClass = 'conn-dot';
-  } else if (status.ok && isAuthed) {
-    shortLabel = 'متصل';
-    fullTitle = 'متصل به سرور فروشگاه';
-    dotClass = 'conn-dot';
-  } else {
-    shortLabel = 'ورود';
-    fullTitle = status.ok ? 'نیاز به ورود به حساب سرور' : 'سرور در دسترس نیست — نیاز به اتصال یا ورود';
-    dotClass = 'conn-dot warn';
-  }
-
-  dot.className = dotClass;
-  label.textContent = shortLabel;
-  if (btn) {
-    btn.title = fullTitle;
-    btn.setAttribute('aria-label', fullTitle);
-  }
+  const isLocal = store.getState().settings.backendMode !== 'rest';
+  if (localBanner) localBanner.hidden = !isLocal;
+  const m = await import('./ui/connStatus.js');
+  await m.paintConnBadge({ isLocal, cached: Boolean(opts.cached), authed: sessionStore.isAuthenticated() });
 }
 
 function closeUserMenu() {
@@ -847,15 +816,14 @@ function bindGlobalEvents() {
     ctx.actions.openLinkOrdersModal();
   });
   document.getElementById('conn-status-btn')?.addEventListener('click', () => {
-    if (hasPermission(store.getRoleState(), 'data.view')) {
-      ctx.actions.openDataBackupSection('status');
-    } else if (typeof window !== 'undefined' && typeof window.EmperorAndroid?.openServerSettings === 'function') {
-      window.EmperorAndroid.openServerSettings();
-    } else {
-      const label = document.getElementById('conn-label')?.textContent || 'متصل';
-      showToast(`وضعیت اتصال برنامه: ${label}`, 'ok');
-    }
+    ctx.actions.openConnStatus();
   });
+  window.addEventListener('online', () => refreshConnectionBadge());
+  window.addEventListener('offline', () => refreshConnectionBadge());
+  window.addEventListener('emperor:synced', () => refreshConnectionBadge({ cached: true }));
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible') refreshConnectionBadge();
+  }, 60000);
 
   // ناحیه کاربری (User Account Menu)
   const userMenuBtn = document.getElementById('btn-user-menu');
@@ -1104,6 +1072,8 @@ async function bootstrap() {
   scheduleIdle(() => {
     import('./services/messaging.js').then((m) => m.installMessageLinkLogger()).catch(() => {});
     import('./core/swRegister.js').then((m) => m.registerAppServiceWorker()).catch(() => {});
+    import('./ui/connStatus.js').then((m) => m.noteBootBuild()).catch(() => {});
+    import('./services/liveSync.js').then((m) => m.startLiveSync()).catch(() => {});
     import('./core/tiers.js').then((m) => m.bindGlobalTierBadgeHandler()).catch(() => {});
     loadFloatingWidgetMod()
       .then((m) => m.initFloatingWidget(ctx))

@@ -102,12 +102,25 @@ function readSyncTs(base) {
   }
 }
 
+/** زمان آخرین همگام‌سازی این دستگاه و زمان آخرین تغییر داده روی سرور */
+export function getSyncInfo() {
+  let lastSyncAt = 0;
+  try {
+    lastSyncAt = Number(globalThis.localStorage?.getItem('emperor_last_sync_at')) || 0;
+  } catch {
+    lastSyncAt = 0;
+  }
+  const base = getActiveAdapter()?.baseUrl;
+  return { lastSyncAt, serverDataAt: base ? readSyncTs(base) : 0 };
+}
+
 function writeSyncTs(base, ts) {
   if (!Number.isFinite(ts) || ts <= 0) return;
   syncTsMemory.set(base, ts);
   try {
     globalThis.localStorage?.setItem(SYNC_TS_KEY + base, String(ts));
     globalThis.localStorage?.setItem('emperor_last_sync_at', String(Date.now()));
+    globalThis.dispatchEvent?.(new Event('emperor:synced'));
   } catch {
     // ignore
   }

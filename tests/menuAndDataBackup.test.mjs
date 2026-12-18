@@ -116,8 +116,9 @@ test('Unified Backup & Server page (data route) contains all 6 sections in exact
 });
 
 test('Zero duplicated backup, sync, Supabase, full-wipe, or file-load controls across scattered modules', () => {
-  // Header status badge jumps straight to Backup & Server (status)
-  assert.ok(appJs.includes("ctx.actions.openDataBackupSection('status')"));
+  // Header status badge opens the status sheet, whose settings button jumps to Backup & Server (status)
+  assert.ok(appJs.includes('ctx.actions.openConnStatus()'));
+  assert.ok(fs.readFileSync(new URL('../web/src/ui/connStatus.js', import.meta.url), 'utf8').includes("openDataBackupSection?.('status')"));
 
   // accounting.js only links to Backup & Server
   assert.equal(accountingJs.includes('BackupCrypto'), false);
