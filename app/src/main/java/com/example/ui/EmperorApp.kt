@@ -58,6 +58,8 @@ import com.example.ui.theme.MatteGold
 fun EmperorLeatherApp(
     pendingProfilePhone: String? = null,
     onConsumeProfilePhone: () -> Unit = {},
+    pendingLiveAction: String? = null,
+    onConsumeLiveAction: () -> Unit = {},
     viewModel: EmperorViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -103,6 +105,8 @@ fun EmperorLeatherApp(
                 onTopEdgeColorChange = { viewModel.setTopEdgeColor(it) },
                 pendingProfilePhone = pendingProfilePhone,
                 onConsumeProfilePhone = onConsumeProfilePhone,
+                pendingLiveAction = pendingLiveAction,
+                onConsumeLiveAction = onConsumeLiveAction,
                 modifier = Modifier.fillMaxSize(),
             )
 

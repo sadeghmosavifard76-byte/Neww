@@ -14,6 +14,7 @@ import {
   toLatinDigits,
   faNumber,
   formatCodeFa,
+  formatJalaliDateTimeFa,
   formatToman,
   normalizePersian,
   toJalaliISO,
@@ -2547,7 +2548,7 @@ export function buildDailyCallQueue(profiles) {
         type: 'retry',
         phone: p.phone,
         name: p.name,
-        reason: `تماس قبلی در ${lastCall.date} بی‌پاسخ مانده است`,
+        reason: `تماس قبلی در ${formatJalaliDateTimeFa(lastCall.date)} بی‌پاسخ مانده است`,
         suggestedTopic: lastCall.topic || 'پیگیری سفارش و ارسال',
         profile: p,
       });
@@ -2569,7 +2570,7 @@ export function buildDailyCallQueue(profiles) {
           type: 'pbx_missed',
           phone: p.phone,
           name: p.name,
-          reason: `تماس ورودی بی‌پاسخ خط (${latestMissedPbx.date} ${latestMissedPbx.time || ''})${latestMissedPbx.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
+          reason: `تماس ورودی بی‌پاسخ خط (${formatJalaliDateTimeFa(latestMissedPbx.date, latestMissedPbx.time || '')})${latestMissedPbx.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
           suggestedTopic: 'سوال درباره محصول',
           profile: p,
         });
@@ -2593,7 +2594,7 @@ export function buildDailyCallQueue(profiles) {
       type: 'telefonchy_in',
       phone: p.phone,
       name: p.name,
-      reason: `ورودی از طریق تلفنچی (${lastTf.date} ${lastTf.time || ''})`,
+      reason: `ورودی از طریق تلفنچی (${formatJalaliDateTimeFa(lastTf.date, lastTf.time || '')})`,
       suggestedTopic: 'پیگیری تماس ورودی',
       profile: p,
     });
@@ -2630,7 +2631,7 @@ export function buildDailyCallQueue(profiles) {
         type: 'pbx_missed',
         phone: canon,
         name: 'شماره ناشناس',
-        reason: `تماس ورودی بی‌پاسخ از شماره‌ی ثبت‌نشده (${lastMissed.date} ${lastMissed.time || ''})${lastMissed.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
+        reason: `تماس ورودی بی‌پاسخ از شماره‌ی ثبت‌نشده (${formatJalaliDateTimeFa(lastMissed.date, lastMissed.time || '')})${lastMissed.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
         suggestedTopic: 'سوال درباره محصول',
         profile: null,
       });

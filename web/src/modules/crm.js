@@ -7,7 +7,7 @@
  * - فرم ثبت تماس با جستجوی زنده مشتری، نمایش سابقه، ساخت خودکار یادآوری و ویرایش هم‌زمان سلیقه
  */
 
-import { esc, cleanText, uid, safeUrl, hasPermission } from '../core/security.js';
+import { esc, cleanText, uid, safeUrl, hasPermission, sessionStore } from '../core/security.js';
 import {
   faNumber,
   formatCodeFa,
@@ -818,8 +818,10 @@ export function openCallFormModal(ctx, preset = {}) {
   const canCreateOrder = Boolean(role?.isAdmin) || hasPermission(role, 'orders.create');
   const allProfiles = buildAllCustomerProfiles(state);
   const tasteStats = collectTasteAnalytics(allProfiles);
-  const activeOp = state.settings.operatorName || 'اپراتور';
-  const rememberedOp = role.isAdmin
+  const authName = cleanText(sessionStore.getUser?.()?.name || '', 60);
+  const activeOp = authName || state.settings.operatorName || 'اپراتور';
+  const isAdminOp = Boolean(role?.isAdmin);
+  const rememberedOp = isAdminOp
     ? localStorage.getItem('emperor_last_call_op') || activeOp
     : activeOp;
   const now = new Date();
@@ -931,8 +933,8 @@ export function openCallFormModal(ctx, preset = {}) {
                 </select>
               </div>
               <div class="field">
-                <label for="cf2-op">نام اپراتور ${role.isAdmin ? '(قابل ویرایش برای مدیر)' : '(فقط خواندنی)'}</label>
-                <input class="input" id="cf2-op" value="${esc(rememberedOp)}" ${role.isAdmin ? '' : 'readonly'} />
+                <label for="cf2-op">نام اپراتور ${isAdminOp ? '(قابل انتخاب برای مدیر)' : '(فقط خواندنی)'}</label>
+                <input class="input" id="cf2-op" value="${esc(rememberedOp)}" ${isAdminOp ? '' : 'readonly disabled'} />
               </div>
               <div class="field">
                 <label for="cf2-time">ساعت تماس (HH:MM)</label>
@@ -1120,10 +1122,10 @@ export function openCallFormModal(ctx, preset = {}) {
         const timeStr =
           timeInput || `${String(nowSave.getHours()).padStart(2, '0')}:${String(nowSave.getMinutes()).padStart(2, '0')}`;
         const durationSec = Math.max(0, Math.round(rawDurNum));
-        const op = role.isAdmin
-          ? cleanText(body.querySelector('#cf2-op').value, 50) || activeOp
+        const op = isAdminOp
+          ? cleanText(body.querySelector('#cf2-op')?.value, 50) || activeOp
           : activeOp;
-        if (role.isAdmin) {
+        if (isAdminOp) {
           try {
             localStorage.setItem('emperor_last_call_op', op);
           } catch {

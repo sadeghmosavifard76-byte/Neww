@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
@@ -295,9 +296,7 @@ private class EmperorJsBridge(
     @JavascriptInterface
     fun isIgnoringBatteryOptimizations(): Boolean {
         if (!isTrusted()) return false
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
-        return pm.isIgnoringBatteryOptimizations(context.packageName)
+        return isBatteryExemptionGranted()
     }
 
     @JavascriptInterface
@@ -309,6 +308,124 @@ private class EmperorJsBridge(
             Intent(Settings.ACTION_SETTINGS)
         }
         safeStartIntent(context, intent)
+    }
+
+    @JavascriptInterface
+    fun permissionStatus(): String {
+        if (!isTrusted()) return "{}"
+        return JSONObject()
+            .put("notifications", isNotificationPermissionGranted())
+            .put("overlay", Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context))
+            .put("battery", isBatteryExemptionGranted())
+            .put("monitor", LivePrefsStore.isMonitorEnabled(context) || CallMonitorService.isRunning())
+            .toString()
+    }
+
+    @JavascriptInterface
+    fun requestNotificationPermission() {
+        if (!isTrusted()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            val act = activity
+            if (!granted && act != null) {
+                act.runOnUiThread {
+                    ActivityCompat.requestPermissions(
+                        act,
+                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        REQ_POST_NOTIFICATIONS,
+                    )
+                }
+                return
+            }
+        }
+        openAppNotificationSettings()
+    }
+
+    @JavascriptInterface
+    fun requestBatteryExemption() {
+        if (!isTrusted()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            safeStartIntent(context, Intent(Settings.ACTION_SETTINGS))
+            return
+        }
+        if (hasRequestedPermission(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)) {
+            val direct = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:${context.packageName}"),
+            )
+            try {
+                direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(direct)
+                return
+            } catch (_: Exception) {
+                // Fallback below
+            }
+        }
+        safeStartIntent(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+
+    private fun isNotificationPermissionGranted(): Boolean {
+        val enabled = try {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        } catch (_: Exception) {
+            false
+        }
+        if (!enabled) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun isBatteryExemptionGranted(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    private fun openAppNotificationSettings() {
+        val appSettings = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}"),
+        )
+        val notifIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        } else {
+            appSettings
+        }
+        try {
+            notifIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(notifIntent)
+        } catch (_: Exception) {
+            safeStartIntent(context, appSettings)
+        }
+    }
+
+    private fun hasRequestedPermission(permission: String): Boolean {
+        return try {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+            }
+            info.requestedPermissions?.contains(permission) == true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private companion object {
@@ -331,6 +448,8 @@ fun EmperorWebView(
     onTopEdgeColorChange: (String) -> Unit = {},
     pendingProfilePhone: String? = null,
     onConsumeProfilePhone: () -> Unit = {},
+    pendingLiveAction: String? = null,
+    onConsumeLiveAction: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -378,6 +497,17 @@ fun EmperorWebView(
                 wv.evaluateJavascript("window.__openLiveProfile && window.__openLiveProfile('$phone')", null)
             }
             onConsumeProfilePhone()
+        }
+    }
+
+    LaunchedEffect(pendingLiveAction, pageReady, webViewRef) {
+        val act = pendingLiveAction ?: return@LaunchedEffect
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (pageReady && (act == "chat" || act == "unreported")) {
+            wv.post {
+                wv.evaluateJavascript("window.__openLiveProfile && window.__openLiveProfile('$act')", null)
+            }
+            onConsumeLiveAction()
         }
     }
 

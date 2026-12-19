@@ -154,7 +154,7 @@ async function copyTextSafe(text) {
 /**
  * رندر بخش مدیریت حساب‌های سرور داخل کارت «اعضا و دسترسی‌ها»
  */
-export async function mountServerUsersSection({ container, ctx }) {
+export async function mountServerUsersSection({ container, ctx, openAccessEditor = null }) {
   if (!container) return;
   const sessUser = sessionStore.getUser();
   const isAuthenticated = sessionStore.isAuthenticated();
@@ -286,12 +286,9 @@ export async function mountServerUsersSection({ container, ctx }) {
                     </div>
                     <div class="member-email ltr">${esc(u.email)}</div>
                   </div>
-                  <div class="field">
-                    <select class="select" data-srv-role="${esc(u.id)}" aria-label="نقش سرور">
-                      ${Object.entries(SERVER_ROLE_LABELS)
-                        .map(([rKey, rLbl]) => `<option value="${esc(rKey)}" ${u.role === rKey ? 'selected' : ''}>${esc(rLbl)}</option>`)
-                        .join('')}
-                    </select>
+                  <div class="srv-card-role-col">
+                    <span class="pill pill-muted">${esc(SERVER_ROLE_LABELS[u.role] || u.role)}</span>
+                    <button type="button" class="btn btn-sm btn-gold srv-edit-access-btn" data-srv-edit-access="${esc(u.id)}">تنظیم دسترسی ‹</button>
                   </div>
                 </div>
 
@@ -402,12 +399,14 @@ export async function mountServerUsersSection({ container, ctx }) {
           }
           <div class="form-grid-2">
             <div class="field">
-              <label for="srv-u-name">نام همکار *</label>
+              <label for="srv-u-name">نام در تلفنچی (اپراتور) *</label>
               <input class="input" id="srv-u-name" required value="${esc(attachTarget?.name || '')}" placeholder="مثلاً سارا احمدی" />
+              <p class="ua-field-helper">باید دقیقاً همان نامی باشد که در تنظیمات تلفنچی برای داخلی شما ثبت شده، وگرنه تماس‌های شما دیده نمی‌شود.</p>
             </div>
             <div class="field">
-              <label for="srv-u-title">سمت (اختیاری)</label>
-              <input class="input" id="srv-u-title" value="${esc(attachTarget?.job || '')}" placeholder="مثلاً کارشناس فروش" />
+              <label for="srv-u-title">عنوان شغلی (اختیاری)</label>
+              <input class="input" id="srv-u-title" value="${esc(attachTarget?.job || '')}" placeholder="مثلاً مسئول بسته‌بندی" />
+              <p class="ua-field-helper">فقط برای نمایش؛ دسترسی‌ها را تیک‌ها تعیین می‌کنند.</p>
             </div>
           </div>
           <div class="field">
@@ -535,23 +534,31 @@ export async function mountServerUsersSection({ container, ctx }) {
       }
     });
 
-    container.querySelectorAll('[data-srv-role]').forEach((sel) => {
-      sel.addEventListener('change', async () => {
-        const id = sel.dataset.srvRole;
-        const role = sel.value;
-        try {
-          await adminFetch(ctx.store, `/admin/users/${encodeURIComponent(id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ role }),
+    container.querySelectorAll('[data-srv-edit-access]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.srvEditAccess;
+        const srvUser = serverUsers.find((u) => u.id === id);
+        if (!srvUser) return;
+        if (typeof openAccessEditor === 'function') {
+          openAccessEditor(srvUser, {
+            onSaved: async () => {
+              await loadData();
+              render();
+            },
           });
-          showToast('نقش سرور کاربر تغییر کرد ✔', 'ok');
-          await loadData();
-          render();
-        } catch (err) {
-          showToast(err?.message || 'تغییر نقش انجام نشد.', 'bad');
-          await loadData();
-          render();
+          return;
         }
+        import('./tools.js')
+          .then((m) =>
+            m.openMemberAccessEditor(ctx, srvUser, {
+              serverUser: srvUser,
+              onSaved: async () => {
+                await loadData();
+                render();
+              },
+            })
+          )
+          .catch(() => showToast('باز کردن صفحه‌ی دسترسی انجام نشد.', 'bad'));
       });
     });
 

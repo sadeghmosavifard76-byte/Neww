@@ -24,6 +24,9 @@ data class LiveCall(
     val durationSec: Int = 0,
 ) {
     val isInbound: Boolean get() = direction == "inbound"
+    val isOutbound: Boolean get() = direction == "outbound"
+    val isDisplayableCall: Boolean get() = isInbound || isOutbound
+    val directionLabelFa: String get() = if (isOutbound) "تماس خروجی" else "تماس ورودی"
     val displayPhone: String get() = localPhone.ifBlank { phone }
 }
 
@@ -33,10 +36,31 @@ data class LiveEvent(
     val call: LiveCall,
 )
 
+data class LiveChatEvent(
+    val id: String,
+    val from: String,
+    val dmTo: String = "",
+    val channelId: String = "",
+    val preview: String = "",
+)
+
+data class LiveUnreportedCall(
+    val id: String,
+    val phone: String,
+    val direction: String = "inbound",
+    val endedAt: Long = 0L,
+    val durationSec: Int = 0,
+) {
+    val isOutbound: Boolean get() = direction == "outbound"
+    val localPhone: String get() = LiveHelpers.toLocalPhone(phone)
+    val displayPhone: String get() = localPhone.ifBlank { phone }
+}
+
 data class LiveEventsResponse(
     val seq: Long,
     val items: List<LiveEvent>,
     val active: List<LiveCall>,
+    val chatItems: List<LiveChatEvent> = emptyList(),
 )
 
 data class LiveLastOrder(
@@ -324,13 +348,28 @@ object LiveHelpers {
         val seq = root.optLong("seq", 0L).coerceAtLeast(0L)
         val itemsArr = root.optJSONArray("items") ?: JSONArray()
         val items = ArrayList<LiveEvent>(itemsArr.length())
+        val chatItems = ArrayList<LiveChatEvent>()
         for (i in 0 until itemsArr.length()) {
             val obj = itemsArr.optJSONObject(i) ?: continue
+            val type = obj.optString("type", "").lowercase()
+            if (type == "chat") {
+                val chatObj = obj.optJSONObject("chat") ?: continue
+                chatItems.add(
+                    LiveChatEvent(
+                        id = chatObj.optString("id", "").take(64),
+                        from = chatObj.optString("from", "").take(80),
+                        dmTo = chatObj.optString("dmTo", "").take(80),
+                        channelId = chatObj.optString("channelId", "").take(64),
+                        preview = chatObj.optString("preview", "").take(80),
+                    ),
+                )
+                continue
+            }
             val callObj = obj.optJSONObject("call") ?: continue
             items.add(
                 LiveEvent(
                     seq = obj.optLong("seq", 0L),
-                    type = obj.optString("type", "").lowercase(),
+                    type = type,
                     call = parseCall(callObj),
                 ),
             )
@@ -341,7 +380,40 @@ object LiveHelpers {
             val callObj = activeArr.optJSONObject(i) ?: continue
             active.add(parseCall(callObj))
         }
-        return LiveEventsResponse(seq = seq, items = items, active = active)
+        return LiveEventsResponse(seq = seq, items = items, active = active, chatItems = chatItems)
+    }
+
+    fun parseUnreportedJson(body: String): List<LiveUnreportedCall> {
+        val root = JSONObject(body)
+        val arr = root.optJSONArray("items") ?: JSONArray()
+        val out = ArrayList<LiveUnreportedCall>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").take(64)
+            val phone = obj.optString("phone", "")
+            if (id.isBlank() || phone.isBlank()) continue
+            out.add(
+                LiveUnreportedCall(
+                    id = id,
+                    phone = phone,
+                    direction = obj.optString("direction", "inbound").lowercase(),
+                    endedAt = obj.optLong("endedAt", 0L).coerceAtLeast(0L),
+                    durationSec = obj.optInt("durationSec", 0).coerceAtLeast(0),
+                ),
+            )
+        }
+        return out
+    }
+
+    fun shouldNotifyUnreported(
+        call: LiveUnreportedCall,
+        nowMs: Long,
+        notifiedIds: Set<String>,
+        minAgeMs: Long = 180_000L,
+    ): Boolean {
+        if (call.id.isBlank() || notifiedIds.contains(call.id)) return false
+        if (call.endedAt <= 0L) return false
+        return (nowMs - call.endedAt) >= minAgeMs
     }
 
     private fun parseCall(obj: JSONObject): LiveCall {
@@ -415,7 +487,7 @@ object LiveHelpers {
             .put("result", payload.result.take(40))
             .put("summary", payload.summary.take(500))
             .put("followUpDays", payload.followUpDays.coerceIn(0, 60))
-            .put("direction", "inbound")
+            .put("direction", if (payload.direction == "outbound") "outbound" else "inbound")
             .put("durationSec", payload.durationSec.coerceIn(0, 36_000))
             .put("callId", payload.callId.take(64))
             .toString()

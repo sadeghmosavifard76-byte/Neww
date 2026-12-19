@@ -439,6 +439,7 @@ export function renderUserMenuPopoverDom({
         ${email ? `<span class="um-email ltr">${esc(email)}</span>` : ''}
         <span class="pill pill-gold um-role">${esc(role.label)}</span>
       </div>
+      <button type="button" class="icon-btn um-close-btn" id="um-close-btn" aria-label="بستن منوی حساب">✕</button>
     </div>
     <div class="um-list">
       ${canData ? '<button type="button" class="um-item" id="um-data-backup" role="menuitem"><span>💾</span><span>پشتیبان و سرور</span></button>' : ''}
@@ -464,6 +465,9 @@ export function renderUserMenuPopoverDom({
     </div>
   `;
 
+  pop.querySelector('#um-close-btn')?.addEventListener('click', () => {
+    closeUserMenu();
+  });
   pop.querySelector('#um-data-backup')?.addEventListener('click', () => {
     closeUserMenu();
     ctx.actions.openDataBackupSection('status');

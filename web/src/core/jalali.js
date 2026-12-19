@@ -59,6 +59,15 @@ export function formatPhoneFa(raw) {
   return toFaDigits(digits);
 }
 
+export function formatJalaliDateTimeFa(dateStr, timeStr = '') {
+  const rd = toLatinDigits(dateStr ?? '').trim().replace(/-/g, '/');
+  const dm = rd.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+  const d = dm ? `${toFaDigits(dm[1])}/${toFaDigits(dm[2].padStart(2, '0'))}/${toFaDigits(dm[3].padStart(2, '0'))}` : (rd ? toFaDigits(rd) : '');
+  const tm = toLatinDigits(timeStr ?? '').trim().match(/^(\d{1,2}):(\d{1,2})(?::\d{1,2})?$/);
+  const t = tm ? `${toFaDigits(tm[1].padStart(2, '0'))}:${toFaDigits(tm[2].padStart(2, '0'))}` : '';
+  return d && t ? `${d} ساعت ${t}` : d || (t ? `ساعت ${t}` : '');
+}
+
 /**
  * نمایش کد سفارش: بدون جداکننده‌ی هزارگان؛ اگر کد نبود و به شناسه‌ی داخلی برگشتیم،
  * ارقام تصادفی شناسه نباید به‌صورت یک «شماره‌ی سفارش» ساختگی نشان داده شود. خروجی همیشه HTML-امن است.

@@ -42,6 +42,14 @@ class LiveApiClient(
             }
         }
 
+    suspend fun fetchUnreported(): LiveApiResult<List<LiveUnreportedCall>> =
+        withContext(Dispatchers.IO) {
+            val url = "$baseUrl/api/v1/live/unreported"
+            requestGet(url, readTimeoutMs = 12_000) { body ->
+                LiveHelpers.parseUnreportedJson(body)
+            }
+        }
+
     suspend fun submitReport(payload: LiveReportPayload): LiveApiResult<String> =
         withContext(Dispatchers.IO) {
             val url = "$baseUrl/api/v1/live/report"

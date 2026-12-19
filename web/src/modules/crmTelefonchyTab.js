@@ -6,8 +6,9 @@
  */
 
 import { esc } from '../core/security.js';
-import { faNumber, normalizePersian, displayJalali, toLatinDigits, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatJalaliDateTimeFa, normalizePersian, displayJalali, toLatinDigits, toJalaliISO } from '../core/jalali.js';
 import { pbxCallOperator, toCanonicalPhone, formatDisplayPhone } from '../core/crmEngine.js';
+import { formatReasonRichHtml } from '../ui/listCards.js';
 
 export const TELEFONCHY_PAGE_SIZE = 50;
 
@@ -403,7 +404,7 @@ function renderTelefonchyCallRowHtml(c) {
           <div class="small muted">
             <span class="${c.canonPhone ? 'ltr' : ''}">${esc(phoneLabel)}</span>
             · اپراتور: <strong>${esc(c.operator)}</strong>
-            ${c.date ? `· ${displayJalali(c.date)} ${esc(c.time || '')}` : ''}
+            ${c.date ? `· ${formatReasonRichHtml(formatJalaliDateTimeFa(c.date, c.time || ''))}` : ''}
           </div>
         </div>
         <div class="toolbar gap-xs">
@@ -437,10 +438,11 @@ export function renderTelefonchyTabHtml(
   state = {},
   profiles = [],
   tfUi = {},
-  { isAdmin = false, manualCalls = null } = {}
+  { isAdmin = false, canViewAll = false, manualCalls = null } = {}
 ) {
+  const showOperatorFilter = Boolean(isAdmin || canViewAll);
   const directionFilter = tfUi.direction || 'all';
-  const operatorFilter = tfUi.operator || 'all';
+  const operatorFilter = showOperatorFilter ? tfUi.operator || 'all' : 'all';
   const search = tfUi.search || '';
   const limit = tfUi.limit || TELEFONCHY_PAGE_SIZE;
   const callsList = Array.isArray(manualCalls) ? manualCalls : state?.calls || [];
@@ -491,6 +493,12 @@ export function renderTelefonchyTabHtml(
         />
       </div>
 
+      ${
+        !showOperatorFilter
+          ? '<div class="tf-own-scope-bar small" role="status">فقط تماس‌های خودتان نمایش داده می‌شود</div>'
+          : ''
+      }
+
       <div class="chip-bar mob-subtabs-4" role="tablist" aria-label="فیلتر نوع تماس">
         <button type="button" class="chip ${directionFilter === 'all' ? 'active' : ''}" data-tf-dir="all">همه (${faNumber(summary.total)})</button>
         <button type="button" class="chip ${directionFilter === 'inbound' || directionFilter === 'answered' ? 'active' : ''}" data-tf-dir="inbound">ورودی (${faNumber(summary.inboundTotal)})</button>
@@ -515,17 +523,21 @@ export function renderTelefonchyTabHtml(
               <strong class="kpi-value">${faNumber(summary.answerRatePct)}٪</strong>
             </div>
           </div>
-          <div class="field">
-            <label for="tf-op-filter">فیلتر اپراتور</label>
-            <select class="select" id="tf-op-filter" aria-label="فیلتر اپراتور">
-              <option value="all" ${operatorFilter === 'all' ? 'selected' : ''}>همه اپراتورها</option>
-              ${summary.byOperator
-                .map(
-                  (op) => `<option value="${esc(op.operator)}" ${operatorFilter === op.operator ? 'selected' : ''}>${esc(op.operator)} (${faNumber(op.total)})</option>`
-                )
-                .join('')}
-            </select>
-          </div>
+          ${
+            showOperatorFilter
+              ? `<div class="field">
+                  <label for="tf-op-filter">فیلتر اپراتور</label>
+                  <select class="select" id="tf-op-filter" aria-label="فیلتر اپراتور">
+                    <option value="all" ${operatorFilter === 'all' ? 'selected' : ''}>همه اپراتورها</option>
+                    ${summary.byOperator
+                      .map(
+                        (op) => `<option value="${esc(op.operator)}" ${operatorFilter === op.operator ? 'selected' : ''}>${esc(op.operator)} (${faNumber(op.total)})</option>`
+                      )
+                      .join('')}
+                  </select>
+                </div>`
+              : ''
+          }
           <div class="two-col">
             <div class="panel pad-sm">
               <h4 class="small">📈 نمودار تماس‌های اخیر</h4>
@@ -543,7 +555,7 @@ export function renderTelefonchyTabHtml(
         ${
           pagedItems.length
             ? pagedItems.map(renderTelefonchyCallRowHtml).join('')
-            : '<div class="empty-state"><strong>تماسی در این فیلتر ثبت نشده است.</strong></div>'
+            : `<div class="empty-state"><strong>${showOperatorFilter ? 'تماسی در این فیلتر ثبت نشده است.' : 'فعلاً تماسی به نام شما ثبت نشده.'}</strong></div>`
         }
       </div>
 

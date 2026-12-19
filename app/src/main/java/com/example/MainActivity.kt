@@ -15,10 +15,11 @@ import com.example.ui.theme.EmperorLeatherTheme
 
 class MainActivity : FragmentActivity() {
     private val pendingProfilePhone = mutableStateOf<String?>(null)
+    private val pendingLiveAction = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        extractProfilePhone(intent)
+        extractNotificationTarget(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
@@ -27,6 +28,8 @@ class MainActivity : FragmentActivity() {
                 EmperorLeatherApp(
                     pendingProfilePhone = pendingProfilePhone.value,
                     onConsumeProfilePhone = { pendingProfilePhone.value = null },
+                    pendingLiveAction = pendingLiveAction.value,
+                    onConsumeLiveAction = { pendingLiveAction.value = null },
                 )
             }
         }
@@ -35,10 +38,15 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractProfilePhone(intent)
+        extractNotificationTarget(intent)
     }
 
-    private fun extractProfilePhone(intent: Intent?) {
+    private fun extractNotificationTarget(intent: Intent?) {
+        val rawAction = intent?.getStringExtra(LiveNotifications.EXTRA_OPEN_ACTION)
+        if (rawAction == LiveNotifications.ACTION_OPEN_CHAT || rawAction == LiveNotifications.ACTION_OPEN_UNREPORTED) {
+            pendingLiveAction.value = rawAction
+            intent.removeExtra(LiveNotifications.EXTRA_OPEN_ACTION)
+        }
         val raw = intent?.getStringExtra(LiveNotifications.EXTRA_OPEN_PROFILE_PHONE) ?: return
         val digits = LiveHelpers.normalizePhoneDigits(LiveHelpers.toLocalPhone(raw))
         if (digits.length >= 10) {

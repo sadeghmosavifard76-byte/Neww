@@ -17,13 +17,20 @@ import com.example.R
 object LiveNotifications {
     const val CHANNEL_MONITOR = "live_monitor_status"
     const val CHANNEL_ALERTS = "live_call_alerts"
+    const val CHANNEL_CHAT = "live_chat_messages"
+    const val CHANNEL_UNREPORTED = "live_unreported_calls"
 
     const val NOTIF_ID_MONITOR = 4101
     const val NOTIF_ID_CALL = 4102
     const val NOTIF_ID_STATUS = 4103
+    const val NOTIF_ID_CHAT_BASE = 4200
+    const val NOTIF_ID_UNREPORTED = 4301
 
     const val EXTRA_OPEN_PROFILE_PHONE = "open_profile_phone"
     const val EXTRA_OPEN_REPORT_PHONE = "open_report_phone"
+    const val EXTRA_OPEN_ACTION = "open_live_action"
+    const val ACTION_OPEN_CHAT = "chat"
+    const val ACTION_OPEN_UNREPORTED = "unreported"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -49,8 +56,27 @@ object LiveNotifications {
             enableVibration(true)
         }
 
+        val chatChannel = NotificationChannel(
+            CHANNEL_CHAT,
+            "پیام‌های چت تیمی",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "نمایش فوری پیام‌های جدید تیم و پیام‌های خصوصی"
+            enableVibration(true)
+        }
+
+        val unreportedChannel = NotificationChannel(
+            CHANNEL_UNREPORTED,
+            "یادآور گزارش تماس",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "یادآوری تماس‌های پایان‌یافته‌ای که هنوز گزارش آن‌ها ثبت نشده است"
+        }
+
         nm.createNotificationChannel(monitorChannel)
         nm.createNotificationChannel(alertsChannel)
+        nm.createNotificationChannel(chatChannel)
+        nm.createNotificationChannel(unreportedChannel)
     }
 
     fun buildMonitorNotification(context: Context): Notification {
@@ -81,11 +107,12 @@ object LiveNotifications {
         phone: String,
         lookup: LiveLookupResult?,
         stateLabel: String,
+        isOutbound: Boolean = false,
     ) {
         ensureChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val localDigits = LiveHelpers.normalizePhoneDigits(LiveHelpers.toLocalPhone(phone))
-        val titleName = lookup?.name?.takeIf { it.isNotBlank() } ?: "تماس ورودی"
+        val titleName = lookup?.name?.takeIf { it.isNotBlank() } ?: if (isOutbound) "تماس خروجی" else "تماس ورودی"
         val formattedPhone = LiveHelpers.formatPhoneFa(phone)
         val summaryParts = mutableListOf(formattedPhone)
         if (lookup != null && !lookup.restricted && lookup.found) {
@@ -163,6 +190,87 @@ object LiveNotifications {
             .build()
         try {
             nm.notify(NOTIF_ID_STATUS, notif)
+        } catch (_: SecurityException) {
+            // مجوز اعلان در دسترس نیست
+        }
+    }
+
+    fun showChatNotification(context: Context, chat: LiveChatEvent) {
+        ensureChannels(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val sender = chat.from.ifBlank { "همکار" }
+        val title = if (chat.dmTo.isNotBlank()) "پیام خصوصی از $sender" else "پیام جدید از $sender"
+        val body = chat.preview.ifBlank { "یک پیام جدید ارسال شد" }
+        val notifId = NOTIF_ID_CHAT_BASE + ((chat.id.hashCode() and 0x7fffffff) % 50)
+        val openPending = PendingIntent.getActivity(
+            context,
+            notifId,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_ACTION, ACTION_OPEN_CHAT)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(context, CHANNEL_CHAT)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setContentIntent(openPending)
+            .build()
+        try {
+            nm.notify(notifId, notif)
+        } catch (_: SecurityException) {
+            // مجوز اعلان در اندروید ۱۳+ هنوز اعطا نشده است
+        }
+    }
+
+    fun showUnreportedSummaryNotification(context: Context, items: List<LiveUnreportedCall>) {
+        if (items.isEmpty()) return
+        ensureChannels(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val single = items.singleOrNull()
+        val title: String
+        val body: String
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        if (single != null) {
+            val dirLabel = if (single.isOutbound) "تماس خروجی" else "تماس ورودی"
+            title = "گزارش تماس ثبت نشده"
+            body = "$dirLabel · ${LiveHelpers.formatPhoneFa(single.displayPhone)} — برای ثبت گزارش بزنید"
+            val digits = LiveHelpers.normalizePhoneDigits(single.localPhone)
+            if (digits.length >= 10) {
+                openIntent.putExtra(EXTRA_OPEN_PROFILE_PHONE, digits)
+            } else {
+                openIntent.putExtra(EXTRA_OPEN_ACTION, ACTION_OPEN_UNREPORTED)
+            }
+        } else {
+            title = "${LiveHelpers.formatCountFa(items.size)} تماس بدون گزارش"
+            body = "لطفاً گزارش تماس‌های اخیر را ثبت کنید"
+            openIntent.putExtra(EXTRA_OPEN_ACTION, ACTION_OPEN_UNREPORTED)
+        }
+        val openPending = PendingIntent.getActivity(
+            context,
+            401,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(context, CHANNEL_UNREPORTED)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(openPending)
+            .build()
+        try {
+            nm.notify(NOTIF_ID_UNREPORTED, notif)
         } catch (_: SecurityException) {
             // مجوز اعلان در دسترس نیست
         }

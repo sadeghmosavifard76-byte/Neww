@@ -25,6 +25,8 @@ import {
   renderDetailsSummaryHtml,
   renderBulkDetailsBarHtml,
   bindBulkDetailsBarEvents,
+  renderReasonBlockHtml,
+  bindReasonToggleEvents,
 } from '../ui/listCards.js';
 import { renderLoadMoreFooter, bindProgressiveList } from '../ui/lazyList.js';
 import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
@@ -106,8 +108,8 @@ function renderCallOnlyQueueCardHtml(row, { canCreateCall = true, openDetails = 
           <strong class="op-card-name">${esc(name)}</strong>
           ${primary ? `<span class="pill pill-${esc(primary.tone)}">${esc(primary.label)}</span>` : ''}
         </div>
-        <div class="small muted ltr mono">${esc(displayPhone || '—')}</div>
-        ${primary?.text ? `<div class="op-reason-line">${esc(primary.text)}</div>` : ''}
+        <div class="small muted ltr mono"><bdi dir="ltr" class="bidi-phone">${esc(displayPhone || '—')}</bdi></div>
+        ${primary?.text ? renderReasonBlockHtml(primary.text) : ''}
       </div>
       <div class="op-callonly-acts">
         ${telHref ? `<a class="btn btn-primary op-act-btn" href="${esc(telHref)}">📞 تماس</a>` : ''}
@@ -130,19 +132,19 @@ function renderQueueTableRowHtml(row, { canCreateCall = true, canMessage = true,
   return `<tr data-op-row="${esc(row.phone)}">
     <td>
       <strong>${esc(row.name)}</strong>
-      <div class="small muted ltr">${esc(displayPhone)}</div>
+      <div class="small muted ltr"><bdi dir="ltr" class="bidi-phone">${esc(displayPhone)}</bdi></div>
     </td>
     <td>
       <div class="toolbar gap-xs">
         ${isTf ? '<span class="via-badge via-telefonchy">📞 ورودی از تلفنچی</span>' : ''}
         ${primary ? `<span class="pill pill-${esc(primary.tone)}">${esc(primary.label)}</span>` : ''}
       </div>
-      ${primary?.text ? `<div class="small muted mt-1">${esc(primary.text)}</div>` : ''}
+      ${primary?.text ? `<div class="mt-1">${renderReasonBlockHtml(primary.text)}</div>` : ''}
     </td>
     ${
       canCus
         ? `<td class="col-hide-sm small">
-            ${p?.orders?.[0] ? `#${formatCodeFa(p.orders[0].stableCode)} ${esc(p.orders[0].product)}` : '—'}
+            ${p?.orders?.[0] ? `<bdi dir="ltr" class="bidi-code">#${esc(formatCodeFa(p.orders[0].stableCode))}</bdi> ${esc(p.orders[0].product)}` : '—'}
           </td>`
         : ''
     }
@@ -173,6 +175,7 @@ function renderQueueTableRowHtml(row, { canCreateCall = true, canMessage = true,
 function renderUnifiedQueueTab(state, role, unified, profiles, { canCus = true } = {}) {
   const canCreateCall = Boolean(role?.isAdmin) || hasPermission(role, 'crm.create');
   const canMessage = Boolean(role?.isAdmin) || hasPermission(role, 'orders.message') || hasPermission(role, 'o.sms');
+  const canViewAllCalls = Boolean(role?.isAdmin) || hasPermission(role, 'crm.view_all');
   const bucketKey = crmUi.queueBucket || 'all';
   const viaKey = crmUi.queueVia || 'all';
   const normSearch = normalizePersian(queueSearchQuery || '');
@@ -248,6 +251,12 @@ function renderUnifiedQueueTab(state, role, unified, profiles, { canCus = true }
         ${renderViewToggleHtml('crm', viewMode)}
       </div>
 
+      ${
+        !canViewAllCalls
+          ? '<div class="tf-own-scope-bar small" role="status">فقط تماس‌های خودتان نمایش داده می‌شود</div>'
+          : ''
+      }
+
       <div class="crm-q-fast-chips" role="group" aria-label="فیلتر سریع صف من">
         <button type="button" class="chip crm-q-fast-btn ${queueFastFilter === 'urgent' ? 'active is-urgent' : ''}" data-qfast="urgent">
           🔥 فوری (${faNumber(urgentCount)})
@@ -318,7 +327,9 @@ function renderUnifiedQueueTab(state, role, unified, profiles, { canCus = true }
                   </tbody>
                 </table>
               </div>`
-          : '<div class="empty-state"><strong>عالی! 🎉</strong><span>صف این فیلتر برای امروز خالی است.</span></div>'
+          : !canViewAllCalls && unified.items.length === 0
+            ? '<div class="empty-state"><strong>فعلاً تماسی به نام شما ثبت نشده.</strong></div>'
+            : '<div class="empty-state"><strong>عالی! 🎉</strong><span>صف این فیلتر برای امروز خالی است.</span></div>'
       }
       ${renderLoadMoreFooter({
         buttonId: 'crm-queue-more',
@@ -341,7 +352,7 @@ function renderUnifiedQueueTab(state, role, unified, profiles, { canCus = true }
               total: (state.calls || []).length,
               step: CONTACTS_QUEUE_PAGE_SIZE,
             })}`
-          : '<p class="muted small">هنوز تماسی ثبت نشده است.</p>'
+          : `<p class="muted small">${canViewAllCalls ? 'هنوز تماسی ثبت نشده است.' : 'فعلاً تماسی به نام شما ثبت نشده.'}</p>`
       }
     </section>
   `;
@@ -450,8 +461,10 @@ export function renderContactsView(root, ctx, { mode = 'crm', initialTab } = {})
     cusListCtx = built;
   } else if (activeTab === 'telefonchy' && canCrm) {
     const pbxCalls = crmRepo.getData().pbxCalls || [];
+    const canViewAllCalls = Boolean(role?.isAdmin) || hasPermission(role, 'crm.view_all');
     const built = renderTelefonchyTabHtml(pbxCalls, state, profiles, crmUi.tf, {
       isAdmin: Boolean(role?.isAdmin),
+      canViewAll: canViewAllCalls,
       manualCalls: state.calls || [],
     });
     tabBody = built.html;
@@ -678,6 +691,7 @@ export function renderContactsView(root, ctx, { mode = 'crm', initialTab } = {})
 
   // رویدادهای صف یکپارچه و کارت اپراتور
   const tabBodyEl = root.querySelector('#crm-tab-body');
+  bindReasonToggleEvents(tabBodyEl);
   tabBodyEl?.addEventListener('click', (e) => {
     const qBtn = e.target.closest('[data-q-log]');
     if (qBtn) {

@@ -13,10 +13,10 @@
   <link rel="icon" type="image/png" sizes="48x48" href="./assets/emperor-favicon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/emperor-apple-touch-icon.png" />
 
-  <link rel="stylesheet" href="./styles/tokens.css?v=7.7" />
-  <link rel="stylesheet" href="./styles/base.css?v=7.7" />
-  <link rel="stylesheet" href="./styles/layout.css?v=7.7" />
-  <link rel="stylesheet" href="./styles/components.css?v=7.7" />
+  <link rel="stylesheet" href="./styles/tokens.css?v=8.2" />
+  <link rel="stylesheet" href="./styles/base.css?v=8.2" />
+  <link rel="stylesheet" href="./styles/layout.css?v=8.2" />
+  <link rel="stylesheet" href="./styles/components.css?v=8.2" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">رفتن به محتوای اصلی</a>
@@ -157,6 +157,7 @@
             id="btn-user-menu"
             aria-haspopup="menu"
             aria-expanded="false"
+            aria-controls="user-menu-popover"
             aria-label="حساب کاربری"
             title="حساب کاربری"
           >
@@ -164,7 +165,6 @@
             <span class="user-menu-name" id="user-menu-name">حساب</span>
             <span class="user-menu-chev" aria-hidden="true">▾</span>
           </button>
-          <div class="user-menu-popover" id="user-menu-popover" role="menu" hidden></div>
         </div>
 
         <button
@@ -209,6 +209,10 @@
     </div>
     <div class="dialog-body" id="dialog-body"></div>
   </dialog>
+
+  <!-- Account Menu Overlay (خارج از هدر تا از stacking context و بریدگی رها شود) -->
+  <div class="user-menu-backdrop" id="user-menu-backdrop" hidden></div>
+  <div class="user-menu-popover" id="user-menu-popover" role="menu" aria-label="منوی حساب کاربری" hidden></div>
 
   <!-- Floating Quick Dial (منوی شناور «+» مثل نسخه مرجع) -->
   <div class="quick-dial-wrap" id="quick-dial-wrap">
@@ -269,7 +273,7 @@
   <!-- Hidden File Input -->
   <input type="file" id="global-file-json" accept=".json" hidden />
 
-  <link rel="modulepreload" href="./src/app.js?v=7.7" />
+  <link rel="modulepreload" href="./src/app.js?v=8.2" />
   <link rel="modulepreload" href="./src/core/navMap.js" />
   <link rel="modulepreload" href="./src/core/store.js" />
   <link rel="modulepreload" href="./src/core/security.js" />
@@ -279,6 +283,6 @@
   <link rel="modulepreload" href="./src/services/backendAdapter.js" />
   <link rel="modulepreload" href="./src/ui/feedback.js" />
   <link rel="modulepreload" href="./src/ui/loginGate.js" />
-  <script type="module" src="./src/app.js?v=7.7"></script>
+  <script type="module" src="./src/app.js?v=8.2"></script>
 </body>
 </html>

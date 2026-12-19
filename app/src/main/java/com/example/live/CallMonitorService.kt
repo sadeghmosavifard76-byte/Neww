@@ -18,14 +18,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * سرویس پیش‌زمینه پایش تماس‌های ورودی فروشگاه (specialUse).
- * فقط تماس‌های ورودی (direction == "inbound") نمایش داده می‌شوند و هیچ دیتابیس محلی یا لاگ شماره ندارد.
+ * تماس‌های ورودی و خروجی ارسال‌شده توسط سرور (بدون فیلتر اپراتور در کلاینت) نمایش داده می‌شوند؛ هیچ دیتابیس محلی یا لاگ شماره ندارد.
  */
 class CallMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pollJob: Job? = null
+    private var unreportedJob: Job? = null
     private var apiClient: LiveApiClient? = null
     private var bubbleManager: FloatingBubbleManager? = null
     private var lastSeq: Long = 0L
+    private val seenChatIds = LinkedHashSet<String>()
+    private val notifiedUnreportedIds = LinkedHashSet<String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -87,6 +90,8 @@ class CallMonitorService : Service() {
         running.set(false)
         pollJob?.cancel()
         pollJob = null
+        unreportedJob?.cancel()
+        unreportedJob = null
         bubbleManager?.hideAll()
         bubbleManager = null
         serviceScope.cancel()
@@ -126,12 +131,15 @@ class CallMonitorService : Service() {
                         val prevAfter = lastSeq
                         lastSeq = LiveHelpers.syncAfterSeq(prevAfter, data.seq)
                         if (prevAfter == 0L && data.items.isEmpty()) {
-                            // در شروع اتصال، اگر تماسی هم‌اکنون در حال زنگ‌خوردن است نمایش بده
-                            data.active.firstOrNull { it.isInbound && it.state == "ringing" }?.let { call ->
+                            // در شروع اتصال، اگر تماسی (ورودی یا خروجی) هم‌اکنون در حال زنگ‌خوردن/شماره‌گیری است نمایش بده
+                            data.active.firstOrNull { it.isDisplayableCall && it.state == "ringing" }?.let { call ->
                                 showAndLookup(client, call)
                             }
                         } else {
                             handleEvents(client, data.items)
+                            if (prevAfter > 0L && data.chatItems.isNotEmpty()) {
+                                handleChatEvents(data.chatItems)
+                            }
                         }
                     }
                     is LiveApiResult.Unauthorized -> {
@@ -160,13 +168,71 @@ class CallMonitorService : Service() {
                 }
             }
         }
+        startUnreportedLoopIfNeeded(client)
+    }
+
+    private fun startUnreportedLoopIfNeeded(client: LiveApiClient) {
+        if (unreportedJob?.isActive == true) return
+        unreportedJob = serviceScope.launch {
+            delay(30_000L)
+            while (isActive && LivePrefsStore.isMonitorEnabled(this@CallMonitorService)) {
+                when (val res = client.fetchUnreported()) {
+                    is LiveApiResult.Success -> {
+                        val nowMs = System.currentTimeMillis()
+                        val pending = res.data.filter { call ->
+                            LiveHelpers.shouldNotifyUnreported(call, nowMs, notifiedUnreportedIds)
+                        }
+                        if (pending.isNotEmpty()) {
+                            pending.forEach { rememberBoundedId(notifiedUnreportedIds, it.id) }
+                            LiveNotifications.showUnreportedSummaryNotification(this@CallMonitorService, pending)
+                        }
+                    }
+                    is LiveApiResult.Forbidden -> {
+                        // بیننده مجوز unreported ندارد؛ بدون خطا متوقف شود
+                        return@launch
+                    }
+                    is LiveApiResult.Unauthorized -> {
+                        val msg = "برای ادامه دوباره وارد برنامه شوید"
+                        LivePrefsStore.setLastError(this@CallMonitorService, msg)
+                        LivePrefsStore.clearCredentials(this@CallMonitorService)
+                        LiveNotifications.showStatusError(this@CallMonitorService, msg)
+                        stopMonitoringInternal()
+                        stopSelf()
+                        return@launch
+                    }
+                    is LiveApiResult.HttpError, is LiveApiResult.NetworkError -> {
+                        // در دور بعدی دوباره بررسی می‌شود
+                    }
+                }
+                delay(UNREPORTED_POLL_MS)
+            }
+        }
+    }
+
+    private fun handleChatEvents(chatItems: List<LiveChatEvent>) {
+        for (chat in chatItems) {
+            if (chat.id.isBlank() || seenChatIds.contains(chat.id)) continue
+            rememberBoundedId(seenChatIds, chat.id)
+            LiveNotifications.showChatNotification(this@CallMonitorService, chat)
+        }
+    }
+
+    private fun rememberBoundedId(set: LinkedHashSet<String>, id: String, maxSize: Int = 100) {
+        set.add(id)
+        while (set.size > maxSize) {
+            val it = set.iterator()
+            if (it.hasNext()) {
+                it.next()
+                it.remove()
+            } else break
+        }
     }
 
     private fun handleEvents(client: LiveApiClient, items: List<LiveEvent>) {
         for (ev in items) {
             if (ev.seq > lastSeq) lastSeq = ev.seq
-            // فقط تماس‌های ورودی نمایش داده شوند
-            if (!ev.call.isInbound) continue
+            // سرور رویدادهای دیگران را نمی‌فرستد؛ اینجا روی operator فیلتر نمی‌کنیم و ورودی/خروجی را نمایش می‌دهیم
+            if (!ev.call.isDisplayableCall) continue
             when (ev.type) {
                 "ringing" -> showAndLookup(client, ev.call)
                 "answered" -> bubbleManager?.markCallAnswered(ev.call)
@@ -177,7 +243,8 @@ class CallMonitorService : Service() {
     }
 
     private fun showAndLookup(client: LiveApiClient, call: LiveCall) {
-        bubbleManager?.showIncomingCall(call, null)
+        val stateLabel = if (call.isOutbound) "در حال شماره‌گیری" else "در حال زنگ خوردن"
+        bubbleManager?.showIncomingCall(call, null, stateLabel)
         serviceScope.launch {
             when (val res = client.lookupCustomer(call.displayPhone)) {
                 is LiveApiResult.Success -> {
@@ -264,6 +331,8 @@ class CallMonitorService : Service() {
         running.set(false)
         pollJob?.cancel()
         pollJob = null
+        unreportedJob?.cancel()
+        unreportedJob = null
         bubbleManager?.hideAll()
     }
 
@@ -272,6 +341,7 @@ class CallMonitorService : Service() {
         const val ACTION_STOP = "com.example.live.ACTION_STOP"
         const val ACTION_SHOW_PORT_SIP_CALL = "com.example.live.ACTION_SHOW_PORT_SIP_CALL"
         const val EXTRA_PHONE = "extra_phone"
+        private const val UNREPORTED_POLL_MS = 5 * 60_000L
 
         private val running = AtomicBoolean(false)
 

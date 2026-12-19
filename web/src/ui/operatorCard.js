@@ -7,7 +7,7 @@
  * - دکمه‌های یکپارچه: تماس · واتساپ · پیامک · ارسال وضعیت سفارش · ثبت نتیجه (پاسخ داد / جواب نداد / بعداً / ناموفق) · ثبت وعده · پروفایل
  */
 
-import { esc, cleanText, uid } from '../core/security.js';
+import { esc, cleanText, uid, sessionStore } from '../core/security.js';
 import {
   faNumber,
   formatCodeFa,
@@ -35,7 +35,11 @@ import { ORDER_STATUSES } from '../core/store.js';
 import { renderTierBadgeButton } from '../core/tiers.js';
 import { openDialog, showToast } from './feedback.js';
 import { contactActionsHtml } from './contactActions.js';
-import { renderDetailsSummaryHtml } from './listCards.js';
+import {
+  renderDetailsSummaryHtml,
+  renderReasonBlockHtml,
+  bindReasonToggleEvents,
+} from './listCards.js';
 
 export const QUICK_OUTCOMES = Object.freeze([
   { key: 'answered', label: '✓ پاسخ داد', result: 'پاسخ داده شد', missed: false, followUpDone: true, cls: 'is-ok' },
@@ -126,7 +130,7 @@ export function openPromiseModal(ctx, { phone, name = '', channel = 'phone', onS
     showToast('شماره تماس معتبر نیست.', 'warn');
     return;
   }
-  const actor = ctx?.store?.getState?.()?.settings?.operatorName || 'اپراتور';
+  const actor = cleanText(sessionStore.getUser?.()?.name || '', 60) || ctx?.store?.getState?.()?.settings?.operatorName || 'اپراتور';
   openDialog({
     title: `🤝 ثبت وعده به مشتری · ${name || formatDisplayPhone(canon)}`,
     bottomSheet: true,
@@ -230,7 +234,7 @@ export function handleQuickCallOutcome(
   const today = toJalaliISO(now);
   const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const state = ctx?.store?.getState?.() || {};
-  const actor = state.settings?.operatorName || 'اپراتور';
+  const actor = cleanText(sessionStore.getUser?.()?.name || '', 60) || state.settings?.operatorName || 'اپراتور';
   const displayName = cleanText(name, 80) || 'مشتری';
 
   ctx?.store?.update?.((s) => {
@@ -379,16 +383,17 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
           ? 'is-gold'
           : 'is-info';
 
-  const latestOrderText = latestOrder
-    ? `#${formatCodeFa(latestOrder.stableCode)} ${latestOrder.product || ''} (${shipText})`
+  const latestOrderHtml = latestOrder
+    ? `<bdi dir="ltr" class="bidi-code">#${esc(formatCodeFa(latestOrder.stableCode))}</bdi> ${esc(latestOrder.product || '')} (${esc(shipText)})`
     : 'بدون سفارش';
-  const line3Text = lastCall
-    ? `آخرین سفارش: ${latestOrderText} · آخرین تماس: ${lastCallText}`
-    : `آخرین سفارش: ${latestOrderText}`;
-  const telHref = displayPhone ? `tel:${displayPhone.replace(/[^+\d]/g, '')}` : '';
-
+  const lastCallHtml = lastCall
+    ? `<bdi dir="ltr" class="bidi-num">${esc(displayJalali(lastCall.date))}</bdi>${lastCall.result ? ` (${esc(lastCall.result)})` : ''}`
+    : p?.callsStats?.total
+      ? `${faNumber(p.callsStats.total)} تماس`
+      : 'ثبت‌نشده';
+  const hasBalanceFact = Boolean(p && !compactMode);
   const hasExpandableDetails = Boolean(
-    latestOrder || lastCall || openPromises.length > 0
+    latestOrder || lastCall || openPromises.length > 0 || hasBalanceFact || tasteSummary || p?.birthday?.mmdd
   );
 
   return `
@@ -400,7 +405,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
             ${p ? renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, customerName: name }) : ''}
             ${primary ? `<span class="pill pill-${esc(primary.tone)}">${esc(primary.label)}</span>` : ''}
           </div>
-          ${primary?.text ? `<div class="op-reason-line">${esc(primary.text)}</div>` : ''}
+          ${primary?.text ? renderReasonBlockHtml(primary.text) : ''}
         </div>
         <details class="op-card-kebab">
           <summary class="btn btn-sm op-kebab-sum" aria-label="امکانات بیشتر ${esc(name)}">⋮</summary>
@@ -442,7 +447,16 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
           ? `<details class="op-details-acc"${openDetails ? ' open' : ''}>
               ${renderDetailsSummaryHtml('نمایش جزئیات ▾', 'بستن جزئیات ▴')}
               <div class="op-details-body">
-                <div class="op-line-3 small muted">${esc(line3Text)}</div>
+                <div class="op-line-3 small muted">آخرین سفارش: ${latestOrderHtml} · آخرین تماس: ${lastCallHtml}</div>
+                ${
+                  !compactMode && p
+                    ? `<div class="op-facts-grid small">
+                        <div class="op-fact"><span class="muted">💳 مانده:</span> <strong class="${(p.totalRemaining || 0) > 0 ? 'text-bad' : 'text-ok'}">${(p.totalRemaining || 0) > 0 ? formatToman(p.totalRemaining) : 'تسویه'}</strong></div>
+                        ${tasteSummary ? `<div class="op-fact"><span class="muted">🎨 سلیقه:</span> <strong>${esc(tasteSummary)}</strong></div>` : ''}
+                        <div class="op-fact"><span class="muted">🎂 تولد:</span> <strong>${esc(bdayText)}</strong></div>
+                      </div>`
+                    : ''
+                }
                 ${renderOpenPromisesHtml(openPromises, { canManage: canCreateCall, nowMs, compact: !hideProfileBtn })}
               </div>
             </details>`
@@ -450,7 +464,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
       }
 
       <div class="op-primary-acts">
-        ${telHref ? `<a class="btn btn-primary op-act-btn" href="${esc(telHref)}">📞 تماس</a>` : ''}
+        ${displayPhone ? `<a class="btn btn-primary op-act-btn" href="${esc(`tel:${displayPhone.replace(/[^+\d]/g, '')}`)}">📞 تماس</a>` : ''}
         ${
           canCreateCall
             ? `<button type="button" class="btn btn-gold op-act-btn" data-q-log="${esc(phone)}" data-q-name="${esc(name)}" data-q-topic="${esc(primary?.suggestedTopic || 'پیگیری سفارش و ارسال')}">📝 ثبت گزارش</button>`
@@ -469,6 +483,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
 export function bindOperatorCardEvents(container, ctx, { profilesByPhone = new Map(), onChanged, onRowRemoved } = {}) {
   if (!container || container.dataset.opBound === '1') return;
   container.dataset.opBound = '1';
+  bindReasonToggleEvents(container);
 
   container.addEventListener('click', (e) => {
     const outBtn = e.target instanceof Element ? e.target.closest('[data-op-outcome]') : null;
@@ -524,7 +539,7 @@ export function bindOperatorCardEvents(container, ctx, { profilesByPhone = new M
     if (donePrmBtn) {
       e.stopPropagation();
       const id = donePrmBtn.dataset.prmComplete;
-      const actor = ctx?.store?.getState?.()?.settings?.operatorName || 'اپراتور';
+      const actor = cleanText(sessionStore.getUser?.()?.name || '', 60) || ctx?.store?.getState?.()?.settings?.operatorName || 'اپراتور';
       if (completeCustomerPromise(id, { byUser: actor })) {
         showToast('وعده انجام‌شده ثبت شد.', 'ok');
         if (typeof onChanged === 'function') onChanged();

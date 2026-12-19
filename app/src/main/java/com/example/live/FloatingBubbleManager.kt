@@ -83,7 +83,7 @@ class FloatingBubbleManager(
             isRinging = call.state == "ringing"
 
             if (!canDrawOverlays()) {
-                LiveNotifications.showCallHeadsUp(context, call.displayPhone, currentLookup, stateLabel)
+                LiveNotifications.showCallHeadsUp(context, call.displayPhone, currentLookup, stateLabel, call.isOutbound)
                 return@post
             }
 
@@ -100,13 +100,14 @@ class FloatingBubbleManager(
             if (currentCall?.phone == call.phone || currentCall?.id == call.id) {
                 currentLookup = lookup
                 if (!canDrawOverlays()) {
-                    val stateText = when (currentCall?.state) {
+                    val activeCall = currentCall ?: call
+                    val stateText = when (activeCall.state) {
                         "answered" -> "در حال مکالمه"
                         "ended" -> "پایان تماس"
-                        "missed" -> "از دست رفته"
-                        else -> "در حال زنگ خوردن"
+                        "missed" -> if (activeCall.isOutbound) "پاسخ داده نشد" else "از دست رفته"
+                        else -> if (activeCall.isOutbound) "در حال شماره‌گیری" else "در حال زنگ خوردن"
                     }
-                    LiveNotifications.showCallHeadsUp(context, call.displayPhone, lookup, stateText)
+                    LiveNotifications.showCallHeadsUp(context, call.displayPhone, lookup, stateText, activeCall.isOutbound)
                     return@post
                 }
                 if (panel.isShowing) {
@@ -123,11 +124,18 @@ class FloatingBubbleManager(
             updateBubbleAppearance()
 
             if (!canDrawOverlays()) {
+                val endLabel = when {
+                    missed && call.isOutbound -> "تماس خروجی بی‌پاسخ"
+                    missed -> "تماس از دست رفته"
+                    call.isOutbound -> "تماس خروجی تمام شد"
+                    else -> "تماس تمام شد"
+                }
                 LiveNotifications.showCallHeadsUp(
                     context,
                     call.displayPhone,
                     currentLookup,
-                    if (missed) "تماس از دست رفته" else "تماس تمام شد",
+                    endLabel,
+                    call.isOutbound,
                 )
             }
             // بعد از پایان/ازدست‌رفتن تماس تا ۹۰ ثانیه برای ثبت گزارش باقی می‌ماند

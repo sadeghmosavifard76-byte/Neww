@@ -10,11 +10,11 @@
  * به‌صورت یکپارچه فقط در صفحه «💾 پشتیبان و سرور» قرار دارد.
  */
 
-import { esc, cleanText, uid, ROLE_PRESETS, can, sessionStore } from '../core/security.js';
+import { esc, cleanText, uid, ROLE_PRESETS, can, sessionStore, safeJsonParse } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 import { ordersMetaRepo } from '../core/ordersEngine.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
-import { pushAccountPermissions } from '../services/accountPerms.js';
+import { resolveServerApiBase } from '../ui/invitePage.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { accRepo } from '../core/accountingEngine.js';
 import { getCarriersList, validateTrackingTemplate, isBuiltInCarrierId } from '../core/carriers.js';
@@ -197,7 +197,12 @@ const PERM_SECTIONS = Object.freeze([
       { key: 'crm.view', label: 'مشاهده صف تماس و پیگیری‌ها', level: 1 },
       { key: 'chat.use', label: 'استفاده از چت تیمی و پشتیبانی', level: 1 },
       { key: 'crm.create', label: 'ثبت گزارش تماس و یادآوری', level: 3 },
-      { key: 'crm.view_all', label: 'دیدن تماس و گزارش همه‌ی همکاران (بدون این، فقط مال خودش)', level: 4 },
+      {
+        key: 'crm.view_all',
+        label: 'دیدن تماس و گزارش همه‌ی همکاران',
+        helper: 'روشن = این همکار تماس‌های همه را می‌بیند. خاموش = فقط مال خودش.',
+        level: 4,
+      },
     ],
   },
 ]);
@@ -248,11 +253,232 @@ const QUICK_PRESETS = Object.freeze([
   {
     id: 'supervisor',
     label: '⭐ سرپرست',
-    roleKey: 'admin',
+    roleKey: 'staff',
     priv: true,
     levels: { today: 1, accounting: 4, orders: 4, parcels: 4, packing: 3, customers: 3, crm: 3 },
   },
 ]);
+
+/* ============================================================================
+ * ثابت‌ها و توابع کمکی صفحه‌ی یکپارچه تنظیم دسترسی عضو (بدون نقش admin)
+ * ============================================================================ */
+
+export const JOB_TITLE_HELPER_TEXT = 'فقط برای نمایش؛ دسترسی‌ها را تیک‌ها تعیین می‌کنند.';
+export const OPERATOR_NAME_HELPER_TEXT =
+  'باید دقیقاً همان نامی باشد که در تنظیمات تلفنچی برای داخلی شما ثبت شده، وگرنه تماس‌های شما دیده نمی‌شود.';
+export const BASE_ROLE_HELPER_TEXT =
+  'نقش، نقطه‌ی شروع دسترسی‌هاست. دسترسی دقیق را پایین‌تر خودتان تنظیم می‌کنید.';
+export const BASE_ROLE_CONFIRM_TEXT = 'تیک‌های فعلی عوض شود؟';
+export const SERVER_SAVED_TEXT = 'روی سرور ذخیره شد';
+export const CRM_VIEW_ALL_HELPER_TEXT =
+  'روشن = این همکار تماس‌های همه را می‌بیند. خاموش = فقط مال خودش.';
+
+export const BASE_ROLES = Object.freeze([
+  {
+    id: 'accountant',
+    icon: '🧾',
+    label: 'حسابدار',
+    desc: 'دسترسی به حسابداری و گزارش مالی همراه با مشاهده سفارش و مشتری.',
+    priv: true,
+    levels: { today: 1, accounting: 3, orders: 2, parcels: 0, packing: 0, customers: 1, crm: 0 },
+  },
+  {
+    id: 'staff',
+    icon: '👤',
+    label: 'کارمند',
+    desc: 'انجام کارهای روزمره فروش، سفارش، بسته‌بندی و تماس‌های خودش.',
+    priv: true,
+    levels: { today: 1, accounting: 0, orders: 3, parcels: 3, packing: 3, customers: 3, crm: 3 },
+  },
+  {
+    id: 'viewer',
+    icon: '👁️',
+    label: 'بیننده',
+    desc: 'فقط مشاهده‌ی سفارش‌ها و ارسال‌ها با شماره مشتری مخفی.',
+    priv: false,
+    levels: { today: 1, accounting: 0, orders: 1, parcels: 1, packing: 1, customers: 0, crm: 0 },
+  },
+]);
+
+export function normalizeBaseRole(roleOrKey) {
+  const raw = String(roleOrKey || '').trim().toLowerCase();
+  if (raw === 'accountant') return 'accountant';
+  if (raw === 'viewer' || raw === 'none') return 'viewer';
+  // هر نقش دیگر (شامل admin/supervisor/operator/packer) در رابط قابل تخصیص به admin نیست
+  return 'staff';
+}
+
+export function canOpenMemberAccessEditor(roleState, canFn = can) {
+  if (!roleState) return false;
+  if (roleState.isAdmin || roleState.role === 'admin') return true;
+  return Boolean(canFn(roleState, 'users.manage'));
+}
+
+export function getBaseRoleDefaults(roleId) {
+  const base = BASE_ROLES.find((r) => r.id === roleId) || BASE_ROLES[1];
+  const permSet = new Set();
+  for (const sec of PERM_SECTIONS) {
+    const lv = base.levels[sec.id] || 0;
+    setSectionLevel(sec, permSet, lv);
+  }
+  // در نقش پایه کارمند، دیدن تماس‌های همه به‌صورت پیش‌فرض خاموش است
+  permSet.delete('crm.view_all');
+  if (base.priv) permSet.add('priv.view');
+  return {
+    baseRole: base.id,
+    canViewPrivate: base.priv,
+    permissions: permSet,
+  };
+}
+
+export function getMemberStatusBadge(status, active = true) {
+  if (status === 'invited') return { label: 'دعوت‌شده', cls: 'pill-gold' };
+  if (status === 'blocked') return { label: 'مسدود', cls: 'pill-bad' };
+  if (status === 'disabled' || active === false) return { label: 'غیرفعال', cls: 'pill-warn' };
+  return { label: 'فعال', cls: 'pill-ok' };
+}
+
+export function buildMemberAccessSummary({ perms, canViewPrivate = false } = {}) {
+  const p = perms instanceof Set ? perms : new Set(Array.isArray(perms) ? perms : []);
+  const hasPriv = Boolean(canViewPrivate);
+
+  let ordersVal = 'مخفی';
+  let ordersTone = 'muted';
+  if (p.has('o.listdel') || p.has('o.importdel')) {
+    ordersVal = 'می‌بیند، ثبت می‌کند و حذف/بایگانی دارد';
+    ordersTone = 'ok';
+  } else if (p.has('orders.create') || p.has('orders.edit') || p.has('o.edit')) {
+    ordersVal = 'می‌بیند و ثبت می‌کند';
+    ordersTone = 'ok';
+  } else if (p.has('o.export') || p.has('o.print') || p.has('o.copy')) {
+    ordersVal = 'مشاهده و خروجی';
+    ordersTone = 'info';
+  } else if (p.has('orders.view')) {
+    ordersVal = 'فقط می‌بیند';
+    ordersTone = 'info';
+  }
+
+  let packingVal = 'مخفی';
+  let packingTone = 'muted';
+  if (p.has('packing.update') || p.has('w.pack') || p.has('parcels.import')) {
+    packingVal = 'می‌بیند و وضعیت ارسال را تغییر می‌دهد';
+    packingTone = 'ok';
+  } else if (p.has('packing.view') || p.has('parcels.view')) {
+    packingVal = 'فقط می‌بیند';
+    packingTone = 'info';
+  }
+
+  let custVal = 'مخفی';
+  let custTone = 'muted';
+  if (hasPriv && (p.has('customers.edit') || p.has('crm.create'))) {
+    custVal = 'قابل مشاهده و ویرایش';
+    custTone = 'ok';
+  } else if (hasPriv && (p.has('customers.view') || p.has('crm.view'))) {
+    custVal = 'فقط مشاهده';
+    custTone = 'info';
+  }
+
+  let accVal = 'مخفی';
+  let accTone = 'muted';
+  if (hasPriv && (p.has('acc.del') || p.has('acc.unlock'))) {
+    accVal = 'دسترسی کامل مالی';
+    accTone = 'ok';
+  } else if (hasPriv && (p.has('accounting.edit') || p.has('acc.add') || p.has('acc.edit'))) {
+    accVal = 'مشاهده و ثبت هزینه';
+    accTone = 'ok';
+  } else if (hasPriv && (p.has('accounting.view') || p.has('analytics.view'))) {
+    accVal = 'فقط مشاهده';
+    accTone = 'info';
+  }
+
+  let callsScopeVal = 'فقط خودش';
+  let callsScopeTone = 'info';
+  if (hasPriv && p.has('crm.view_all')) {
+    callsScopeVal = 'همه';
+    callsScopeTone = 'ok';
+  }
+
+  let repVal = 'فقط صفحه امروز';
+  let repTone = 'muted';
+  if (p.has('tools.export') || p.has('acc.csv') || p.has('o.export') || p.has('crm.export_csv')) {
+    repVal = 'گزارش و خروجی دارد (بدون مدیریت کل)';
+    repTone = 'info';
+  } else if (p.has('analytics.view') || p.has('chat.use')) {
+    repVal = 'نمای کلی و چت تیمی';
+    repTone = 'info';
+  }
+
+  return [
+    { key: 'orders', label: 'سفارش‌ها', value: ordersVal, tone: ordersTone },
+    { key: 'packing', label: 'ارسال و بسته‌بندی', value: packingVal, tone: packingTone },
+    { key: 'customers', label: 'شماره مشتری', value: custVal, tone: custTone },
+    { key: 'calls_scope', label: 'تماس‌ها', value: callsScopeVal, tone: callsScopeTone },
+    { key: 'accounting', label: 'حسابداری و مالی', value: accVal, tone: accTone },
+    { key: 'reports', label: 'گزارش و مدیریت', value: repVal, tone: repTone },
+  ];
+}
+
+export async function saveMemberAccessToServer(store, payload, { fetchFn = globalThis.fetch, targetServerId = '' } = {}) {
+  try {
+    const me = sessionStore.getUser();
+    if (!sessionStore.isAuthenticated() || me?.role !== 'admin' || me?.sid) {
+      return { ok: false, reason: 'not_admin', message: 'فقط مدیر کل می‌تواند روی سرور ذخیره کند.' };
+    }
+    const email = String(payload?.email || '').trim().toLowerCase();
+    if (!targetServerId && !email) {
+      return { ok: false, reason: 'no_email', message: 'برای ذخیره روی سرور، ایمیل عضو باید ثبت باشد.' };
+    }
+    const apiBase = resolveServerApiBase(store);
+    const token = sessionStore.getToken();
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'EmperorLeatherApp',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    let srvId = String(targetServerId || '').trim();
+    if (!srvId) {
+      const listRes = await fetchFn(`${apiBase}/admin/users`, { headers });
+      const listText = await listRes.text();
+      const listJson = listText ? safeJsonParse(listText, null) : null;
+      if (!listRes.ok) {
+        return { ok: false, reason: 'error', message: listJson?.error || `HTTP ${listRes.status}` };
+      }
+      const acc = (listJson?.users || []).find((u) => String(u?.email || '').trim().toLowerCase() === email);
+      if (!acc) {
+        return { ok: false, reason: 'no_account', message: 'حساب سرور با این ایمیل پیدا نشد.' };
+      }
+      if (acc.role === 'admin') {
+        return { ok: true, skipped: true, message: 'این حساب مدیر کل است و محدودیتی ندارد.' };
+      }
+      srvId = acc.id;
+    }
+
+    const safeRole = normalizeBaseRole(payload?.role);
+    const patchBody = {
+      name: payload?.name,
+      title: payload?.title ?? '',
+      role: safeRole,
+      permissions: (Array.isArray(payload?.permissions) ? payload.permissions : []).filter((k) => k !== '*'),
+      sections: Array.isArray(payload?.sections) ? payload.sections : [],
+      roleKey: safeRole,
+    };
+
+    const res = await fetchFn(`${apiBase}/admin/users/${encodeURIComponent(srvId)}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify(patchBody),
+    });
+    const text = await res.text();
+    const json = text ? safeJsonParse(text, null) : null;
+    if (!res.ok) {
+      return { ok: false, reason: 'error', message: json?.error || `HTTP ${res.status}` };
+    }
+    return { ok: true, user: json?.user || null, message: SERVER_SAVED_TEXT };
+  } catch (err) {
+    return { ok: false, reason: 'error', message: err?.message || 'خطا در ارتباط با سرور.' };
+  }
+}
 
 function normalizeRoleKey(roleKey) {
   if (ROLE_PRESETS[roleKey]) return roleKey;
@@ -333,16 +559,6 @@ function countUserActiveSections(user) {
   }).length;
 }
 
-function inferRoleKeyFromSelection(permSet, hasPriv, fallbackRoleKey) {
-  const allKeys = PERM_SECTIONS.flatMap((s) => s.items.map((i) => i.key));
-  if (hasPriv && allKeys.every((k) => permSet.has(k))) return 'admin';
-  if (hasPriv && permSet.has('accounting.edit')) return 'accountant';
-  if (permSet.has('orders.edit') || permSet.has('o.edit') || permSet.has('crm.create')) return 'operator';
-  if (permSet.has('w.pack') || permSet.has('packing.update')) return 'packer';
-  if (permSet.size === 0) return 'viewer';
-  return normalizeRoleKey(fallbackRoleKey);
-}
-
 function buildSectionsFromPerms(permSet, hasPriv) {
   const secSet = new Set(['v2']);
   let hasWrite = false;
@@ -362,32 +578,69 @@ function buildSectionsFromPerms(permSet, hasPriv) {
  * پنجره ویرایش دسترسی یک عضو (دقیقاً مطابق الگوی تمیز فایل مرجع)
  * ============================================================================ */
 
-function openUserPermsModal(ctx, user) {
+export function openMemberAccessEditor(ctx, targetUser, { serverUser = null, onSaved = null } = {}) {
   const state = ctx.store.getState();
-  if (isSameOperatorUser(user, state)) {
-    showToast('برای امنیت، تغییر دسترسی حساب فعلی خودتان امکان‌پذیر نیست.', 'bad');
-    return;
+  const roleState = ctx.store.getRoleState?.() || ctx.role;
+  if (!canOpenMemberAccessEditor(roleState)) {
+    showToast('برای تغییر دسترسی اعضا، مجوز مدیریت اعضا (users.manage) لازم است.', 'bad');
+    return false;
   }
 
-  let draftName = user.name || '';
-  let draftJob = getUserJobLabel(user);
-  let draftEmail = user.email || '';
-  let draftActive = user.active !== false;
+  // پیدا کردن عضو محلی و/یا حساب سرور متناظر
+  const localUsers = Array.isArray(state.users) ? state.users : [];
+  const targetEmailNorm = cleanText(targetUser?.email || serverUser?.email || '', 120).toLowerCase();
+  const matchedLocal =
+    localUsers.find((u) => targetUser?.id && u.id === targetUser.id) ||
+    (serverUser?.id ? localUsers.find((u) => u.serverUserId === serverUser.id) : null) ||
+    (targetEmailNorm ? localUsers.find((u) => cleanText(u?.email || '', 120).toLowerCase() === targetEmailNorm) : null) ||
+    null;
+  const user = matchedLocal || targetUser || serverUser;
+  if (!user) return false;
+
+  if (isSameOperatorUser(user, state) || (serverUser && isSameOperatorUser(serverUser, state))) {
+    showToast('برای امنیت، تغییر دسترسی حساب فعلی خودتان امکان‌پذیر نیست.', 'bad');
+    return false;
+  }
+
+  const effectiveSrvId = serverUser?.id || matchedLocal?.serverUserId || '';
+  const initialStatus = serverUser?.status || (user.active === false ? 'disabled' : 'active');
+  const initialBaseRole = normalizeBaseRole(serverUser?.role || user.roleKey || user.role);
+
+  let draftName = serverUser?.name || user.name || '';
+  let draftJob = serverUser?.title || getUserJobLabel(user);
+  let draftEmail = serverUser?.email || user.email || '';
+  let draftActive = serverUser ? serverUser.status === 'active' : user.active !== false;
+  let draftBaseRole = initialBaseRole;
+  let pendingBaseRole = '';
   let draftPriv = Boolean(
     user.canViewPrivate ||
       (Array.isArray(user.sections) && user.sections.includes('priv')) ||
-      normalizeRoleKey(user.roleKey) === 'admin'
+      (Array.isArray(serverUser?.perms?.sections) && serverUser.perms.sections.includes('priv')) ||
+      initialBaseRole === 'accountant' ||
+      initialBaseRole === 'staff'
   );
-  let draftPerms = getUserEffectivePerms(user);
+  // اگر از حساب سرور آمده و مجوز صریح داشت، همان را مبنا بگیر
+  const serverPermKeys = Array.isArray(serverUser?.perms?.keys) ? serverUser.perms.keys : null;
+  let draftPerms = serverPermKeys && serverPermKeys.length
+    ? new Set(serverPermKeys.filter((k) => k !== '*'))
+    : matchedLocal
+      ? getUserEffectivePerms(matchedLocal)
+      : getBaseRoleDefaults(initialBaseRole).permissions;
+  if (user.roleKey === 'admin' && !serverPermKeys) {
+    draftPerms = getBaseRoleDefaults(initialBaseRole).permissions;
+  }
+
   let searchQuery = '';
   let deleteArmed = false;
   let saveArmed = false;
+  let isSaving = false;
   const openDetails = new Set();
 
-  const otherUsers = (state.users || []).filter((u) => u.id !== user.id);
+  const otherUsers = localUsers.filter((u) => !matchedLocal || u.id !== matchedLocal.id);
+  const canDeleteLocal = Boolean(matchedLocal);
 
   openDialog({
-    title: `دسترسی ${user.email || user.name}`,
+    title: `تنظیم دسترسی: ${draftName || draftEmail || 'عضو'}`,
     html: '<div id="perm-editor-root" class="perm-editor"></div>',
     onMount(body, close) {
       const dialog = document.getElementById('app-dialog');
@@ -404,30 +657,97 @@ function openUserPermsModal(ctx, user) {
             ? sec.items.filter(
                 (it) =>
                   it.label.toLowerCase().includes(q) ||
-                  sec.title.toLowerCase().includes(q)
+                  sec.title.toLowerCase().includes(q) ||
+                  (it.helper && it.helper.toLowerCase().includes(q))
               )
             : sec.items;
           const secMatches = !q || sec.title.toLowerCase().includes(q) || matchingItems.length > 0;
           return { sec, matchingItems, secMatches };
         }).filter((entry) => entry.secMatches);
 
+        const statusBadge = getMemberStatusBadge(
+          serverUser ? (draftActive ? (initialStatus === 'invited' ? 'invited' : 'active') : initialStatus === 'blocked' ? 'blocked' : 'disabled') : '',
+          draftActive
+        );
+        const summaryRows = buildMemberAccessSummary({ perms: draftPerms, canViewPrivate: draftPriv });
+
         editorRoot.innerHTML = `
           <div class="perm-ed-scroll">
-            <!-- نام، شغل و ایمیل -->
-            <div class="perm-ed-identity">
-              <div class="field">
-                <label for="up-name">نام عضو</label>
-                <input class="input" id="up-name" value="${esc(draftName)}" placeholder="مثلاً علی" />
+            <!-- ۱. مشخصات اصلی، وضعیت، نام تلفنچی و عنوان شغلی -->
+            <section class="ua-section-card" aria-label="مشخصات عضو">
+              <div class="ua-head-row">
+                <div class="ua-head-identity">
+                  <strong>${esc(draftName || draftEmail || 'عضو بدون نام')}</strong>
+                  ${draftEmail ? `<span class="small muted ltr">${esc(draftEmail)}</span>` : '<span class="small muted">بدون ایمیل سرور</span>'}
+                </div>
+                <span class="pill ${statusBadge.cls}">${esc(statusBadge.label)}</span>
               </div>
-              <div class="field">
-                <label for="up-job">شغل یا سمت</label>
-                <input class="input" id="up-job" value="${esc(draftJob)}" placeholder="مثلاً اپراتور فروش" />
+
+              <div class="perm-ed-identity">
+                <div class="field">
+                  <label for="up-name">نام در تلفنچی (اپراتور)</label>
+                  <input class="input" id="up-name" value="${esc(draftName)}" placeholder="مثلاً علی" />
+                  <p class="ua-field-helper">${esc(OPERATOR_NAME_HELPER_TEXT)}</p>
+                </div>
+                <div class="field">
+                  <label for="up-job">عنوان شغلی (اختیاری)</label>
+                  <input class="input" id="up-job" value="${esc(draftJob)}" placeholder="مثلاً مسئول بسته‌بندی" />
+                  <p class="ua-field-helper">${esc(JOB_TITLE_HELPER_TEXT)}</p>
+                </div>
+                <div class="field">
+                  <label for="up-email">ایمیل حساب</label>
+                  <input class="input ltr" id="up-email" value="${esc(draftEmail)}" placeholder="staff@domain.ir" ${serverUser ? 'readonly' : ''} />
+                </div>
               </div>
-              <div class="field">
-                <label for="up-email">ایمیل (اختیاری)</label>
-                <input class="input ltr" id="up-email" value="${esc(draftEmail)}" placeholder="staff@domain.ir" />
+
+              ${
+                !serverUser
+                  ? `<label class="tool-toggle">
+                      <span>وضعیت حساب این عضو (${draftActive ? 'فعال' : 'غیرفعال'})</span>
+                      <input type="checkbox" id="up-active-chk" ${draftActive ? 'checked' : ''} />
+                    </label>`
+                  : `<p class="ua-field-helper">تغییر وضعیت فعال/غیرفعال/مسدود حساب سرور از کارت همین عضو انجام می‌شود.</p>`
+              }
+            </section>
+
+            <!-- ۲. نقش پایه (الگو) — فقط ۳ نقش بدون مدیر -->
+            <section class="ua-section-card" aria-label="نقش پایه">
+              <h3 class="ua-section-title">نقش پایه</h3>
+              <p class="ua-field-helper">${esc(BASE_ROLE_HELPER_TEXT)}</p>
+              <div class="ua-base-role-grid" role="radiogroup" aria-label="انتخاب نقش پایه">
+                ${BASE_ROLES.map((br) => {
+                  const isSelected = draftBaseRole === br.id;
+                  const isPending = pendingBaseRole === br.id;
+                  return `
+                    <button
+                      type="button"
+                      class="ua-role-card ${isSelected ? 'is-selected' : ''} ${isPending ? 'is-pending' : ''}"
+                      data-base-role="${esc(br.id)}"
+                      role="radio"
+                      aria-checked="${isSelected ? 'true' : 'false'}"
+                    >
+                      <span class="ua-role-card-head">
+                        <span aria-hidden="true">${br.icon}</span>
+                        <strong>${esc(br.label)}</strong>
+                      </span>
+                      <span class="ua-role-card-desc">${esc(br.desc)}</span>
+                    </button>`;
+                }).join('')}
               </div>
-            </div>
+              ${
+                pendingBaseRole
+                  ? `<div class="ua-role-confirm" role="alert">
+                       <span>${esc(BASE_ROLE_CONFIRM_TEXT)}</span>
+                       <div class="ua-role-confirm-btns">
+                         <button type="button" class="btn btn-sm btn-primary" id="ua-role-confirm-yes">بله، عوض شود</button>
+                         <button type="button" class="btn btn-sm" id="ua-role-confirm-no">انصراف</button>
+                       </div>
+                     </div>`
+                  : ''
+              }
+            </section>
+
+            <!-- ۳. تیک‌های دقیق دسترسی -->
             <div class="perm-summary-strip" aria-live="polite">
               <span class="pill pill-gold">✅ ${faNumber(draftPerms.size)} دسترسی فعال</span>
               <span class="small muted">${draftPriv ? '🔒 همراه با اطلاعات خصوصی' : '🌐 فقط بخش‌های عمومی'}</span>
@@ -474,12 +794,6 @@ function openUserPermsModal(ctx, user) {
               ></button>
             </div>
 
-            <!-- وضعیت فعال/غیرفعال -->
-            <label class="tool-toggle">
-              <span>وضعیت حساب این عضو (${draftActive ? 'فعال' : 'غیرفعال'})</span>
-              <input type="checkbox" id="up-active-chk" ${draftActive ? 'checked' : ''} />
-            </label>
-
             <!-- جستجوی دسترسی -->
             <div class="perm-search-wrap">
               <input
@@ -487,11 +801,11 @@ function openUserPermsModal(ctx, user) {
                 class="input"
                 id="up-search"
                 value="${esc(searchQuery)}"
-                placeholder="🔍 جستجوی دسترسی (مثلاً چاپ، حذف، پیامک)..."
+                placeholder="🔍 جستجوی دسترسی (مثلاً چاپ، حذف، پیامک، تماس)..."
               />
             </div>
 
-            <!-- کارت‌های هر بخش با ۴ سطح انتخابی -->
+            <!-- کارت‌های هر بخش با تیک‌های دقیق و دکمه‌های «همه / هیچ» -->
             <div class="perm-sec-list">
               ${
                 filteredSections.length
@@ -507,7 +821,7 @@ function openUserPermsModal(ctx, user) {
                             : sec.simple && level === 1
                               ? 'دسترسی دارد'
                               : LEVEL_META[level]?.status || 'بدون دسترسی';
-                        const isDetailOpen = Boolean(q) || openDetails.has(sec.id);
+                        const isDetailOpen = Boolean(q) || openDetails.has(sec.id) || sec.id === 'crm';
 
                         return `
                         <section class="perm-sec-card ${level !== 0 ? 'is-active' : ''} ${lockedByPriv ? 'is-locked' : ''}" data-perm-sec="${esc(sec.id)}">
@@ -556,8 +870,11 @@ function openUserPermsModal(ctx, user) {
                                       .map((it) => {
                                         const checked = !lockedByPriv && draftPerms.has(it.key);
                                         return `
-                                          <label class="tool-toggle perm-item-toggle">
-                                            <span>${esc(it.label)}</span>
+                                          <label class="tool-toggle perm-item-toggle ${it.helper ? 'has-helper' : ''}">
+                                            <span class="perm-item-copy">
+                                              <span>${esc(it.label)}</span>
+                                              ${it.helper ? `<small class="ua-item-helper">${esc(it.helper)}</small>` : ''}
+                                            </span>
                                             <span class="perm-switch-wrap">
                                               <input
                                                 type="checkbox"
@@ -581,21 +898,41 @@ function openUserPermsModal(ctx, user) {
                   : '<p class="muted small text-center">موردی با این عبارت پیدا نشد.</p>'
               }
             </div>
+
+            <!-- ۴. خلاصه‌ی ساده پایین صفحه -->
+            <section class="ua-summary-card" aria-live="polite" aria-label="این عضو چه می‌بیند">
+              <h3 class="ua-section-title">این عضو چه می‌بیند</h3>
+              <div class="ua-summary-list">
+                ${summaryRows
+                  .map(
+                    (row) => `
+                      <div class="ua-summary-row" data-summary-key="${esc(row.key)}">
+                        <span class="ua-summary-label">${esc(row.label)}</span>
+                        <span class="pill pill-${esc(row.tone)}">${esc(row.value)}</span>
+                      </div>`
+                  )
+                  .join('')}
+              </div>
+            </section>
           </div>
 
           ${
             saveArmed
               ? `<div class="perm-confirm-bar" role="alert">
-                   <span>آیا از ذخیره <strong>${faNumber(draftPerms.size)} دسترسی فعال</strong> برای «${esc(cleanText(draftName, 60) || user.name)}» مطمئن هستید؟</span>
+                   <span>آیا از ذخیره <strong>${faNumber(draftPerms.size)} دسترسی فعال</strong> برای «${esc(cleanText(draftName, 60) || draftEmail)}» مطمئن هستید؟</span>
                  </div>`
               : ''
           }
 
-          <!-- نوار ثابت پایین: ذخیره، انصراف، حذف عضو -->
-          <div class="perm-ed-footer">
-            <button type="button" class="btn btn-primary btn-lg-eq" id="up-save">${saveArmed ? 'تأیید و ذخیره' : 'ذخیره'}</button>
-            <button type="button" class="btn btn-lg-eq" id="up-cancel">${saveArmed ? 'بازگشت' : 'انصراف'}</button>
-            <button type="button" class="btn btn-danger btn-lg-eq" id="up-delete">${deleteArmed ? 'تأیید حذف؟' : 'حذف عضو'}</button>
+          <!-- ۵. نوار ثابت پایین: یک دکمه‌ی ذخیره، انصراف، حذف عضو محلی -->
+          <div class="perm-ed-footer ${canDeleteLocal ? '' : 'is-two-col'}">
+            <button type="button" class="btn btn-primary btn-lg-eq" id="up-save" ${isSaving ? 'disabled' : ''}>${isSaving ? 'در حال ذخیره...' : saveArmed ? 'تأیید و ذخیره' : 'ذخیره'}</button>
+            <button type="button" class="btn btn-lg-eq" id="up-cancel" ${isSaving ? 'disabled' : ''}>${saveArmed ? 'بازگشت' : 'انصراف'}</button>
+            ${
+              canDeleteLocal
+                ? `<button type="button" class="btn btn-danger btn-lg-eq" id="up-delete" ${isSaving ? 'disabled' : ''}>${deleteArmed ? 'تأیید حذف؟' : 'حذف عضو'}</button>`
+                : ''
+            }
           </div>
         `;
 
@@ -611,6 +948,39 @@ function openUserPermsModal(ctx, user) {
         });
         editorRoot.querySelector('#up-active-chk')?.addEventListener('change', (e) => {
           draftActive = e.target.checked;
+          renderEditor();
+        });
+
+        // انتخاب نقش پایه با تأیید درون‌صفحه‌ای
+        editorRoot.querySelectorAll('[data-base-role]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const nextRole = normalizeBaseRole(btn.dataset.baseRole);
+            if (nextRole === draftBaseRole) {
+              pendingBaseRole = '';
+              renderEditor();
+              return;
+            }
+            pendingBaseRole = nextRole;
+            saveArmed = false;
+            deleteArmed = false;
+            renderEditor();
+          });
+        });
+
+        editorRoot.querySelector('#ua-role-confirm-yes')?.addEventListener('click', () => {
+          if (!pendingBaseRole) return;
+          const defaults = getBaseRoleDefaults(pendingBaseRole);
+          draftBaseRole = defaults.baseRole;
+          draftPriv = defaults.canViewPrivate;
+          draftPerms = defaults.permissions;
+          pendingBaseRole = '';
+          renderEditor();
+          const label = BASE_ROLES.find((r) => r.id === draftBaseRole)?.label || draftBaseRole;
+          showToast(`تیک‌ها بر اساس نقش «${label}» تنظیم شد.`, 'ok');
+        });
+
+        editorRoot.querySelector('#ua-role-confirm-no')?.addEventListener('click', () => {
+          pendingBaseRole = '';
           renderEditor();
         });
 
@@ -632,13 +1002,17 @@ function openUserPermsModal(ctx, user) {
             const preset = QUICK_PRESETS.find((p) => p.id === btn.dataset.presetId);
             if (!preset) return;
             draftPriv = preset.priv;
+            draftBaseRole = normalizeBaseRole(preset.roleKey);
             draftPerms = new Set();
             for (const sec of PERM_SECTIONS) {
               const lv = preset.levels[sec.id] || 0;
               setSectionLevel(sec, draftPerms, lv);
             }
+            draftPerms.delete('crm.view_all');
             if (draftPriv) draftPerms.add('priv.view');
+            pendingBaseRole = '';
             deleteArmed = false;
+            saveArmed = false;
             renderEditor();
             showToast(`الگوی «${preset.label}» اعمال شد.`, 'ok');
           });
@@ -652,11 +1026,14 @@ function openUserPermsModal(ctx, user) {
           if (!srcUser) return;
           draftPriv = Boolean(
             srcUser.canViewPrivate ||
-              (Array.isArray(srcUser.sections) && srcUser.sections.includes('priv')) ||
-              normalizeRoleKey(srcUser.roleKey) === 'admin'
+              (Array.isArray(srcUser.sections) && srcUser.sections.includes('priv'))
           );
           draftPerms = getUserEffectivePerms(srcUser);
+          draftPerms.delete('*');
+          draftBaseRole = normalizeBaseRole(srcUser.roleKey);
+          pendingBaseRole = '';
           deleteArmed = false;
+          saveArmed = false;
           renderEditor();
           showToast(`دسترسی‌های ${srcUser.name} کپی شد.`, 'ok');
         });
@@ -673,6 +1050,7 @@ function openUserPermsModal(ctx, user) {
             }
           }
           deleteArmed = false;
+          saveArmed = false;
           renderEditor();
         });
 
@@ -754,6 +1132,7 @@ function openUserPermsModal(ctx, user) {
         });
 
         editorRoot.querySelector('#up-delete')?.addEventListener('click', () => {
+          if (!matchedLocal) return;
           if (!deleteArmed) {
             deleteArmed = true;
             saveArmed = false;
@@ -761,14 +1140,15 @@ function openUserPermsModal(ctx, user) {
             return;
           }
           ctx.store.update((s) => {
-            s.users = (s.users || []).filter((x) => x.id !== user.id);
-          }, `حذف عضو تیم: ${user.name}`);
+            s.users = (s.users || []).filter((x) => x.id !== matchedLocal.id);
+          }, `حذف عضو تیم: ${matchedLocal.name}`);
           getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
           close();
           showToast('عضو از فهرست حذف شد.', 'ok');
         });
 
-        editorRoot.querySelector('#up-save')?.addEventListener('click', () => {
+        editorRoot.querySelector('#up-save')?.addEventListener('click', async () => {
+          if (isSaving) return;
           const checkName = validateMemberName(draftName);
           if (!checkName.ok) {
             showToast(checkName.error, 'bad');
@@ -781,11 +1161,14 @@ function openUserPermsModal(ctx, user) {
             renderEditor();
             return;
           }
+
           const finalName = checkName.value;
-          const finalJob = cleanText(draftJob, 60) || getUserJobLabel(user);
+          const finalJob = cleanText(draftJob, 60);
           const finalEmail = cleanText(draftEmail, 120).toLowerCase();
+          const finalRole = normalizeBaseRole(draftBaseRole);
 
           const finalPermSet = new Set(draftPerms);
+          finalPermSet.delete('*');
           if (!draftPriv) {
             finalPermSet.delete('priv.view');
             for (const sec of PERM_SECTIONS) {
@@ -795,35 +1178,66 @@ function openUserPermsModal(ctx, user) {
             finalPermSet.add('priv.view');
           }
 
-          const finalRoleKey = inferRoleKeyFromSelection(finalPermSet, draftPriv, user.roleKey);
           const finalSections = buildSectionsFromPerms(finalPermSet, draftPriv);
-          const finalPerms = finalRoleKey === 'admin' ? ['*'] : Array.from(finalPermSet);
+          const finalPerms = Array.from(finalPermSet);
 
-          ctx.store.update((s) => {
-            const target = (s.users || []).find((x) => x.id === user.id);
-            if (!target) return;
-            target.name = finalName;
-            target.job = finalJob;
-            target.email = finalEmail;
-            target.active = draftActive;
-            target.roleKey = finalRoleKey;
-            target.canViewPrivate = draftPriv;
-            target.sections = finalSections;
-            target.permissions = finalPerms;
-          }, `ذخیره دسترسی‌های ${finalName}`);
-          getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
+          // ۱. ذخیره محلی در صورت وجود عضو محلی
+          if (matchedLocal) {
+            ctx.store.update((s) => {
+              const target = (s.users || []).find((x) => x.id === matchedLocal.id);
+              if (!target) return;
+              target.name = finalName;
+              target.job = finalJob;
+              target.email = finalEmail;
+              target.active = draftActive;
+              target.roleKey = finalRole;
+              target.canViewPrivate = draftPriv;
+              target.sections = finalSections;
+              target.permissions = finalPerms;
+            }, `ذخیره دسترسی‌های ${finalName}`);
+            getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
+          }
 
-          close();
-          showToast('دسترسی‌ها ذخیره شد؛ در حال اعمال روی حساب سرور…', 'ok');
+          // ۲. ذخیره واقعی روی سرور و نمایش پیام بر اساس پاسخ واقعی
           if (sessionStore.isAuthenticated()) {
-            const saved = (ctx.store.getState().users || []).find((x) => x.id === user.id);
-            pushAccountPermissions(ctx.store, saved).then((r) => {
-              if (r.ok) showToast(r.skipped ? 'این حساب مدیر است و محدودیتی ندارد.' : 'دسترسی دقیق روی سرور اعمال شد؛ همکار با ورود بعدی آن را می‌بیند.', 'ok');
-              else if (r.reason === 'no_email') showToast('برای اعمال روی سرور، ایمیل همکار باید ثبت باشد.', 'warn');
-              else if (r.reason === 'no_account') showToast('حساب سرور با این ایمیل پیدا نشد؛ ابتدا در «اعضا و دسترسی‌ها» حساب سرور بسازید.', 'warn');
-              else if (r.reason === 'admin_preset_needs_server_role') showToast('برای مدیر کل، نقش را در سرور روی «مدیر» بگذارید.', 'warn');
-              else showToast('اعمال روی سرور انجام نشد؛ اتصال را بررسی کنید.', 'bad');
-            });
+            isSaving = true;
+            renderEditor();
+            const r = await saveMemberAccessToServer(
+              ctx.store,
+              {
+                name: finalName,
+                title: finalJob,
+                email: finalEmail,
+                role: finalRole,
+                permissions: finalPerms,
+                sections: finalSections,
+                roleKey: finalRole,
+              },
+              { targetServerId: effectiveSrvId }
+            );
+            isSaving = false;
+            if (r.ok) {
+              if (matchedLocal && r.user?.id && !matchedLocal.serverUserId) {
+                ctx.store.update((s) => {
+                  const target = (s.users || []).find((x) => x.id === matchedLocal.id);
+                  if (target) target.serverUserId = r.user.id;
+                }, `اتصال شناسه سرور: ${finalName}`);
+              }
+              close();
+              showToast(r.skipped ? r.message : SERVER_SAVED_TEXT, 'ok');
+              if (typeof onSaved === 'function') await onSaved(r);
+            } else if (r.reason === 'no_email' || r.reason === 'no_account') {
+              close();
+              showToast(r.message, 'warn');
+            } else {
+              saveArmed = false;
+              renderEditor();
+              showToast(r.message || 'ذخیره روی سرور انجام نشد؛ فقط تغییرات محلی ثبت شد.', 'bad');
+            }
+          } else {
+            close();
+            showToast('دسترسی‌ها در این دستگاه ذخیره شد.', 'ok');
+            if (typeof onSaved === 'function') await onSaved({ ok: true, localOnly: true });
           }
         });
       };
@@ -831,6 +1245,7 @@ function openUserPermsModal(ctx, user) {
       renderEditor();
     },
   });
+  return true;
 }
 
 /* ============================================================================
@@ -1097,7 +1512,7 @@ export async function renderToolsView(root, ctx) {
                     </div>
 
                     ${
-                      isAdmin && !isSelf
+                      canOpenMemberAccessEditor(role) && !isSelf
                         ? `<button type="button" class="btn btn-gold btn-lg-eq member-edit-btn" data-usr-perms="${esc(u.id)}">ویرایش دسترسی ‹</button>`
                         : ''
                     }
@@ -1419,12 +1834,32 @@ export async function renderToolsView(root, ctx) {
           ${(() => {
             const android = typeof window !== 'undefined' ? window.EmperorAndroid : null;
             if (!android || typeof android.startCallMonitor !== 'function') return '';
-            const enabled = Boolean(android.isCallMonitorEnabled?.() || android.isCallMonitorRunning?.());
-            const hasOverlay = Boolean(android.canDrawOverlays?.());
+            let permStatus = null;
+            if (typeof android.permissionStatus === 'function') {
+              try {
+                const raw = android.permissionStatus();
+                permStatus = typeof raw === 'string' ? JSON.parse(raw || '{}') : raw;
+              } catch {
+                permStatus = null;
+              }
+            }
+            const enabled = Boolean(
+              permStatus?.monitor ?? (android.isCallMonitorEnabled?.() || android.isCallMonitorRunning?.())
+            );
+            const hasNotifPerm = Boolean(permStatus?.notifications);
+            const hasOverlay = Boolean(permStatus?.overlay ?? android.canDrawOverlays?.());
             const portSipOn = Boolean(android.isPortSipFallbackEnabled?.());
             const hasNotifAccess = Boolean(android.hasNotificationListenerPermission?.());
-            const ignoringBattery = Boolean(android.isIgnoringBatteryOptimizations?.());
+            const ignoringBattery = Boolean(
+              permStatus?.battery ?? android.isIgnoringBatteryOptimizations?.()
+            );
             const lastErr = String(android.getCallMonitorError?.() || '').trim();
+            const statusItems = [
+              { label: 'اعلان‌ها', ok: hasNotifPerm },
+              { label: 'نمایش روی برنامه‌ها', ok: hasOverlay },
+              { label: 'باتری (بدون محدودیت)', ok: ignoringBattery },
+              { label: 'پایش تماس زنده', ok: enabled },
+            ];
             return `
               <div class="order-card mb-2 live-android-card" id="android-live-card">
                 <div class="order-card-top">
@@ -1437,18 +1872,30 @@ export async function renderToolsView(root, ctx) {
                     <input type="checkbox" id="android-live-toggle" ${enabled ? 'checked' : ''} />
                   </label>
                 </div>
+                <div class="live-android-checklist" id="android-perm-checklist">
+                  ${statusItems
+                    .map(
+                      (item) => `
+                        <div class="live-android-check-item ${item.ok ? 'is-ok' : ''}">
+                          <span aria-hidden="true">${item.ok ? '✅' : '⬜'}</span>
+                          <span>${esc(item.label)}</span>
+                        </div>
+                      `
+                    )
+                    .join('')}
+                </div>
+                <div class="live-android-row">
+                  <button type="button" class="btn btn-gold btn-sm live-android-btn" id="android-wizard-restart-btn">راه‌اندازی دوباره</button>
+                  ${
+                    !hasOverlay
+                      ? `<button type="button" class="btn btn-sm live-android-btn" id="android-overlay-btn">مجوز نمایش روی برنامه‌ها</button>`
+                      : ''
+                  }
+                </div>
                 ${
                   lastErr
                     ? `<div class="live-android-warn">${esc(lastErr)}</div>`
                     : ''
-                }
-                ${
-                  !hasOverlay
-                    ? `<div class="live-android-row">
-                         <span class="small muted">برای نمایش حباب روی برنامه‌های دیگر، مجوز لازم است. در غیر این صورت اعلان فوری (heads-up) نمایش داده می‌شود.</span>
-                         <button type="button" class="btn btn-gold btn-sm live-android-btn" id="android-overlay-btn">اعطای مجوز نمایش روی برنامه‌ها</button>
-                       </div>`
-                    : `<div class="small ok-text">✔ مجوز نمایش روی برنامه‌ها فعال است.</div>`
                 }
                 <div class="live-android-sep"></div>
                 <div class="order-card-top">
@@ -1632,7 +2079,14 @@ export async function renderToolsView(root, ctx) {
     if (srvUsersSlot || srvAuditSlot) {
       import('./serverUsersPanel.js')
         .then((m) => {
-          if (srvUsersSlot) m.mountServerUsersSection({ container: srvUsersSlot, ctx });
+          if (srvUsersSlot) {
+            m.mountServerUsersSection({
+              container: srvUsersSlot,
+              ctx,
+              openAccessEditor: (srvUser, opts) =>
+                openMemberAccessEditor(ctx, srvUser, { serverUser: srvUser, ...(opts || {}) }),
+            });
+          }
           if (srvAuditSlot) m.mountServerAuditSection({ container: srvAuditSlot, ctx });
         })
         .catch(() => {});
@@ -1677,6 +2131,7 @@ export async function renderToolsView(root, ctx) {
             <label for="uf-role">الگوی اولیه دسترسی</label>
             <select class="select" id="uf-role">
               ${Object.entries(ROLE_PRESETS)
+                .filter(([k]) => k !== 'admin')
                 .map(([k, p]) => `<option value="${esc(k)}">${esc(p.label)}</option>`)
                 .join('')}
             </select>
@@ -1732,18 +2187,18 @@ export async function renderToolsView(root, ctx) {
           getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
           close();
           showToast('عضو جدید اضافه شد.', 'ok');
-          openUserPermsModal(ctx, newUser);
+          openMemberAccessEditor(ctx, newUser);
         });
       },
     });
   });
 
-  // باز کردن صفحه ویرایش دسترسی یک عضو
+  // باز کردن صفحه یکپارچه ویرایش دسترسی یک عضو
   root.querySelectorAll('[data-usr-perms]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (!isAdmin) return;
+      if (!canOpenMemberAccessEditor(role)) return;
       const u = (state.users || []).find((x) => x.id === btn.dataset.usrPerms);
-      if (u) openUserPermsModal(ctx, u);
+      if (u) openMemberAccessEditor(ctx, u);
     });
   });
 
@@ -1901,6 +2356,27 @@ export async function renderToolsView(root, ctx) {
       openToolCards.add('carriers');
       renderToolsView(root, ctx);
     });
+    root.querySelector('#android-wizard-restart-btn')?.addEventListener('click', () => {
+      import('../ui/androidSetupWizard.js')
+        .then((m) =>
+          m.openAndroidSetupWizard(
+            {
+              ...ctx,
+              actions: {
+                ...ctx.actions,
+                onAndroidWizardUpdate: () => {
+                  openToolCards.add('carriers');
+                  renderToolsView(root, ctx);
+                },
+              },
+            },
+            { force: true }
+          )
+        )
+        .catch(() => {
+          showToast('باز کردن راهنمای مجوزها انجام نشد.', 'bad');
+        });
+    });
     root.querySelector('#android-overlay-btn')?.addEventListener('click', () => {
       androidBridge.requestOverlayPermission?.();
     });
@@ -1915,7 +2391,11 @@ export async function renderToolsView(root, ctx) {
       androidBridge.requestNotificationListenerPermission?.();
     });
     root.querySelector('#android-battery-btn')?.addEventListener('click', () => {
-      androidBridge.openBatteryOptimizationSettings?.();
+      if (typeof androidBridge.requestBatteryExemption === 'function') {
+        androidBridge.requestBatteryExemption();
+      } else {
+        androidBridge.openBatteryOptimizationSettings?.();
+      }
     });
   }
 
