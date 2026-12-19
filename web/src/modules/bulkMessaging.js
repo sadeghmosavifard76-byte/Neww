@@ -107,7 +107,7 @@ export function buildRecipientPool(segment, stateOverride = null) {
     activeOrders
       .filter((o) => o.status === 'pending' || o.status === 'packing')
       .forEach(addEntry);
-  } else if (segment === 'vip') {
+  } else if (segment === 'vip' || segment === 'club_top' || segment === 'tier_none') {
     const ordersByPhone = new Map();
     for (const o of activeOrders) {
       const p = toCanonicalPhone(o.phone);
@@ -118,7 +118,9 @@ export function buildRecipientPool(segment, stateOverride = null) {
     activeCustomers.forEach((c) => {
       const p = toCanonicalPhone(c.phone);
       const tierInfo = calculateCustomerTier(ordersByPhone.get(p) || []);
-      if (tierInfo.tier === 'Gold' || tierInfo.tier === 'Pro') addEntry(c);
+      if (segment === 'vip' && tierInfo.tier === 'VIP') addEntry(c);
+      else if (segment === 'club_top' && (tierInfo.tier === 'Gold' || tierInfo.tier === 'Pro')) addEntry(c);
+      else if (segment === 'tier_none' && tierInfo.tier === 'none') addEntry(c);
     });
   } else if (segment === 'birthdays') {
     activeCustomers.forEach((c) => {
@@ -362,7 +364,9 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
               <option value="all" ${segment === 'all' ? 'selected' : ''}>همه مشتریان و خریداران فعال</option>
               <option value="lapsed_buyer" ${segment === 'lapsed_buyer' ? 'selected' : ''}>خریداران قدیمی (≥ ۲ خرید و مدت طولانی نیامده)</option>
               <option value="unshipped" ${segment === 'unshipped' ? 'selected' : ''}>سفارش‌های ارسال‌نشده</option>
-              <option value="vip" ${segment === 'vip' ? 'selected' : ''}>اعضای سطح Gold و Pro باشگاه (۵۰+ امتیاز)</option>
+              <option value="club_top" ${segment === 'club_top' ? 'selected' : ''}>اعضای سطح Gold و Pro باشگاه (۵۰+ امتیاز)</option>
+              <option value="vip" ${segment === 'vip' ? 'selected' : ''}>اعضای سطح VIP باشگاه (۲۵ تا ۴۹ امتیاز)</option>
+              <option value="tier_none" ${segment === 'tier_none' ? 'selected' : ''}>مشتریان بدون سطح (۰ تا ۲۴ امتیاز)</option>
               <option value="birthdays" ${segment === 'birthdays' ? 'selected' : ''}>متولدین ۱۴ روز آینده</option>
             </select>
           </label>

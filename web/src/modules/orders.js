@@ -1017,7 +1017,7 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carrier
             <div class="oc-cust-name-row">
               ${o.flagged ? '<span class="u-star-mark" aria-label="نشان‌شده">★</span>' : ''}
               <strong class="oc-cust-name">${esc(o.customerName)}</strong>
-              ${tierInfo && tierInfo.tier !== 'VIP' ? renderTierBadgeButton(tierInfo, { compact: true, showPoints: false, customerName: o.customerName }) : ''}
+              ${tierInfo && tierInfo.tier !== 'none' ? renderTierBadgeButton(tierInfo, { compact: true, showPoints: false, customerName: o.customerName }) : ''}
             </div>
             ${subMetaParts.length ? `<div class="oc-cust-sub">${subMetaParts.join(' · ')}</div>` : ''}
           </div>

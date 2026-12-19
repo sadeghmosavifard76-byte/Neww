@@ -197,6 +197,7 @@ const PERM_SECTIONS = Object.freeze([
       { key: 'crm.view', label: 'مشاهده صف تماس و پیگیری‌ها', level: 1 },
       { key: 'chat.use', label: 'استفاده از چت تیمی و پشتیبانی', level: 1 },
       { key: 'crm.create', label: 'ثبت گزارش تماس و یادآوری', level: 3 },
+      { key: 'crm.view_all', label: 'دیدن تماس و گزارش همه‌ی همکاران (بدون این، فقط مال خودش)', level: 4 },
     ],
   },
 ]);

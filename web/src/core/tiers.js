@@ -7,7 +7,8 @@
  * فرمول نهایی:
  * - هر خرید (سفارش ثبت‌شده و غیرلغوشده) = ۵ امتیاز
  * - هر ۱,۰۰۰,۰۰۰ تومان مبلغ خرید = ۱ امتیاز (با Math.floor)
- * - ۰ تا ۴۹ امتیاز = VIP (ستاره نقره‌ای)
+ * - ۰ تا ۲۴ امتیاز = بدون سطح (none - مشتری عادی)
+ * - ۲۵ تا ۴۹ امتیاز = VIP (ستاره نقره‌ای)
  * - ۵۰ تا ۱۰۰ امتیاز = Pro (الماس آبی)
  * - بالای ۱۰۰ امتیاز (۱۰۱ به بالا) = Gold (تاج طلایی با درخشش)
  */
@@ -20,14 +21,24 @@ export const TIER_CONFIG = Object.freeze({
   tomanPerPoint: 1_000_000,
   levels: Object.freeze([
     Object.freeze({
+      id: 'none',
+      label: 'بدون سطح',
+      faLabel: 'بدون سطح',
+      min: 0,
+      max: 24,
+      rank: -1,
+      tone: 'none',
+      desc: 'مشتری عادی (زیر ۲۵ امتیاز)',
+    }),
+    Object.freeze({
       id: 'VIP',
       label: 'VIP',
       faLabel: 'ویژه (VIP)',
-      min: 0,
+      min: 25,
       max: 49,
       rank: 0,
       tone: 'silver',
-      desc: 'شروع عضویت در باشگاه مشتریان امپراطور چرم',
+      desc: 'مشتری ویژه با امتیاز ۲۵ تا ۴۹',
     }),
     Object.freeze({
       id: 'Pro',
@@ -52,8 +63,13 @@ export const TIER_CONFIG = Object.freeze({
   ]),
 });
 
+const TIER_LEVEL_NONE = TIER_CONFIG.levels[0];
+const TIER_LEVEL_VIP = TIER_CONFIG.levels[1];
+const TIER_LEVEL_PRO = TIER_CONFIG.levels[2];
+const TIER_LEVEL_GOLD = TIER_CONFIG.levels[3];
+
 function getTierMeta(tierId) {
-  return TIER_CONFIG.levels.find((l) => l.id === tierId) || TIER_CONFIG.levels[0];
+  return TIER_CONFIG.levels.find((l) => l.id === tierId) || TIER_LEVEL_NONE;
 }
 
 export function getTierRank(tierId) {
@@ -70,9 +86,7 @@ function isOrderCancelledForTier(order, omEntry = null) {
   return false;
 }
 
-const TIER_LEVEL_VIP = TIER_CONFIG.levels[0];
-const TIER_LEVEL_PRO = TIER_CONFIG.levels[1];
-const TIER_LEVEL_GOLD = TIER_CONFIG.levels[2];
+const NEXT_TIER_VIP = Object.freeze({ id: TIER_LEVEL_VIP.id, name: TIER_LEVEL_VIP.label, min: TIER_LEVEL_VIP.min });
 const NEXT_TIER_PRO = Object.freeze({ id: TIER_LEVEL_PRO.id, name: TIER_LEVEL_PRO.label, min: TIER_LEVEL_PRO.min });
 const NEXT_TIER_GOLD = Object.freeze({ id: TIER_LEVEL_GOLD.id, name: TIER_LEVEL_GOLD.label, min: TIER_LEVEL_GOLD.min });
 const MAX_NEXT_TIER = Object.freeze({ id: 'Gold', name: 'Gold', min: TIER_LEVEL_GOLD.min, remaining: 0 });
@@ -142,9 +156,12 @@ export function calculateCustomerTier(input, { omMap = null } = {}) {
   } else if (points >= TIER_LEVEL_PRO.min) {
     level = TIER_LEVEL_PRO;
     nextLevel = NEXT_TIER_GOLD;
-  } else {
+  } else if (points >= TIER_LEVEL_VIP.min) {
     level = TIER_LEVEL_VIP;
     nextLevel = NEXT_TIER_PRO;
+  } else {
+    level = TIER_LEVEL_NONE;
+    nextLevel = NEXT_TIER_VIP;
   }
 
   const remaining = nextLevel ? Math.max(0, nextLevel.min - points) : 0;
@@ -175,6 +192,7 @@ let svgUidSeq = 0;
  * - Gold: تاج طلایی با درخشش
  * - Pro: الماس آبی
  * - VIP: ستارهٔ نقره‌ای
+ * - none: نشان ساده و خنثی (بدون ستاره یا تاج)
  */
 export function renderTierSvg(tierId, sizePx = 18) {
   svgUidSeq += 1;
@@ -189,8 +207,13 @@ export function renderTierSvg(tierId, sizePx = 18) {
     return `<svg class="tier-svg tier-svg-pro" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true"><defs><linearGradient id="tp_${uidSuffix}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#BAE6FD"/><stop offset="48%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient><linearGradient id="tp2_${uidSuffix}" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.75"/><stop offset="100%" stop-color="#0284C7" stop-opacity="0.15"/></linearGradient></defs><polygon points="8.5,5 19.5,5 25,11.5 14,24 3,11.5" fill="url(#tp_${uidSuffix})" stroke="#1E3A8A" stroke-width="1.2" stroke-linejoin="round"/><polygon points="8.5,5 19.5,5 17.2,11.5 10.8,11.5" fill="url(#tp2_${uidSuffix})"/><polyline points="3,11.5 25,11.5" fill="none" stroke="#E0F2FE" stroke-width="1" stroke-opacity="0.85"/><polyline points="10.8,11.5 14,24 17.2,11.5" fill="none" stroke="#E0F2FE" stroke-width="0.9" stroke-opacity="0.75"/></svg>`;
   }
 
-  // VIP: ستاره نقره‌ای با گرادیانت
-  return `<svg class="tier-svg tier-svg-vip" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true"><defs><linearGradient id="tv_${uidSuffix}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="45%" stop-color="#D1D5DB"/><stop offset="85%" stop-color="#9CA3AF"/><stop offset="100%" stop-color="#F3F4F6"/></linearGradient></defs><polygon points="14,3.2 17.1,9.7 24.3,10.7 19.1,15.7 20.4,22.8 14,19.4 7.6,22.8 8.9,15.7 3.7,10.7 10.9,9.7" fill="url(#tv_${uidSuffix})" stroke="#4B5563" stroke-width="1.2" stroke-linejoin="round"/><polygon points="14,6.4 15.8,10.3 20.1,10.9 14,14.2" fill="#FFFFFF" fill-opacity="0.55"/></svg>`;
+  if (tierId === 'VIP') {
+    // VIP: ستاره نقره‌ای با گرادیانت
+    return `<svg class="tier-svg tier-svg-vip" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true"><defs><linearGradient id="tv_${uidSuffix}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="45%" stop-color="#D1D5DB"/><stop offset="85%" stop-color="#9CA3AF"/><stop offset="100%" stop-color="#F3F4F6"/></linearGradient></defs><polygon points="14,3.2 17.1,9.7 24.3,10.7 19.1,15.7 20.4,22.8 14,19.4 7.6,22.8 8.9,15.7 3.7,10.7 10.9,9.7" fill="url(#tv_${uidSuffix})" stroke="#4B5563" stroke-width="1.2" stroke-linejoin="round"/><polygon points="14,6.4 15.8,10.3 20.1,10.9 14,14.2" fill="#FFFFFF" fill-opacity="0.55"/></svg>`;
+  }
+
+  // none: دایره خنثی و ساده (بدون نشان VIP)
+  return `<svg class="tier-svg tier-svg-none" viewBox="0 0 28 28" width="${sz}" height="${sz}" aria-hidden="true"><circle cx="14" cy="14" r="7.5" fill="none" stroke="#9CA3AF" stroke-width="2"/><circle cx="14" cy="14" r="2.5" fill="#9CA3AF"/></svg>`;
 }
 
 /**
@@ -198,8 +221,10 @@ export function renderTierSvg(tierId, sizePx = 18) {
  */
 export function renderTierBadgeButton(tierInfo, { compact = false, showPoints = false, customerName = '' } = {}) {
   const info = tierInfo?.tier ? tierInfo : calculateCustomerTier(tierInfo || {});
+  const displayLabel = info.label || (info.tier === 'none' ? 'بدون سطح' : info.tier);
+  const titleText = info.tier === 'none' ? 'بدون سطح' : `سطح ${displayLabel}`;
   const cls = `tier-badge-btn tier-${info.tier.toLowerCase()} ${compact ? 'is-compact' : ''}`;
-  return `<button type="button" class="${cls}" data-tier-breakdown="1" data-tb-tier="${esc(info.tier)}" data-tb-orders="${esc(String(info.orderCount))}" data-tb-amount="${esc(String(info.totalAmount))}" data-tb-op="${esc(String(info.orderPoints))}" data-tb-ap="${esc(String(info.amountPoints))}" data-tb-pts="${esc(String(info.points))}" data-tb-next="${esc(info.isMaxTier ? '' : info.nextTier.name)}" data-tb-rem="${esc(String(info.nextTier?.remaining || 0))}" data-tb-pct="${esc(String(info.progressPct))}" data-tb-name="${esc(customerName)}" title="مشاهده جزئیات امتیاز و سطح ${esc(info.tier)}" aria-label="سطح ${esc(info.tier)} با ${faNumber(info.points)} امتیاز — کلیک برای جزئیات">${renderTierSvg(info.tier, compact ? 15 : 18)}<span class="tier-badge-txt">${esc(info.tier)}</span>${showPoints ? `<span class="tier-badge-pts">${faNumber(info.points)}</span>` : ''}</button>`;
+  return `<button type="button" class="${cls}" data-tier-breakdown="1" data-tb-tier="${esc(info.tier)}" data-tb-orders="${esc(String(info.orderCount))}" data-tb-amount="${esc(String(info.totalAmount))}" data-tb-op="${esc(String(info.orderPoints))}" data-tb-ap="${esc(String(info.amountPoints))}" data-tb-pts="${esc(String(info.points))}" data-tb-next="${esc(info.isMaxTier ? '' : info.nextTier.name)}" data-tb-rem="${esc(String(info.nextTier?.remaining || 0))}" data-tb-pct="${esc(String(info.progressPct))}" data-tb-name="${esc(customerName)}" title="مشاهده جزئیات امتیاز و ${esc(titleText)}" aria-label="${esc(titleText)} با ${faNumber(info.points)} امتیاز — کلیک برای جزئیات">${renderTierSvg(info.tier, compact ? 15 : 18)}<span class="tier-badge-txt">${esc(displayLabel)}</span>${showPoints ? `<span class="tier-badge-pts">${faNumber(info.points)}</span>` : ''}</button>`;
 }
 
 /**
@@ -253,6 +278,7 @@ function showTierBreakdownCard(dataset) {
   const totalAmount = Number(dataset.tbAmount) || 0;
   const info = calculateCustomerTier({ orderCount, totalAmount });
   const name = dataset.tbName || '';
+  const headingText = info.tier === 'none' ? 'بدون سطح' : `سطح ${esc(info.label || info.tier)}`;
 
   breakdownDialogEl.innerHTML = `
     <div class="tier-bd-card tier-bd-${info.tier.toLowerCase()}">
@@ -260,7 +286,7 @@ function showTierBreakdownCard(dataset) {
         <div class="tier-bd-title">
           ${renderTierSvg(info.tier, 28)}
           <div>
-            <strong>سطح ${esc(info.tier)} · ${faNumber(info.points)} امتیاز</strong>
+            <strong>${headingText} · ${faNumber(info.points)} امتیاز</strong>
             ${name ? `<div class="small muted">${esc(name)}</div>` : ''}
           </div>
         </div>
@@ -285,9 +311,10 @@ function showTierBreakdownCard(dataset) {
       ${renderTierProgressBarHtml(info)}
 
       <div class="tier-bd-legend">
-        <span>VIP: ۰ تا ۴۹</span>
-        <span>Pro: ۵۰ تا ۱۰۰</span>
-        <span>Gold: بالای ۱۰۰</span>
+        <span>بدون سطح: ${faNumber(TIER_LEVEL_NONE.min)} تا ${faNumber(TIER_LEVEL_NONE.max)}</span>
+        <span>VIP: ${faNumber(TIER_LEVEL_VIP.min)} تا ${faNumber(TIER_LEVEL_VIP.max)}</span>
+        <span>Pro: ${faNumber(TIER_LEVEL_PRO.min)} تا ${faNumber(TIER_LEVEL_PRO.max)}</span>
+        <span>Gold: بالای ${faNumber(TIER_LEVEL_PRO.max)}</span>
       </div>
     </div>
   `;

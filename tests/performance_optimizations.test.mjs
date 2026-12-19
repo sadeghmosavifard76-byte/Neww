@@ -292,6 +292,7 @@ test('3. CRM profiles, lazy getters, segment stats, search index, and call queue
     'Gold',
     'Pro',
     'VIP',
+    'none',
     'big_spender',
     'loyal',
     'new',
@@ -308,7 +309,7 @@ test('3. CRM profiles, lazy getters, segment stats, search index, and call queue
     const naiveCnt = profiles.filter((p) => {
       if (seg === 'all') return !p.isPhoneOnlyLead;
       if (seg === 'buyer') return p.isBuyer;
-      if (seg === 'Gold' || seg === 'Pro' || seg === 'VIP') return p.isBuyer && p.tier === seg;
+      if (seg === 'Gold' || seg === 'Pro' || seg === 'VIP' || seg === 'none') return p.isBuyer && p.tier === seg;
       return p.tags.some((t) => t.key === seg);
     }).length;
     assert.equal(segStats.segCounts[seg] || 0, naiveCnt, `Segment count mismatch for ${seg}`);

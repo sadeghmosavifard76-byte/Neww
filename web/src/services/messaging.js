@@ -33,7 +33,7 @@ export function renderTemplate(templateBody, context = {}) {
   const amount = context.amount ? formatToman(context.amount) : '—';
   const city = context.city || '—';
   const date = context.date || '—';
-  const tier = context.tier || 'VIP';
+  const tier = context.tier && context.tier !== 'none' ? context.tier : 'بدون سطح';
   const points = context.points ?? '۰';
   const nextGap = context.nextGap || '—';
 

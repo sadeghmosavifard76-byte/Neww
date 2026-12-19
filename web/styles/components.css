@@ -3009,6 +3009,19 @@ button.kpi-card:hover {
   color: #1f2937;
 }
 
+/* بدون سطح: ظاهر ساده و خنثی (بدون نشان VIP) */
+.tier-badge-btn.tier-none {
+  background: var(--surface-tint);
+  color: var(--ink-muted);
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
+.tier-badge-btn.tier-none .tier-badge-pts {
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+}
+
 /* نوار پیشرفت تا سطح بعدی */
 .tier-progress-wrap {
   display: flex;
@@ -3069,6 +3082,16 @@ button.kpi-card:hover {
 
 .tier-prog-pro .tier-progress-bar::-moz-progress-bar {
   background: linear-gradient(90deg, #2563eb, #f2c14e);
+  border-radius: var(--radius-pill);
+}
+
+.tier-prog-none .tier-progress-bar::-webkit-progress-value {
+  background: var(--border-strong);
+  border-radius: var(--radius-pill);
+}
+
+.tier-prog-none .tier-progress-bar::-moz-progress-bar {
+  background: var(--border-strong);
   border-radius: var(--radius-pill);
 }
 
@@ -3154,6 +3177,7 @@ button.kpi-card:hover {
 
 .tier-bd-legend {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -9289,11 +9313,18 @@ input[type="search"].input::placeholder,
 }
 
 .op-reason-line {
-  padding: 6px 8px;
-  border-radius: 10px;
+  padding: 4px 8px;
+  border-radius: 8px;
   background: var(--surface-tint);
   border: 1px solid var(--border);
   color: var(--ink);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .op-facts-grid {
@@ -10071,9 +10102,9 @@ input[type="search"].input::placeholder,
   gap: 6px;
 }
 .op-reason-line.is-clamp {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .op-line-3 {
   line-height: 1.5;

@@ -93,6 +93,7 @@ export function getCustomerSegmentStats(allProfiles) {
     Gold: 0,
     Pro: 0,
     VIP: 0,
+    none: 0,
     bday_7d: 0,
     has_taste: 0,
   };
@@ -105,7 +106,7 @@ export function getCustomerSegmentStats(allProfiles) {
     if (p.isBuyer) {
       buyersCnt += 1;
       segCounts.buyer += 1;
-      if (p.tier === 'Gold' || p.tier === 'Pro' || p.tier === 'VIP') {
+      if (p.tier === 'Gold' || p.tier === 'Pro' || p.tier === 'VIP' || p.tier === 'none') {
         segCounts[p.tier] += 1;
       }
     } else {
@@ -116,7 +117,7 @@ export function getCustomerSegmentStats(allProfiles) {
     const tags = p.tags;
     for (let j = 0; j < tags.length; j += 1) {
       const k = tags[j].key;
-      if (k !== 'all' && k !== 'buyer' && k !== 'Gold' && k !== 'Pro' && k !== 'VIP') {
+      if (k !== 'all' && k !== 'buyer' && k !== 'Gold' && k !== 'Pro' && k !== 'VIP' && k !== 'none') {
         segCounts[k] = (segCounts[k] || 0) + 1;
       }
     }
@@ -138,6 +139,7 @@ export const SEGMENT_CHIPS = [
   { key: 'Gold', label: 'Gold' },
   { key: 'Pro', label: 'Pro' },
   { key: 'VIP', label: 'VIP' },
+  { key: 'none', label: 'بدون سطح' },
   { key: 'bday_7d', label: '🎂 تولد نزدیک' },
   { key: 'has_taste', label: '🎨 دارای سلیقه' },
   { key: 'churn', label: '⚠️ در خطر ریزش' },
@@ -212,7 +214,7 @@ function matchesSearch(p, rawQuery) {
 function matchesSegment(p, seg) {
   if (seg === 'all') return !p.isPhoneOnlyLead;
   if (seg === 'buyer') return p.isBuyer;
-  if (seg === 'Gold' || seg === 'Pro' || seg === 'VIP') return p.isBuyer && p.tier === seg;
+  if (seg === 'Gold' || seg === 'Pro' || seg === 'VIP' || seg === 'none') return p.isBuyer && p.tier === seg;
   if (seg === 'bday_7d') return p.daysToBirthday !== null && p.daysToBirthday <= 7;
   if (seg === 'has_taste') return Boolean(p.hasTaste);
   return p.tags.some((t) => t.key === seg);
@@ -532,7 +534,7 @@ function renderClubRowHtml(p, rankIdx, canMsg = true) {
 }
 
 function renderClubCardHtml(p, rankIdx, canMsg = true) {
-  const cardTone = p.tier === 'Gold' ? 'gold' : p.tier === 'Pro' ? 'info' : 'warn';
+  const cardTone = p.tier === 'Gold' ? 'gold' : p.tier === 'Pro' ? 'info' : p.tier === 'VIP' ? 'warn' : 'muted';
   return renderEntityCard({
     tone: cardTone,
     classes: 'club-rank-card clickable-card',
@@ -560,6 +562,7 @@ export function renderClubTab(allProfiles, canMsg = true) {
   let goldCnt = 0;
   let proCnt = 0;
   let vipCnt = 0;
+  let noneCnt = 0;
   for (let i = 0; i < allProfiles.length; i += 1) {
     const p = allProfiles[i];
     if (!p.isBuyer) continue;
@@ -567,6 +570,7 @@ export function renderClubTab(allProfiles, canMsg = true) {
     if (p.tier === 'Gold') goldCnt += 1;
     else if (p.tier === 'Pro') proCnt += 1;
     else if (p.tier === 'VIP') vipCnt += 1;
+    else noneCnt += 1;
   }
   buyers.sort((a, b) => b.points - a.points);
 
@@ -576,7 +580,7 @@ export function renderClubTab(allProfiles, canMsg = true) {
   const html = `
     <section class="kpi-grid mob-kpi-3 club-tier-kpis">
       <button type="button" class="kpi-card gold-bar ${ui.clubTier === 'Gold' ? 'is-active-tier' : ''}" data-club-tier="Gold">
-        <span class="kpi-label">👑 Gold · ۱۰۰+</span>
+        <span class="kpi-label">👑 Gold · ۱۰۱+</span>
         <strong class="kpi-value">${faNumber(goldCnt)} نفر</strong>
       </button>
       <button type="button" class="kpi-card info ${ui.clubTier === 'Pro' ? 'is-active-tier' : ''}" data-club-tier="Pro">
@@ -584,7 +588,7 @@ export function renderClubTab(allProfiles, canMsg = true) {
         <strong class="kpi-value">${faNumber(proCnt)} نفر</strong>
       </button>
       <button type="button" class="kpi-card warn ${ui.clubTier === 'VIP' ? 'is-active-tier' : ''}" data-club-tier="VIP">
-        <span class="kpi-label">⭐ VIP · ۰–۴۹</span>
+        <span class="kpi-label">⭐ VIP · ۲۵–۴۹</span>
         <strong class="kpi-value">${faNumber(vipCnt)} نفر</strong>
       </button>
     </section>
@@ -598,6 +602,7 @@ export function renderClubTab(allProfiles, canMsg = true) {
             <button type="button" class="chip ${ui.clubTier === 'Gold' ? 'active' : ''}" data-club-tier="Gold">Gold</button>
             <button type="button" class="chip ${ui.clubTier === 'Pro' ? 'active' : ''}" data-club-tier="Pro">Pro</button>
             <button type="button" class="chip ${ui.clubTier === 'VIP' ? 'active' : ''}" data-club-tier="VIP">VIP</button>
+            <button type="button" class="chip ${ui.clubTier === 'none' ? 'active' : ''}" data-club-tier="none">بدون سطح (${faNumber(noneCnt)})</button>
           </div>
         </div>
       </div>

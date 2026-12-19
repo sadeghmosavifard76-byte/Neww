@@ -222,7 +222,7 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
     const mr = callBundle?.missedReport || {};
     const imp = callBundle?.impact || {};
     const tierCounts = profiles.reduce((acc, p) => {
-      const k = p.tier || 'VIP';
+      const k = p.tier || 'none';
       acc[k] = (acc[k] || 0) + 1;
       return acc;
     }, {});
@@ -230,6 +230,7 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
       { label: 'طلایی (Gold)', value: tierCounts.Gold || 0, display: `${faNumber(tierCounts.Gold || 0)} نفر` },
       { label: 'پرو (Pro)', value: tierCounts.Pro || 0, display: `${faNumber(tierCounts.Pro || 0)} نفر` },
       { label: 'ویژه (VIP)', value: tierCounts.VIP || 0, display: `${faNumber(tierCounts.VIP || 0)} نفر` },
+      { label: 'بدون سطح (۰–۲۴)', value: tierCounts.none || 0, display: `${faNumber(tierCounts.none || 0)} نفر` },
     ];
     return `
       <section class="kpi-grid acc-kpi-2x2">

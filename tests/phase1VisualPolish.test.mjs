@@ -128,7 +128,8 @@ test('Phase 1 CSS & structural invariants: no absolute card actions, min-width:0
   assert.ok(appJs.includes("document.getElementById('local-mode-banner')"));
   assert.ok(appJs.includes('pbx_missed') && appJs.includes('telefonchy_in'));
 
-  // Item 8: tiers.js intentionally untouched (VIP 0-49, Pro 50-100, Gold 101+)
+  // Item 8: tiers.js levels (none 0-24, VIP 25-49, Pro 50-100, Gold 101+)
+  assert.ok(tiersJs.includes("id: 'none'"));
   assert.ok(tiersJs.includes("id: 'VIP'"));
   assert.ok(tiersJs.includes("id: 'Pro'"));
   assert.ok(tiersJs.includes("id: 'Gold'"));

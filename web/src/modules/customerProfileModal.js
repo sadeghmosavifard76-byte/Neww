@@ -475,7 +475,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       <section class="card club-box club-${esc(clubTone)} stack">
         <div class="toolbar justify-between">
           <div class="stack">
-            <strong>🏅 باشگاه مشتریان · سطح ${esc(tierInfo.tier)} (${faNumber(tierInfo.points)} امتیاز)</strong>
+            <strong>🏅 باشگاه مشتریان · ${tierInfo.tier === 'none' ? 'بدون سطح' : `سطح ${esc(tierInfo.label || tierInfo.tier)}`} (${faNumber(tierInfo.points)} امتیاز)</strong>
             <div class="small muted">${esc(clubStatusLine)}</div>
           </div>
           ${canMessage ? '<button type="button" class="btn btn-sm btn-gold" id="prof-club-msg">ارسال پیام امتیاز</button>' : ''}
@@ -1002,7 +1002,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       name: p.name,
       templateId: 'tpl_club',
       extraContext: {
-        tier: p.tier,
+        tier: p.tier === 'none' ? 'بدون سطح' : p.tier,
         points: faNumber(p.points),
         nextGap:
           p.nextTier && p.nextTier.remaining > 0

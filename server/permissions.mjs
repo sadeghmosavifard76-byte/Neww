@@ -349,7 +349,42 @@ function customPrivateKeyAllowed(key, user) {
   return false;
 }
 
-export function filterPrivateSnapshotForRole(privatePart = {}, roleOrUser, scopedPriv = null) {
+/** تماس/گزارش/وعده‌های متعلق به اپراتورهای دیگر برای کارمند بدون مجوز «crm.view_all» پنهان می‌شود. */
+function canViewAllOperators(user) {
+  if (!user || typeof user !== 'object') return false;
+  if (normalizeRoleName(user) === 'admin') return true;
+  const perms = Array.isArray(user.perms?.keys) ? user.perms.keys : Array.isArray(user.permissions) ? user.permissions : [];
+  return perms.includes('*') || perms.includes('crm.view_all');
+}
+const UNATTRIBUTED_OPERATORS = new Set(['', 'نامشخص', 'خط فروش', 'unknown']);
+function normOp(v) {
+  return String(v || '').replace(/[\u200c\s]+/g, ' ').trim().toLowerCase();
+}
+export function filterRowsByOperator(rows, user) {
+  if (!Array.isArray(rows)) return rows;
+  if (canViewAllOperators(user)) return rows;
+  const mine = normOp(user?.name);
+  if (!mine) return rows.filter((r) => r && UNATTRIBUTED_OPERATORS.has(normOp(r.operator)));
+  return rows.filter((r) => {
+    if (!r || typeof r !== 'object') return false;
+    const op = normOp(r.operator);
+    return UNATTRIBUTED_OPERATORS.has(op) || op === mine || op.includes(mine) || mine.includes(op);
+  });
+}
+function scopeCrmRows(priv, user) {
+  if (!priv || typeof priv !== 'object') return priv;
+  const out = { ...priv };
+  if (Array.isArray(out.calls)) out.calls = filterRowsByOperator(out.calls, user);
+  if (out.crmData && typeof out.crmData === 'object') {
+    const crm = { ...out.crmData };
+    if (Array.isArray(crm.pbxCalls)) crm.pbxCalls = filterRowsByOperator(crm.pbxCalls, user);
+    if (Array.isArray(crm.promises)) crm.promises = filterRowsByOperator(crm.promises, user);
+    out.crmData = crm;
+  }
+  return out;
+}
+
+function filterPrivateSnapshotForRoleInner(privatePart = {}, roleOrUser, scopedPriv = null) {
   const role = normalizeRoleName(roleOrUser);
   if (role === 'admin') return privatePart;
   if (role === 'viewer' && !(roleOrUser && roleOrUser.customRules)) return {};
@@ -515,4 +550,12 @@ export function getAllowedRouteRoles() {
     'POST:/api/v1/delegations/approve': ['admin', 'accountant'],
     'POST:/api/v1/delegations/revoke': ['admin', 'accountant'],
   });
+}
+
+export function filterPrivateSnapshotForRole(privatePart = {}, roleOrUser, scopedPriv = null) {
+  const out = filterPrivateSnapshotForRoleInner(privatePart, roleOrUser, scopedPriv);
+  if (roleOrUser && typeof roleOrUser === 'object' && normalizeRoleName(roleOrUser) === 'staff') {
+    return scopeCrmRows(out, roleOrUser);
+  }
+  return out;
 }

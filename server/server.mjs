@@ -39,6 +39,7 @@ import {
   isSectionAllowedInGetSnapshot,
   mergeChatObjectAppendOnly,
   getAllowedRouteRoles,
+  filterRowsByOperator,
 } from './permissions.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1935,8 +1936,10 @@ async function handleLiveApi(req, res, pathname) {
     const after = Math.max(0, Number(url.searchParams.get('after') || 0) || 0);
     const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait') || 0) || 0));
     livePrune();
-    const active = Array.from(liveCalls.values()).filter((c) => c.state === 'ringing' || c.state === 'answered').map(livePublicCall);
-    const reply = (items) => sendJson(req, res, 200, { seq: liveSeq, items, active });
+    const scopeCalls = (rows) => filterRowsByOperator(rows, user);
+    const active = scopeCalls(Array.from(liveCalls.values()).filter((c) => c.state === 'ringing' || c.state === 'answered')).map(livePublicCall);
+    const scopeEvents = (list) => list.filter((e) => scopeCalls([e.call || e.data || {}]).length > 0 || !(e.call || e.data));
+    const reply = (items) => sendJson(req, res, 200, { seq: liveSeq, items: scopeEvents(items), active });
     // اگر کلاینت شماره‌ی خیلی بزرگ‌تری دارد (ری‌استارت سرور)، همگام شو
     if (after > liveSeq) return reply([]), true;
     const items = liveEvents.filter((e) => e.seq > after);
@@ -2006,14 +2009,20 @@ async function handleLiveApi(req, res, pathname) {
   }
 
   if (pathname === '/api/v1/live/reports' && req.method === 'GET') {
-    sendJson(req, res, 200, { items: liveReadReports() });
+    const all = liveReadReports();
+    const mine = normalizeRoleName(user) === 'admin' || (user.perms?.keys || []).includes('crm.view_all')
+      ? all
+      : all.filter((r) => String(r.by || '').trim() === String(user.name || user.email || '').trim());
+    sendJson(req, res, 200, { items: mine });
     return true;
   }
 
   if (pathname === '/api/v1/live/reports/ack' && req.method === 'POST') {
     const body = await readJsonBody(req, 16 * 1024);
     const ids = new Set(Array.isArray(body?.ids) ? body.ids.map((x) => String(x)) : []);
-    const left = liveReadReports().filter((r) => !ids.has(r.id));
+    const isAll = normalizeRoleName(user) === 'admin' || (user.perms?.keys || []).includes('crm.view_all');
+    const me = String(user.name || user.email || '').trim();
+    const left = liveReadReports().filter((r) => !ids.has(r.id) || (!isAll && String(r.by || '').trim() !== me));
     liveWriteReports(left);
     sendJson(req, res, 200, { ok: true, left: left.length });
     return true;
@@ -2945,8 +2954,10 @@ async function handleApi(req, res, pathname) {
 
     // کلید کش باید شامل دسترسی دقیق همان کاربر باشد؛ وگرنه پاسخ فیلترشده‌ی کاربر دیگر با همان نقش برگردانده می‌شود
     const roleScope = user.customRules
-      ? `${normalizeRoleName(user)}#${crypto.createHash('sha1').update(JSON.stringify(user.perms?.keys || [])).digest('hex').slice(0, 12)}`
-      : normalizeRoleName(user);
+      ? `${normalizeRoleName(user)}#${crypto.createHash('sha1').update(JSON.stringify([user.perms?.keys || [], user.name || ''])).digest('hex').slice(0, 12)}`
+      : normalizeRoleName(user) === 'staff'
+        ? `staff@${crypto.createHash('sha1').update(String(user.name || '')).digest('hex').slice(0, 12)}`
+        : normalizeRoleName(user);
     const scopedPriv = normalizeRoleName(user) === 'staff' ? buildScopedPrivatePartForUser(db, user) : null;
     const hasScopedPriv = normalizeRoleName(user) === 'staff' && Boolean(scopedPriv?.accData?.delegations?.length);
     const fullPub = filterPublicSnapshotForRole(db.publicPart || {}, user);

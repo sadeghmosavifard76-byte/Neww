@@ -1446,7 +1446,7 @@ class CustomerProfile {
     this.successfulCount = 0;
     this.pointsEligibleAmount = 0;
     this.points = 0;
-    this.tier = 'VIP';
+    this.tier = 'none';
     this.tierInfo = null;
     this.nextTier = null;
     this.taste = EMPTY_TASTE;
@@ -2268,7 +2268,7 @@ function buildAllCustomerProfilesUncached(appState) {
   for (let i = 0; i < profiles.length; i += 1) {
     const p = profiles[i];
     const tags = [];
-    if (p.isBuyer) {
+    if (p.isBuyer && p.tier !== 'none') {
       tags.push(p.tier === 'Gold' ? TAG_GOLD : p.tier === 'Pro' ? TAG_PRO : TAG_VIP);
     }
 

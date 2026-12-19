@@ -4,21 +4,48 @@ import assert from 'node:assert/strict';
 import {
   TIER_CONFIG,
   calculateCustomerTier,
+  getTierRank,
   renderTierSvg,
   renderTierBadgeButton,
   renderTierProgressBarHtml,
 } from '../web/src/core/tiers.js';
 import { migrateNumberingState } from '../web/src/core/store.js';
 
-test('calculateCustomerTier: exact formula and thresholds (VIP 0-49, Pro 50-100, Gold 101+)', () => {
+test('calculateCustomerTier: exact formula and thresholds (none 0-24, VIP 25-49, Pro 50-100, Gold 101+)', () => {
   assert.equal(TIER_CONFIG.pointsPerOrder, 5);
   assert.equal(TIER_CONFIG.tomanPerPoint, 1_000_000);
+  assert.equal(TIER_CONFIG.levels[0].id, 'none');
+  assert.equal(TIER_CONFIG.levels[0].min, 0);
+  assert.equal(TIER_CONFIG.levels[0].max, 24);
+  assert.equal(TIER_CONFIG.levels[0].rank, -1);
+  assert.equal(TIER_CONFIG.levels[1].id, 'VIP');
+  assert.equal(TIER_CONFIG.levels[1].min, 25);
+  assert.equal(TIER_CONFIG.levels[1].max, 49);
+  assert.equal(TIER_CONFIG.levels[1].rank, 0);
+  assert.ok(getTierRank('none') < getTierRank('VIP'));
+  assert.ok(getTierRank('VIP') < getTierRank('Pro'));
+  assert.ok(getTierRank('Pro') < getTierRank('Gold'));
 
+  // 0 points => none (never VIP)
   const zero = calculateCustomerTier({ orderCount: 0, totalAmount: 0 });
   assert.equal(zero.points, 0);
-  assert.equal(zero.tier, 'VIP');
-  assert.equal(zero.nextTier.name, 'Pro');
-  assert.equal(zero.nextTier.remaining, 50);
+  assert.equal(zero.tier, 'none');
+  assert.equal(zero.nextTier.name, 'VIP');
+  assert.equal(zero.nextTier.remaining, 25);
+
+  // 4 * 5 = 20 + floor(4_999_999 / 1_000_000) = 4 => 24 => none (never VIP)
+  const edge24 = calculateCustomerTier({ orderCount: 4, totalAmount: 4_999_999 });
+  assert.equal(edge24.points, 24);
+  assert.equal(edge24.tier, 'none');
+  assert.equal(edge24.nextTier.name, 'VIP');
+  assert.equal(edge24.nextTier.remaining, 1);
+
+  // 5 * 5 = 25 + 0 => 25 => VIP
+  const edge25 = calculateCustomerTier({ orderCount: 5, totalAmount: 0 });
+  assert.equal(edge25.points, 25);
+  assert.equal(edge25.tier, 'VIP');
+  assert.equal(edge25.nextTier.name, 'Pro');
+  assert.equal(edge25.nextTier.remaining, 25);
 
   // 9 * 5 = 45 + floor(4_999_999 / 1_000_000) = 4 => 49 => VIP
   const edge49 = calculateCustomerTier({ orderCount: 9, totalAmount: 4_999_999 });
@@ -47,6 +74,20 @@ test('calculateCustomerTier: exact formula and thresholds (VIP 0-49, Pro 50-100,
   assert.equal(edge101.tier, 'Gold');
   assert.equal(edge101.isMaxTier, true);
   assert.equal(edge101.progressPct, 100);
+
+  // Synthetic dataset check: old VIP (0-49) vs new rule (none 0-24, VIP 25-49)
+  const samples = [
+    { orderCount: 0, totalAmount: 0 }, // 0 -> none
+    { orderCount: 1, totalAmount: 2_000_000 }, // 7 -> none
+    { orderCount: 2, totalAmount: 8_000_000 }, // 18 -> none
+    { orderCount: 4, totalAmount: 4_000_000 }, // 24 -> none
+    { orderCount: 5, totalAmount: 0 }, // 25 -> VIP
+    { orderCount: 6, totalAmount: 10_000_000 }, // 40 -> VIP
+    { orderCount: 10, totalAmount: 5_000_000 }, // 55 -> Pro
+    { orderCount: 10, totalAmount: 60_000_000 }, // 110 -> Gold
+  ];
+  const movedFromVipToNone = samples.filter((s) => calculateCustomerTier(s).tier === 'none').length;
+  assert.equal(movedFromVipToNone, 4);
 });
 
 test('calculateCustomerTier: excludes cancelled and archived orders', () => {
@@ -58,20 +99,27 @@ test('calculateCustomerTier: excludes cancelled and archived orders', () => {
     { id: 'o5', amount: 10_000_000, status: 'pending', archived: false },
   ];
   const omMap = { o5: { cancelled: true } };
-  // Eligible: o1 (2.5M) + o4 (3.6M) = 2 orders (10 pts) + floor(6.1M / 1M) = 6 pts => 16 pts (VIP)
+  // Eligible: o1 (2.5M) + o4 (3.6M) = 2 orders (10 pts) + floor(6.1M / 1M) = 6 pts => 16 pts (none)
   const res = calculateCustomerTier(orders, { omMap });
   assert.equal(res.orderCount, 2);
   assert.equal(res.totalAmount, 6_100_000);
   assert.equal(res.orderPoints, 10);
   assert.equal(res.amountPoints, 6);
   assert.equal(res.points, 16);
-  assert.equal(res.tier, 'VIP');
+  assert.equal(res.tier, 'none');
 });
 
-test('renderTierSvg & renderTierBadgeButton render gradient SVGs and progress bar', () => {
+test('renderTierSvg & renderTierBadgeButton render gradient SVGs, neutral none badge, and progress bar', () => {
   assert.match(renderTierSvg('Gold'), /linearGradient/);
   assert.match(renderTierSvg('Pro'), /linearGradient/);
   assert.match(renderTierSvg('VIP'), /linearGradient/);
+  assert.match(renderTierSvg('none'), /tier-svg-none/);
+  assert.doesNotMatch(renderTierSvg('none'), /tier-svg-vip/);
+  const noneInfo = calculateCustomerTier({ orderCount: 1, totalAmount: 1_000_000 });
+  const noneBtn = renderTierBadgeButton(noneInfo, { showPoints: true, customerName: 'مریم' });
+  assert.match(noneBtn, /tier-none/);
+  assert.match(noneBtn, /بدون سطح/);
+  assert.doesNotMatch(noneBtn, />VIP</);
   const info = calculateCustomerTier({ orderCount: 12, totalAmount: 60_000_000 });
   const btn = renderTierBadgeButton(info, { showPoints: true, customerName: 'علی' });
   assert.match(btn, /data-tier-breakdown="1"/);

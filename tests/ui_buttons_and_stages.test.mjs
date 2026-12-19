@@ -144,37 +144,45 @@ test('Stage 3: Barcode Enter-key protection, 1001+ numbering, and unified Custom
   // Customer code mandatory >= 1001
   assert.ok(ordersCode.includes('customerCode < 1001'));
 
-  // Bulk messaging VIP/Pro/Gold segment strictly uses calculateCustomerTier()
+  // Bulk messaging segments strictly use calculateCustomerTier()
   const mockState = {
     customers: [
       { id: 'c1', code: 1001, name: 'مشتری جدید', phone: '09120000001' },
+      { id: 'c4', code: 1004, name: 'مشتری وی‌آی‌پی', phone: '09120000004' },
       { id: 'c2', code: 1002, name: 'مشتری پرو', phone: '09120000002' },
       { id: 'c3', code: 1003, name: 'مشتری طلایی', phone: '09120000003' },
     ],
     orders: [
-      // c1: 1 order, 2M => 5 + 2 = 7 pts (VIP) -> should NOT be in Gold/Pro pool
+      // c1: 1 order, 2M => 5 + 2 = 7 pts (none)
       { id: 'o1', phone: '09120000001', amount: 2_000_000, status: 'delivered' },
-      // c2: 2 orders, 40M => 10 + 40 = 50 pts (Pro) -> MUST be in pool
+      // c4: 2 orders, 20M => 10 + 20 = 30 pts (VIP)
+      { id: 'o6', phone: '09120000004', amount: 10_000_000, status: 'delivered' },
+      { id: 'o7', phone: '09120000004', amount: 10_000_000, status: 'delivered' },
+      // c2: 2 orders, 40M => 10 + 40 = 50 pts (Pro)
       { id: 'o2', phone: '09120000002', amount: 20_000_000, status: 'delivered' },
       { id: 'o3', phone: '09120000002', amount: 20_000_000, status: 'delivered' },
-      // c3: 2 orders, 95M => 10 + 95 = 105 pts (Gold) -> MUST be in pool
+      // c3: 2 orders, 95M => 10 + 95 = 105 pts (Gold)
       { id: 'o4', phone: '09120000003', amount: 95_000_000, status: 'delivered' },
       { id: 'o5', phone: '09120000003', amount: 1_000_000, status: 'delivered' },
     ],
   };
-  const vipPool = buildRecipientPool('vip', mockState);
-  const names = vipPool.map((x) => x.name);
-  assert.equal(names.includes('مشتری جدید'), false);
-  assert.equal(names.includes('مشتری پرو'), true);
-  assert.equal(names.includes('مشتری طلایی'), true);
+  const vipOnlyNames = buildRecipientPool('vip', mockState).map((x) => x.name);
+  assert.deepEqual(vipOnlyNames, ['مشتری وی‌آی‌پی']);
+  const clubTopNames = buildRecipientPool('club_top', mockState).map((x) => x.name);
+  assert.equal(clubTopNames.includes('مشتری جدید'), false);
+  assert.equal(clubTopNames.includes('مشتری وی‌آی‌پی'), false);
+  assert.equal(clubTopNames.includes('مشتری پرو'), true);
+  assert.equal(clubTopNames.includes('مشتری طلایی'), true);
+  const noneNames = buildRecipientPool('tier_none', mockState).map((x) => x.name);
+  assert.deepEqual(noneNames, ['مشتری جدید']);
 
-  // phoneLookup does NOT crown 0-order VIP leads
+  // phoneLookup does NOT crown 0-order leads
   const leadHtml = renderCallerPreviewCardHtml({
     name: 'سرنخ تازه',
     code: 1005,
     phone: '989120000005',
     displayPhone: '09120000005',
-    tier: 'VIP',
+    tier: 'none',
     tierInfo: calculateCustomerTier({ orderCount: 0, totalAmount: 0 }),
     orderCount: 0,
     netSales: 0,

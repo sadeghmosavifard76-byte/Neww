@@ -388,7 +388,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
   const telHref = displayPhone ? `tel:${displayPhone.replace(/[^+\d]/g, '')}` : '';
 
   const hasExpandableDetails = Boolean(
-    (primary?.text && primary.text.length > 42) || latestOrder || lastCall || openPromises.length > 0
+    latestOrder || lastCall || openPromises.length > 0
   );
 
   return `
@@ -400,7 +400,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
             ${p ? renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, customerName: name }) : ''}
             ${primary ? `<span class="pill pill-${esc(primary.tone)}">${esc(primary.label)}</span>` : ''}
           </div>
-          ${primary?.text ? `<div class="op-reason-line is-clamp small">${esc(primary.text)}</div>` : ''}
+          ${primary?.text ? `<div class="op-reason-line">${esc(primary.text)}</div>` : ''}
         </div>
         <details class="op-card-kebab">
           <summary class="btn btn-sm op-kebab-sum" aria-label="امکانات بیشتر ${esc(name)}">⋮</summary>
@@ -442,7 +442,6 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
           ? `<details class="op-details-acc"${openDetails ? ' open' : ''}>
               ${renderDetailsSummaryHtml('نمایش جزئیات ▾', 'بستن جزئیات ▴')}
               <div class="op-details-body">
-                ${primary?.text ? `<div class="op-reason-line small">${esc(primary.text)}</div>` : ''}
                 <div class="op-line-3 small muted">${esc(line3Text)}</div>
                 ${renderOpenPromisesHtml(openPromises, { canManage: canCreateCall, nowMs, compact: !hideProfileBtn })}
               </div>
