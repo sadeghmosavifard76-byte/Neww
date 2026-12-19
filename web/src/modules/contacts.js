@@ -253,7 +253,7 @@ function renderUnifiedQueueTab(state, role, unified, profiles, { canCus = true }
     <section class="panel">
       <div class="panel-header">
         <div>
-          <h3>📋 صف یکپارچه پیگیری من (<span id="op-queue-total-count">${faNumber(visibleRows.length)}</span> نفر)</h3>
+          <h3>📋 کار امروز من: <span id="op-queue-total-count">${faNumber(unified.todayTaskCount || 0)}</span> نفر</h3>
           <p class="small muted">هر شماره فقط یک بار می‌آید؛ ثبت نتیجه سریع تماس، ردیف را فوراً از صف امروز می‌بندد.</p>
         </div>
         ${renderViewToggleHtml('crm', viewMode)}

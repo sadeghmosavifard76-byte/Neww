@@ -6,7 +6,7 @@
  */
 
 import { esc, safeImageDataUrl, cleanText, hasPermission } from '../core/security.js';
-import { faNumber, faOrderCode, toJalaliISO } from '../core/jalali.js';
+import { faNumber, faOrderCode, toJalaliISO, toFaDigits } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import {
@@ -170,7 +170,7 @@ function fmtShort(n, masked, approx = false) {
   const sign = num < 0 ? '−' : '';
   const prefix = approx ? '≈ ' : '';
   const trimDec = (v) =>
-    faNumber(
+    toFaDigits(
       v
         .replace(/\.0+$/, '')
         .replace(/(\.\d*[1-9])0+$/, '$1')

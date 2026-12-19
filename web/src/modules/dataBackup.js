@@ -14,7 +14,7 @@
 
 import { APP_CONFIG } from '../../config/app.config.js';
 import { esc, cleanText, hasPermission, sessionStore } from '../core/security.js';
-import { faNumber, formatCodeFa, formatToman, displayJalali, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, displayJalali, toJalaliISO, toFaDigits } from '../core/jalali.js';
 import {
   ordersMetaRepo,
   previewLegacyBackupMigrationAsync,
@@ -86,10 +86,10 @@ function getLastSyncTimestamp(baseUrl) {
 function formatBillionTomanFa(toman) {
   const n = Math.round(Number(toman) || 0);
   if (n >= 1_000_000_000) {
-    return `${faNumber((n / 1_000_000_000).toFixed(2).replace('.', '٫'))} میلیارد تومان`;
+    return `${toFaDigits((n / 1_000_000_000).toFixed(2).replace('.', '٫'))} میلیارد تومان`;
   }
   if (n >= 1_000_000) {
-    return `${faNumber((n / 1_000_000).toFixed(1).replace('.', '٫'))} میلیون تومان`;
+    return `${toFaDigits((n / 1_000_000).toFixed(1).replace('.', '٫'))} میلیون تومان`;
   }
   return formatToman(n);
 }

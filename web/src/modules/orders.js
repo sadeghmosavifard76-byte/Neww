@@ -15,6 +15,7 @@
 import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can, safeJsonParse } from '../core/security.js';
 import {
   faNumber,
+  toFaDigits,
   formatCodeFa,
   formatToman,
   parseAmount,
@@ -147,7 +148,7 @@ function formatCompactTomanSummary(amount) {
   const n = Math.round(Number(amount) || 0);
   if (n >= 1_000_000_000) {
     const b = (n / 1_000_000_000).toFixed(2).replace(/\.00$/, '').replace('.', '٫');
-    return `${faNumber(b)} میلیارد تومان`;
+    return `${toFaDigits(b)} میلیارد تومان`;
   }
   return formatToman(n);
 }

@@ -10,7 +10,7 @@
  */
 
 import { esc, hasPermission } from '../core/security.js';
-import { faNumber, faOrderCode, toJalaliISO } from '../core/jalali.js';
+import { faNumber, faOrderCode, toJalaliISO, toFaDigits } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { renderEntityCard } from '../ui/listCards.js';
@@ -74,7 +74,7 @@ function fmtShort(n, masked) {
   const abs = Math.abs(num);
   const sign = num < 0 ? '−' : '';
   const trimDec = (v) =>
-    faNumber(v.replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1').replace('.', '٫'));
+    toFaDigits(v.replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1').replace('.', '٫'));
   if (abs >= 1_000_000_000) return `${sign}${trimDec((abs / 1_000_000_000).toFixed(1))} میلیارد`;
   if (abs >= 1_000_000) return `${sign}${trimDec((abs / 1_000_000).toFixed(1))} میلیون`;
   if (abs >= 10_000) return `${sign}${faNumber(Math.round(abs / 1000))} هزار`;

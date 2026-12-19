@@ -2743,7 +2743,7 @@ const UNIFIED_REASON_META = Object.freeze({
   reminder: { key: 'reminder', bucket: 'reminder', label: '🔔 یادآوری', tone: 'warn', priority: 3, isTodayTask: true },
   pbx_missed: { key: 'pbx_missed', bucket: 'pbx_missed', label: '📵 جواب نداده', tone: 'bad', priority: 4, isTodayTask: true },
   birthday: { key: 'birthday', bucket: 'birthday', label: '🎂 تولد', tone: 'gold', priority: 5, isTodayTask: false },
-  unshipped: { key: 'unshipped', bucket: 'unshipped', label: '📦 ارسال‌نشده دیرکرده', tone: 'info', priority: 6, isTodayTask: true },
+  unshipped: { key: 'unshipped', bucket: 'unshipped', label: '📦 ارسال‌نشده دیرکرده', tone: 'info', priority: 6, isTodayTask: false },
   retry: { key: 'retry', bucket: 'retry', label: '🔁 جواب نداده (تلاش مجدد)', tone: 'warn', priority: 7, isTodayTask: false },
   balance_due: { key: 'balance_due', bucket: 'unshipped', label: '💳 بیعانه / مانده', tone: 'warn', priority: 8, isTodayTask: false },
   post_purchase: { key: 'post_purchase', bucket: 'post_purchase', label: '✨ پس از خرید', tone: 'ok', priority: 9, isTodayTask: false },
