@@ -1729,6 +1729,7 @@ function pushCdrInbox(entry) {
 // جریان کار: وبهوک تلفنچی (ringing/answer/hangup) → فهرست تماس‌های زنده → Long-Poll برای وب و اپ اندروید
 // پنجره‌ی شناور اندروید و بنر داخل برنامه هر دو از همین رابط‌ها می‌خوانند.
 const LIVE_REPORTS_FILE = path.join(RAW_DATA_DIR, 'live-reports.json');
+const LIVE_CALL_LOG_FILE = path.join(RAW_DATA_DIR, 'live-call-log.json');
 const LIVE_MAX_EVENTS = 200;
 const LIVE_CALL_TTL_MS = 10 * 60 * 1000;
 let liveSeq = 0;
@@ -1778,7 +1779,76 @@ function livePublish(type, call) {
   liveSeq += 1;
   liveEvents.push({ seq: liveSeq, at: Date.now(), type, call: livePublicCall(call) });
   while (liveEvents.length > LIVE_MAX_EVENTS) liveEvents.shift();
+  if (type === 'ended') liveLogEndedCall(call);
   liveFlushWaiters();
+}
+
+/** رویداد پیام چت (فقط پیش‌نمایش کوتاه؛ فیلتر هر کاربر هنگام تحویل انجام می‌شود) */
+function livePublishChat(msg) {
+  liveSeq += 1;
+  liveEvents.push({
+    seq: liveSeq,
+    at: Date.now(),
+    type: 'chat',
+    chat: {
+      id: String(msg.id || '').slice(0, 64),
+      from: String(msg.sender || '').slice(0, 80),
+      dmTo: String(msg.peer || '').slice(0, 80),
+      channelId: String(msg.channelId || '').slice(0, 64),
+      preview: String(msg.body || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    },
+  });
+  while (liveEvents.length > LIVE_MAX_EVENTS) liveEvents.shift();
+  liveFlushWaiters();
+}
+
+// ثبت تماس‌های پاسخ‌داده‌شده برای اخطار «گزارش ثبت‌نشده» (۴۸ ساعت، روی دیسک)
+const LIVE_CALL_LOG_TTL_MS = 48 * 60 * 60 * 1000;
+function liveCallLogRead() {
+  try {
+    const arr = JSON.parse(fs.readFileSync(LIVE_CALL_LOG_FILE, 'utf8'));
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+function liveCallLogWrite(arr) {
+  const cutoff = Date.now() - LIVE_CALL_LOG_TTL_MS;
+  const keep = arr.filter((r) => r && r.endedAt >= cutoff).slice(-500);
+  try {
+    fs.writeFileSync(LIVE_CALL_LOG_FILE, JSON.stringify(keep), { mode: 0o600 });
+  } catch {
+    /* ignore */
+  }
+}
+function liveLogEndedCall(c) {
+  if (!c || !c.id || !c.phone) return;
+  if (!(c.durationSec > 0)) return;
+  const list = liveCallLogRead().filter((r) => r.id !== c.id);
+  list.push({
+    id: c.id,
+    phone: c.phone,
+    direction: c.direction,
+    operator: c.operator || '',
+    endedAt: c.endedAt || Date.now(),
+    durationSec: c.durationSec || 0,
+    reported: false,
+  });
+  liveCallLogWrite(list);
+}
+function liveMarkReported(callId, phone, by) {
+  const list = liveCallLogRead();
+  let hit = list.find((r) => !r.reported && callId && r.id === callId);
+  if (!hit) {
+    const mine = String(by || '').trim();
+    hit = list
+      .filter((r) => !r.reported && r.phone === phone && (!r.operator || !mine || r.operator.includes(mine) || mine.includes(r.operator)))
+      .sort((a, b) => b.endedAt - a.endedAt)[0];
+  }
+  if (hit) {
+    hit.reported = true;
+    liveCallLogWrite(list);
+  }
 }
 
 function livePrune() {
@@ -1938,7 +2008,17 @@ async function handleLiveApi(req, res, pathname) {
     livePrune();
     const scopeCalls = (rows) => filterRowsByOperator(rows, user);
     const active = scopeCalls(Array.from(liveCalls.values()).filter((c) => c.state === 'ringing' || c.state === 'answered')).map(livePublicCall);
-    const scopeEvents = (list) => list.filter((e) => scopeCalls([e.call || e.data || {}]).length > 0 || !(e.call || e.data));
+    const meName = String(user.name || '').trim();
+    const scopeEvents = (list) =>
+      list
+        .map((e) => {
+          if (e.type !== 'chat') return e;
+          const ch = e.chat || {};
+          if (ch.from && ch.from === meName) return null;
+          if (ch.dmTo && ch.dmTo !== meName) return null;
+          return { ...e, chat: { id: ch.id, from: ch.from, channelId: ch.channelId, preview: ch.preview, toMe: Boolean(ch.dmTo) } };
+        })
+        .filter((e) => e && (e.type === 'chat' || scopeCalls([e.call || {}]).length > 0));
     const reply = (items) => sendJson(req, res, 200, { seq: liveSeq, items: scopeEvents(items), active });
     // اگر کلاینت شماره‌ی خیلی بزرگ‌تری دارد (ری‌استارت سرور)، همگام شو
     if (after > liveSeq) return reply([]), true;
@@ -2003,8 +2083,20 @@ async function handleLiveApi(req, res, pathname) {
     const list = liveReadReports();
     list.push(rec);
     liveWriteReports(list);
+    liveMarkReported(rec.callId, rec.phone, rec.by);
     auditLog.append({ event: 'live_call_report', actor: user.email, role: user.role, target: rec.phone, ip: clientIp(req) });
     sendJson(req, res, 200, { ok: true, id: rec.id });
+    return true;
+  }
+
+  if (pathname === '/api/v1/live/unreported' && req.method === 'GET') {
+    const cutoff = Date.now() - LIVE_CALL_LOG_TTL_MS;
+    const rows = liveCallLogRead().filter((r) => !r.reported && r.endedAt >= cutoff);
+    const items = filterRowsByOperator(rows, user)
+      .sort((a, b) => b.endedAt - a.endedAt)
+      .slice(0, 50)
+      .map((r) => ({ id: r.id, phone: r.phone, direction: r.direction, endedAt: r.endedAt, durationSec: r.durationSec }));
+    sendJson(req, res, 200, { items });
     return true;
   }
 
@@ -3126,6 +3218,18 @@ async function handleApi(req, res, pathname) {
       updatedBy: user.email,
     };
     writeDbAtomic(next);
+    try {
+      const pc = prev?.privatePart?.teamChat || {};
+      const nc = nextPrivate?.teamChat || {};
+      for (const k of ['messages', 'dms']) {
+        const known = new Set((Array.isArray(pc[k]) ? pc[k] : []).map((r) => r && r.id));
+        for (const r of Array.isArray(nc[k]) ? nc[k] : []) {
+          if (r && r.id && !known.has(r.id) && !isReset) livePublishChat(r);
+        }
+      }
+    } catch {
+      /* رویداد چت نباید ذخیره‌ی داده را خراب کند */
+    }
     const privInc = isPlainObject(body.privatePart) ? body.privatePart : {};
     if (isReset || ('accData' in privInc) || ('expenses' in privInc) || ('accountingSettings' in privInc)) {
       if (canRole(user, 'accounting', 'edit') || isReset) {

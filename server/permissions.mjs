@@ -540,6 +540,7 @@ export function getAllowedRouteRoles() {
     'GET:/api/v1/live/lookup': ['admin', 'staff'],
     'POST:/api/v1/live/report': ['admin', 'staff'],
     'GET:/api/v1/live/reports': ['admin', 'staff'],
+    'GET:/api/v1/live/unreported': ['admin', 'staff'],
     'POST:/api/v1/live/reports/ack': ['admin', 'staff'],
     'GET:/api/v1/telefonchy/call': ['admin', 'staff'],
     'GET:/api/v1/telefonchy/audio': ['admin'],
