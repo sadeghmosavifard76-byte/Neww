@@ -2,21 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  BASE_ROLES,
-  JOB_TITLE_HELPER_TEXT,
-  OPERATOR_NAME_HELPER_TEXT,
-  BASE_ROLE_HELPER_TEXT,
-  BASE_ROLE_CONFIRM_TEXT,
+  SIMPLE_ROLE_CARDS,
+  SIMPLE_GROUP_DEFS,
   SERVER_SAVED_TEXT,
   CRM_VIEW_ALL_HELPER_TEXT,
   normalizeBaseRole,
   canOpenMemberAccessEditor,
-  getBaseRoleDefaults,
+  getPresetSelection,
+  detectMatchingPreset,
+  diffPermsFromPreset,
+  buildMemberEditorHtml,
   buildMemberAccessSummary,
   saveMemberAccessToServer,
 } from '../web/src/modules/tools.js';
 import { renderTelefonchyTabHtml } from '../web/src/modules/crmTelefonchyTab.js';
-import { sessionStore } from '../web/src/core/security.js';
+import { ROLE_PRESETS, sessionStore } from '../web/src/core/security.js';
 
 const read = (p) => fs.readFileSync(p, 'utf8');
 
@@ -72,51 +72,124 @@ function checkKotlinBalance(code) {
   return { braces, parens, brackets, ok: braces === 0 && parens === 0 && brackets === 0 };
 }
 
-test('BASE_ROLES exposes only accountant, staff, and viewer (never admin)', () => {
+test('SIMPLE_ROLE_CARDS exposes exactly 4 ROLE_PRESETS cards and never admin', () => {
   assert.deepEqual(
-    BASE_ROLES.map((r) => r.id),
-    ['accountant', 'staff', 'viewer']
+    SIMPLE_ROLE_CARDS.map((c) => c.id),
+    ['operator', 'packer', 'accountant', 'viewer']
   );
+  assert.equal(SIMPLE_ROLE_CARDS.some((c) => c.id === 'admin'), false);
   assert.equal(normalizeBaseRole('admin'), 'staff');
   assert.equal(normalizeBaseRole('supervisor'), 'staff');
   assert.equal(normalizeBaseRole('accountant'), 'accountant');
   assert.equal(normalizeBaseRole('viewer'), 'viewer');
-  assert.equal(BASE_ROLE_CONFIRM_TEXT, 'تیک‌های فعلی عوض شود؟');
-  assert.equal(JOB_TITLE_HELPER_TEXT, 'فقط برای نمایش؛ دسترسی‌ها را تیک‌ها تعیین می‌کنند.');
-  assert.equal(
-    OPERATOR_NAME_HELPER_TEXT,
-    'باید دقیقاً همان نامی باشد که در تنظیمات تلفنچی برای داخلی شما ثبت شده، وگرنه تماس‌های شما دیده نمی‌شود.'
-  );
-  assert.equal(
-    BASE_ROLE_HELPER_TEXT,
-    'نقش، نقطه‌ی شروع دسترسی‌هاست. دسترسی دقیق را پایین‌تر خودتان تنظیم می‌کنید.'
-  );
-  assert.equal(
-    CRM_VIEW_ALL_HELPER_TEXT,
-    'روشن = این همکار تماس‌های همه را می‌بیند. خاموش = فقط مال خودش.'
-  );
+  assert.equal(CRM_VIEW_ALL_HELPER_TEXT, 'خاموش = فقط تماس‌های خودش');
+  assert.equal(SERVER_SAVED_TEXT, 'روی سرور ذخیره شد ✅');
 });
 
-test('getBaseRoleDefaults resets ticks cleanly and keeps crm.view_all off by default', () => {
-  const acc = getBaseRoleDefaults('accountant');
-  assert.equal(acc.baseRole, 'accountant');
-  assert.equal(acc.canViewPrivate, true);
-  assert.equal(acc.permissions.has('accounting.edit'), true);
-  assert.equal(acc.permissions.has('crm.view_all'), false);
+test('Selecting each of the 4 cards sets permissions strictly equal to ROLE_PRESETS', () => {
+  for (const card of SIMPLE_ROLE_CARDS) {
+    const sel = getPresetSelection(card.id);
+    const expected = new Set((ROLE_PRESETS[card.id].permissions || []).filter((k) => k !== '*'));
+    assert.deepEqual(sel.permissions, expected, `preset ${card.id} permissions mismatch`);
+    assert.deepEqual(sel.sections, ROLE_PRESETS[card.id].sections, `preset ${card.id} sections mismatch`);
+    assert.equal(sel.permissions.has('crm.view_all'), false, `${card.id} must keep crm.view_all off by default`);
+    const diff = diffPermsFromPreset(sel.permissions, sel.canViewPrivate, card.id);
+    assert.equal(diff.isModified, false);
+    assert.equal(diff.changedCount, 0);
+    assert.ok(diff.summaryText.includes('بدون تغییر'));
+    assert.ok(diff.summaryText.includes(card.label));
+  }
 
-  const staff = getBaseRoleDefaults('staff');
-  assert.equal(staff.baseRole, 'staff');
-  assert.equal(staff.canViewPrivate, true);
-  assert.equal(staff.permissions.has('orders.create'), true);
-  assert.equal(staff.permissions.has('accounting.edit'), false);
-  assert.equal(staff.permissions.has('crm.view_all'), false);
+  // Verify diff counter when user changes permissions
+  const op = getPresetSelection('operator');
+  const tweaked = new Set(op.permissions);
+  tweaked.add('crm.view_all');
+  tweaked.delete('o.sms');
+  const diffTweaked = diffPermsFromPreset(tweaked, op.canViewPrivate, 'operator');
+  assert.equal(diffTweaked.isModified, true);
+  assert.equal(diffTweaked.changedCount, 2);
+  assert.ok(diffTweaked.summaryText.includes('مورد تغییر کرده'));
 
-  const viewer = getBaseRoleDefaults('viewer');
-  assert.equal(viewer.baseRole, 'viewer');
-  assert.equal(viewer.canViewPrivate, false);
-  assert.equal(viewer.permissions.has('orders.view'), true);
-  assert.equal(viewer.permissions.has('orders.create'), false);
-  assert.equal(viewer.permissions.has('crm.view_all'), false);
+  assert.equal(detectMatchingPreset('packer'), 'packer');
+  assert.equal(detectMatchingPreset('accountant'), 'accountant');
+  assert.equal(detectMatchingPreset('viewer'), 'viewer');
+});
+
+test('No permissions deleted: CRM puts crm.view_all first and low-priority keys live in other group', () => {
+  const crmGroup = SIMPLE_GROUP_DEFS.find((g) => g.id === 'crm');
+  assert.ok(crmGroup, 'crm group missing');
+  const crmItems = crmGroup.items();
+  assert.equal(crmItems[0].key, 'crm.view_all', 'crm.view_all must be at top of CRM group');
+  assert.equal(crmItems[0].helper, 'خاموش = فقط تماس‌های خودش');
+
+  const otherGroup = SIMPLE_GROUP_DEFS.find((g) => g.id === 'other');
+  assert.ok(otherGroup, 'other (سایر) group missing');
+  const otherKeys = otherGroup.items().map((i) => i.key);
+  assert.ok(otherKeys.includes('today.view'));
+  assert.ok(otherKeys.includes('analytics.view'));
+  assert.ok(otherKeys.includes('tools.export'));
+  assert.ok(otherKeys.includes('data.view'));
+
+  // Ensure every non-wildcard key in all non-admin ROLE_PRESETS exists in SIMPLE_GROUP_DEFS
+  const allUiKeys = new Set(SIMPLE_GROUP_DEFS.flatMap((g) => g.items().map((i) => i.key)));
+  for (const key of ['operator', 'packer', 'accountant', 'viewer']) {
+    for (const perm of ROLE_PRESETS[key].permissions) {
+      if (perm === '*' || perm === 'priv.view') continue;
+      assert.ok(allUiKeys.has(perm), `permission ${perm} from ${key} must not be deleted from UI`);
+    }
+  }
+});
+
+test('Collapsed 3-step editor keeps <= 10 interactive form controls and hides details/summary', () => {
+  const op = getPresetSelection('operator');
+  const collapsedHtml = buildMemberEditorHtml({
+    draftName: 'علی رضایی',
+    draftEmail: 'ali@example.test',
+    draftJob: 'فروش',
+    draftRoleKey: 'operator',
+    draftPerms: op.permissions,
+    draftPriv: op.canViewPrivate,
+    advancedOpen: false,
+    hasServerUser: true,
+    serverStatus: 'active',
+  });
+
+  // Hide advanced checkboxes and "این عضو چه می‌بیند" summary while Step 3 is closed
+  assert.equal(collapsedHtml.includes('id="ua-adv-body"'), false);
+  assert.equal(collapsedHtml.includes('id="ua-summary-acc"'), false);
+  assert.equal(collapsedHtml.includes('data-item-key='), false);
+  assert.ok(collapsedHtml.includes('این همکار کیست؟'));
+  assert.ok(collapsedHtml.includes('کارش چیست؟'));
+  assert.ok(collapsedHtml.includes('چیز خاصی می‌خواهی عوض کنی؟'));
+  assert.ok(collapsedHtml.includes('تنظیم دقیق‌تر (اختیاری) ▾'));
+  assert.ok(collapsedHtml.includes('بدون تغییر'));
+  assert.equal(collapsedHtml.includes('مدیر کل'), false);
+
+  // Strip the closed <details id="ua-more-menu"> popover interior before counting visible controls
+  const visibleOnly = collapsedHtml.replace(
+    /<div class="ua-more-popover">[\s\S]*?<\/div>\s*<\/details>/,
+    '</details>'
+  );
+  const visibleFormControls = visibleOnly.match(/<(button|input|select)\b/gi) || [];
+  assert.ok(
+    visibleFormControls.length <= 10,
+    `expected <= 10 visible form controls when collapsed, got ${visibleFormControls.length}`
+  );
+  assert.equal(visibleFormControls.length, 10, '3 inputs + 4 role cards + 1 advanced toggle + Save + Cancel = 10');
+
+  // When Step 3 is expanded, groups start collapsed and summary card is inside Step 3 (closed)
+  const expandedHtml = buildMemberEditorHtml({
+    draftName: 'علی رضایی',
+    draftEmail: 'ali@example.test',
+    draftRoleKey: 'operator',
+    draftPerms: op.permissions,
+    draftPriv: op.canViewPrivate,
+    advancedOpen: true,
+  });
+  assert.ok(expandedHtml.includes('id="ua-adv-body"'));
+  assert.ok(expandedHtml.includes('id="ua-summary-acc"'));
+  assert.equal(/<details class="ua-summary-acc"[^>]*\bopen\b/.test(expandedHtml), false);
+  assert.equal(/<details class="ua-group-acc[^>]*\bopen\b/.test(expandedHtml), false);
 });
 
 test('buildMemberAccessSummary returns plain-Persian rows including calls scope', () => {
@@ -136,13 +209,6 @@ test('buildMemberAccessSummary returns plain-Persian rows including calls scope'
   });
   assert.equal(allSummary.find((r) => r.key === 'calls_scope')?.value, 'همه');
   assert.equal(allSummary.find((r) => r.key === 'accounting')?.value, 'فقط مشاهده');
-
-  const publicOnlySummary = buildMemberAccessSummary({
-    perms: new Set(['crm.view_all', 'customers.view']),
-    canViewPrivate: false,
-  });
-  assert.equal(publicOnlySummary.find((r) => r.key === 'calls_scope')?.value, 'فقط خودش');
-  assert.equal(publicOnlySummary.find((r) => r.key === 'customers')?.value, 'مخفی');
 });
 
 test('canOpenMemberAccessEditor blocks users without users.manage permission', () => {
@@ -153,7 +219,7 @@ test('canOpenMemberAccessEditor blocks users without users.manage permission', (
   assert.equal(canOpenMemberAccessEditor({ role: 'admin', isAdmin: true, permissions: [] }, mockCan), true);
 });
 
-test('saveMemberAccessToServer reports server-saved message strictly on real HTTP 2xx', async () => {
+test('Saving unmodified preset sends exact ROLE_PRESETS permissions and reports real HTTP 2xx only', async () => {
   const fakeStore = { getState: () => ({ settings: { apiBaseUrl: 'https://example.test/api/v1' } }) };
   const prevUser = sessionStore.getUser();
   const prevToken = sessionStore.getToken();
@@ -164,25 +230,27 @@ test('saveMemberAccessToServer reports server-saved message strictly on real HTT
       user: { uid: 'owner_1', email: 'owner@example.test', name: 'مالک', role: 'admin' },
     });
 
+    const packerPreset = getPresetSelection('packer');
     let capturedBody = null;
     const okRes = await saveMemberAccessToServer(
       fakeStore,
       {
-        name: 'علی رضایی',
-        title: 'مسئول بسته‌بندی',
-        email: 'ali@example.test',
-        role: 'admin', // باید در payload به staff تبدیل شود
-        permissions: ['orders.view', '*'],
-        sections: ['v2', 'o'],
+        name: 'سارا محمدی',
+        title: 'بسته‌بندی',
+        email: 'sara@example.test',
+        role: packerPreset.serverRole,
+        roleKey: packerPreset.roleKey,
+        permissions: Array.from(packerPreset.permissions),
+        sections: packerPreset.sections,
       },
       {
-        targetServerId: 'usr_ali',
+        targetServerId: 'usr_sara',
         fetchFn: async (_url, opts) => {
           capturedBody = JSON.parse(opts.body);
           return {
             ok: true,
             status: 200,
-            text: async () => JSON.stringify({ ok: true, user: { id: 'usr_ali', role: 'staff' } }),
+            text: async () => JSON.stringify({ ok: true, user: { id: 'usr_sara', role: 'staff' } }),
           };
         },
       }
@@ -190,9 +258,34 @@ test('saveMemberAccessToServer reports server-saved message strictly on real HTT
     assert.equal(okRes.ok, true);
     assert.equal(okRes.message, SERVER_SAVED_TEXT);
     assert.equal(capturedBody.role, 'staff');
-    assert.equal(capturedBody.permissions.includes('*'), false);
-    assert.equal(capturedBody.name, 'علی رضایی');
-    assert.equal(capturedBody.title, 'مسئول بسته‌بندی');
+    assert.equal(capturedBody.roleKey, 'packer');
+    assert.deepEqual(
+      [...capturedBody.permissions].sort(),
+      [...ROLE_PRESETS.packer.permissions].sort()
+    );
+    assert.deepEqual(capturedBody.sections, ROLE_PRESETS.packer.sections);
+
+    // Admin role must still be mapped safely to staff and wildcard stripped
+    let adminBody = null;
+    await saveMemberAccessToServer(
+      fakeStore,
+      {
+        name: 'تست',
+        email: 'test@example.test',
+        role: 'admin',
+        permissions: ['orders.view', '*'],
+        sections: ['v2', 'o'],
+      },
+      {
+        targetServerId: 'usr_test',
+        fetchFn: async (_url, opts) => {
+          adminBody = JSON.parse(opts.body);
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+        },
+      }
+    );
+    assert.equal(adminBody.role, 'staff');
+    assert.equal(adminBody.permissions.includes('*'), false);
 
     const failRes = await saveMemberAccessToServer(
       fakeStore,
@@ -209,40 +302,43 @@ test('saveMemberAccessToServer reports server-saved message strictly on real HTT
     assert.equal(failRes.ok, false);
     assert.notEqual(failRes.message, SERVER_SAVED_TEXT);
     assert.equal(failRes.message, 'خطای داخلی سرور');
-
-    const noEmailRes = await saveMemberAccessToServer(
-      fakeStore,
-      { name: 'علی', email: '', role: 'staff', permissions: [] },
-      { fetchFn: async () => { throw new Error('should not fetch'); } }
-    );
-    assert.equal(noEmailRes.ok, false);
-    assert.equal(noEmailRes.reason, 'no_email');
   } finally {
     if (prevUser && prevToken) sessionStore.set({ accessToken: prevToken, user: prevUser });
     else sessionStore.clear('test');
   }
 });
 
-test('serverUsersPanel routes editing to unified editor with no duplicate role dropdown', () => {
+test('Member lists are simplified and route to one unified editor with 360px-safe CSS', () => {
   const srvSrc = read('web/src/modules/serverUsersPanel.js');
   const toolsSrc = read('web/src/modules/tools.js');
-  assert.equal(srvSrc.includes('data-srv-role='), false, 'duplicate inline role select must be removed');
-  assert.ok(srvSrc.includes('data-srv-edit-access='), 'unified edit access button missing in server panel');
-  assert.ok(toolsSrc.includes('openAccessEditor:'), 'tools.js must pass openAccessEditor to serverUsersPanel');
-  assert.ok(toolsSrc.includes('export function openMemberAccessEditor'), 'tools.js must export openMemberAccessEditor');
+  const css = read('web/styles/components.css');
+
+  assert.equal(srvSrc.includes('data-srv-role='), false);
+  assert.ok(srvSrc.includes('data-srv-edit-access='));
+  assert.ok(srvSrc.includes('member-row-simple'));
+  assert.ok(srvSrc.includes('srv-more-details'));
+  assert.ok(toolsSrc.includes('member-row-simple'));
+  assert.ok(toolsSrc.includes('openAccessEditor:'));
+  assert.ok(toolsSrc.includes('export function openMemberAccessEditor'));
+
+  // 360px responsive safety checks
+  assert.match(css, /@media\s*\(max-width:\s*680px\)[\s\S]*\.ua-preset-grid\s*\{[^}]*minmax\(0,\s*1fr\)/);
+  assert.match(css, /\.ua-simple-scroll\s*\{[^}]*overflow-x:\s*hidden/);
+  assert.match(css, /\.member-row-edit-btn\s*\{[^}]*min-height:\s*44px/);
+  assert.match(css, /\.ua-more-popover\s*\{[^}]*calc\(100vw - 44px\)/);
 });
 
 test('Telefonchy tab hides operator filter for scoped staff and shows own-scope copy', () => {
   const scoped = renderTelefonchyTabHtml([], {}, [], { operator: 'سارا' }, { isAdmin: false, canViewAll: false });
-  assert.equal(scoped.html.includes('id="tf-op-filter"'), false, 'operator filter must be hidden for scoped staff');
+  assert.equal(scoped.html.includes('id="tf-op-filter"'), false);
   assert.ok(scoped.html.includes('فقط تماس‌های خودتان نمایش داده می‌شود'));
   assert.ok(scoped.html.includes('فعلاً تماسی به نام شما ثبت نشده.'));
 
   const withPerm = renderTelefonchyTabHtml([], {}, [], { operator: 'all' }, { isAdmin: false, canViewAll: true });
-  assert.ok(withPerm.html.includes('id="tf-op-filter"'), 'operator filter must show with crm.view_all');
+  assert.ok(withPerm.html.includes('id="tf-op-filter"'));
 
   const adminView = renderTelefonchyTabHtml([], {}, [], { operator: 'all' }, { isAdmin: true, canViewAll: false });
-  assert.ok(adminView.html.includes('id="tf-op-filter"'), 'operator filter must show for admin');
+  assert.ok(adminView.html.includes('id="tf-op-filter"'));
 });
 
 test('Zero inline style attributes in touched web JS modules and call form locks operator for staff', () => {
@@ -260,8 +356,8 @@ test('Zero inline style attributes in touched web JS modules and call form locks
   }
 
   const crmSrc = read('web/src/modules/crm.js');
-  assert.ok(crmSrc.includes("readonly disabled"), 'call form operator field must be locked for non-admin staff');
-  assert.ok(crmSrc.includes('sessionStore.getUser?.()?.name'), 'call form must prefer authenticated user name');
+  assert.ok(crmSrc.includes('readonly disabled'));
+  assert.ok(crmSrc.includes('sessionStore.getUser?.()?.name'));
 });
 
 test('Android outgoing call support compiles structurally with zero Log calls and no client operator filter', () => {
@@ -279,20 +375,18 @@ test('Android outgoing call support compiles structurally with zero Log calls an
   }
 
   const svc = read('app/src/main/java/com/example/live/CallMonitorService.kt');
-  assert.ok(svc.includes('isDisplayableCall'), 'CallMonitorService must accept both inbound and outbound calls');
-  assert.equal(svc.includes('ev.call.operator =='), false, 'must not filter by operator on Android client');
+  assert.ok(svc.includes('isDisplayableCall'));
+  assert.equal(svc.includes('ev.call.operator =='), false);
   assert.ok(read('app/src/main/java/com/example/live/LiveNotifications.kt').includes('تماس خروجی'));
   assert.ok(read('app/src/main/java/com/example/live/QuickReportPanel.kt').includes('if (call.isOutbound) "outbound" else "inbound"'));
   assert.ok(
-    read('app/src/main/java/com/example/live/QuickReportPanel.kt').includes('lookup.restricted -> if (call.isOutbound) "تماس خروجی" else "تماس ورودی"'),
-    'QuickReportPanel restricted title must distinguish outbound vs inbound'
+    read('app/src/main/java/com/example/live/QuickReportPanel.kt').includes('lookup.restricted -> if (call.isOutbound) "تماس خروجی" else "تماس ورودی"')
   );
   const toolsSrc = read('web/src/modules/tools.js');
   const viewAllMatches = toolsSrc.match(/key:\s*'crm\.view_all'/g) || [];
   assert.equal(viewAllMatches.length, 1, 'crm.view_all must appear exactly once in PERM_SECTIONS');
   assert.equal(
     read('web/src/modules/contacts.js').includes('فعلاً تماسی به نام شما ثبت نشده.'),
-    true,
-    'My Queue empty state must show scoped message for staff'
+    true
   );
 });

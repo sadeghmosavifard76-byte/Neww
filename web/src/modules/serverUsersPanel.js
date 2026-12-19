@@ -268,6 +268,12 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
       `
       : '';
 
+    const presetLabels = {
+      operator: '🧑‍💼 فروش و پشتیبانی',
+      packer: '📦 بسته‌بندی و ارسال',
+      accountant: '🧾 حسابدار',
+      viewer: '👁️ فقط مشاهده',
+    };
     const usersCardsHtml = activeUsersList.length
       ? activeUsersList
           .map((u) => {
@@ -275,82 +281,84 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
             const inv = inviteByUser.get(u.id);
             const uSessions = sessionsByUser.get(u.id) || [];
             const isConfirmDel = confirmDeleteUserId === u.id;
+            const roleKey = u.perms?.roleKey || u.roleKey || '';
+            const roleLabel =
+              presetLabels[roleKey] || SERVER_ROLE_LABELS[u.role] || u.role;
             return `
-              <article class="member-card" data-srv-user="${esc(u.id)}">
-                <div class="member-card-top">
-                  <div class="member-info">
-                    <div class="member-name-row">
-                      <strong>${esc(u.name || u.email)}</strong>
-                      ${u.title ? `<span class="member-job">· ${esc(u.title)}</span>` : ''}
-                      <span class="pill ${st.cls}">${esc(st.label)}</span>
+              <article class="member-card member-row-simple" data-srv-user="${esc(u.id)}">
+                <div class="member-row-main">
+                  <strong class="member-row-name">${esc(u.name || u.email)}</strong>
+                  <div class="member-row-meta">
+                    <span class="pill pill-muted">${esc(roleLabel)}</span>
+                    <span class="pill ${st.cls}">${esc(st.label)}</span>
+                  </div>
+                </div>
+                <div class="member-row-actions">
+                  <button type="button" class="btn btn-sm btn-gold member-row-edit-btn" data-srv-edit-access="${esc(u.id)}">ویرایش</button>
+                  <details class="srv-more-details">
+                    <summary class="ua-more-btn" aria-label="گزینه‌های بیشتر ${esc(u.name || u.email)}">⋮</summary>
+                    <div class="srv-more-body stack gap-xs">
+                      <div class="member-email ltr small muted">${esc(u.email)}</div>
+                      ${
+                        inv
+                          ? `<div class="small muted">دعوت‌نامه در انتظار پذیرش (اعتبار تا ${esc(new Date(inv.expiresAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))})</div>`
+                          : ''
+                      }
+                      <div class="toolbar gap-xs">
+                        ${
+                          u.status === 'invited' || inv
+                            ? `<button type="button" class="btn btn-sm" data-srv-act="invite" data-id="${esc(u.id)}">📨 ارسال مجدد دعوت</button>`
+                            : ''
+                        }
+                        ${
+                          inv
+                            ? `<button type="button" class="btn btn-sm btn-warn" data-srv-revoke-inv="${esc(inv.id)}">✖ لغو دعوت</button>`
+                            : ''
+                        }
+                        ${
+                          u.status === 'active' || u.status === 'disabled'
+                            ? `<button type="button" class="btn btn-sm" data-srv-act="reset-link" data-id="${esc(u.id)}">🔑 بازنشانی رمز با لینک</button>`
+                            : ''
+                        }
+                        ${
+                          u.status === 'active'
+                            ? `<button type="button" class="btn btn-sm" data-srv-act="disable" data-id="${esc(u.id)}">⏸ غیرفعال</button>
+                               <button type="button" class="btn btn-sm btn-warn" data-srv-act="block" data-id="${esc(u.id)}">⛔ مسدود</button>`
+                            : u.status === 'disabled' || u.status === 'blocked'
+                              ? `<button type="button" class="btn btn-sm btn-primary" data-srv-act="enable" data-id="${esc(u.id)}">▶ فعال‌سازی</button>`
+                              : ''
+                        }
+                        ${
+                          isConfirmDel
+                            ? `<button type="button" class="btn btn-sm btn-danger" data-srv-act="delete" data-id="${esc(u.id)}">تأیید حذف؟</button>
+                               <button type="button" class="btn btn-sm" data-srv-cancel-del="${esc(u.id)}">انصراف</button>`
+                            : `<button type="button" class="btn btn-sm btn-danger" data-srv-ask-del="${esc(u.id)}">🗑 حذف</button>`
+                        }
+                      </div>
+                      ${
+                        uSessions.length
+                          ? `<div class="panel pad-sm stack gap-xs">
+                              <div class="order-card-top">
+                                <span class="small"><strong>نشست‌های فعال: ${faNumber(uSessions.length)}</strong></span>
+                                <button type="button" class="btn btn-sm btn-warn" data-srv-act="revoke-sessions" data-id="${esc(u.id)}">لغو همه</button>
+                              </div>
+                              ${uSessions
+                                .slice(0, 5)
+                                .map(
+                                  (ses) => `
+                                <div class="audit-meta-row small muted">
+                                  <span>${esc(new Date(ses.lastSeenAt || ses.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
+                                  ${ses.ip ? `<span class="ltr">(${esc(ses.ip)})</span>` : ''}
+                                  <button type="button" class="btn btn-sm" data-srv-revoke-ses="${esc(ses.id)}">لغو</button>
+                                </div>`
+                                )
+                                .join('')}
+                            </div>`
+                          : `<div class="small muted">نشست فعالی روی سرور ندارد.</div>`
+                      }
                     </div>
-                    <div class="member-email ltr">${esc(u.email)}</div>
-                  </div>
-                  <div class="srv-card-role-col">
-                    <span class="pill pill-muted">${esc(SERVER_ROLE_LABELS[u.role] || u.role)}</span>
-                    <button type="button" class="btn btn-sm btn-gold srv-edit-access-btn" data-srv-edit-access="${esc(u.id)}">تنظیم دسترسی ‹</button>
-                  </div>
+                  </details>
                 </div>
-
-                ${
-                  inv
-                    ? `<div class="small muted">دعوت‌نامه در انتظار پذیرش (اعتبار تا ${esc(new Date(inv.expiresAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))})</div>`
-                    : ''
-                }
-
-                <div class="toolbar gap-xs">
-                  ${
-                    u.status === 'invited' || inv
-                      ? `<button type="button" class="btn btn-sm" data-srv-act="invite" data-id="${esc(u.id)}">📨 ارسال مجدد دعوت</button>`
-                      : ''
-                  }
-                  ${
-                    inv
-                      ? `<button type="button" class="btn btn-sm btn-warn" data-srv-revoke-inv="${esc(inv.id)}">✖ لغو دعوت</button>`
-                      : ''
-                  }
-                  ${
-                    u.status === 'active' || u.status === 'disabled'
-                      ? `<button type="button" class="btn btn-sm" data-srv-act="reset-link" data-id="${esc(u.id)}">🔑 بازنشانی رمز با لینک</button>`
-                      : ''
-                  }
-                  ${
-                    u.status === 'active'
-                      ? `<button type="button" class="btn btn-sm" data-srv-act="disable" data-id="${esc(u.id)}">⏸ غیرفعال</button>
-                         <button type="button" class="btn btn-sm btn-warn" data-srv-act="block" data-id="${esc(u.id)}">⛔ مسدود</button>`
-                      : u.status === 'disabled' || u.status === 'blocked'
-                        ? `<button type="button" class="btn btn-sm btn-primary" data-srv-act="enable" data-id="${esc(u.id)}">▶ فعال‌سازی</button>`
-                        : ''
-                  }
-                  ${
-                    isConfirmDel
-                      ? `<button type="button" class="btn btn-sm btn-danger" data-srv-act="delete" data-id="${esc(u.id)}">تأیید حذف دائمی؟</button>
-                         <button type="button" class="btn btn-sm" data-srv-cancel-del="${esc(u.id)}">انصراف</button>`
-                      : `<button type="button" class="btn btn-sm btn-danger" data-srv-ask-del="${esc(u.id)}">🗑 حذف نرم</button>`
-                  }
-                </div>
-
-                ${
-                  uSessions.length
-                    ? `<div class="panel pad-sm stack gap-xs">
-                        <div class="order-card-top">
-                          <span class="small"><strong>نشست‌های فعال: ${faNumber(uSessions.length)}</strong></span>
-                          <button type="button" class="btn btn-sm btn-warn" data-srv-act="revoke-sessions" data-id="${esc(u.id)}">🚪 لغو همه‌ی نشست‌ها</button>
-                        </div>
-                        ${uSessions
-                          .slice(0, 5)
-                          .map(
-                            (ses) => `
-                          <div class="audit-meta-row small muted">
-                            <span>${esc(new Date(ses.lastSeenAt || ses.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
-                            ${ses.ip ? `<span class="ltr">(${esc(ses.ip)})</span>` : ''}
-                            <button type="button" class="btn btn-sm" data-srv-revoke-ses="${esc(ses.id)}">لغو نشست</button>
-                          </div>`
-                          )
-                          .join('')}
-                      </div>`
-                    : `<div class="small muted">نشست فعالی روی سرور ندارد.</div>`
-                }
               </article>
             `;
           })
@@ -534,28 +542,50 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
       }
     });
 
+    const runServerUserAction = async (id, act) => {
+      try {
+        const res = await adminFetch(ctx.store, `/admin/users/${encodeURIComponent(id)}/${act}`, {
+          method: 'POST',
+          body: '{}',
+        });
+        confirmDeleteUserId = '';
+        if (res.invite) {
+          const targetUser = serverUsers.find((x) => x.id === id);
+          oneTimeInvite = { ...res.invite, email: targetUser?.email || '' };
+          showToast('لینک جدید صادر شد — فقط همین یک‌بار نمایش داده می‌شود ✔', 'ok');
+        } else {
+          showToast('عملیات با موفقیت انجام شد ✔', 'ok');
+        }
+        await loadData();
+        render();
+        return { ok: true, res };
+      } catch (err) {
+        showToast(err?.message || 'اجرای عملیات انجام نشد.', 'bad');
+        return { ok: false, error: err };
+      }
+    };
+
     container.querySelectorAll('[data-srv-edit-access]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.srvEditAccess;
         const srvUser = serverUsers.find((u) => u.id === id);
         if (!srvUser) return;
+        const editorOpts = {
+          onSaved: async () => {
+            await loadData();
+            render();
+          },
+          onServerAction: runServerUserAction,
+        };
         if (typeof openAccessEditor === 'function') {
-          openAccessEditor(srvUser, {
-            onSaved: async () => {
-              await loadData();
-              render();
-            },
-          });
+          openAccessEditor(srvUser, editorOpts);
           return;
         }
         import('./tools.js')
           .then((m) =>
             m.openMemberAccessEditor(ctx, srvUser, {
               serverUser: srvUser,
-              onSaved: async () => {
-                await loadData();
-                render();
-              },
+              ...editorOpts,
             })
           )
           .catch(() => showToast('باز کردن صفحه‌ی دسترسی انجام نشد.', 'bad'));
@@ -576,27 +606,8 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
     });
 
     container.querySelectorAll('[data-srv-act]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.dataset.id;
-        const act = btn.dataset.srvAct;
-        try {
-          const res = await adminFetch(ctx.store, `/admin/users/${encodeURIComponent(id)}/${act}`, {
-            method: 'POST',
-            body: '{}',
-          });
-          confirmDeleteUserId = '';
-          if (res.invite) {
-            const targetUser = serverUsers.find((x) => x.id === id);
-            oneTimeInvite = { ...res.invite, email: targetUser?.email || '' };
-            showToast('لینک جدید صادر شد — فقط همین یک‌بار نمایش داده می‌شود ✔', 'ok');
-          } else {
-            showToast('عملیات با موفقیت انجام شد ✔', 'ok');
-          }
-          await loadData();
-          render();
-        } catch (err) {
-          showToast(err?.message || 'اجرای عملیات انجام نشد.', 'bad');
-        }
+      btn.addEventListener('click', () => {
+        runServerUserAction(btn.dataset.id, btn.dataset.srvAct);
       });
     });
 
