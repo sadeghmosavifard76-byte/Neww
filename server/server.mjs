@@ -1633,6 +1633,16 @@ function cdrPhoneDigits(v) {
   return String(v ?? '').replace(/[^0-9]/g, '');
 }
 
+/** جهت تماس: از فیلد نوع، و اگر نبود از روی «داخلی کوتاه → شماره‌ی بلند» تشخیص می‌دهد */
+function cdrIsOutbound(d) {
+  const t = String(d.type || d.direction || d.call_type || d.calltype || d.call_direction || '').toLowerCase();
+  if (t.startsWith('out') || t === 'o' || t === 'dialout') return true;
+  if (t.startsWith('in') || t === 'i') return false;
+  const src = cdrPhoneDigits(d.src || d.call_source);
+  const dst = cdrPhoneDigits(d.dst || d.dest || d.call_dest);
+  return src.length > 0 && src.length <= 6 && dst.length >= 8;
+}
+
 function cdrToPbxCall(payload) {
   const d = payload?.data && typeof payload.data === 'object' ? payload.data : payload || {};
   // فقط رویداد پایان تماس (hangup) تماس ثبت می‌کند؛ رویداد ringing فقط زنگ خوردن است
@@ -1640,8 +1650,7 @@ function cdrToPbxCall(payload) {
   if (ev && ev !== 'hangup') return null;
   const callId = String(d.unique_id || d.call_id || d.cuid || d.uniqueid || '').slice(0, 64);
   if (!callId) return null;
-  const type = String(d.type || d.direction || '').toLowerCase();
-  const outbound = type.startsWith('out');
+  const outbound = cdrIsOutbound(d);
   const status = String(d.disposition || d.status || '').toUpperCase();
   const dur = Math.max(0, Math.round(Number(d.duration ?? 0) || 0));
   const wait = Math.max(0, Math.round(Number(d.wait ?? d.time_wait ?? 0) || 0));
@@ -1866,8 +1875,7 @@ function handleLiveCdrEvent(payload) {
     if (!ev) return;
     const id = String(d.unique_id || d.call_id || d.cuid || d.uniqueid || '').slice(0, 64);
     if (!id) return;
-    const type = String(d.type || d.direction || '').toLowerCase();
-    const outbound = type.startsWith('out');
+    const outbound = cdrIsOutbound(d);
     const did = cdrPhoneDigits(d.did || d.trunk_number || '');
     const stripDid = (raw) => {
       const x = cdrPhoneDigits(raw);
