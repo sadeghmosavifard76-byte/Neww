@@ -256,7 +256,7 @@ object LiveHelpers {
         }
     }
 
-    /** حذف اسلش پایانی و پسوند /api/v1 تا درخواست‌ها همیشه به {base}/api/v1/live/* بروند. */
+    /** حذف اسلش پایانی و پسوند /api/v1 تا درخواست‌ها همیشه به {base}/api/v1/live/… بروند. */
     fun normalizeBaseUrl(raw: String?): String {
         var s = raw?.trim().orEmpty().trimEnd('/')
         if (s.endsWith("/api/v1", ignoreCase = true)) {
