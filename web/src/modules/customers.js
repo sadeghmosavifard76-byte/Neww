@@ -12,6 +12,7 @@
 import { esc, cleanText, uid, hasPermission } from '../core/security.js';
 import {
   faNumber,
+  formatCodeFa,
   formatToman,
   normalizePersian,
   toLatinDigits,
@@ -42,6 +43,9 @@ import {
   renderViewToggleHtml,
   bindViewToggleEvents,
   renderEntityCard,
+  renderDetailsSummaryHtml,
+  renderBulkDetailsBarHtml,
+  bindBulkDetailsBarEvents,
 } from '../ui/listCards.js';
 import {
   SEARCH_DEBOUNCE_MS,
@@ -51,6 +55,7 @@ import {
 import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
 export const CUS_PAGE_SIZE = 50;
+let cusCardsDetailsOpen = false;
 
 export const customersUi = {
   subTab: 'list', // 'list' | 'birthdays' | 'club' | 'sales' | 'report' | 'notes' | 'calls'
@@ -242,26 +247,34 @@ export function renderCustomersView(root, ctx) {
   });
 }
 
-function renderCustomerCardHtml(p) {
+function renderCustomerCardHtml(p, opts = {}) {
   const isVip = p.tier === 'Gold' || p.orderCount >= 3;
   const cardTone = p.totalRemaining > 0 ? 'warn' : p.tier === 'Gold' ? 'gold' : p.isBuyer ? 'ok' : 'info';
   const remBadge = formatCustomerRemainingBadge(p.paymentTotals);
+  const openDetails = Boolean(opts.openDetails);
+  const metaDetails = [
+    `<span class="ltr mono">${esc(p.displayPhone)}</span>`,
+    p.city ? `<span>📍 ${esc(p.city)}</span>` : '',
+    p.lastOrderDate ? `<span>آخرین خرید: ${displayJalali(p.lastOrderDate)}</span>` : '',
+  ].filter(Boolean);
+  const detailTags = p.tags.slice(0, 2).map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('');
   return renderEntityCard({
     tone: cardTone,
     classes: 'clickable-card',
     attrs: `data-open-profile="${esc(p.phone)}"`,
     leadingHtml: `<div class="avatar-badge ${isVip ? 'vip' : ''}">${esc((p.name || 'م').trim().charAt(0) || 'م')}${isVip ? '<span class="avatar-crown" title="مشتری ویژه">👑</span>' : ''}</div>`,
-    codeHtml: `<span class="u-code-pill">#${faNumber(p.code)}</span>`,
+    codeHtml: `<span class="u-code-pill">#${formatCodeFa(p.code)}</span>`,
     titleHtml: esc(p.name),
     badgeHtml: renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name }),
     statusHtml: remBadge || (p.isBuyer ? `<span class="pill pill-ok">${faNumber(p.orderCount)} سفارش</span>` : '<span class="pill pill-muted">مخاطب</span>'),
-    metaItems: [
-      `<span class="ltr mono">${esc(p.displayPhone)}</span>`,
-      p.city ? `<span>📍 ${esc(p.city)}</span>` : '',
-      p.lastOrderDate ? `<span>آخرین خرید: ${displayJalali(p.lastOrderDate)}</span>` : '',
-    ],
-    financeHtml: `<div class="toolbar justify-between"><span>فروش خالص: <strong class="toman-amt">${formatToman(p.netSales)}</strong></span><span class="toolbar gap-xs">${p.tags.slice(0, 2).map((t) => `<span class="pill pill-${esc(t.tone)}">${esc(t.label)}</span>`).join('')}</span></div>`,
-    stripHtml: p.lapsedSubtitle ? `<div class="small pill pill-warn">🕰️ ${esc(p.lapsedSubtitle)}</div>` : '',
+    bodyHtml: `<details class="op-details-acc"${openDetails ? ' open' : ''}>
+      ${renderDetailsSummaryHtml('نمایش جزئیات ▾', 'بستن جزئیات ▴')}
+      <div class="op-details-body">
+        ${metaDetails.length ? `<div class="u-card-meta">${metaDetails.join('<span class="u-meta-dot" aria-hidden="true">·</span>')}</div>` : ''}
+        <div class="u-card-fin"><div class="toolbar justify-between"><span>فروش خالص: <strong class="toman-amt">${formatToman(p.netSales)}</strong></span><span class="toolbar gap-xs">${detailTags}</span></div></div>
+        ${p.lapsedSubtitle ? `<div class="u-card-strip"><div class="small pill pill-warn">🕰️ ${esc(p.lapsedSubtitle)}</div></div>` : ''}
+      </div>
+    </details>`,
   });
 }
 
@@ -270,7 +283,7 @@ function renderCustomerTableRowHtml(p) {
   return `<tr class="clickable-row" data-open-profile="${esc(p.phone)}">
     <td>
       <div class="toolbar gap-xs">
-        <strong class="u-code-pill">#${faNumber(p.code)}</strong>
+        <strong class="u-code-pill">#${formatCodeFa(p.code)}</strong>
         <strong>${esc(p.name)}</strong>
       </div>
       <div class="small muted show-sm-only ltr">${esc(p.displayPhone)}${p.city ? ` · ${esc(p.city)}` : ''}</div>
@@ -391,8 +404,9 @@ export function renderListTab(allProfiles, canEdit, canExportCsv, canImportData 
       ${
         visible.length
           ? (viewMode === 'c'
-            ? `<div class="u-card-grid" id="cus-list-container">
-                ${visible.map(renderCustomerCardHtml).join('')}
+            ? `${renderBulkDetailsBarHtml('cus-list', { label: 'جزئیات زیر کارت‌ها', allOpen: cusCardsDetailsOpen })}
+              <div class="u-card-grid" id="cus-list-container">
+                ${visible.map((p) => renderCustomerCardHtml(p, { openDetails: cusCardsDetailsOpen })).join('')}
               </div>`
             : `<div class="table-wrap">
                 <table class="data-table u-list-table">
@@ -848,6 +862,9 @@ export function bindCustomerSubTabEvents(root, ctx, allProfiles, analyticsBundle
 
   // بارگذاری تدریجی با اسکرول و دکمه «نمایش ۵۰ تای بعدی» بدون بازسازی کل صفحه
   if (subKey === 'list' && listCtx) {
+    bindBulkDetailsBarEvents(root, 'cus-list', '#cus-list-container', (isOpen) => {
+      cusCardsDetailsOpen = isOpen;
+    });
     bindProgressiveList({
       root,
       buttonSelector: '#cus-load-more',
@@ -861,7 +878,7 @@ export function bindCustomerSubTabEvents(root, ctx, allProfiles, analyticsBundle
         const box = root.querySelector('#cus-list-container');
         if (!box) return;
         const html = slice
-          .map(listCtx.viewMode === 'c' ? renderCustomerCardHtml : renderCustomerTableRowHtml)
+          .map((p) => (listCtx.viewMode === 'c' ? renderCustomerCardHtml(p, { openDetails: cusCardsDetailsOpen }) : renderCustomerTableRowHtml(p)))
           .join('');
         box.insertAdjacentHTML('beforeend', html);
       },

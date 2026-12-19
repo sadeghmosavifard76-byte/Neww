@@ -8,6 +8,7 @@
 import { esc, safeUrl, can } from '../core/security.js';
 import {
   faNumber,
+  formatCodeFa,
   formatToman,
   toLatinDigits,
   normalizePersian,
@@ -108,7 +109,7 @@ export function renderCallerPreviewCardHtml(
           <div>
             <div class="toolbar">
               <strong class="caller-name">${esc(p.name)}</strong>
-              <span class="pill pill-muted">#${faNumber(p.code)}</span>
+              <span class="pill pill-muted">#${formatCodeFa(p.code)}</span>
               ${renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, showPoints: true, customerName: p.name })}
             </div>
             <div class="small muted">

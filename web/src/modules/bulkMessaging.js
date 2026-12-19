@@ -11,7 +11,7 @@
 
 import { store } from '../core/store.js';
 import { esc, safeUrl, safeImageDataUrl, safeJsonParse } from '../core/security.js';
-import { faNumber, daysUntilJalaliBirthday } from '../core/jalali.js';
+import { faNumber, formatCodeFa, daysUntilJalaliBirthday } from '../core/jalali.js';
 import { buildAllCustomerProfiles, toCanonicalPhone, formatDisplayPhone } from '../core/crmEngine.js';
 import { calculateCustomerTier } from '../core/tiers.js';
 import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard, logOutgoingMessage } from '../services/messaging.js';
@@ -209,7 +209,7 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
             <div class="toolbar justify-between">
               <div>
                 <strong>${esc(current.name)}</strong>
-                <div class="muted small mono">${esc(current.phone)} · ${esc(current.city || '—')} ${current.code ? `· کد #${faNumber(current.code)}` : ''}</div>
+                <div class="muted small mono">${esc(current.phone)} · ${esc(current.city || '—')} ${current.code ? `· کد #${formatCodeFa(current.code)}` : ''}</div>
               </div>
               <span class="pill ${sentSet.has(current.canonPhone) ? 'pill-ok' : 'pill-warn'}">
                 ${sentSet.has(current.canonPhone) ? 'ارسال شد ✔' : 'در نوبت'}

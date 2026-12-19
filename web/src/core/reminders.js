@@ -6,7 +6,7 @@
  */
 
 import { cleanText, hasPermission } from './security.js';
-import { toLatinDigits, toJalaliISO, jalaliToGregorian, faNumber, formatToman } from './jalali.js';
+import { toLatinDigits, toJalaliISO, jalaliToGregorian, faNumber, formatCodeFa, formatToman } from './jalali.js';
 import { gregorianToJalali, daysBetweenJalali } from './jalaliMath.js';
 import { calculateOrderPaymentStatus } from './paymentStatus.js';
 import { getInstallmentPlatformKeys, normalizeChannelKey } from './accountingModelV6.js';
@@ -138,7 +138,7 @@ export function buildInstallmentSchedule({
  */
 export function buildReminderWhatsAppMessage(rem = {}) {
   const name = cleanText(rem.customerName || 'مشتری', 80);
-  const code = rem.orderCode ? `#${faNumber(rem.orderCode)}` : '';
+  const code = rem.orderCode ? `#${formatCodeFa(rem.orderCode)}` : '';
   const dueStr = rem.dueAt ? faNumber(rem.dueAt) : '';
   const amtStr = rem.amount > 0 ? formatToman(rem.amount) : '';
   const remStr = rem.remaining > 0 && rem.remaining !== rem.amount ? ` (مانده کل سفارش: ${formatToman(rem.remaining)})` : '';
@@ -198,7 +198,7 @@ function computeDueInstallments(orders, accData, omMap, todayIso) {
         orderCode: code,
         customerName,
         customerPhone,
-        title: `قسط ${faNumber(idx + 1)} از ${faNumber(installments.length)} — ${customerName} (#${faNumber(code || o.id)})`,
+        title: `قسط ${faNumber(idx + 1)} از ${faNumber(installments.length)} — ${customerName} (#${formatCodeFa(code || o.id)})`,
         detail: `${paidAmt > 0 ? `پرداخت جزئی: ${formatToman(paidAmt)} · ` : ''}سررسید: ${faNumber(parsedDue.iso)}`,
         dueAt: parsedDue.iso,
         remindBeforeDays: [0, 1, 3],
@@ -227,7 +227,7 @@ function computeDueInstallments(orders, accData, omMap, todayIso) {
           orderCode: code,
           customerName,
           customerPhone,
-          title: `پیگیری بیعانه معطل — ${customerName} (#${faNumber(code || o.id)})`,
+          title: `پیگیری بیعانه معطل — ${customerName} (#${formatCodeFa(code || o.id)})`,
           detail: `${faNumber(staleDays)} روز بدون حرکت · مانده: ${formatToman(payStatus.remaining)}`,
           dueAt: expectedDue || baseDate,
           remindBeforeDays: [0],

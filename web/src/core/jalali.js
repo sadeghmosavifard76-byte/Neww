@@ -22,18 +22,55 @@ export function formatToman(amount) {
   return `${faNumber(Math.round(Number(amount) || 0))} تومان`;
 }
 
+export function toFaDigits(input) {
+  return toLatinDigits(input).replace(/\d/g, (d) => FA_DIGITS[Number(d)]);
+}
+
 /**
- * نمایش کد سفارش: کد عددی مثل قبل با faNumber؛ اگر کد نبود و به شناسه‌ی داخلی برگشتیم،
+ * نمایش کد مشتری یا شماره سفارش با ارقام فارسی و بدون جداکننده هزارگان (مثل «۱۰۰۱»)
+ */
+export function formatCodeFa(val) {
+  if (val === undefined || val === null) return '';
+  const s = toLatinDigits(String(val)).trim();
+  if (!s) return '';
+  return s.replace(/[,٬]/g, '').replace(/\d/g, (d) => FA_DIGITS[Number(d)]);
+}
+
+/**
+ * نمایش شماره تماس با ارقام فارسی، حفظ صفر اول و بدون جداکننده هزارگان (مثل «۰۹۱۲ ۳۴۵ ۶۷۸۹»)
+ * برای طول‌های غیرمعمول، همان رشته را با ارقام فارسی و بدون گروه‌بندی برمی‌گرداند.
+ */
+export function formatPhoneFa(raw) {
+  if (raw === undefined || raw === null) return '';
+  const s = toLatinDigits(String(raw)).trim();
+  if (!s) return '';
+  const digits = s.replace(/\D/g, '');
+  if (!digits) return toFaDigits(s);
+  if (digits.length === 11 && digits.startsWith('09')) {
+    return `${toFaDigits(digits.slice(0, 4))} ${toFaDigits(digits.slice(4, 7))} ${toFaDigits(digits.slice(7))}`;
+  }
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `${toFaDigits(digits.slice(0, 3))} ${toFaDigits(digits.slice(3, 7))} ${toFaDigits(digits.slice(7))}`;
+  }
+  if (digits.length === 10 && digits.startsWith('9')) {
+    const withZero = `0${digits}`;
+    return `${toFaDigits(withZero.slice(0, 4))} ${toFaDigits(withZero.slice(4, 7))} ${toFaDigits(withZero.slice(7))}`;
+  }
+  return toFaDigits(digits);
+}
+
+/**
+ * نمایش کد سفارش: بدون جداکننده‌ی هزارگان؛ اگر کد نبود و به شناسه‌ی داخلی برگشتیم،
  * ارقام تصادفی شناسه نباید به‌صورت یک «شماره‌ی سفارش» ساختگی نشان داده شود. خروجی همیشه HTML-امن است.
  */
 export function faOrderCode(code, id) {
   const hasCode = code !== undefined && code !== null && String(code).trim() !== '';
-  if (hasCode) return faNumber(code);
+  if (hasCode) return formatCodeFa(code);
   const raw = String(id ?? '').trim();
   if (!raw) return '—';
   const m = /^[A-Za-z]+_(\d{1,9})$/.exec(raw);
-  if (m) return faNumber(m[1]);
-  if (/^\d{1,9}$/.test(raw)) return faNumber(raw);
+  if (m) return formatCodeFa(m[1]);
+  if (/^\d{1,9}$/.test(raw)) return formatCodeFa(raw);
   const short = raw.length > 8 ? `…${raw.slice(-6)}` : raw;
   return short.replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
 }

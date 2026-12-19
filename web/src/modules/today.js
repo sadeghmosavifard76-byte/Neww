@@ -4,7 +4,7 @@
 
 import { esc, can } from '../core/security.js';
 import { daysBetweenJalali } from '../core/jalaliMath.js';
-import { faNumber, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali, toJalaliISO } from '../core/jalali.js';
 import { NAV_ROUTES, TODAY_SHORTCUT_SPECS, TODAY_WS_ROUTE_KEYS } from '../core/navMap.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 
@@ -634,7 +634,7 @@ export function renderTodayView(root, ctx) {
                           <div class="order-card compact-row">
                             <div class="order-card-top">
                               <div class="min-w-0">
-                                <strong>#${faNumber(o.code)} · ${esc(o.customerName)}</strong>
+                                <strong>#${formatCodeFa(o.code)} · ${esc(o.customerName)}</strong>
                                 <div class="muted small">${esc(o.product)} · ${displayJalali(o.date)}</div>
                               </div>
                               <button type="button" class="btn btn-sm btn-soft" data-today-open-order="${esc(o.id)}">جزئیات</button>
@@ -991,7 +991,7 @@ async function hydrateTodayRemindersPanel(root, ctx) {
                       <strong>${esc(r.title)}</strong>
                       <div class="small muted">
                         ${r.customerName ? `<span>${esc(r.customerName)}</span> · ` : ''}
-                        ${r.orderCode ? `<span>سفارش #${faNumber(r.orderCode)}</span> · ` : ''}
+                        ${r.orderCode ? `<span>سفارش #${formatCodeFa(r.orderCode)}</span> · ` : ''}
                         <span>سررسید ${displayJalali(r.dueAt)}</span>
                         ${
                           Number(r.remaining) > 0
@@ -1248,6 +1248,7 @@ export async function syncTodayReminderBadgeAndNotify(ctx, { notifyOnce = false 
     ]);
     const state = ctx.store.getState();
     const role = ctx.store.getRoleState?.() || { permissions: ['*'], isAdmin: true };
+    const accSnap = accMod.accRepo.getData();
     const crmSnap = crmMod.crmRepo.getData();
     const bundle = remMod.Reminders.computeDue(toJalaliISO(), {
       accData: accSnap,
@@ -1272,10 +1273,13 @@ export async function syncTodayReminderBadgeAndNotify(ctx, { notifyOnce = false 
 
     if (notifyOnce && !todayReminderSessionNotified && activeDueCount > 0) {
       todayReminderSessionNotified = true;
+      const promiseTotal = overduePromisesCount + todayPromisesCount;
       const msg = overdue.length
         ? `⏰ ${faNumber(overdue.length)} سررسید عقب‌افتاده و ${faNumber(todayDue.length)} سررسید امروز در انتظار پیگیری است.`
-        : `⏰ ${faNumber(todayDue.length)} یادآور یا قسط با سررسید امروز دارید.`;
-      showToast(msg, overdue.length ? 'warn' : 'info');
+        : todayDue.length
+          ? `⏰ ${faNumber(todayDue.length)} یادآور یا قسط با سررسید امروز دارید.`
+          : `🤝 ${faNumber(promiseTotal)} وعده مشتری در انتظار پیگیری دارید.`;
+      showToast(msg, overdue.length || overduePromisesCount ? 'warn' : 'info');
       try {
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           new Notification('امپراطور چرم · یادآور سررسیدها', { body: msg });

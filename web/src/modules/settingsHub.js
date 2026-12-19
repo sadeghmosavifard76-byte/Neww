@@ -1,27 +1,53 @@
 /**
  * مرکز یکپارچه «⚙️ تنظیمات و مدیریت» (Settings & Admin Hub)
  *
- * ناوبری واحد و دسترسی‌پذیر بین همه ۷ گروه تنظیمی بر اساس نقش کاربری:
- * ۱. تیم و دسترسی        (admin.roles)
- * ۲. پشتیبان و سرور      (data.view)
- * ۳. ورود / خروج داده     (data.view)
- * ۴. ظاهر                 (همه یا مدیر)
- * ۵. اعلان‌ها             (admin.roles)
- * ۶. اتصالات (ارسال/تلفنچی) (admin.roles — تلفنچی فقط مدیر)
- * ۷. پیشرفته              (فقط مدیر)
+ * ۶ منوی اصلی یکپارچه بالای صفحه (تک‌ردیف، اسکرول افقی در موبایل):
+ * ۱. مدیریت     (اعضا و دسترسی‌ها، جدول دسترسی نقش‌ها، نام و نقش شما، گزارش فعالیت)
+ * ۲. ظاهر       (ظاهر/رنگ تم/انیمیشن، ویجت شناور)
+ * ۳. فروشگاه    (فهرست‌های پایه، قالب‌های پیام)
+ * ۴. پیام‌ها    (هشدارها و دکمه‌ی سریع، اعلان‌ها)
+ * ۵. ارتباطات   (اتصالات، شرکت‌های ارسال، تلفنچی/تماس)
+ * ۶. سیستم      (پشتیبان و سرور، ورود/خروج داده، پیشرفته)
  */
 
 import { esc, hasPermission } from '../core/security.js';
 
 export const SETTINGS_CATEGORIES = Object.freeze([
-  { id: 'team', icon: '👥', label: 'تیم و دسترسی', route: 'tools', card: 'perms', perm: 'admin.roles' },
-  { id: 'server', icon: '💾', label: 'پشتیبان و سرور', route: 'data', card: 'status', perm: 'data.view' },
-  { id: 'io', icon: '📥', label: 'ورود/خروج داده', route: 'data', card: 'migration', perm: 'data.view' },
-  { id: 'appearance', icon: '🎨', label: 'ظاهر و تم', route: 'tools', card: 'appearance', perm: null, nonAdminAction: 'appearance' },
-  { id: 'alerts', icon: '🔔', label: 'اعلان‌ها', route: 'tools', card: 'alerts', perm: 'admin.roles' },
-  { id: 'connections', icon: '🔗', label: 'اتصالات', route: 'tools', card: 'carriers', perm: 'admin.roles' },
-  { id: 'advanced', icon: '⚙️', label: 'پیشرفته', route: 'data', card: 'advanced', perm: 'data.view', adminOnly: true },
+  { id: 'admin', icon: '🛡️', label: 'مدیریت', route: 'tools', card: 'perms', perm: 'admin.roles' },
+  { id: 'appearance', icon: '🎨', label: 'ظاهر', route: 'tools', card: 'appearance', perm: null, nonAdminAction: 'appearance' },
+  { id: 'shop', icon: '🏪', label: 'فروشگاه', route: 'tools', card: 'lists', perm: 'admin.roles' },
+  { id: 'messages', icon: '🔔', label: 'پیام‌ها', route: 'tools', card: 'alerts', perm: 'admin.roles' },
+  { id: 'connections', icon: '🔗', label: 'ارتباطات', route: 'tools', card: 'carriers', perm: 'admin.roles' },
+  { id: 'system', icon: '💾', label: 'سیستم', route: 'tools', card: 'system', perm: 'data.view', dataRoute: 'data' },
 ]);
+
+export const CARD_TO_SETTINGS_GROUP = Object.freeze({
+  perms: 'admin',
+  'role-matrix': 'admin',
+  role: 'admin',
+  audit: 'admin',
+  appearance: 'appearance',
+  widget: 'appearance',
+  lists: 'shop',
+  templates: 'shop',
+  alerts: 'messages',
+  carriers: 'connections',
+  connections: 'connections',
+  telefonchy: 'connections',
+  system: 'system',
+  status: 'system',
+  sync: 'system',
+  backup: 'system',
+  archive: 'system',
+  migration: 'system',
+  hygiene: 'system',
+  advanced: 'system',
+  account: 'system',
+});
+
+export function resolveSettingsGroupForCard(cardKey) {
+  return CARD_TO_SETTINGS_GROUP[String(cardKey || '').trim()] || '';
+}
 
 export function getVisibleSettingsCategories(role) {
   const perms = Array.isArray(role?.permissions) ? role.permissions : [];
@@ -38,38 +64,47 @@ export function getVisibleSettingsCategories(role) {
   });
 }
 
-export function renderUnifiedSettingsHeaderHtml({ activeRoute = 'tools', activeCard = '', role = null } = {}) {
+export function renderUnifiedSettingsHeaderHtml({
+  activeRoute = 'tools',
+  activeCard = '',
+  activeGroup = null,
+  role = null,
+} = {}) {
   const items = getVisibleSettingsCategories(role);
   const canTools = hasPermission(role, 'admin.roles');
-  const resolvedActiveCard =
-    activeCard || (activeRoute === 'data' ? 'status' : 'perms');
+  const resolvedGroup =
+    activeGroup !== null
+      ? activeGroup
+      : activeRoute === 'data'
+        ? 'system'
+        : resolveSettingsGroupForCard(activeCard);
 
   return `
     <section class="settings-hub-strip" data-settings-hub="1" aria-label="مرکز یکپارچه تنظیمات و مدیریت">
       <div class="settings-hub-head">
         <div>
           <strong>⚙️ تنظیمات و مدیریت</strong>
-          <div class="small muted">همه تنظیمات تیم، سرور، داده، ظاهر، اعلان و اتصالات در یک مرکز یکپارچه</div>
+          <div class="small muted">مدیریت یکپارچه پنل امپراطور</div>
         </div>
         <span class="pill pill-gold">${esc(role?.label || 'کاربر')}</span>
       </div>
-      <div class="settings-hub-chips" role="navigation" aria-label="بخش‌های تنظیمات">
+      <div class="settings-hub-chips" role="tablist" aria-label="منوهای اصلی تنظیمات">
         ${items
           .map((cat) => {
-            const isUseModal = cat.nonAdminAction && !canTools;
-            const isActive =
-              cat.route === activeRoute &&
-              (cat.card === resolvedActiveCard ||
-                (cat.id === 'server' && activeRoute === 'data' && ['status', 'sync', 'backup', 'archive', 'account'].includes(resolvedActiveCard)));
+            const isUseModal = cat.nonAdminAction && !canTools && activeRoute !== 'tools';
+            const isActive = Boolean(resolvedGroup) && resolvedGroup === cat.id;
             return `
               <button
                 type="button"
+                role="tab"
+                aria-selected="${isActive ? 'true' : 'false'}"
                 class="settings-hub-chip ${isActive ? 'active' : ''}"
+                data-shub-group="${esc(cat.id)}"
                 data-shub-route="${esc(isUseModal ? 'modal:appearance' : cat.route)}"
                 data-shub-card="${esc(cat.card)}"
               >
-                <span aria-hidden="true">${cat.icon}</span>
-                <span>${esc(cat.label)}</span>
+                <span class="settings-hub-chip-ic" aria-hidden="true">${cat.icon}</span>
+                <span class="settings-hub-chip-lbl">${esc(cat.label)}</span>
               </button>
             `;
           })
@@ -79,14 +114,25 @@ export function renderUnifiedSettingsHeaderHtml({ activeRoute = 'tools', activeC
   `;
 }
 
-export function bindUnifiedSettingsHeaderEvents(root, ctx, activeRoute, onSelectLocalCard = null) {
+export function bindUnifiedSettingsHeaderEvents(
+  root,
+  ctx,
+  activeRoute,
+  onSelectLocalCard = null,
+  onSelectGroup = null
+) {
   if (!root) return;
   root.querySelectorAll('[data-shub-route]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetRoute = btn.dataset.shubRoute;
+      const groupId = btn.dataset.shubGroup || '';
       const card = btn.dataset.shubCard;
       if (targetRoute === 'modal:appearance') {
         ctx.actions.openAppearanceModal?.();
+        return;
+      }
+      if (activeRoute === 'tools' && typeof onSelectGroup === 'function' && groupId) {
+        onSelectGroup(groupId);
         return;
       }
       if (targetRoute === activeRoute && card) {
@@ -101,7 +147,11 @@ export function bindUnifiedSettingsHeaderEvents(root, ctx, activeRoute, onSelect
       if (targetRoute === 'data') {
         ctx.actions.openDataBackupSection?.(card || 'status');
       } else if (targetRoute === 'tools') {
-        ctx.actions.openToolsSection?.(card || 'perms');
+        if (groupId === 'system') {
+          ctx.actions.openDataBackupSection?.('status');
+        } else {
+          ctx.actions.openToolsSection?.(card || 'perms');
+        }
       }
     });
   });

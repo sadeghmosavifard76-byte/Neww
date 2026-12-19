@@ -13,6 +13,7 @@ import { cleanText, sanitizeCsvCell, safeJsonParse, uid } from './security.js';
 import {
   toLatinDigits,
   faNumber,
+  formatCodeFa,
   formatToman,
   normalizePersian,
   toJalaliISO,
@@ -2471,7 +2472,7 @@ export function buildDailyCallQueue(profiles) {
         type: 'unshipped',
         phone: p.phone,
         name: p.name,
-        reason: `سفارش #${faNumber(oldUnshipped.stableCode)} بیش از ۷ روز ارسال‌نشده و بدون یادداشت`,
+        reason: `سفارش #${formatCodeFa(oldUnshipped.stableCode)} بیش از ۷ روز ارسال‌نشده و بدون یادداشت`,
         suggestedTopic: 'پیگیری سفارش و ارسال',
         profile: p,
       });
@@ -2519,7 +2520,7 @@ export function buildDailyCallQueue(profiles) {
           type: 'post_purchase',
           phone: p.phone,
           name: p.name,
-          reason: `ارسال سفارش #${faNumber(recentShipped.stableCode)} (${recentShipped.product}) بدون تماس نظرسنجی`,
+          reason: `ارسال سفارش #${formatCodeFa(recentShipped.stableCode)} (${recentShipped.product}) بدون تماس نظرسنجی`,
           suggestedTopic: 'پیگیری پس از خرید',
           profile: p,
         });

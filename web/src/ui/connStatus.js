@@ -5,7 +5,7 @@
 import { esc, hasPermission, sessionStore } from '../core/security.js';
 import { openDialog, closeDialog, showToast } from './feedback.js';
 import { getActiveAdapter, getSyncInfo } from '../services/backendAdapter.js';
-import { isAutoPushOn, setAutoPush } from '../services/liveSync.js';
+import { isAutoPushOn, setAutoPush, isAutoPushForced } from '../services/liveSync.js';
 
 let bootBuild = '';
 let lastHealthOk = null;
@@ -116,7 +116,6 @@ export function openConnStatusSheet(ctx) {
 
       const render = async () => {
         const rows = [];
-        let tone = '';
         if (isLocal) {
           rows.push(row('📱', 'حالت محلی', 'داده‌ها فقط روی همین دستگاه ذخیره می‌شوند و به سرور نمی‌روند.', 'warn'));
         } else {
@@ -171,18 +170,23 @@ export function openConnStatusSheet(ctx) {
           <div class="cs-list">${rows.join('')}</div>
           <div class="cs-actions">
             ${isLocal ? '' : '<button type="button" class="btn btn-primary" id="cs-sync">🔄 همگام‌سازی حالا</button>'}
-            ${isLocal ? '' : `<label class="cs-toggle"><input type="checkbox" id="cs-autopush" ${isAutoPushOn() ? 'checked' : ''} /> <span>ارسال خودکار تغییرات این دستگاه به سرور<small>دریافت از سرور همیشه هر ۳۰ ثانیه خودکار است.</small></span></label>`}
+            ${
+              isLocal
+                ? ''
+                : isAutoPushForced()
+                  ? '<div class="cs-readonly-row">🔄 <strong>همگام‌سازی خودکار:</strong> <span>خودکار — توسط مدیر</span></div>'
+                  : `<label class="cs-toggle"><input type="checkbox" id="cs-autopush" ${isAutoPushOn() ? 'checked' : ''} /> <span>ارسال خودکار تغییرات این دستگاه به سرور<small>دریافت از سرور همیشه هر ۳۰ ثانیه خودکار است.</small></span></label>`
+            }
             ${newer ? '<button type="button" class="btn btn-primary" id="cs-reload">⬆️ بارگذاری نسخهٔ جدید</button>' : ''}
             ${admin || isLocal ? '<button type="button" class="btn btn-ghost" id="cs-settings">⚙️ تنظیمات اتصال</button>' : ''}
           </div>`;
-        tone = '';
         box.querySelector('#cs-sync')?.addEventListener('click', async (e) => {
           const b = e.currentTarget;
           b.disabled = true;
           b.textContent = 'در حال همگام‌سازی…';
           try {
-            await getActiveAdapter().pull({});
-            showToast('همگام‌سازی انجام شد.', 'ok');
+            const res = await getActiveAdapter().pull({});
+            showToast(res?.unchanged ? 'اطلاعات این دستگاه به‌روز است.' : 'همگام‌سازی انجام شد.', 'ok');
           } catch (err) {
             showToast(`همگام‌سازی نشد: ${err?.message || 'خطا'}`, 'error');
           }

@@ -7,7 +7,7 @@
  */
 
 import { esc, cleanText } from '../core/security.js';
-import { toLatinDigits, faNumber, toJalaliISO } from '../core/jalali.js';
+import { toLatinDigits, faNumber, formatCodeFa, toJalaliISO } from '../core/jalali.js';
 import { parsePostalReceiptText } from './importExport.js';
 import { PDFX } from './pdfxReceiptReader.js';
 import {
@@ -345,7 +345,7 @@ export function openPostalPrintModal(orders = []) {
               <article class="postal-label-card">
                 <div class="postal-label-head">
                   <strong class="postal-brand-title"><img src="./assets/emperor-logo-192.png" alt="لوگوی امپراطور چرم" class="postal-brand-logo" width="22" height="22" decoding="async" /> ${esc(senderName)}</strong>
-                  <span class="small">سفارش #${faNumber(o.code)} · ${esc(o.date || toJalaliISO())}</span>
+                  <span class="small">سفارش #${formatCodeFa(o.code)} · ${esc(o.date || toJalaliISO())}</span>
                 </div>
                 <div class="postal-label-sec">
                   <div class="small muted">فرستنده: ${esc(senderName)} (${esc(senderPhone)}) — ${esc(senderAddress)}</div>

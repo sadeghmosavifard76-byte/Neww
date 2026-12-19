@@ -423,7 +423,11 @@ export class DockerRestAdapter {
         if (res.status === 401 && path !== '/auth/login') {
           sessionStore.clear('unauthorized');
         }
-        const err = new Error(json?.error || json?.message || `HTTP ${res.status}`);
+        const errMsg =
+          res.status === 403
+            ? 'دسترسی این کار برای حساب شما فعال نیست.'
+            : json?.error || json?.message || `HTTP ${res.status}`;
+        const err = new Error(errMsg);
         err.status = res.status;
         err.code = json?.code || '';
         err.retryAfterSec = Number(json?.retryAfterSec || res.headers.get('Retry-After') || 0);
@@ -717,7 +721,11 @@ export class DockerRestAdapter {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (res.status === 401) sessionStore.clear('unauthorized');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      throw new Error(
+        res.status === 403 ? 'دسترسی این کار برای حساب شما فعال نیست.' : `HTTP ${res.status}`
+      );
+    }
     return res.text();
   }
 

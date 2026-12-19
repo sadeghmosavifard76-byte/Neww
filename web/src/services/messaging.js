@@ -3,7 +3,7 @@
  */
 
 import { safeUrl, uid } from '../core/security.js';
-import { toIntlPhone, formatToman, faNumber, toJalaliISO } from '../core/jalali.js';
+import { toIntlPhone, formatToman, faNumber, formatCodeFa, toJalaliISO } from '../core/jalali.js';
 import { store } from '../core/store.js';
 import { getCarrierById, buildTrackingUrl, resolveOrderCarrierId } from '../core/carriers.js';
 
@@ -27,7 +27,7 @@ export const MESSENGERS = Object.freeze([
  */
 export function renderTemplate(templateBody, context = {}) {
   const name = context.customerName || context.name || 'مشتری گرامی';
-  const code = context.code ? `#${faNumber(context.code)}` : '—';
+  const code = context.code ? `#${formatCodeFa(context.code)}` : '—';
   const product = context.product || 'محصول چرم طبیعی';
   const barcode = context.barcode || '—';
   const amount = context.amount ? formatToman(context.amount) : '—';

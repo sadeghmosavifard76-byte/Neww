@@ -8,7 +8,7 @@
  */
 
 import { esc, sanitizeCsvCell, sessionStore } from '../core/security.js';
-import { faNumber, formatToman, normalizePersian } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, normalizePersian } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { getSupabaseAdapter, applyExtractedSupabaseCustomers } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
@@ -287,7 +287,7 @@ export function openSupabaseCustomerSyncModal(ctx) {
                            ? previewSlice
                                .map(
                                  (c) => `<tr>
-                                   <td><strong>#${faNumber(c.code)}</strong> ${esc(c.name)}</td>
+                                   <td><strong>#${formatCodeFa(c.code)}</strong> ${esc(c.name)}</td>
                                    <td class="ltr mono">${esc(c.phone || '—')}</td>
                                    <td>${esc(c.city || '—')}</td>
                                    <td>${faNumber(c.ordersCount || 0)} · ${formatToman(c.totalSpent || 0)}</td>

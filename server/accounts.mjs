@@ -163,13 +163,26 @@ export function createAccountsStore({
   const byId = (id) => users.find((u) => u.id === id) || null;
   const byEmail = (email) => users.find((u) => u.email === email) || null;
 
+  /** دسترسی دقیق هر کاربر (کلیدهای مجوز پنل). فقط رشته‌های امن و کوتاه پذیرفته می‌شود. */
+  function sanitizePerms(patch) {
+    const keyRe = /^[a-zA-Z0-9_.*]{1,48}$/;
+    const clean = (arr, max) => Array.from(new Set((Array.isArray(arr) ? arr : [])
+      .map((x) => String(x ?? '').trim()).filter((x) => keyRe.test(x)))).slice(0, max);
+    return {
+      keys: clean(patch.permissions, 400),
+      sections: clean(patch.sections, 40),
+      roleKey: /^[a-z]{3,20}$/.test(String(patch.roleKey || '')) ? String(patch.roleKey) : '',
+    };
+  }
+
   function publicUser(u) {
     if (!u) return null;
     return {
       id: u.id, email: u.email, name: u.name, title: u.title, role: u.role, status: u.status,
       emailVerified: Boolean(u.emailVerified), mustChangePassword: Boolean(u.mustChangePassword),
       hasPassword: Boolean(u.passwordHash), createdAt: u.createdAt, createdBy: u.createdBy,
-      lastLoginAt: u.lastLoginAt || null, activeSessions: sessions.filter((s) => s.userId === u.id && !s.revokedAt && s.expiresAt > now()).length,
+      permissions: Array.isArray(u.perms?.keys) ? u.perms.keys : null, sections: Array.isArray(u.perms?.sections) ? u.perms.sections : null,
+      roleKey: u.perms?.roleKey || '', lastLoginAt: u.lastLoginAt || null, activeSessions: sessions.filter((s) => s.userId === u.id && !s.revokedAt && s.expiresAt > now()).length,
     };
   }
 
@@ -235,6 +248,19 @@ export function createAccountsStore({
       if (patch.role !== undefined) {
         if (!ASSIGNABLE_ROLES.includes(patch.role)) return { ok: false, code: 'bad_role', error: 'نقش انتخاب‌شده معتبر نیست.' };
         if (u.role !== patch.role) { u.role = patch.role; u.tokenVersion += 1; sessionsChanged = true; }
+      }
+      if (patch.permissions !== undefined || patch.clearPermissions) {
+        if (patch.clearPermissions) delete u.perms;
+        else {
+          const p2 = sanitizePerms(patch);
+          // مدیر کل را نمی‌توان با مجوز سفارشی ساخت؛ نقش admin فقط از طریق role
+          p2.keys = p2.keys.filter((k) => k !== '*');
+          u.perms = p2;
+        }
+        u.permsUpdatedAt = now();
+        // با تغییر دسترسی، نشست‌های فعال بسته می‌شود تا همکار با دسترسی تازه وارد شود
+        u.tokenVersion += 1;
+        sessionsChanged = true;
       }
       saveUsers();
       if (sessionsChanged) revokeUserSessionsInternal(u.id);

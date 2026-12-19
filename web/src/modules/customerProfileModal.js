@@ -10,6 +10,8 @@
 import { esc, safeUrl, cleanText, uid, can } from '../core/security.js';
 import {
   faNumber,
+  formatCodeFa,
+  formatPhoneFa,
   formatToman,
   parseAmount,
   toJalaliISO,
@@ -63,7 +65,7 @@ function buildCustomerTimeline(p, state) {
       date: o.date || '',
       time: '',
       actor: o.seller || 'فروشگاه',
-      title: `سفارش #${faNumber(o.stableCode)} · ${o.product}`,
+      title: `سفارش #${formatCodeFa(o.stableCode)} · ${o.product}`,
       detail: `مبلغ: ${formatToman(o.amountToman)} · وضعیت: ${ORDER_STATUSES[o.status]?.label || o.status}`,
     });
     for (const h of Array.isArray(o.history) ? o.history : []) {
@@ -74,7 +76,7 @@ function buildCustomerTimeline(p, state) {
         date: h.date || toJalaliISO(new Date(h.at || Date.now())),
         time: h.at ? new Date(h.at).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }) : '',
         actor: h.by || 'اپراتور',
-        title: `ویرایش سفارش #${faNumber(o.stableCode)} (${h.field})`,
+        title: `ویرایش سفارش #${formatCodeFa(o.stableCode)} (${h.field})`,
         detail: `از «${h.from || '—'}» به «${h.to || '—'}»`,
       });
     }
@@ -86,7 +88,7 @@ function buildCustomerTimeline(p, state) {
         date: ret.date || o.date || '',
         time: '',
         actor: ret.by || 'اپراتور',
-        title: `مرجوعی ${ret.partial ? 'جزئی' : 'کامل'} سفارش #${faNumber(o.stableCode)}`,
+        title: `مرجوعی ${ret.partial ? 'جزئی' : 'کامل'} سفارش #${formatCodeFa(o.stableCode)}`,
         detail: `${ret.reason || '—'} · استرداد: ${formatToman(ret.refundAmount || 0)}${ret.note ? ` · ${ret.note}` : ''}`,
       });
     }
@@ -324,11 +326,11 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           <div class="stack prof-ident-copy">
             <div class="toolbar gap-xs">
               <h2>${esc(p.name)}</h2>
-              <span class="prof-header-pill">#${faNumber(p.code)}</span>
+              <span class="prof-header-pill">#${formatCodeFa(p.code)}</span>
               ${renderTierBadgeButton(tierInfo, { compact: true, showPoints: true, customerName: p.name })}
             </div>
             <div class="toolbar prof-header-meta">
-              <span class="prof-meta-chip ltr">${faNumber(p.displayPhone)}</span>
+              <span class="prof-meta-chip ltr">${formatPhoneFa(p.displayPhone)}</span>
               ${p.city ? `<span class="prof-meta-chip">📍 ${esc(p.city)}</span>` : ''}
               ${p.instagram ? `<span class="prof-meta-chip ltr prof-ig-handle">@${esc(p.instagram)}</span>` : ''}
             </div>
@@ -336,16 +338,25 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         </div>
         <button type="button" class="icon-btn prof-close-corner" id="prof-close-x" aria-label="بستن پروفایل">✕</button>
       </div>
+      ${(() => {
+        const extraMoreItems = [];
+        return `
       <div class="prof-header-actions prof-actions-two-plus">
         ${contactActionsHtml({ phone: p.displayPhone, name: p.name, canMessage, address: p.address || '', primaryCall: true })}
         ${canMessage ? '<button type="button" class="btn btn-gold prof-primary-act" id="prof-msg-btn">💬 پیام با قالب</button>' : ''}
-        <details class="prof-more-menu" id="prof-more-menu">
-          <summary class="btn prof-more-btn" aria-label="عملیات بیشتر">⋯ بیشتر</summary>
-          <div class="prof-more-popover">
-            ${canCreateOrder ? '<button type="button" class="btn btn-sm btn-gold" id="prof-new-order">＋ سفارش جدید</button>' : ''}
-          </div>
-        </details>
-      </div>
+        ${canCreateOrder ? '<button type="button" class="btn btn-gold prof-primary-act" id="prof-new-order">＋ سفارش جدید</button>' : ''}
+        ${
+          extraMoreItems.length
+            ? `<details class="prof-more-menu" id="prof-more-menu">
+                <summary class="btn prof-more-btn" aria-label="عملیات بیشتر">⋯ بیشتر</summary>
+                <div class="prof-more-popover">
+                  ${extraMoreItems.join('')}
+                </div>
+              </details>`
+            : ''
+        }
+      </div>`;
+      })()}
     </div>
 
     <div class="dialog-body">
@@ -524,7 +535,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                   <article class="order-card ${pay.hasRemaining ? 'order-card-rem' : ''}">
                     <div class="order-card-top">
                       <div>
-                        <strong>سفارش #${faNumber(o.stableCode)} · ${esc(o.product)}</strong>
+                        <strong>سفارش #${formatCodeFa(o.stableCode)} · ${esc(o.product)}</strong>
                         <div class="small muted">
                           ${displayJalali(o.date)} · ${esc(o.color || '—')} / سایز ${esc(o.size || '—')} · پرداخت: ${esc(OM_PAYMENT_LABELS[o.om.payment] || 'ثبت‌نشده')}
                         </div>
@@ -671,7 +682,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                               <strong>${esc(r.title)}</strong>
                               <div class="small muted">
                                 سررسید: ${displayJalali(r.dueAt)}
-                                ${r.orderCode ? ` · سفارش #${faNumber(r.orderCode)}` : ''}
+                                ${r.orderCode ? ` · سفارش #${formatCodeFa(r.orderCode)}` : ''}
                                 ${Number(r.remaining) > 0 ? ` · مانده: <strong>${formatToman(r.remaining)}</strong>` : Number(r.amount) > 0 ? ` · مبلغ: <strong>${formatToman(r.amount)}</strong>` : ''}
                               </div>
                             </div>
@@ -1317,7 +1328,7 @@ function openOrderMetaEditor(order, onSaved) {
   dlg.className = 'app-dialog';
   dlg.innerHTML = `
     <div class="dialog-header">
-      <h2>✏️ ویرایش مالی سفارش #${faNumber(order.stableCode)}</h2>
+      <h2>✏️ ویرایش مالی سفارش #${formatCodeFa(order.stableCode)}</h2>
       <button type="button" class="icon-btn" data-om-close aria-label="بستن">✕</button>
     </div>
     <div class="dialog-body">

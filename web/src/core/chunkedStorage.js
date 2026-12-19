@@ -13,6 +13,7 @@
 
 import { safeJsonParse } from './security.js';
 import { daysUntilJalaliBirthday, toJalaliISO } from './jalali.js';
+import { daysBetweenJalali } from './jalaliMath.js';
 
 export const CHUNK_META_KEY = 'chunk:meta';
 export const CHUNK_STORAGE_VERSION = 2;
@@ -208,6 +209,13 @@ function buildMetaCounts(state, prevMetaCounts = null, loadedDeferred = null, sp
     }
   }
 
+  const todayIso = toJalaliISO();
+  const isRecentMissed = (dateStr) => {
+    if (!dateStr) return true;
+    if (dateStr > todayIso) return false;
+    const d = daysBetweenJalali(dateStr, todayIso);
+    return d !== null && d >= 0 && d <= 7;
+  };
   let openFollowUpsCount = prev.openFollowUpsCount ?? 0;
   let missedCallsCount = prev.missedCallsCount ?? 0;
   let topFollowUps = Array.isArray(prev.topFollowUps) ? prev.topFollowUps : [];
@@ -219,8 +227,9 @@ function buildMetaCounts(state, prevMetaCounts = null, loadedDeferred = null, sp
     for (let i = 0; i < calls.length; i += 1) {
       const c = calls[i];
       if (!c || c.followUpDone) continue;
-      if (c.missed) missedCallsCount += 1;
-      if (c.followUpDate || c.missed) {
+      const recentMissed = Boolean(c.missed && isRecentMissed(c.date));
+      if (recentMissed) missedCallsCount += 1;
+      if ((c.followUpDate && c.followUpDate <= todayIso) || recentMissed) {
         openFollowUpsCount += 1;
         if (topFollowUps.length < 2) {
           topFollowUps.push({
@@ -233,8 +242,6 @@ function buildMetaCounts(state, prevMetaCounts = null, loadedDeferred = null, sp
       }
     }
   }
-
-  const todayIso = toJalaliISO();
   let bdays3Count = prev.bdaysDate === todayIso ? prev.bdays3Count ?? 0 : 0;
   let upcomingBirthdays = prev.bdaysDate === todayIso && Array.isArray(prev.upcomingBirthdays) ? prev.upcomingBirthdays : [];
   let bdaysDate = prev.bdaysDate || todayIso;

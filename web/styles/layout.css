@@ -928,13 +928,14 @@ body.hc-edge-left .main-content {
     justify-content: center;
     gap: 3px;
     min-height: 48px;
-    min-width: 44px;
-    padding: 5px 2px;
+    min-width: 0;
+    padding: 5px 1px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--gold-bright);
-    font-size: 1.04rem;
+    font-size: clamp(14px, 1rem, 18px);
     border-radius: 17px;
+    overflow: hidden;
     transition: transform var(--dur-fast) var(--ease-lux), background var(--dur-fast) ease, color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
   }
   .bnav-item:not(.active):not(:last-child)::after {
@@ -952,16 +953,19 @@ body.hc-edge-left .main-content {
   .bnav-ic {
     display: inline-grid;
     place-items: center;
-    font-size: 1.12rem;
+    font-size: clamp(15px, 1.08rem, 19px);
     line-height: 1;
     filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.40));
   }
   .bnav-item small {
-    font-size: 0.7rem;
+    font-size: clamp(9.5px, 0.66rem, 11.5px);
     font-weight: 800;
     line-height: 1.2;
     color: rgba(255, 248, 232, 0.90);
     white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .bnav-item.active {
     color: var(--leather-deep);
@@ -1217,17 +1221,17 @@ body.hc-edge-left .main-content {
     height: 44px;
     min-width: 44px;
     min-height: 44px;
-    font-size: 0.94rem;
+    font-size: clamp(14px, 0.94rem, 17px);
   }
   .topbar .conn-pill {
     min-height: 44px;
     height: 44px;
     padding: 4px 7px;
     gap: 4px;
-    font-size: 0.72rem;
+    font-size: clamp(10.5px, 0.72rem, 12.5px);
   }
   .brand-copy h1 {
-    font-size: 0.88rem;
+    font-size: clamp(12.5px, 0.86rem, 15.5px);
     white-space: nowrap;
   }
   .dialog-header {
@@ -1250,7 +1254,7 @@ body.hc-edge-left .main-content {
     height: 34px;
   }
   .brand-copy h1 {
-    font-size: 0.84rem;
+    font-size: clamp(12px, 0.82rem, 14.5px);
   }
   .topbar .conn-pill {
     min-width: 34px;

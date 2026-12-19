@@ -3,7 +3,7 @@
  */
 
 import { esc } from '../core/security.js';
-import { faNumber, formatToman, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, toJalaliISO } from '../core/jalali.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { attachJalaliPickers, attachTomanFormatter } from '../ui/jalaliPicker.js';
 import { calculateOrderPaymentStatus } from '../core/paymentStatus.js';
@@ -41,7 +41,7 @@ export function openInstallmentPaymentModal({
   let uploadedImgId = '';
 
   openDialog({
-    title: `💳 ثبت دریافت قسط سفارش #${faNumber(order.oc || order.code)}`,
+    title: `💳 ثبت دریافت قسط سفارش #${formatCodeFa(order.oc || order.code)}`,
     html: `
       <form id="inst-pay-form" class="stack gap-sm">
         <div class="panel pad-xs small">
@@ -158,7 +158,7 @@ export function openInstallmentPlanModal({
     : [];
 
   openDialog({
-    title: `📅 برنامه اقساط سفارش #${faNumber(order.oc || order.code)} (${esc(order.customerName)})`,
+    title: `📅 برنامه اقساط سفارش #${formatCodeFa(order.oc || order.code)} (${esc(order.customerName)})`,
     wide: true,
     html: '<div id="iplan-root" class="stack gap-sm"></div>',
     onMount(body, close) {

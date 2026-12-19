@@ -4,7 +4,7 @@
  */
 
 import { esc } from '../core/security.js';
-import { faNumber, displayJalali } from '../core/jalali.js';
+import { faNumber, formatCodeFa, displayJalali } from '../core/jalali.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { resolveOrderCarrierId, getTrackingHref, getCarrierById } from '../core/carriers.js';
 
@@ -407,12 +407,12 @@ export function openPrintableQrLabelDialog(order, customCarriers = null) {
   const svgMarkup = renderQrSvg(qrPayload, { size: 176, label: `برچسب QR سفارش ${oc}` });
 
   openDialog({
-    title: `🖨️ برچسب QR سفارش #${faNumber(oc)}`,
+    title: `🖨️ برچسب QR سفارش #${formatCodeFa(oc)}`,
     html: `
       <div class="stack">
         <div class="panel pad-sm stack" id="qr-label-card">
           <div class="toolbar justify-between">
-            <strong>امپراطور چرم · سفارش #${faNumber(oc)}</strong>
+            <strong>امپراطور چرم · سفارش #${formatCodeFa(oc)}</strong>
             <span class="pill pill-info">${displayJalali(order.date)}</span>
           </div>
           <div class="qr-box">
@@ -471,7 +471,7 @@ export function openPrintableQrLabelDialog(order, customCarriers = null) {
         const brandSpan = doc.createElement('span');
         brandSpan.textContent = 'امپراطور چرم';
         const ordSpan = doc.createElement('span');
-        ordSpan.textContent = `سفارش #${faNumber(oc)}`;
+        ordSpan.textContent = `سفارش #${formatCodeFa(oc)}`;
         head.append(brandSpan, ordSpan);
         lbl.appendChild(head);
 

@@ -803,14 +803,21 @@ export class AppStore {
             : serverRole === 'viewer'
               ? 'viewer'
               : 'operator';
-      const authPreset = ROLE_PRESETS[mappedKey] || ROLE_PRESETS.operator;
+      const authUser = sessionStore.getUser() || {};
+      // دسترسی دقیقی که مدیر برای همین حساب در سرور ذخیره کرده بر الگوی ثابت نقش اولویت دارد
+      const customKey = ROLE_PRESETS[authUser.roleKey] ? authUser.roleKey : mappedKey;
+      const authPreset = ROLE_PRESETS[customKey] || ROLE_PRESETS[mappedKey] || ROLE_PRESETS.operator;
+      const hasCustom = mappedKey !== 'admin' && Array.isArray(authUser.permissions);
       return {
-        key: mappedKey,
+        key: hasCustom ? customKey : mappedKey,
         role: mappedKey,
         label: authPreset.label,
         isAdmin: mappedKey === 'admin',
-        sections: [...(authPreset.sections || [])],
-        permissions: [...(authPreset.permissions || [])],
+        sections: hasCustom && Array.isArray(authUser.sections) && authUser.sections.length
+          ? [...authUser.sections]
+          : [...(authPreset.sections || [])],
+        permissions: hasCustom ? [...authUser.permissions] : [...(authPreset.permissions || [])],
+        customPermissions: hasCustom,
       };
     }
 

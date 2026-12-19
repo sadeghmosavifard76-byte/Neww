@@ -13,7 +13,7 @@
  */
 
 import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can } from '../core/security.js';
-import { faNumber, formatToman, parseAmount, displayJalali, toJalaliISO, toLatinDigits } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, parseAmount, displayJalali, toJalaliISO, toLatinDigits } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
 import {
   SHIP_STATUSES,
@@ -134,7 +134,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
   const barcodeVal = String(o.parcel?.barcode || o.barcode || '').trim();
 
   openDialog({
-    title: `سفارش #${faNumber(o.oc || o.code)} · ${o.customerName}`,
+    title: `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.customerName}`,
     html: `
       <div class="stack">
         <div class="toolbar justify-between">
@@ -142,7 +142,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
             <span class="pill pill-${esc(payStatus.tone)}">${esc(payStatus.label)}</span>
             ${renderTierBadgeButton(tierInfo, { compact: true, customerName: o.customerName })}
-            ${o.cc ? `<span class="pill pill-gold">مشتری #${faNumber(o.cc)}</span>` : ''}
+            ${o.cc ? `<span class="pill pill-gold">مشتری #${formatCodeFa(o.cc)}</span>` : ''}
             ${o.rt === 'x' ? '<span class="pill pill-bad">🔄 نیاز به تعویض</span>' : ''}
             ${o.archived ? '<span class="pill pill-muted">🗄️ بایگانی‌شده</span>' : ''}
           </div>
@@ -290,8 +290,13 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
               </div>`;
         })()}
 
+        ${(() => {
+          const rawPhone = String(o.displayPhone || o.phone || '').trim();
+          const phoneMasked = rawPhone === '***';
+          const addrMasked = String(o.address || '').trim() === '***';
+          return `
         <div class="order-meta">
-          <span><strong>موبایل:</strong> <span class="ltr mono">${esc(o.displayPhone || o.phone || '—')}</span></span>
+          ${phoneMasked ? '' : `<span><strong>موبایل:</strong> <span class="ltr mono">${esc(rawPhone || '—')}</span></span>`}
           <span><strong>شهر:</strong> ${esc(o.city || 'نامشخص')}</span>
           <span><strong>محصول:</strong> ${esc(o.product)}</span>
           <span><strong>رنگ / سایز:</strong> ${esc(o.color || '—')} / ${esc(o.size || '—')}</span>
@@ -299,10 +304,15 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           <span><strong>کدپستی:</strong> <span class="ltr mono">${esc(o.postal_code || 'ثبت نشده')}</span></span>
         </div>
 
-        <div class="field">
-          <label>آدرس پستی</label>
-          <div class="small">${esc(o.address || 'ثبت نشده')}</div>
-        </div>
+        ${
+          addrMasked
+            ? ''
+            : `<div class="field">
+                <label>آدرس پستی</label>
+                <div class="small">${esc(o.address || 'ثبت نشده')}</div>
+              </div>`
+        }`;
+        })()}
 
         ${
           lineDeliveryStates.length || activeOrderDispatches.length || orderFinRec?.supplierId || o.supplier
@@ -356,7 +366,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         }
 
         <div class="toolbar">
-          ${contactActionsHtml({ phone: o.displayPhone || o.phone, name: o.customerName, canMessage: canSms, address: o.address, primaryCall: true })}
+          ${String(o.displayPhone || o.phone || '').trim() === '***' ? '' : contactActionsHtml({ phone: o.displayPhone || o.phone, name: o.customerName, canMessage: canSms, address: String(o.address || '').trim() === '***' ? '' : o.address, primaryCall: true })}
           ${canSms ? '<button type="button" class="btn btn-sm" id="od-msg-center">💬 پیام با قالب</button>' : ''}
         </div>
 
@@ -459,7 +469,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                  <div class="toolbar mt-2">
                    ${otherOrders
                      .map(
-                       (ot) => `<button type="button" class="chip" data-od-jump="${esc(ot.id)}">#${faNumber(ot.oc || ot.code)} · ${esc(ot.product)} (${displayJalali(ot.date)})</button>`
+                       (ot) => `<button type="button" class="chip" data-od-jump="${esc(ot.id)}">#${formatCodeFa(ot.oc || ot.code)} · ${esc(ot.product)} (${displayJalali(ot.date)})</button>`
                      )
                      .join('')}
                  </div>
@@ -740,7 +750,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
       body.querySelector('#od-scan-barcode')?.addEventListener('click', () => {
         openCameraScannerModal({
-          title: `📷 اسکن کد رهگیری سفارش #${faNumber(o.oc || o.code)}`,
+          title: `📷 اسکن کد رهگیری سفارش #${formatCodeFa(o.oc || o.code)}`,
           onDetected: (code) => {
             const cleaned = extractTrackingCodeFromUrl(code);
             if (odBarcodeInp) odBarcodeInp.value = cleaned;
@@ -981,7 +991,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             lb.className = 'app-dialog lightbox-dialog';
             lb.innerHTML = `
               <div class="dialog-header">
-                <h2>نمای کامل عکس سفارش #${faNumber(o.oc || o.code)}</h2>
+                <h2>نمای کامل عکس سفارش #${formatCodeFa(o.oc || o.code)}</h2>
                 <button type="button" class="icon-btn" data-lb-close aria-label="بستن">✕</button>
               </div>
               <div class="dialog-body">
@@ -1196,7 +1206,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         } else {
           openConfirmSubDialog(
             'بایگانی سفارش (بدون حذف دائمی)',
-            `سفارش #${faNumber(o.oc || o.code)} از فهرست فعال و آمار خارج می‌شود ولی هر زمان از بخش بایگانی قابل بازگردانی است.`,
+            `سفارش #${formatCodeFa(o.oc || o.code)} از فهرست فعال و آمار خارج می‌شود ولی هر زمان از بخش بایگانی قابل بازگردانی است.`,
             () => {
               ordersMetaRepo.setOm(o.id, { del: true, dby: actor });
               ordersMetaRepo.recordEdit(o.id, actor, 'انتقال سفارش به بایگانی');

@@ -100,7 +100,23 @@ let currentRoute = 'today';
 let urgentBannerDismissed = true;
 let renderSeq = 0;
 
+/** نام اپراتور همیشه همان نام حساب واردشده است (نه متن آزاد): ثبت سفارش، تماس و پیام تیمی با نام درست ذخیره می‌شود */
+function syncOperatorIdentity() {
+  try {
+    if (!sessionStore.isAuthenticated()) return;
+    const nm = String(sessionStore.getUser()?.name || '').trim().slice(0, 60);
+    if (nm && store.getState().settings.operatorName !== nm) {
+      store.update((s) => {
+        s.settings.operatorName = nm;
+      }, 'همگام‌سازی نام اپراتور با حساب کاربری');
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 function handleStateChange() {
+  syncOperatorIdentity();
   renderCurrentView();
   const profileMod = moduleCache.get('mod:customerProfile');
   if (profileMod?.refreshOpenCustomerProfile) {
@@ -240,7 +256,13 @@ const ctx = {
 };
 
 let themeEnginePromise = null;
+let typoPrefsPromise = null;
+function syncTypography() {
+  typoPrefsPromise = typoPrefsPromise || import('./services/typographyPrefs.js');
+  typoPrefsPromise.then((m) => m.syncTypographyForCurrentAccount()).catch(() => {});
+}
 function applyTheme() {
+  syncTypography();
   // موتور تم (۱۵KB) تنبل بارگذاری می‌شود تا حجم شروع از سقف ۱۸۰KB بیرون نزند؛ ظاهر پیش‌فرض از CSS می‌آید.
   themeEnginePromise = themeEnginePromise || import('./core/themeEngine.js');
   themeEnginePromise
@@ -1001,6 +1023,7 @@ async function bootstrap() {
 
   let reloginInProgress = false;
   sessionStore.onExpired((reason) => {
+    syncTypography();
     refreshConnectionBadge();
     showToast(
       reason === 'unauthorized'
@@ -1040,6 +1063,7 @@ async function bootstrap() {
           if (!activated && reachable && !sessionStore.isAuthenticated()) {
             dismissBrandSplash();
             await loginMod.requireLogin();
+            syncTypography();
             refreshConnectionBadge();
             renderCurrentView();
             return;
@@ -1066,6 +1090,7 @@ async function bootstrap() {
     import('./core/swRegister.js').then((m) => m.registerAppServiceWorker()).catch(() => {});
     import('./ui/connStatus.js').then((m) => m.noteBootBuild()).catch(() => {});
     import('./services/liveSync.js').then((m) => m.startLiveSync()).catch(() => {});
+    import('./services/liveCalls.js').then((m) => m.startLiveCalls(ctx)).catch(() => {});
     import('./core/tiers.js').then((m) => m.bindGlobalTierBadgeHandler()).catch(() => {});
     loadFloatingWidgetMod()
       .then((m) => m.initFloatingWidget(ctx))

@@ -213,13 +213,17 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
         assert.ok(childCount > 0, `Route ${route} should render content`);
       }
 
-      // Customers sub-tabs (Stage 9 Contacts Hub: list, club, birthdays, plus queue shortcut -> CRM)
+      // Customers sub-tabs (Stage 2 & 3: queue, list, funnel + club/birthdays in More)
       await navigateRoute(page, 'customers');
       const csubCount = await page.locator('[data-csub]').count();
       assert.ok(csubCount >= 3, 'Customers page should have sub-tabs');
-      for (const tab of ['list', 'club', 'birthdays']) {
+      for (const tab of ['list', 'funnel']) {
         await page.locator(`[data-csub="${tab}"]`).click();
       }
+      await page.click('#cus-desk-more-tabs');
+      await page.locator('[data-cus-mpick="club"]').click();
+      await page.click('#cus-desk-more-tabs');
+      await page.locator('[data-cus-mpick="birthdays"]').click();
       await page.locator('[data-csub="queue"]').click();
       await page.waitForSelector('[data-ksub]', { timeout: 5000 });
 
@@ -262,12 +266,15 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
       assert.ok(radialItems >= 4, 'Floating widget radial menu should display shortcut items');
       await page.keyboard.press('Escape');
 
-      // Open widget settings from Tools page and verify OFF banner + enable-now button
+      // Open widget settings from Tools page (Stage 1: select appearance tab first)
       await navigateRoute(page, 'tools');
+      await page.waitForSelector('[data-shub-group="appearance"]', { timeout: 5000 });
+      await page.click('[data-shub-group="appearance"]');
+      await page.waitForSelector('[data-tool-card="appearance"]', { timeout: 5000 });
       await page.evaluate(() => {
         document.querySelectorAll('details').forEach((d) => d.setAttribute('open', ''));
       });
-      await page.click('#open-widget-settings-btn');
+      await page.click('#open-widget-settings-btn-tab');
       await page.waitForSelector('[data-wtab="style"]', { state: 'visible', timeout: 5000 });
       await page.click('[data-wtab="style"]');
       await page.waitForSelector('#hc-chk-enabled', { state: 'visible', timeout: 5000 });
@@ -438,6 +445,10 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
       await clearToasts(page);
       await page.fill('#cf2-name', 'مشتری آزمایشی دو');
       await page.fill('#cf2-phone', '09120003344');
+      await page.evaluate(() => {
+        const d = document.querySelector('.cf2-more-details');
+        if (d) d.open = true;
+      });
       await page.fill('#cf2-dur', '-15');
       await page.evaluate(() => {
         const f = document.querySelector('#call-form-v2');
@@ -502,8 +513,11 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
       assert.ok(rcpOk.length > 0, 'Postal receipt commit should show confirmation toast');
       await closeAllDialogs(page);
 
-      // Tools team member add (regression test for getActiveAdapter ReferenceError)
+      // Tools team member add (Stage 1: select admin tab first)
       await navigateRoute(page, 'tools');
+      await page.waitForSelector('[data-shub-group="admin"]', { timeout: 5000 });
+      await page.click('[data-shub-group="admin"]');
+      await page.waitForSelector('[data-tool-card="perms"]', { timeout: 5000 });
       await page.evaluate(() => {
         document.querySelectorAll('details').forEach((d) => d.setAttribute('open', ''));
       });

@@ -14,7 +14,7 @@
 
 import { APP_CONFIG } from '../../config/app.config.js';
 import { esc, cleanText, hasPermission, sessionStore } from '../core/security.js';
-import { faNumber, formatToman, displayJalali, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, displayJalali, toJalaliISO } from '../core/jalali.js';
 import {
   ordersMetaRepo,
   previewLegacyBackupMigrationAsync,
@@ -539,7 +539,7 @@ export async function renderDataBackupView(root, ctx) {
                     (o) => `
                 <div class="tool-member-row">
                   <div>
-                    <strong>#${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)}</strong>
+                    <strong>#${formatCodeFa(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)}</strong>
                     <div class="small muted">${esc(o.product)} · ${displayJalali(o.date)} · ${formatToman(o.amount)}</div>
                   </div>
                   ${canWrite ? `<button type="button" class="btn btn-sm btn-primary" data-rest-ord="${esc(o.id)}">↩ بازگردانی</button>` : ''}

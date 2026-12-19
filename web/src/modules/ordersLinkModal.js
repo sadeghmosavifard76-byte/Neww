@@ -12,7 +12,7 @@
  */
 
 import { esc, cleanText, can } from '../core/security.js';
-import { faNumber, formatToman, displayJalali } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, displayJalali } from '../core/jalali.js';
 import { ordersMetaRepo, getShipStatus } from '../core/ordersEngine.js';
 import { copyToClipboard } from '../services/messaging.js';
 import { openDialog, showToast } from '../ui/feedback.js';
@@ -182,7 +182,7 @@ export function openLinkOrdersModal(ctx, { onApprovePrefill } = {}) {
                           <div>
                             <strong>${esc(l.name)}</strong>
                             <span class="pill pill-${tone}">${lbl}</span>
-                            ${l.acc_code ? `<span class="pill pill-info">کد رزرو #${faNumber(l.acc_code)}</span>` : ''}
+                            ${l.acc_code ? `<span class="pill pill-info">کد رزرو #${formatCodeFa(l.acc_code)}</span>` : ''}
                             <div class="small muted">${esc(l.product || '—')} · ${esc(l.city || '—')} · ${formatToman(l.amount || 0)}</div>
                             <div class="small muted ltr">${esc(l.phone || '—')} · فروشنده: ${esc(l.seller || 'نامشخص')}</div>
                             ${l.address ? `<div class="small muted">${esc(l.address)}</div>` : ''}

@@ -9,7 +9,7 @@
  */
 
 import { esc, safeUrl, uid, can } from '../core/security.js';
-import { faNumber, normalizePersian, displayJalali, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatCodeFa, normalizePersian, displayJalali, toJalaliISO } from '../core/jalali.js';
 import { ordersMetaRepo, matchAll, applyMatch } from '../core/ordersEngine.js';
 import { parsePostalReceiptText } from '../services/importExport.js';
 import { extractReceiptFromFile, openPostalPrintModal } from '../services/pdfReceiptService.js';
@@ -586,7 +586,7 @@ export function openReceiptImportModal(ctx) {
                   ${orders
                     .map(
                       (o) => `<option value="${esc(o.id)}" ${r.matchedOrderId === o.id ? 'selected' : ''}>
-                        #${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)} (${esc(o.city)})
+                        #${formatCodeFa(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)} (${esc(o.city)})
                       </option>`
                     )
                     .join('')}
@@ -622,7 +622,12 @@ export function openReceiptImportModal(ctx) {
                       ${r.originalName && r.originalName !== (r.cleanName || r.name) ? `<div class="small muted">نام اصلی: ${esc(r.originalName)}</div>` : ''}
                       ${r.readStatus === 'مشکوک' && r.readReasons?.length ? `<div class="small muted">⚠️ ${esc(r.readReasons.join(' · '))}</div>` : ''}
                       <div class="mono ltr small">${esc(r.barcode)}</div>
-                      ${r.cust || r.phone ? `<div class="small muted">${r.cust ? `کد: ${esc(r.cust)}` : ''}${r.cust && r.phone ? ' · ' : ''}${r.phone ? `موبایل: <span class="ltr">${esc(r.phone)}</span>` : ''}</div>` : ''}
+                      ${(() => {
+                        const safePhone = String(r.phone || '').trim() === '***' ? '' : r.phone;
+                        return r.cust || safePhone
+                          ? `<div class="small muted">${r.cust ? `کد: ${esc(r.cust)}` : ''}${r.cust && safePhone ? ' · ' : ''}${safePhone ? `موبایل: <span class="ltr">${esc(safePhone)}</span>` : ''}</div>`
+                          : '';
+                      })()}
                       ${r.matchReason ? `<div class="small muted">${esc(r.matchReason)}</div>` : ''}
                       ${snapFn && r.matchedOrderId ? `<div class="rcp-snap-box mt-1"><img class="rcp-snap" data-snap-bc="${esc(r.barcode)}" alt="عکس ردیف از PDF" hidden /></div>` : ''}
                     </div>
@@ -635,7 +640,7 @@ export function openReceiptImportModal(ctx) {
                       ${orders
                         .map(
                           (o) => `<option value="${esc(o.id)}" ${r.matchedOrderId === o.id ? 'selected' : ''}>
-                            #${faNumber(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)} (${esc(o.city)})
+                            #${formatCodeFa(ordersMetaRepo.getOrderCode(o) || o.code)} · ${esc(o.customerName)} (${esc(o.city)})
                           </option>`
                         )
                         .join('')}

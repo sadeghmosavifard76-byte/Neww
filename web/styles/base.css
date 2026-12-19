@@ -18,6 +18,63 @@ html {
   max-width: 100%;
 }
 
+/* تنظیمات اندازه نوشته (پر-اکانت، بدون style درون‌خطی) */
+html[data-fs="xs"] { font-size: 14.4px; }
+html[data-fs="sm"] { font-size: 15.2px; }
+html[data-fs="md"] { font-size: 16px; }
+html[data-fs="lg"] { font-size: 17.92px; }
+html[data-fs="xl"] { font-size: 20px; }
+
+/* تنظیمات ضخامت نوشته (بر اساس وزن‌های واقعی فونت Vazirmatn: 400..800) */
+html[data-fw="light"] body { font-weight: 400; }
+html[data-fw="normal"] body { font-weight: 500; }
+html[data-fw="bold"] body { font-weight: 700; }
+
+html[data-fw="light"] .card strong,
+html[data-fw="light"] .order-card strong,
+html[data-fw="light"] .op-card strong,
+html[data-fw="light"] .btn {
+  font-weight: 600;
+}
+html[data-fw="bold"] .card,
+html[data-fw="bold"] .order-card,
+html[data-fw="bold"] .op-card,
+html[data-fw="bold"] .tool-acc-body,
+html[data-fw="bold"] .small {
+  font-weight: 700;
+}
+
+/* رنگ متن اصلی (فقط --ink و بدون دست‌زدن به رنگ وضعیت‌های ok/warn/bad/info)
+   کنتراست همه‌ی گزینه‌ها روی پس‌زمینه روشن و تاریک بیش از ۴.۵:۱ است */
+html[data-tc="darker"] { --ink: #140609 !important; }
+html[data-tc="muted"] { --ink: #4d383d !important; }
+html[data-tc="burgundy"] { --ink: #6b0d24 !important; }
+html[data-tc="brown"] { --ink: #4a2915 !important; }
+html[data-tc="slate"] { --ink: #2f3742 !important; }
+
+html[data-theme="dark"][data-tc="darker"] { --ink: #ffffff !important; }
+html[data-theme="dark"][data-tc="muted"] { --ink: #dfd1d5 !important; }
+html[data-theme="dark"][data-tc="burgundy"] { --ink: #f5b8c7 !important; }
+html[data-theme="dark"][data-tc="brown"] { --ink: #ecd0b2 !important; }
+html[data-theme="dark"][data-tc="slate"] { --ink: #cfd6e0 !important; }
+
+/* پیش‌نمایش وزن نوشته درون تنظیمات */
+[data-fw-preview="light"] { font-weight: 400; }
+[data-fw-preview="normal"] { font-weight: 500; }
+[data-fw-preview="bold"] { font-weight: 700; }
+
+/* جلوگیری از بریدگی یا اسکرول افقی در بزرگ‌ترین اندازه نوشته */
+.card,
+.order-card,
+.op-card,
+.tool-acc,
+.tool-acc-head,
+.tool-acc-title,
+.panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 body {
   margin: 0;
   font-family: var(--font-sans);

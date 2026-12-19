@@ -15,6 +15,7 @@
 import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can, safeJsonParse } from '../core/security.js';
 import {
   faNumber,
+  formatCodeFa,
   formatToman,
   parseAmount,
   normalizePhone,
@@ -957,9 +958,12 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carrier
   ].filter(Boolean);
   const prodLine = prodParts.join(' ');
 
+  const rawPhone = String(o.displayPhone || o.phone || '').trim();
+  const showPhone = rawPhone && rawPhone !== '***' ? rawPhone : '';
+
   const subMetaParts = [
-    o.displayPhone ? `<span class="ltr">${esc(o.displayPhone)}</span>` : '',
-    o.cc ? `مشتری ${faNumber(o.cc)}` : '',
+    showPhone ? `<span class="ltr">${esc(showPhone)}</span>` : '',
+    o.cc ? `مشتری ${formatCodeFa(o.cc)}` : '',
     o.date ? displayJalali(o.date) : '',
     o.city ? esc(o.city) : '',
   ].filter(Boolean);
@@ -994,7 +998,7 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carrier
 
   const quickBtnsHtml = `
     <div class="oc-foot-acts">
-      ${contactActionsHtml({ phone: o.displayPhone, name: o.customerName, canMessage: canSms, compact: true })}
+      ${showPhone ? contactActionsHtml({ phone: showPhone, name: o.customerName, canMessage: canSms, compact: true }) : ''}
       ${
         canSms
           ? `<button type="button" class="oc-mini-btn is-primary" data-ord-act="message" data-id="${esc(o.id)}" aria-label="ارسال پیام" title="پیام">💬</button>`
@@ -1007,7 +1011,7 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carrier
     <article class="oc-compact tone-${esc(cardTone)} clickable-row ${o.flagged ? 'is-flagged' : ''}" data-id="${esc(o.id)}">
       <div class="oc-top-row">
         <div class="oc-top-right">
-          <span class="oc-code-box">${faNumber(o.oc || o.code)}</span>
+          <span class="oc-code-box">${formatCodeFa(o.oc || o.code)}</span>
           <div class="oc-cust-stack">
             <div class="oc-cust-name-row">
               ${o.flagged ? '<span class="u-star-mark" aria-label="نشان‌شده">★</span>' : ''}
@@ -1035,7 +1039,7 @@ function renderOrderTableRow(o, { canSms, getPayForOrder = null }) {
   return `<tr class="clickable-row" data-id="${esc(o.id)}">
     <td>
       <div class="toolbar gap-xs">
-        <strong class="u-code-pill">#${faNumber(o.oc || o.code)}</strong>
+        <strong class="u-code-pill">#${formatCodeFa(o.oc || o.code)}</strong>
         <strong>${esc(o.customerName)}</strong>
       </div>
     </td>
@@ -1057,7 +1061,7 @@ function renderOrderTableRow(o, { canSms, getPayForOrder = null }) {
     </td>
     <td>
       <div class="toolbar gap-xs">
-        ${contactActionsHtml({ phone: o.displayPhone, name: o.customerName, canMessage: canSms, compact: true })}
+        ${o.displayPhone && String(o.displayPhone).trim() !== '***' && String(o.phone || '').trim() !== '***' ? contactActionsHtml({ phone: o.displayPhone, name: o.customerName, canMessage: canSms, compact: true }) : ''}
         ${canSms ? `<button type="button" class="btn btn-sm btn-primary" data-ord-act="message" data-id="${esc(o.id)}">💬 پیام</button>` : ''}
       </div>
     </td>
@@ -1155,10 +1159,10 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
 
   openDialog({
     title: existing
-      ? `ویرایش سفارش #${faNumber(existing.oc || existing.code)}`
+      ? `ویرایش سفارش #${formatCodeFa(existing.oc || existing.code)}`
       : linkOrder
-        ? `تأیید و ثبت سفارش #${faNumber(nextOrderPreview)} از لینک مشتری`
-        : `ثبت سفارش دستی جدید (#${faNumber(nextOrderPreview)})`,
+        ? `تأیید و ثبت سفارش #${formatCodeFa(nextOrderPreview)} از لینک مشتری`
+        : `ثبت سفارش دستی جدید (#${formatCodeFa(nextOrderPreview)})`,
     html: `
       <form id="order-form" class="view-container gap-md">
         <div class="form-grid-2">
@@ -1173,7 +1177,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
                 placeholder="مثلاً 1001"
                 value="${esc(String(initialCustCode))}"
               />
-              <button type="button" class="btn btn-sm" id="of-cust-next-btn" title="تخصیص شماره مشتری جدید خودکار">جدید #${faNumber(defaultNextCustCode)}</button>
+              <button type="button" class="btn btn-sm" id="of-cust-next-btn" title="تخصیص شماره مشتری جدید خودکار">جدید #${formatCodeFa(defaultNextCustCode)}</button>
             </div>
           </div>
           <div class="field">
@@ -1331,7 +1335,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         const emptyTier = calculateCustomerTier({ orderCount: 0, totalAmount: 0 });
         liveProfEl.innerHTML = `
           <div class="card small toolbar justify-between">
-            <span>🆕 مشتری جدید با شماره مشتری <strong>#${faNumber(codeNum || defaultNextCustCode)}</strong> — با ثبت سفارش خودکار ایجاد می‌شود.</span>
+            <span>🆕 مشتری جدید با شماره مشتری <strong>#${formatCodeFa(codeNum || defaultNextCustCode)}</strong> — با ثبت سفارش خودکار ایجاد می‌شود.</span>
             ${renderTierBadgeButton(emptyTier, { compact: true, customerName: nameInp?.value?.trim() || 'مشتری جدید' })}
           </div>
         `;
@@ -1792,7 +1796,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         showToast(existing ? 'تغییرات سفارش ذخیره شد.' : 'سفارش جدید با موفقیت ثبت شد.', 'ok');
 
         if (getTierRank(tierAfter.tier) > getTierRank(tierBefore.tier)) {
-          const celebMsg = `🎉 تبریک به مدیر! مشتری «${customerName}» (#${faNumber(resolvedCustomerCode)}) به سطح ${tierAfter.tier} (${faNumber(tierAfter.points)} امتیاز) ارتقا یافت!`;
+          const celebMsg = `🎉 تبریک به مدیر! مشتری «${customerName}» (#${formatCodeFa(resolvedCustomerCode)}) به سطح ${tierAfter.tier} (${faNumber(tierAfter.points)} امتیاز) ارتقا یافت!`;
           window.setTimeout(() => {
             showToast(celebMsg, 'ok', 6500);
           }, 350);
@@ -2243,7 +2247,7 @@ export function openBarcodeQueueModal(ctx) {
           <div class="card stack">
             <div class="toolbar justify-between">
               <div>
-                <strong>#${faNumber(current.oc || current.code)} · ${esc(current.customerName)}</strong>
+                <strong>#${formatCodeFa(current.oc || current.code)} · ${esc(current.customerName)}</strong>
                 <div class="small muted mono ltr">${esc(current.displayPhone || current.phone)} · کد رهگیری: ${esc(bc)}</div>
               </div>
               ${renderTrackingButtonHtml(resolveOrderCarrierId(current), bc, ctx.store.getState()?.settings?.carriers)}
@@ -2377,7 +2381,7 @@ export function openBarcodeQueueModal(ctx) {
 
                 <div class="card stack bq-preview-card">
                   <div class="toolbar justify-between">
-                    <strong class="small">👁️ پیش‌نمایش پیام برای ${esc(firstOrder.customerName)} (#${faNumber(firstOrder.oc || firstOrder.code)})</strong>
+                    <strong class="small">👁️ پیش‌نمایش پیام برای ${esc(firstOrder.customerName)} (#${formatCodeFa(firstOrder.oc || firstOrder.code)})</strong>
                   </div>
                   <div class="bq-live-preview" id="bq-live-preview">${esc(livePreviewText)}</div>
                   <details class="od-acc">
@@ -2403,7 +2407,7 @@ export function openBarcodeQueueModal(ctx) {
                       <label class="toolbar justify-between item-check-row">
                         <span>
                           <input type="checkbox" data-bq-chk="${esc(o.id)}" ${selectedIds.has(o.id) ? 'checked' : ''} />
-                          <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
+                          <strong>#${formatCodeFa(o.oc || o.code)} · ${esc(o.customerName)}</strong>
                           <span class="small muted mono ltr">${esc(o.parcel?.barcode || o.barcode)}</span>
                         </span>
                         <button type="button" class="btn btn-sm" data-bq-single="${esc(o.id)}">ارسال تکی</button>

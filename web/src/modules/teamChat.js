@@ -8,7 +8,7 @@
  * ۴) بخش وظایف (tasks): تمام‌صفحه و بدون سرریز افقی در موبایل، تب‌های «وظایف من»، «از طرف مدیر» و «تعیین برای همکاران»، دسته‌بندی «روزانه / هفتگی» و فرم واکنش‌گرای «وظیفهٔ جدید»
  */
 
-import { esc, cleanText, uid, can } from '../core/security.js';
+import { esc, cleanText, uid, can, sessionStore, ROLE_PRESETS } from '../core/security.js';
 import { DELEGATION_ACTION_LABELS } from '../core/delegationSecurity.js';
 import { faNumber, normalizePersian } from '../core/jalali.js';
 import { playNotificationChime } from '../ui/jalaliPicker.js';
@@ -185,7 +185,8 @@ export function mountTeamChatInto(
     const role = ctx.store.getRoleState();
     const isAdmin = Boolean(role?.isAdmin || role?.role === 'admin' || can(role, 'admin.roles'));
     const isPrivActor = Boolean(isAdmin || can(role, 'acc.edit'));
-    const me = (state.settings.operatorName || 'کاربر').trim();
+    const me = String(sessionStore.getUser()?.name || state.settings.operatorName || 'کاربر').trim();
+    const myRoleLabel = String(role?.label || 'همکار').trim();
 
     ensureDelegationModules(() => {
       if (bodyEl.isConnected) renderInto(bodyEl, close);
@@ -208,8 +209,12 @@ export function mountTeamChatInto(
     // فهرست همکاران (از لیست کاربران و فروشندگان)
     const userRoleMap = new Map();
     for (const u of state.users || []) {
-      if (u?.name) userRoleMap.set(normalizePersian(u.name), u.role || 'همکار');
+      if (u?.name) {
+        const lbl = u.job || ROLE_PRESETS[u.roleKey]?.label || u.role || 'همکار';
+        userRoleMap.set(normalizePersian(u.name), lbl);
+      }
     }
+    userRoleMap.set(normalizePersian(me), myRoleLabel);
     const colleagues = Array.from(
       new Set([...(state.users || []).map((u) => u.name), ...(state.lists?.sellers || [])])
     )
@@ -361,10 +366,16 @@ export function mountTeamChatInto(
                   ? visibleFeed
                       .map((m) => {
                         const mine = samePerson(m.sender, me);
+                        const sRole = mine
+                          ? myRoleLabel
+                          : userRoleMap.get(normalizePersian(m.sender)) || 'همکار';
                         return `
                           <div class="fs-bubble ${mine ? 'is-self' : 'is-peer'}">
                             <div class="fs-bubble-meta">
-                              <strong>${esc(m.sender)}</strong>
+                              <span class="tc-sender-line">
+                                <strong>${esc(m.sender)}</strong>
+                                <span class="tc-role-chip">${esc(sRole)}</span>
+                              </span>
                               <span>${esc(formatMsgTime(m.createdAt))}</span>
                             </div>
                             <div class="fs-bubble-text">${esc(m.body)}</div>
@@ -475,10 +486,16 @@ export function mountTeamChatInto(
                   ? visibleDmFeed
                       .map((m) => {
                         const mine = samePerson(m.sender, me);
+                        const sRole = mine
+                          ? myRoleLabel
+                          : userRoleMap.get(normalizePersian(m.sender)) || 'همکار';
                         return `
                           <div class="fs-bubble ${mine ? 'is-self' : 'is-peer'}">
                             <div class="fs-bubble-meta">
-                              <strong>${esc(m.sender)}</strong>
+                              <span class="tc-sender-line">
+                                <strong>${esc(m.sender)}</strong>
+                                <span class="tc-role-chip">${esc(sRole)}</span>
+                              </span>
                               <span>${esc(formatMsgTime(m.createdAt))}</span>
                             </div>
                             <div class="fs-bubble-text">${esc(m.body)}</div>
@@ -719,6 +736,10 @@ export function mountTeamChatInto(
     bodyEl.innerHTML = `
       <div class="fs-chat-shell ${embedded ? 'is-embedded' : ''}">
         ${teamHeaderHtml}
+
+        <div class="tc-identity-bar" role="status">
+          <span>شما با نام <strong>${esc(me)}</strong> — <span class="tc-role-chip">${esc(myRoleLabel)}</span> وارد شده‌اید</span>
+        </div>
 
         <nav class="fs-mode-bar" aria-label="بخش‌های ارتباط تیمی">
           <button type="button" class="fs-mode-btn ${activeTab === 'channels' ? 'active' : ''}" data-tc-tab="channels">

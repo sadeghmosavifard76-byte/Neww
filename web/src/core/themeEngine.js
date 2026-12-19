@@ -3,6 +3,8 @@
  * بدون CSS inline در HTML (سازگار با CSP: script-src 'self'; style-src 'self')
  */
 
+import { sessionStore } from './security.js';
+
 export const THEME_PRESET_KEY = 'emperor_theme_preset_v1';
 export const THEME_CUSTOM_KEY = 'emperor_theme_custom_v1';
 export const MOTION_3D_KEY = 'emperor_motion_3d_v1';
@@ -486,11 +488,26 @@ export function setupMotionPreferenceWatcher() {
   }
 }
 
+/** تم و ظاهر هر حساب جدا ذخیره می‌شود تا تغییر یک همکار روی گوشی/مرورگر مشترک، ظاهر مدیر را عوض نکند */
+function themeStoreKey(base) {
+  try {
+    const uid = sessionStore.getUser()?.uid;
+    return uid ? `${base}.${String(uid).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)}` : base;
+  } catch {
+    return base;
+  }
+}
+function themeRead(base) {
+  const scoped = themeStoreKey(base);
+  const v = window.localStorage.getItem(scoped);
+  return v === null && scoped !== base ? window.localStorage.getItem(base) : v;
+}
+
 export function readSavedThemePrefs() {
   try {
-    const rawPreset = window.localStorage.getItem(THEME_PRESET_KEY);
-    const rawCustom = window.localStorage.getItem(THEME_CUSTOM_KEY);
-    const motionRaw = window.localStorage.getItem(MOTION_3D_KEY);
+    const rawPreset = themeRead(THEME_PRESET_KEY);
+    const rawCustom = themeRead(THEME_CUSTOM_KEY);
+    const motionRaw = themeRead(MOTION_3D_KEY);
     const preset = rawPreset || 'burgundy';
     const customColor = normalizeHex(rawCustom || '#500719', '#500719');
     const motionMode = motionRaw === null ? 'full' : normalizeMotionMode(motionRaw, 'full');
@@ -518,12 +535,12 @@ export function readSavedThemePrefs() {
 
 export function saveThemePrefs({ preset, customColor, motionMode, motion3d } = {}) {
   try {
-    if (preset) window.localStorage.setItem(THEME_PRESET_KEY, preset);
-    if (customColor) window.localStorage.setItem(THEME_CUSTOM_KEY, normalizeHex(customColor));
+    if (preset) window.localStorage.setItem(themeStoreKey(THEME_PRESET_KEY), preset);
+    if (customColor) window.localStorage.setItem(themeStoreKey(THEME_CUSTOM_KEY), normalizeHex(customColor));
     if (motionMode !== undefined) {
-      window.localStorage.setItem(MOTION_3D_KEY, normalizeMotionMode(motionMode, 'full'));
+      window.localStorage.setItem(themeStoreKey(MOTION_3D_KEY), normalizeMotionMode(motionMode, 'full'));
     } else if (typeof motion3d === 'boolean') {
-      window.localStorage.setItem(MOTION_3D_KEY, motion3d ? 'full' : 'off');
+      window.localStorage.setItem(themeStoreKey(MOTION_3D_KEY), motion3d ? 'full' : 'off');
     }
   } catch {
     // ignore storage quota errors

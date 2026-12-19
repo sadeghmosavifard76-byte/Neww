@@ -10,7 +10,7 @@
  */
 
 import { esc, can } from '../core/security.js';
-import { faNumber, displayJalali, normalizePersian, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatCodeFa, displayJalali, normalizePersian, toJalaliISO } from '../core/jalali.js';
 import { ordersMetaRepo, computeOrderDelayDays } from '../core/ordersEngine.js';
 import { crmRepo } from '../core/crmEngine.js';
 import { accRepo } from '../core/accountingEngine.js';
@@ -30,11 +30,12 @@ import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
 const PACKING_PAGE_SIZE = 50;
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
-let pkFl = 'all'; // 'all' | 'todo' | 'done'
+let pkFl = 'all'; // 'all' | 'todo' | 'packing' | 'done'
 let pkQuery = '';
 let pkLimit = PACKING_PAGE_SIZE;
 let pkSearchTimer = null;
 const pkOpen = new Map(); // وضعیت باز/بسته هر گروه
+const isMaskedField = (val) => String(val ?? '').trim() === '***';
 
 function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
   const customCarriers = ctx.store.getState()?.settings?.carriers || [];
@@ -60,7 +61,7 @@ function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
                 <div class="order-card">
                   <div class="order-card-top">
                     <div>
-                      <strong>#${faNumber(o.oc || o.code)} · ${esc(o.customerName)}</strong>
+                      <strong>#${formatCodeFa(o.oc || o.code)} · ${esc(o.customerName)}</strong>
                       <div class="small muted">${esc(o.product)} · ${esc(o.city || '—')} · ${displayJalali(o.date)}</div>
                     </div>
                     <button type="button" class="btn btn-sm btn-primary" data-assign-ord="${esc(o.id)}">✓ ثبت روی این سفارش</button>
@@ -145,11 +146,13 @@ export function renderPackingView(root, ctx) {
 
   const allUnshipped = [];
   let packedCount = 0;
+  let packingCount = 0;
   for (let i = 0; i < enriched.length; i += 1) {
     const o = enriched[i];
     if (!o.archived && o.ws !== 'cancelled' && o.shipStatus !== 'shipped' && o.shipStatus !== 'hist') {
       allUnshipped.push(o);
       if (o.packed) packedCount += 1;
+      else if (o.status === 'packing') packingCount += 1;
     }
   }
   allUnshipped.sort((a, b) => {
@@ -158,19 +161,23 @@ export function renderPackingView(root, ctx) {
     return ad < bd ? -1 : ad > bd ? 1 : 0;
   });
 
-  const todoCount = allUnshipped.length - packedCount;
+  const todoCount = allUnshipped.length - packedCount - packingCount;
   const q = normalizePersian(pkQuery);
 
   const queue = [];
   for (let i = 0; i < allUnshipped.length; i += 1) {
     const o = allUnshipped[i];
-    if (pkFl === 'todo' && o.packed) continue;
+    if (pkFl === 'todo' && (o.packed || o.status === 'packing')) continue;
+    if (pkFl === 'packing' && (o.packed || o.status !== 'packing')) continue;
     if (pkFl === 'done' && !o.packed) continue;
     if (q) {
       let hay = o._searchHay;
       if (hay === undefined) {
+        const safePhone = isMaskedField(o.phone) ? '' : o.phone || '';
+        const safeDispPhone = isMaskedField(o.displayPhone) ? '' : o.displayPhone || '';
+        const safeAddr = isMaskedField(o.address) ? '' : o.address || '';
         hay = normalizePersian(
-          `${o.oc} ${o.cc} ${o.customerName || ''} ${o.phone || ''} ${o.displayPhone || ''} ${o.city || ''} ${o.address || ''} ${o.product || ''} ${o.parcel?.barcode || o.barcode || ''} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
+          `${o.oc} ${o.cc} ${o.customerName || ''} ${safePhone} ${safeDispPhone} ${o.city || ''} ${safeAddr} ${o.product || ''} ${o.parcel?.barcode || o.barcode || ''} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
         );
         o._searchHay = hay;
       }
@@ -214,7 +221,7 @@ export function renderPackingView(root, ctx) {
     if (!o.packed && age !== null && age >= 3) delayedPackCnt += 1;
     const p = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null, payOptsAlert);
     if (p.hasRemaining) unpaidPackCnt += 1;
-    if (!String(o.address || '').trim()) missingAddrCnt += 1;
+    if (!isMaskedField(o.address) && !String(o.address || '').trim()) missingAddrCnt += 1;
   }
   const pkAlerts = [];
   if (delayedPackCnt > 0) {
@@ -254,10 +261,11 @@ export function renderPackingView(root, ctx) {
         </div>
       </div>
 
-      <div class="chip-bar mob-subtabs-3" role="tablist">
+      <div class="chip-bar mob-scroll-chips" role="tablist">
         <button type="button" class="chip ${pkFl === 'all' ? 'active' : ''}" data-pkfl="all">همه (${faNumber(allUnshipped.length)})</button>
-        <button type="button" class="chip ${pkFl === 'todo' ? 'active' : ''}" data-pkfl="todo">در انتظار (${faNumber(todoCount)})</button>
-        <button type="button" class="chip ${pkFl === 'done' ? 'active' : ''}" data-pkfl="done">بسته‌بندی‌شده (${faNumber(packedCount)})</button>
+        <button type="button" class="chip ${pkFl === 'todo' ? 'active' : ''}" data-pkfl="todo">در انتظار آماده‌سازی (${faNumber(todoCount)})</button>
+        <button type="button" class="chip ${pkFl === 'packing' ? 'active' : ''}" data-pkfl="packing">در حال بسته‌بندی (${faNumber(packingCount)})</button>
+        <button type="button" class="chip ${pkFl === 'done' ? 'active' : ''}" data-pkfl="done">آماده ارسال (${faNumber(packedCount)})</button>
       </div>
 
       <div class="toolbar pk-search-row">
@@ -296,23 +304,31 @@ export function renderPackingView(root, ctx) {
                           platformConfigs: accSnap.platformConfigs || null,
                           settings: accSnap.settings || null,
                         });
+                        const qty = Number(o.qty || o.quantity || 1) || 1;
+                        const shortNote = String(o.manualNote?.t || o.notes || '').trim();
+                        const addrMasked = isMaskedField(o.address);
+                        const stripParts = [
+                          !addrMasked ? `<div class="small muted">📮 ${esc(o.address || 'آدرس ثبت نشده')}</div>` : '',
+                          shortNote ? `<div class="small pk-note">📝 ${esc(shortNote.slice(0, 120))}</div>` : '',
+                        ].filter(Boolean);
                         return renderEntityCard({
                           tone: o.packed ? 'ok' : pay.hasRemaining ? 'bad' : 'warn',
                           classes: o.packed ? 'is-flagged' : '',
-                          leadingHtml: `<input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="تیک بسته‌بندی سفارش ${faNumber(o.oc || o.code)}" />`,
-                          codeHtml: `<span class="u-code-pill">#${faNumber(o.oc || o.code)}</span>`,
+                          leadingHtml: `<label class="pk-done-chk"><input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="تیک بسته شد سفارش ${formatCodeFa(o.oc || o.code)}" /><span>بسته شد</span></label>`,
+                          codeHtml: `<span class="u-code-pill">#${formatCodeFa(o.oc || o.code)}</span>`,
                           titleHtml: esc(o.customerName),
-                          statusHtml: `<span class="pill ${o.packed ? 'pill-ok' : 'pill-warn'}">${o.packed ? 'بسته‌بندی شد ✔' : 'در انتظار'}</span>`,
+                          statusHtml: `<span class="pill ${o.packed ? 'pill-ok' : o.status === 'packing' ? 'pill-info' : 'pill-warn'}">${o.packed ? 'آماده ارسال ✔' : o.status === 'packing' ? 'در حال بسته‌بندی' : 'در انتظار آماده‌سازی'}</span>`,
                           metaItems: [
                             `<span>📍 ${esc(o.detectedCity)}</span>`,
                             `<span>📅 ${displayJalali(o.date)}</span>`,
+                            `<span>تعداد: ${faNumber(qty)}</span>`,
                           ],
                           highlightHtml: `<span>👞 ${esc(o.product)} <span class="small muted">(${esc(o.color || '—')} / ${esc(o.size || '—')})</span></span>`,
                           financeHtml:
                             pay.hasRemaining || pay.status === 'platform_pending'
                               ? `<div class="toolbar gap-xs">${renderPaymentStatusPillsHtml(pay, { compact: false, showWhenSettled: false })}</div>`
                               : '',
-                          stripHtml: `<div class="small muted">📮 ${esc(o.address || 'آدرس ثبت نشده')}</div>`,
+                          stripHtml: stripParts.join(''),
                           actionsHtml: `
                             <div class="toolbar gap-xs">
                               <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 جزئیات / ثبت بارکد</button>
@@ -345,7 +361,7 @@ export function renderPackingView(root, ctx) {
                             return `<tr>
                               <td><input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="بسته‌بندی" /></td>
                               <td>
-                                <strong class="u-code-pill">#${faNumber(o.oc || o.code)}</strong>
+                                <strong class="u-code-pill">#${formatCodeFa(o.oc || o.code)}</strong>
                                 <strong>${esc(o.customerName)}</strong>
                                 <div class="small muted show-sm-only">${esc(o.product)} · ${esc(o.detectedCity)}</div>
                               </td>
@@ -420,7 +436,7 @@ export function renderPackingView(root, ctx) {
             String(o.parcel?.barcode || o.barcode || '') === cleanCode
         );
         if (matched) {
-          showToast(`سفارش #${faNumber(matched.oc || matched.code)} (${matched.customerName}) پیدا شد ✔`, 'ok');
+          showToast(`سفارش #${formatCodeFa(matched.oc || matched.code)} (${matched.customerName}) پیدا شد ✔`, 'ok');
           ctx.actions.openOrderDetail(matched.id);
         } else {
           openAssignScannedBarcodeModal(ctx, cleanCode, allUnshipped);

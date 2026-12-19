@@ -116,7 +116,11 @@ async function adminFetch(store, path, options = {}) {
   const json = text ? safeJsonParse(text, null) : null;
   if (!res.ok) {
     if (res.status === 401) sessionStore.clear('unauthorized');
-    const err = new Error(json?.error || `HTTP ${res.status}`);
+    const err = new Error(
+      res.status === 403
+        ? 'دسترسی این کار برای حساب شما فعال نیست.'
+        : json?.error || `HTTP ${res.status}`
+    );
     err.status = res.status;
     throw err;
   }
@@ -480,13 +484,18 @@ export async function mountServerUsersSection({ container, ctx }) {
 
     container.querySelector('#srv-create-user-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const name = cleanText(container.querySelector('#srv-u-name')?.value || '', 60);
+      const name = cleanText(String(container.querySelector('#srv-u-name')?.value || '').replace(/\s+/g, ' '), 60);
       const title = cleanText(container.querySelector('#srv-u-title')?.value || '', 60);
       const email = cleanText(container.querySelector('#srv-u-email')?.value || '', 254).toLowerCase();
       const role = String(container.querySelector('#srv-u-role')?.value || 'staff');
 
       if (!name || !email) {
         showToast('نام و ایمیل همکار الزامی است.', 'bad');
+        return;
+      }
+      if (!/[\p{L}]/u.test(name)) {
+        showToast('نام همکار باید شامل حروف باشد و فقط عدد یا علامت نباشد.', 'bad');
+        container.querySelector('#srv-u-name')?.focus();
         return;
       }
       if (hasDuplicateServerEmail(email, serverUsers)) {

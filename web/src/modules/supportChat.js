@@ -10,7 +10,7 @@
 
 import { store } from '../core/store.js';
 import { esc, safeUrl, cleanText, uid, hasPermission } from '../core/security.js';
-import { faNumber, normalizePhone, formatToman } from '../core/jalali.js';
+import { faNumber, formatCodeFa, normalizePhone, formatToman } from '../core/jalali.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
@@ -207,7 +207,7 @@ export function mountSupportChatInto(
                     .map(
                       (o) => `
                     <button type="button" class="pill pill-info" data-sup-insert-order="${esc(o.id)}" title="درج وضعیت و بارکد در پیام">
-                      #${faNumber(o.code)} · ${esc(o.product)} (${formatToman(o.amount)})
+                      #${formatCodeFa(o.code)} · ${esc(o.product)} (${formatToman(o.amount)})
                     </button>`
                     )
                     .join('')}
@@ -434,8 +434,8 @@ export function mountSupportChatInto(
         const carrierObj = getCarrierById(cId, customCarriers);
         const trackUrl = o.barcode ? getTrackingHref(cId, o.barcode, customCarriers) : '';
         const info = o.barcode
-          ? `سفارش #${faNumber(o.code)} (${o.product}) با «${carrierObj.label}» ارسال شده است.\nکد رهگیری: ${o.barcode}${trackUrl ? `\nپیگیری: ${trackUrl}` : ''}`
-          : `سفارش #${faNumber(o.code)} (${o.product}) ثبت شده و در مرحله آماده‌سازی است.`;
+          ? `سفارش #${formatCodeFa(o.code)} (${o.product}) با «${carrierObj.label}» ارسال شده است.\nکد رهگیری: ${o.barcode}${trackUrl ? `\nپیگیری: ${trackUrl}` : ''}`
+          : `سفارش #${formatCodeFa(o.code)} (${o.product}) ثبت شده و در مرحله آماده‌سازی است.`;
         input.value = input.value ? `${input.value}\n${info}` : info;
         input.focus();
       });

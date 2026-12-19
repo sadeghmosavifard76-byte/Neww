@@ -10,7 +10,7 @@
  * - مالی              (مدیر + حسابدار — مستقیم از accountingEngine بدون دوباره‌شماری)
  */
 
-import { esc, sessionStore } from '../core/security.js';
+import { esc, sessionStore, hasPermission } from '../core/security.js';
 import { faNumber, formatToman, displayJalali, normalizePersian } from '../core/jalali.js';
 import { ordersMetaRepo, WORK_STATUSES, SHIP_STATUSES } from '../core/ordersEngine.js';
 import { crmRepo, buildAllCustomerProfiles } from '../core/crmEngine.js';
@@ -548,8 +548,8 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط">
       <button type="button" class="ws-link-pill active" data-ws-nav="analytics">📊 تحلیل و گزارش‌ها</button>
-      ${isAdmin || String(role.role || '').toLowerCase() === 'accountant' ? '<button type="button" class="ws-link-pill" data-ws-nav="accounting">🧮 حسابداری</button>' : ''}
-      <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
+      ${hasPermission(role, 'accounting.view') ? '<button type="button" class="ws-link-pill" data-ws-nav="accounting">🧮 حسابداری</button>' : ''}
+      ${hasPermission(role, 'orders.view') ? '<button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>' : ''}
     </div>
 
     <section class="panel pad-sm">

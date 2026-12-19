@@ -81,6 +81,37 @@ export const ROLE_PERMISSIONS = Object.freeze({
   }),
 });
 
+/**
+ * مجوزهای دقیق هر کاربر (که مدیر در «ویرایش دسترسی» تیک می‌زند) به ماتریس سرور ترجمه می‌شود.
+ * کاربری که perms ندارد همچنان طبق الگوی ثابت نقش خودش کار می‌کند.
+ * کلید «orders.contact» = دیدن شماره و آدرس مشتری در سفارش‌ها (بدون آن، سرور شماره/آدرس را *** می‌کند).
+ */
+export function deriveCustomRules(perms) {
+  if (!perms || !Array.isArray(perms.keys)) return null;
+  const keys = new Set(perms.keys);
+  const has = (k) => keys.has(k);
+  const any = (...ks) => ks.some((k) => keys.has(k));
+  const contact = any('orders.contact', 'customers.view', 'orders.edit', 'orders.create', 'crm.view', 'accounting.view');
+  return Object.freeze({
+    orders: buildRule(any('orders.view', 'packing.view'), has('orders.create'), any('orders.edit', 'packing.update', 'w.pack'), has('o.listdel'), has('o.export'),
+      contact ? {} : { maskPhone: true, maskAddress: true }),
+    parcels: buildRule(any('parcels.view', 'packing.view'), any('parcels.import', 'p.barcode'), any('parcels.import', 'packing.update', 'w.pack', 'p.barcode'), has('p.clear'), false,
+      contact ? {} : { maskPhone: true, maskAddress: true }),
+    customers: buildRule(has('customers.view'), false, has('customers.edit'), false, has('crm.export_csv')),
+    calls: buildRule(has('crm.view'), has('crm.create'), has('crm.create'), false, has('crm.export_csv')),
+    accounting: buildRule(any('accounting.view', 'acc.exp'), has('accounting.edit'), any('accounting.edit', 'acc.edit'), has('acc.del'), has('acc.csv')),
+    privateInfo: buildRule(has('priv.view'), false, false, false, false),
+    settings: NO_ACCESS,
+    backups: NO_ACCESS,
+    teamChat: buildRule(has('chat.use'), has('chat.use'), false, false, false),
+  });
+}
+
+function ruleTableFor(roleOrUser) {
+  if (roleOrUser && typeof roleOrUser === 'object' && roleOrUser.customRules) return roleOrUser.customRules;
+  return ROLE_PERMISSIONS[normalizeRoleName(roleOrUser)] || null;
+}
+
 export function normalizeRoleName(roleOrUser) {
   const raw =
     typeof roleOrUser === 'string'
@@ -95,8 +126,7 @@ export function normalizeRoleName(roleOrUser) {
 }
 
 export function canRole(roleOrUser, domain, action = 'view') {
-  const role = normalizeRoleName(roleOrUser);
-  const perms = ROLE_PERMISSIONS[role];
+  const perms = ruleTableFor(roleOrUser);
   if (!perms) return false;
   const rule = perms[domain];
   if (!rule) return false;
@@ -104,8 +134,7 @@ export function canRole(roleOrUser, domain, action = 'view') {
 }
 
 export function getMaskOptionsForRole(roleOrUser) {
-  const role = normalizeRoleName(roleOrUser);
-  const ordRule = ROLE_PERMISSIONS[role]?.orders;
+  const ordRule = ruleTableFor(roleOrUser)?.orders;
   return {
     maskPhone: Boolean(ordRule?.maskPhone),
     maskAddress: Boolean(ordRule?.maskAddress),
@@ -151,8 +180,8 @@ export function sanitizeOrderForRole(order, roleOrUser) {
   const role = normalizeRoleName(roleOrUser);
   if (role === 'admin') return order;
 
-  const hideFin = !canRole(role, 'accounting', 'view');
-  const { maskPhone, maskAddress } = getMaskOptionsForRole(role);
+  const hideFin = !canRole(roleOrUser, 'accounting', 'view');
+  const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
   if (!hideFin && !maskPhone && !maskAddress) return order;
 
   let copy = hideFin ? stripOrderFinancials(order) : order;
@@ -229,51 +258,51 @@ function sanitizeOrdersMetaForViewer(meta) {
 export function filterPublicSnapshotForRole(publicPart = {}, roleOrUser) {
   const role = normalizeRoleName(roleOrUser);
   if (role === 'admin') return publicPart;
-  if (!canRole(role, 'orders', 'view') && !canRole(role, 'parcels', 'view')) {
+  if (!canRole(roleOrUser, 'orders', 'view') && !canRole(roleOrUser, 'parcels', 'view')) {
     return {};
   }
 
   const out = {};
   if ('schemaVersion' in publicPart) out.schemaVersion = publicPart.schemaVersion;
 
-  if (canRole(role, 'orders', 'view') && Array.isArray(publicPart.orders)) {
+  if (canRole(roleOrUser, 'orders', 'view') && Array.isArray(publicPart.orders)) {
     const src = publicPart.orders;
-    const hideFin = !canRole(role, 'accounting', 'view');
-    const { maskPhone, maskAddress } = getMaskOptionsForRole(role);
+    const hideFin = !canRole(roleOrUser, 'accounting', 'view');
+    const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
     if (!hideFin && !maskPhone && !maskAddress) {
       out.orders = src;
     } else {
       const dst = new Array(src.length);
       for (let i = 0; i < src.length; i += 1) {
-        dst[i] = sanitizeOrderForRole(src[i], role);
+        dst[i] = sanitizeOrderForRole(src[i], roleOrUser);
       }
       out.orders = dst;
     }
   }
 
-  if (canRole(role, 'parcels', 'view') && Array.isArray(publicPart.parcels)) {
+  if (canRole(roleOrUser, 'parcels', 'view') && Array.isArray(publicPart.parcels)) {
     const src = publicPart.parcels;
-    const { maskPhone, maskAddress } = getMaskOptionsForRole(role);
+    const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
     if (!maskPhone && !maskAddress) {
       out.parcels = src;
     } else {
       const dst = new Array(src.length);
       for (let i = 0; i < src.length; i += 1) {
-        dst[i] = sanitizeParcelForRole(src[i], role);
+        dst[i] = sanitizeParcelForRole(src[i], roleOrUser);
       }
       out.parcels = dst;
     }
   }
 
-  if (canRole(role, 'orders', 'view') && Array.isArray(publicPart.linkOrders)) {
+  if (canRole(roleOrUser, 'orders', 'view') && Array.isArray(publicPart.linkOrders)) {
     const src = publicPart.linkOrders;
-    const { maskPhone, maskAddress } = getMaskOptionsForRole(role);
+    const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
     if (!maskPhone && !maskAddress) {
       out.linkOrders = src;
     } else {
       const dst = new Array(src.length);
       for (let i = 0; i < src.length; i += 1) {
-        dst[i] = sanitizeLinkOrderForRole(src[i], role);
+        dst[i] = sanitizeLinkOrderForRole(src[i], roleOrUser);
       }
       out.linkOrders = dst;
     }
@@ -309,10 +338,41 @@ const STAFF_PRIVATE_KEYS = new Set([
   'supportChat',
 ]);
 
+const CUSTOM_ACC_KEYS = ['expenses', 'accountingSettings', 'accData', 'accState', 'auditLog', 'legacyArchive'];
+
+function customPrivateKeyAllowed(key, user) {
+  if (CUSTOM_ACC_KEYS.includes(key)) return canRole(user, 'accounting', 'view');
+  if (key === 'customers') return canRole(user, 'customers', 'view') || canRole(user, 'accounting', 'view');
+  if (key === 'calls') return canRole(user, 'calls', 'view');
+  if (key === 'crmData') return canRole(user, 'calls', 'view') || canRole(user, 'customers', 'view') || canRole(user, 'accounting', 'view');
+  if (key === 'teamChat' || key === 'supportChat') return canRole(user, 'teamChat', 'view');
+  return false;
+}
+
 export function filterPrivateSnapshotForRole(privatePart = {}, roleOrUser, scopedPriv = null) {
   const role = normalizeRoleName(roleOrUser);
   if (role === 'admin') return privatePart;
-  if (role === 'viewer' || role === 'guest') return {};
+  if (role === 'viewer' && !(roleOrUser && roleOrUser.customRules)) return {};
+  if (role === 'guest') return {};
+
+  if (roleOrUser && roleOrUser.customRules) {
+    const outC = {};
+    for (const key of Object.keys(privatePart)) {
+      if (customPrivateKeyAllowed(key, roleOrUser)) outC[key] = privatePart[key];
+    }
+    if (outC.crmData && typeof outC.crmData === 'object' && !canRole(roleOrUser, 'calls', 'view')) {
+      const restCrm = { ...outC.crmData };
+      delete restCrm.pbxCalls;
+      delete restCrm.calls;
+      delete restCrm.promises;
+      outC.crmData = restCrm;
+    }
+    if (scopedPriv && typeof scopedPriv === 'object' && scopedPriv.accData?.delegations?.length && !outC.accData) {
+      outC.accData = scopedPriv.accData;
+    }
+    return outC;
+  }
+  if (role === 'viewer') return {};
 
   const out = {};
 
@@ -351,6 +411,14 @@ export function filterPrivateSnapshotForRole(privatePart = {}, roleOrUser, scope
 export function isSectionAllowedInGetSnapshot(sectionKey, roleOrUser, { hasScopedDelegation = false } = {}) {
   const role = normalizeRoleName(roleOrUser);
   if (role === 'admin') return true;
+  if (roleOrUser && roleOrUser.customRules) {
+    if (['schemaVersion', 'lists', 'ordersMeta'].includes(sectionKey)) return canRole(roleOrUser, 'orders', 'view') || canRole(roleOrUser, 'parcels', 'view');
+    if (sectionKey === 'orders' || sectionKey === 'linkOrders') return canRole(roleOrUser, 'orders', 'view');
+    if (sectionKey === 'parcels') return canRole(roleOrUser, 'parcels', 'view');
+    if (sectionKey === 'templates') return canRole(roleOrUser, 'orders', 'view');
+    if (sectionKey === 'accData' && hasScopedDelegation) return true;
+    return customPrivateKeyAllowed(sectionKey, roleOrUser);
+  }
   if (role === 'viewer') {
     return (
       sectionKey === 'schemaVersion' ||
@@ -396,9 +464,19 @@ function mergeArrayRowsAppendOnly(prevList = [], nextList = []) {
   return [...nextList, ...prevList.filter((r) => !seen.has(keyOf(r)))];
 }
 
-export function mergeChatObjectAppendOnly(prevChat = {}, nextChat = {}) {
+export function mergeChatObjectAppendOnly(prevChat = {}, nextChat = {}, { forceSender = '' } = {}) {
   const prev = prevChat && typeof prevChat === 'object' ? prevChat : {};
-  const next = nextChat && typeof nextChat === 'object' ? nextChat : {};
+  let next = nextChat && typeof nextChat === 'object' ? nextChat : {};
+  // هویت فرستنده را سرور از حساب واردشده تعیین می‌کند؛ کلاینت نمی‌تواند به نام دیگری پیام بدهد
+  const fs = String(forceSender || '').trim().slice(0, 80);
+  if (fs) {
+    next = { ...next };
+    for (const k of ['messages', 'dms']) {
+      if (!Array.isArray(next[k])) continue;
+      const known = new Set((Array.isArray(prev[k]) ? prev[k] : []).map((r) => r && r.id));
+      next[k] = next[k].map((r) => (r && typeof r === 'object' && !known.has(r.id) ? { ...r, sender: fs } : r));
+    }
+  }
   const out = { ...prev };
   for (const arrKey of ['channels', 'messages', 'dms', 'tasks', 'threads']) {
     if (arrKey in prev || arrKey in next) {
@@ -423,6 +501,11 @@ export function getAllowedRouteRoles() {
     'POST:/api/v1/backups/decrypt': ['admin'],
     'GET:/api/v1/supabase/status': ['admin', 'accountant'],
     'POST:/api/v1/supabase/customers/extract': ['admin'],
+    'GET:/api/v1/live/events': ['admin', 'staff'],
+    'GET:/api/v1/live/lookup': ['admin', 'staff'],
+    'POST:/api/v1/live/report': ['admin', 'staff'],
+    'GET:/api/v1/live/reports': ['admin', 'staff'],
+    'POST:/api/v1/live/reports/ack': ['admin', 'staff'],
     'GET:/api/v1/telefonchy/call': ['admin', 'staff'],
     'GET:/api/v1/telefonchy/audio': ['admin'],
     'GET:/api/v1/telefonchy/config': ['admin', 'staff'],

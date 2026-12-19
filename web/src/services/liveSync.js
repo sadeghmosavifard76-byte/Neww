@@ -15,7 +15,14 @@ let started = false;
 let busy = false;
 let pushTimer = 0;
 
+/** برای همکارانِ غیرمدیر ارسال خودکار اجباری است (اختیاری بودن فقط برای مدیر) */
+export function isAutoPushForced() {
+  const u = sessionStore.getUser();
+  return Boolean(sessionStore.isAuthenticated() && u && u.role !== 'admin');
+}
+
 export function isAutoPushOn() {
+  if (isAutoPushForced()) return true;
   try {
     return localStorage.getItem(PUSH_FLAG) === '1';
   } catch {

@@ -78,7 +78,7 @@ export function openMobileMoreSheetFromApp({ store, ctx, navigate, currentRoute 
     { key: 'data', grp: 'settings', route: 'data', ok: hasRoute('data'), icon: NAV_ROUTES.data.icon, title: NAV_ROUTES.data.title, attr: 'data-more-go="data"' },
     { key: 'tools', grp: 'settings', route: 'tools', ok: hasRoute('tools'), icon: NAV_ROUTES.tools.icon, title: NAV_ROUTES.tools.title, attr: 'data-more-go="tools"' },
     { key: 'widget-cfg', grp: 'settings', ok: true, icon: '✨', title: 'ویجت من', id: 'more-widget-cfg', sel: '#more-widget-cfg' },
-    { key: 'telefonchy', grp: 'settings', ok: role.role === 'admin' || Boolean(role.isAdmin), icon: '📞', title: 'تنظیمات تلفنچی', id: 'more-telefonchy', sel: '#more-telefonchy' },
+    { key: 'telefonchy', grp: 'settings', ok: hasPermission(role, 'admin.roles'), icon: '📞', title: 'تنظیمات تلفنچی', id: 'more-telefonchy', sel: '#more-telefonchy' },
     { key: 'appearance', grp: 'settings', ok: true, icon: '🎨', title: 'رنگ و تم برنامه', id: 'more-appearance', sel: '#more-appearance' },
     ...(typeof window !== 'undefined' && typeof window.EmperorAndroid?.openServerSettings === 'function'
       ? [{ key: 'android-server', grp: 'settings', ok: true, icon: '📡', title: 'تنظیمات سرور اپ', id: 'more-android-server', sel: '#more-android-server' }]
@@ -419,7 +419,7 @@ export function renderUserMenuPopoverDom({
   if (!pop) return;
   const state = store.getState();
   const role = store.getRoleState();
-  const isAdmin = role.role === 'admin' || can(role, 'admin.roles');
+  const isAdmin = hasPermission(role, 'admin.roles');
   const sessUser = sessionStore.getUser();
   const opName = state.settings.operatorName || 'همکار';
   const matchedUser = (state.users || []).find(
@@ -535,7 +535,6 @@ function faDateTime(ms) {
 /** تاریخ و ساعت آخرین به‌روزرسانی برنامه و آخرین همگام‌سازی داده */
 function fillVersionInfo(el) {
   if (!el) return;
-  const lines = [];
   let sync = 0;
   try {
     sync = Number(localStorage.getItem('emperor_last_sync_at')) || 0;
@@ -558,5 +557,4 @@ function fillVersionInfo(el) {
     .then((r) => (r.ok ? r.json() : null))
     .then((j) => render(Number(j?.builtAt) || 0))
     .catch(() => {});
-  return lines;
 }

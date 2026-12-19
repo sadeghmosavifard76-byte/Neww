@@ -10,6 +10,7 @@
 import { esc, cleanText, uid } from '../core/security.js';
 import {
   faNumber,
+  formatCodeFa,
   formatToman,
   displayJalali,
   toJalaliISO,
@@ -34,6 +35,7 @@ import { ORDER_STATUSES } from '../core/store.js';
 import { renderTierBadgeButton } from '../core/tiers.js';
 import { openDialog, showToast } from './feedback.js';
 import { contactActionsHtml } from './contactActions.js';
+import { renderDetailsSummaryHtml } from './listCards.js';
 
 export const QUICK_OUTCOMES = Object.freeze([
   { key: 'answered', label: '✓ پاسخ داد', result: 'پاسخ داده شد', missed: false, followUpDone: true, cls: 'is-ok' },
@@ -80,10 +82,10 @@ export function buildOrderStatusPresetText(profile) {
   const code = latest.stableCode || latest.code || '';
   const barcode = latest.parcel?.barcode || latest.barcode || '';
   if (barcode) {
-    return `سلام ${name} عزیز 🌹\nسفارش #${faNumber(code)} (${latest.product || 'محصول چرم'}) ارسال شد.\nکد رهگیری مرسوله: ${barcode}\nسپاس از خرید شما از امپراطور چرم`;
+    return `سلام ${name} عزیز 🌹\nسفارش #${formatCodeFa(code)} (${latest.product || 'محصول چرم'}) ارسال شد.\nکد رهگیری مرسوله: ${barcode}\nسپاس از خرید شما از امپراطور چرم`;
   }
   const statusLabel = formatShipStatusLabel(latest);
-  return `سلام ${name} عزیز 🌹\nسفارش #${faNumber(code)} (${latest.product || 'محصول چرم'}) در وضعیت «${statusLabel}» قرار دارد و پس از آماده شدن ارسال اطلاع‌رسانی می‌کنیم.`;
+  return `سلام ${name} عزیز 🌹\nسفارش #${formatCodeFa(code)} (${latest.product || 'محصول چرم'}) در وضعیت «${statusLabel}» قرار دارد و پس از آماده شدن ارسال اطلاع‌رسانی می‌کنیم.`;
 }
 
 export function openOrderStatusMessage(ctx, profile) {
@@ -134,16 +136,16 @@ export function openPromiseModal(ctx, { phone, name = '', channel = 'phone', onS
           <div class="field">
             <label for="prm-type">نوع وعده</label>
             <select class="select" id="prm-type">
-              ${Object.entries(PROMISE_TYPES)
-                .map(([k, lbl]) => `<option value="${esc(k)}">${esc(lbl)}</option>`)
+              ${PROMISE_TYPES
+                .map((item) => `<option value="${esc(item.key)}">${esc(item.label)}</option>`)
                 .join('')}
             </select>
           </div>
           <div class="field">
             <label for="prm-channel">کانال پیگیری</label>
             <select class="select" id="prm-channel">
-              ${Object.entries(PROMISE_CHANNELS)
-                .map(([k, lbl]) => `<option value="${esc(k)}" ${k === channel ? 'selected' : ''}>${esc(lbl)}</option>`)
+              ${PROMISE_CHANNELS
+                .map((item) => `<option value="${esc(item.key)}" ${item.key === channel ? 'selected' : ''}>${esc(item.label)}</option>`)
                 .join('')}
             </select>
           </div>
@@ -294,8 +296,10 @@ export function renderOpenPromisesHtml(promises = [], { canManage = true, nowMs 
           const overdue = isPromiseOverdue(pr, nowMs);
           const todayDue = !overdue && isPromiseDueToday(pr, nowMs);
           const cls = overdue ? 'promise-card promise-overdue' : todayDue ? 'promise-card promise-today' : 'promise-card';
-          const chLabel = PROMISE_CHANNELS[pr.channel] || pr.channel || 'تلفن';
-          const typeLabel = PROMISE_TYPES[pr.type] || 'وعده';
+          const chMeta = PROMISE_CHANNELS.find((c) => c.key === pr.channel);
+          const typeMeta = PROMISE_TYPES.find((t) => t.key === pr.type);
+          const chLabel = chMeta?.label || pr.channel || 'تلفن';
+          const typeLabel = typeMeta?.label || 'وعده';
           return `
             <div class="${cls}" data-promise-id="${esc(pr.id)}">
               <div class="toolbar justify-between gap-xs">
@@ -346,6 +350,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
   const canMessage = opts.canMessage !== false;
   const hideProfileBtn = Boolean(opts.hideProfileBtn);
   const compactMode = Boolean(opts.compactMode);
+  const openDetails = Boolean(opts.openDetails);
 
   const latestOrder = p?.orders?.[0] || null;
   const shipText = formatShipStatusLabel(latestOrder);
@@ -374,95 +379,87 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
           ? 'is-gold'
           : 'is-info';
 
+  const latestOrderText = latestOrder
+    ? `#${formatCodeFa(latestOrder.stableCode)} ${latestOrder.product || ''} (${shipText})`
+    : 'بدون سفارش';
+  const line3Text = lastCall
+    ? `آخرین سفارش: ${latestOrderText} · آخرین تماس: ${lastCallText}`
+    : `آخرین سفارش: ${latestOrderText}`;
+  const telHref = displayPhone ? `tel:${displayPhone.replace(/[^+\d]/g, '')}` : '';
+
+  const hasExpandableDetails = Boolean(
+    (primary?.text && primary.text.length > 42) || latestOrder || lastCall || openPromises.length > 0
+  );
+
   return `
     <article class="op-card ${cardTone}" data-op-phone="${esc(phone)}">
       <div class="op-card-head">
         <div class="op-card-ident min-w-0">
-          <div class="toolbar gap-xs">
+          <div class="op-line-1">
             <strong class="op-card-name">${esc(name)}</strong>
-            ${p?.code ? `<span class="u-code-pill">#${faNumber(p.code)}</span>` : ''}
             ${p ? renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, customerName: name }) : ''}
+            ${primary ? `<span class="pill pill-${esc(primary.tone)}">${esc(primary.label)}</span>` : ''}
           </div>
-          <div class="toolbar gap-xs small muted">
-            <span class="ltr mono">${esc(displayPhone)}</span>
-            <button type="button" class="oc-mini-btn" data-copy="${esc(displayPhone)}" data-copy-label="تلفن" aria-label="کپی شماره" title="کپی شماره">📋</button>
-            ${p?.city ? `<span>· 📍 ${esc(p.city)}</span>` : ''}
+          ${primary?.text ? `<div class="op-reason-line is-clamp small">${esc(primary.text)}</div>` : ''}
+        </div>
+        <details class="op-card-kebab">
+          <summary class="btn btn-sm op-kebab-sum" aria-label="امکانات بیشتر ${esc(name)}">⋮</summary>
+          <div class="op-kebab-panel">
+            ${vias.length ? `<div class="toolbar gap-xs">${vias.map((v) => { const vm = VIA_BADGE_MAP[v]; return vm ? `<span class="${esc(vm.cls)}">${esc(vm.label)}</span>` : ''; }).join('')}</div>` : ''}
+            <button type="button" class="btn btn-sm" data-copy="${esc(displayPhone)}" data-copy-label="تلفن">📋 کپی شماره (${esc(displayPhone)})</button>
+            ${contactActionsHtml({ phone: displayPhone, name, canMessage, compact: false, primaryCall: false })}
+            ${canMessage ? `<button type="button" class="btn btn-sm" data-op-order-msg="${esc(phone)}" data-op-name="${esc(name)}">📦 وضعیت سفارش</button>` : ''}
+            ${canCreateCall ? `<button type="button" class="btn btn-sm btn-gold" data-op-promise="${esc(phone)}" data-op-name="${esc(name)}">🤝 ثبت وعده</button>` : ''}
+            ${
+              !compactMode
+                ? `<div class="op-facts-grid small">
+                    <div class="op-fact"><span class="muted">💳 مانده:</span> <strong class="${(p?.totalRemaining || 0) > 0 ? 'text-bad' : 'text-ok'}">${(p?.totalRemaining || 0) > 0 ? formatToman(p.totalRemaining) : 'تسویه'}</strong></div>
+                    ${tasteSummary ? `<div class="op-fact"><span class="muted">🎨 سلیقه:</span> <strong>${esc(tasteSummary)}</strong></div>` : ''}
+                    <div class="op-fact"><span class="muted">🎂 تولد:</span> <strong>${esc(bdayText)}</strong></div>
+                  </div>`
+                : ''
+            }
+            ${
+              extraReasons.length
+                ? `<div class="toolbar gap-xs">${extraReasons.map((r) => `<span class="pill pill-${esc(r.tone)}">${esc(r.label)}</span>`).join('')}</div>`
+                : ''
+            }
+            ${
+              canCreateCall
+                ? `<div class="op-quick-outcomes" role="group" aria-label="ثبت سریع نتیجه تماس">
+                    ${QUICK_OUTCOMES.map(
+                      (o) => `<button type="button" class="btn btn-xs op-outcome-btn ${esc(o.cls)}" data-op-outcome="${esc(o.key)}" data-op-phone="${esc(phone)}" data-op-name="${esc(name)}" data-op-topic="${esc(primary?.suggestedTopic || 'پیگیری سفارش و ارسال')}">${esc(o.label)}</button>`
+                    ).join('')}
+                  </div>`
+                : ''
+            }
           </div>
-        </div>
-        <div class="op-card-badges toolbar gap-xs">
-          ${vias
-            .map((v) => {
-              const vm = VIA_BADGE_MAP[v];
-              return vm ? `<span class="${esc(vm.cls)}">${esc(vm.label)}</span>` : '';
-            })
-            .join('')}
-          ${primary ? `<span class="pill pill-${esc(primary.tone)}">${esc(primary.label)}</span>` : ''}
-        </div>
+        </details>
       </div>
 
-      ${primary?.text ? `<div class="op-reason-line small"><strong>علت پیگیری:</strong> ${esc(primary.text)}</div>` : ''}
-      <details class="op-more"><summary>جزئیات بیشتر ▾</summary>
       ${
-        extraReasons.length
-          ? `<div class="toolbar gap-xs">
-              ${extraReasons.map((r) => `<span class="pill pill-${esc(r.tone)}">${esc(r.label)}</span>`).join('')}
-            </div>`
+        hasExpandableDetails
+          ? `<details class="op-details-acc"${openDetails ? ' open' : ''}>
+              ${renderDetailsSummaryHtml('نمایش جزئیات ▾', 'بستن جزئیات ▴')}
+              <div class="op-details-body">
+                ${primary?.text ? `<div class="op-reason-line small">${esc(primary.text)}</div>` : ''}
+                <div class="op-line-3 small muted">${esc(line3Text)}</div>
+                ${renderOpenPromisesHtml(openPromises, { canManage: canCreateCall, nowMs, compact: !hideProfileBtn })}
+              </div>
+            </details>`
           : ''
       }
 
-      ${
-        !compactMode
-          ? `<div class="op-facts-grid small">
-              <div class="op-fact">
-                <span class="muted">🛍️ آخرین سفارش و ارسال:</span>
-                <strong>${latestOrder ? `#${faNumber(latestOrder.stableCode)} ${esc(latestOrder.product)} · ${esc(shipText)}` : 'بدون سفارش'}</strong>
-              </div>
-              <div class="op-fact">
-                <span class="muted">💳 مانده حساب:</span>
-                <strong class="${(p?.totalRemaining || 0) > 0 ? 'text-bad' : 'text-ok'}">${(p?.totalRemaining || 0) > 0 ? formatToman(p.totalRemaining) : 'تسویه'}</strong>
-              </div>
-              <div class="op-fact">
-                <span class="muted">🎨 سلیقه:</span>
-                <strong>${esc(tasteSummary || 'ثبت‌نشده')}</strong>
-              </div>
-              <div class="op-fact">
-                <span class="muted">🎂 تولد / 📞 آخرین تماس:</span>
-                <strong>${esc(bdayText)} · ${esc(lastCallText)}</strong>
-              </div>
-            </div>`
-          : ''
-      }
-      </details>
-
-      ${renderOpenPromisesHtml(openPromises, { canManage: canCreateCall, nowMs, compact: !hideProfileBtn })}
-
-      <div class="op-card-actions stack gap-xs">
-        <div class="toolbar gap-xs">
-          ${contactActionsHtml({ phone: displayPhone, name, canMessage, compact: false, primaryCall: true })}
-          ${
-            canMessage
-              ? `<button type="button" class="btn btn-sm" data-op-order-msg="${esc(phone)}" data-op-name="${esc(name)}">📦 وضعیت سفارش</button>`
-              : ''
-          }
-          ${
-            canCreateCall
-              ? `<button type="button" class="btn btn-sm btn-gold" data-op-promise="${esc(phone)}" data-op-name="${esc(name)}">🤝 ثبت وعده</button>`
-              : ''
-          }
-          ${
-            !hideProfileBtn
-              ? `<button type="button" class="btn btn-sm btn-primary" data-open-profile="${esc(phone)}">👤 پروفایل</button>`
-              : ''
-          }
-        </div>
+      <div class="op-primary-acts">
+        ${telHref ? `<a class="btn btn-primary op-act-btn" href="${esc(telHref)}">📞 تماس</a>` : ''}
         ${
           canCreateCall
-            ? `<details class="op-more"><summary>ثبت سریع نتیجه تماس ▾</summary><div class="op-quick-outcomes" role="group" aria-label="ثبت سریع نتیجه تماس">
-                <span class="small muted">نتیجه سریع:</span>
-                ${QUICK_OUTCOMES.map(
-                  (o) => `<button type="button" class="btn btn-xs op-outcome-btn ${esc(o.cls)}" data-op-outcome="${esc(o.key)}" data-op-phone="${esc(phone)}" data-op-name="${esc(name)}" data-op-topic="${esc(primary?.suggestedTopic || 'پیگیری سفارش و ارسال')}">${esc(o.label)}</button>`
-                ).join('')}
-              </div></details>`
+            ? `<button type="button" class="btn btn-gold op-act-btn" data-q-log="${esc(phone)}" data-q-name="${esc(name)}" data-q-topic="${esc(primary?.suggestedTopic || 'پیگیری سفارش و ارسال')}">📝 ثبت گزارش</button>`
+            : ''
+        }
+        ${
+          !hideProfileBtn
+            ? `<button type="button" class="btn op-act-btn" data-open-profile="${esc(phone)}">👤 پروفایل</button>`
             : ''
         }
       </div>
@@ -546,4 +543,35 @@ export function bindOperatorCardEvents(container, ctx, { profilesByPhone = new M
       }
     }
   });
+
+  // هم‌زمان فقط یک منوی ⋮ باز باشد تا روی کارت‌های دیگر نیفتد
+  container.addEventListener(
+    'toggle',
+    (e) => {
+      const target = e.target;
+      if (!(target instanceof Element) || !target.matches('details.op-card-kebab') || !target.open) return;
+      container.querySelectorAll('details.op-card-kebab[open]').forEach((el) => {
+        if (el !== target) el.open = false;
+      });
+    },
+    true
+  );
+
+  if (typeof document !== 'undefined' && !document.documentElement.dataset.opKebabGlobalBound) {
+    document.documentElement.dataset.opKebabGlobalBound = '1';
+    document.addEventListener('click', (e) => {
+      const openKebabs = document.querySelectorAll('details.op-card-kebab[open]');
+      if (!openKebabs.length) return;
+      const target = e.target instanceof Element ? e.target : null;
+      openKebabs.forEach((el) => {
+        if (!target || !el.contains(target)) el.open = false;
+      });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      document.querySelectorAll('details.op-card-kebab[open]').forEach((el) => {
+        el.open = false;
+      });
+    });
+  }
 }

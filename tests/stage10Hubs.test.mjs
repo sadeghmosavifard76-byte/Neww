@@ -209,13 +209,13 @@ test('Stage 10.1: Chat Hub enforces RBAC and mounts unified 2-tab support + team
 });
 
 test('Stage 10.2: Settings Hub categories respect RBAC and tools/dataBackup render unified header + telefonchy admin control', async () => {
-  assert.equal(SETTINGS_CATEGORIES.length, 7);
+  assert.equal(SETTINGS_CATEGORIES.length, 6);
 
   const adminIds = getVisibleSettingsCategories(ROLE_PRESETS.admin).map((c) => c.id);
-  assert.deepEqual(adminIds, ['team', 'server', 'io', 'appearance', 'alerts', 'connections', 'advanced']);
+  assert.deepEqual(adminIds, ['admin', 'appearance', 'shop', 'messages', 'connections', 'system']);
 
   const accIds = getVisibleSettingsCategories(ROLE_PRESETS.accountant).map((c) => c.id);
-  assert.deepEqual(accIds, ['server', 'io', 'appearance']);
+  assert.deepEqual(accIds, ['appearance', 'system']);
 
   const staffIds = getVisibleSettingsCategories(ROLE_PRESETS.operator).map((c) => c.id);
   assert.deepEqual(staffIds, ['appearance']);
@@ -225,16 +225,20 @@ test('Stage 10.2: Settings Hub categories respect RBAC and tools/dataBackup rend
 
   const state = makeRichState();
 
-  // Admin tools view has unified hub header + Telefonchy button inside carriers card
+  // Admin tools view starts with unified 6-tab hub header + empty selection prompt
   const toolsAdminRoot = createHostNode();
   await renderToolsView(toolsAdminRoot, makeCtx('admin', state));
   assert.ok(toolsAdminRoot.innerHTML.includes('data-settings-hub="1"'));
-  assert.ok(toolsAdminRoot.innerHTML.includes('id="tools-telefonchy-btn"'));
+  assert.ok(toolsAdminRoot.innerHTML.includes('لطفاً یک منوی اصلی را انتخاب کنید'));
 
-  // Accountant cannot access admin tools view
+  // Accountant sees only personal appearance & read-only identity (zero admin cards)
   const toolsAccRoot = createHostNode();
   await renderToolsView(toolsAccRoot, makeCtx('accountant', state));
-  assert.ok(toolsAccRoot.innerHTML.includes('محدود است'));
+  assert.ok(toolsAccRoot.innerHTML.includes('data-tool-card="appearance"'));
+  assert.ok(toolsAccRoot.innerHTML.includes('id="role-readonly-in"'));
+  assert.equal(toolsAccRoot.innerHTML.includes('data-tool-card="perms"'), false);
+  assert.equal(toolsAccRoot.innerHTML.includes('data-tool-card="carriers"'), false);
+  assert.equal(toolsAccRoot.innerHTML.includes('id="tools-telefonchy-btn"'), false);
 
   // Accountant dataBackup sees unified hub without advanced card
   const dataAccRoot = createHostNode();

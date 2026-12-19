@@ -10,6 +10,7 @@
 import { esc, cleanText, uid, safeUrl, hasPermission } from '../core/security.js';
 import {
   faNumber,
+  formatCodeFa,
   formatToman,
   normalizePersian,
   toJalaliISO,
@@ -46,6 +47,9 @@ import {
   renderViewToggleHtml,
   bindViewToggleEvents,
   renderEntityCard,
+  renderDetailsSummaryHtml,
+  renderBulkDetailsBarHtml,
+  bindBulkDetailsBarEvents,
 } from '../ui/listCards.js';
 import {
   findProfilesByPhoneOrQuery,
@@ -62,6 +66,7 @@ import { bindTelefonchyTabEvents, TELEFONCHY_PAGE_SIZE } from './crmTelefonchyTa
 
 export const CRM_PAGE_SIZE = 40;
 let crmCardsSearchTimer = null;
+let crmCardsDetailsOpen = false;
 
 export const crmUi = {
   subTab: 'calls', // 'calls' | 'telefonchy' | 'tastes' | 'cards' | 'stats' | 'sales_impact' | 'import' | 'club' | 'birthdays' | 'notes'
@@ -135,16 +140,22 @@ export function setCrmContactsModule(mod) {
 }
 
 export function renderCrmHeaderKebabHtml(role = {}) {
+  const canCus =
+    role.isAdmin ||
+    role.permissions?.includes('*') ||
+    role.permissions?.includes('customers.view');
   const canExport =
-    role.isAdmin ||
-    role.permissions?.includes('*') ||
-    role.permissions?.includes('crm.export_csv') ||
-    role.permissions?.includes('crm.view');
+    canCus &&
+    (role.isAdmin ||
+      role.permissions?.includes('*') ||
+      role.permissions?.includes('crm.export_csv') ||
+      role.permissions?.includes('crm.view'));
   const canDlTpl =
-    role.isAdmin ||
-    role.permissions?.includes('*') ||
-    role.permissions?.includes('crm.download_template') ||
-    role.permissions?.includes('crm.view');
+    canCus &&
+    (role.isAdmin ||
+      role.permissions?.includes('*') ||
+      role.permissions?.includes('crm.download_template') ||
+      role.permissions?.includes('crm.view'));
   return `
     <div class="mob-kebab-menu" id="crm-kebab-menu">
       <button type="button" class="btn btn-sm" id="crm-single-msg-btn">✉️ پیام تکی</button>
@@ -158,11 +169,12 @@ export function renderCrmHeaderKebabHtml(role = {}) {
 
 export function renderCrmView(root, ctx) {
   const role = ctx.store.getRoleState();
-  if (!isPrivateAccessAllowed(ctx.store) || (!role?.isAdmin && !hasPermission(role, 'crm.view'))) {
+  const canCrm = Boolean(role?.isAdmin) || hasPermission(role, 'crm.view');
+  if (!canCrm) {
     root.innerHTML = `
       <section class="panel empty-state">
         <strong>🔒 دسترسی به میز کار CRM و تماس‌ها محدود است</strong>
-        <p class="small muted">دسترسی اطلاعات خصوصی یا مشاهده‌ی تماس‌ها برای کاربر فعلی فعال نیست.</p>
+        <p class="small muted">دسترسی مشاهده‌ی تماس‌ها برای کاربر فعلی فعال نیست.</p>
       </section>
     `;
     return;
@@ -179,7 +191,7 @@ export function renderCrmView(root, ctx) {
   });
 }
 
-export function renderRecentCallCardHtml(c) {
+export function renderRecentCallCardHtml(c, { canCus = true } = {}) {
   const isTf = c?.via === 'telefonchy' || String(c?.topic || '').includes('تلفنچی');
   return `
     <article class="order-card">
@@ -194,9 +206,13 @@ export function renderRecentCallCardHtml(c) {
         </div>
       </div>
       <div class="small"><strong>${esc(c.topic)}:</strong> ${esc(c.summary || 'بدون توضیح')}</div>
-      <div class="order-actions">
-        <button type="button" class="btn btn-sm" data-open-profile="${esc(toCanonicalPhone(c.phone))}">باز کردن پروفایل</button>
-      </div>
+      ${
+        canCus
+          ? `<div class="order-actions">
+              <button type="button" class="btn btn-sm" data-open-profile="${esc(toCanonicalPhone(c.phone))}">باز کردن پروفایل</button>
+            </div>`
+          : ''
+      }
     </article>`;
 }
 
@@ -297,12 +313,14 @@ export function renderTastesTab(profiles, tasteStats) {
   return { html, tasteItems: matching, tasteShown: pagedTastes.length };
 }
 
-export function renderCrmCardHtml(p) {
+export function renderCrmCardHtml(p, opts = {}) {
+  const hasDetails = Boolean(p.taste.budget || p.feedback || p.expertNotes[0]);
+  const openDetails = Boolean(opts.openDetails);
   return renderEntityCard({
     tone: p.hasNoAnswerNote ? 'bad' : p.totalRemaining > 0 ? 'warn' : p.isBuyer ? 'ok' : 'info',
     classes: 'clickable-card',
     attrs: `data-open-profile="${esc(p.phone)}"`,
-    codeHtml: `<span class="u-code-pill">#${faNumber(p.code)}</span>`,
+    codeHtml: `<span class="u-code-pill">#${formatCodeFa(p.code)}</span>`,
     titleHtml: esc(p.name),
     statusHtml: p.hasNoAnswerNote
       ? '<span class="pill pill-bad">جواب نداده</span>'
@@ -316,20 +334,23 @@ export function renderCrmCardHtml(p) {
     highlightHtml: p.taste.favProduct
       ? `<span>❤️ ${esc(p.taste.favProduct)}${p.taste.color ? ` (${esc(p.taste.color)})` : ''}</span>`
       : '',
-    bodyHtml: `
-      <div class="small stack">
-        ${p.taste.budget ? `<div>💰 بودجه: ${esc(p.taste.budget)}</div>` : ''}
-        ${p.feedback ? `<div>💬 نظر: ${esc(p.feedback)}</div>` : ''}
-        ${p.expertNotes[0] ? `<div class="muted">📝 ${esc(p.expertNotes[0].text)}</div>` : ''}
-      </div>
-    `,
+    bodyHtml: hasDetails
+      ? `<details class="op-details-acc"${openDetails ? ' open' : ''}>
+          ${renderDetailsSummaryHtml('نمایش جزئیات ▾', 'بستن جزئیات ▴')}
+          <div class="op-details-body small">
+            ${p.taste.budget ? `<div>💰 بودجه: ${esc(p.taste.budget)}</div>` : ''}
+            ${p.feedback ? `<div>💬 نظر: ${esc(p.feedback)}</div>` : ''}
+            ${p.expertNotes[0] ? `<div class="muted">📝 ${esc(p.expertNotes[0].text)}</div>` : ''}
+          </div>
+        </details>`
+      : '',
   });
 }
 
 export function renderCrmTableRowHtml(p) {
   return `<tr class="clickable-row" data-open-profile="${esc(p.phone)}">
     <td>
-      <strong class="u-code-pill">#${faNumber(p.code)}</strong>
+      <strong class="u-code-pill">#${formatCodeFa(p.code)}</strong>
       <strong>${esc(p.name)}</strong>
       <div class="small muted ltr">${esc(p.displayPhone)} · ${esc(p.city || '—')}</div>
     </td>
@@ -450,8 +471,9 @@ export function renderCrmCardsTab(profiles, role) {
       ${
         pagedCards.length
           ? viewMode === 'c'
-            ? `<div class="u-card-grid" id="crm-cards-container">
-                ${pagedCards.map(renderCrmCardHtml).join('')}
+            ? `${renderBulkDetailsBarHtml('crm-cards', { label: 'جزئیات زیر کارت‌ها', allOpen: crmCardsDetailsOpen })}
+              <div class="u-card-grid" id="crm-cards-container">
+                ${pagedCards.map((p) => renderCrmCardHtml(p, { openDetails: crmCardsDetailsOpen })).join('')}
               </div>`
             : `<div class="table-wrap">
                 <table class="data-table u-list-table">
@@ -683,6 +705,9 @@ export function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCt
     });
   });
   if (subKey === 'cards' && listCtx) {
+    bindBulkDetailsBarEvents(root, 'crm-cards', '#crm-cards-container', (isOpen) => {
+      crmCardsDetailsOpen = isOpen;
+    });
     bindProgressiveList({
       root,
       buttonSelector: '#crm-cards-more',
@@ -697,7 +722,9 @@ export function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCt
         if (!box) return;
         box.insertAdjacentHTML(
           'beforeend',
-          slice.map(listCtx.viewMode === 'c' ? renderCrmCardHtml : renderCrmTableRowHtml).join('')
+          slice
+            .map((p) => (listCtx.viewMode === 'c' ? renderCrmCardHtml(p, { openDetails: crmCardsDetailsOpen }) : renderCrmTableRowHtml(p)))
+            .join('')
         );
       },
     });
@@ -788,6 +815,7 @@ export function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCt
 export function openCallFormModal(ctx, preset = {}) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
+  const canCreateOrder = Boolean(role?.isAdmin) || hasPermission(role, 'orders.create');
   const allProfiles = buildAllCustomerProfiles(state);
   const tasteStats = collectTasteAnalytics(allProfiles);
   const activeOp = state.settings.operatorName || 'اپراتور';
@@ -797,19 +825,29 @@ export function openCallFormModal(ctx, preset = {}) {
   const now = new Date();
   const defaultTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const presetDir = preset.direction === 'inbound' ? 'inbound' : 'outbound';
+  const initTopic = CALL_TOPICS.includes(preset.topic) ? preset.topic : CALL_TOPICS[0];
+  const initResult = CALL_RESULTS[0];
+  const initDur = Number(preset.durationSec ?? 0) || 0;
+  const isSaleResult = (r) => String(r || '') === 'سفارش ثبت شد' || String(r || '').includes('خرید');
+
+  const REM_CHIPS = [
+    { val: '0', label: 'بدون' },
+    { val: '1', label: 'فردا' },
+    { val: '3', label: '۳ روز' },
+    { val: '7', label: '۱ هفته' },
+  ];
+  const DUR_CHIPS = [
+    { val: '60', label: '۱ دقیقه' },
+    { val: '180', label: '۳ دقیقه' },
+    { val: '300', label: '۵ دقیقه' },
+    { val: '600', label: '۱۰ دقیقه' },
+  ];
 
   openDialog({
-    title: '☎️ ثبت گزارش تماس (با جستجوی زنده مشتری و ویرایش سلیقه)',
+    title: '☎️ ثبت سریع گزارش تماس',
     html: `
       <form id="call-form-v2" class="stack">
         <div class="form-grid-2">
-          <div class="field">
-            <label for="cf2-dir">جهت تماس</label>
-            <select class="select" id="cf2-dir">
-              <option value="outbound" ${presetDir === 'outbound' ? 'selected' : ''}>📞 خروجی (تماس ما با مشتری)</option>
-              <option value="inbound" ${presetDir === 'inbound' ? 'selected' : ''}>📲 ورودی (تماس مشتری با ما)</option>
-            </select>
-          </div>
           <div class="field">
             <label for="cf2-phone">شماره تماس (جستجوی زنده) *</label>
             <input class="input ltr" id="cf2-phone" required placeholder="0912..." value="${esc(preset.phone || '')}" />
@@ -818,69 +856,138 @@ export function openCallFormModal(ctx, preset = {}) {
             <label for="cf2-name">نام مشتری *</label>
             <input class="input" id="cf2-name" required value="${esc(preset.name || '')}" />
           </div>
-          <div class="field">
-            <label for="cf2-op">نام اپراتور ${role.isAdmin ? '(قابل ویرایش برای مدیر)' : '(فقط خواندنی)'}</label>
-            <input class="input" id="cf2-op" value="${esc(rememberedOp)}" ${role.isAdmin ? '' : 'readonly'} />
-          </div>
-          <div class="field">
-            <label for="cf2-time">ساعت تماس (HH:MM)</label>
-            <input class="input ltr" id="cf2-time" value="${esc(preset.time || defaultTime)}" placeholder="14:30" />
-          </div>
-          <div class="field">
-            <label for="cf2-dur">مدت مکالمه (ثانیه)</label>
-            <input class="input ltr" id="cf2-dur" type="number" min="0" value="${esc(String(preset.durationSec ?? 0))}" />
-          </div>
-          <div class="field">
-            <label for="cf2-topic">موضوع تماس</label>
-            <select class="select" id="cf2-topic">
-              ${CALL_TOPICS.map((t) => `<option value="${esc(t)}" ${preset.topic === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label for="cf2-res">نتیجه تماس</label>
-            <select class="select" id="cf2-res">
-              ${CALL_RESULTS.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label for="cf2-prod">محصول مورد سوال</label>
-            <input class="input" id="cf2-prod" placeholder="مثلاً نیم‌بوت چرم هورس" />
-          </div>
-          <div class="field">
-            <label for="cf2-ord">سفارش مربوطه (اختیاری)</label>
-            <select class="select" id="cf2-ord"><option value="">— انتخاب سفارش —</option></select>
-          </div>
-          <div class="field">
-            <label for="cf2-rem">یادآوری پیگیری خودکار</label>
-            <select class="select" id="cf2-rem">
-              <option value="0">نیاز ندارد</option>
-              <option value="1">فردا</option>
-              <option value="3">۳ روز دیگر</option>
-              <option value="7">یک هفته دیگر</option>
-            </select>
-          </div>
         </div>
 
         <div id="cf2-live-history" class="card small muted">شماره را وارد کنید تا سابقه خرید و سلیقه مشتری نمایش داده شود.</div>
 
-        <div class="field">
-          <label for="cf2-sum">گزارش و توضیحات مکالمه</label>
-          <textarea class="textarea" id="cf2-sum" rows="3"></textarea>
+        <div class="cf2-quick-box" aria-label="ثبت سریع">
+          <div class="cf2-quick-group">
+            <span class="cf2-quick-lbl">موضوع تماس</span>
+            <div class="cf2-quick-chips" role="group" aria-label="انتخاب سریع موضوع">
+              ${CALL_TOPICS.map(
+                (t) => `<button type="button" class="chip cf2-qchip ${initTopic === t ? 'active' : ''}" data-cf2-qtopic="${esc(t)}">${esc(t)}</button>`
+              ).join('')}
+            </div>
+          </div>
+          <div class="cf2-quick-group">
+            <span class="cf2-quick-lbl">نتیجه تماس</span>
+            <div class="cf2-quick-chips" role="group" aria-label="انتخاب سریع نتیجه">
+              ${CALL_RESULTS.map(
+                (r) => `<button type="button" class="chip cf2-qchip ${initResult === r ? 'active' : ''}" data-cf2-qres="${esc(r)}">${esc(r)}</button>`
+              ).join('')}
+            </div>
+          </div>
+          <div class="cf2-quick-group">
+            <span class="cf2-quick-lbl">یادآوری پیگیری</span>
+            <div class="cf2-quick-chips" role="group" aria-label="انتخاب سریع یادآوری">
+              ${REM_CHIPS.map(
+                (rc) => `<button type="button" class="chip cf2-qchip ${rc.val === '0' ? 'active' : ''}" data-cf2-qrem="${esc(rc.val)}">${esc(rc.label)}</button>`
+              ).join('')}
+            </div>
+          </div>
+          <div class="cf2-quick-group">
+            <span class="cf2-quick-lbl">مدت مکالمه</span>
+            <div class="cf2-quick-chips" role="group" aria-label="انتخاب سریع مدت مکالمه">
+              ${DUR_CHIPS.map(
+                (dc) => `<button type="button" class="chip cf2-qchip ${String(initDur) === dc.val ? 'active' : ''}" data-cf2-qdur="${esc(dc.val)}">${esc(dc.label)}</button>`
+              ).join('')}
+            </div>
+          </div>
         </div>
 
-        <details class="prof-section">
-          <summary class="prof-summary"><span>🎨 ویرایش هم‌زمان سلیقه‌های مشتری حین تماس</span></summary>
-          <div class="prof-section-body form-grid-2">
-            ${TASTE_FIELDS.map(
-              (f) => `
+        <div id="cf2-quick-sale-box" class="cf2-sale-box" ${isSaleResult(initResult) ? '' : 'hidden'}>
+          <strong class="small">🎉 اطلاعات فروش سریع (اختیاری)</strong>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="cf2-qs-prod">محصول</label>
+              <input class="input" id="cf2-qs-prod" placeholder="نام محصول..." />
+            </div>
+            <div class="field">
+              <label for="cf2-qs-amt">مبلغ تقریبی (تومان)</label>
+              <input class="input ltr" id="cf2-qs-amt" inputmode="numeric" placeholder="مثلاً 2500000" />
+            </div>
+          </div>
+          ${
+            canCreateOrder
+              ? `<button type="button" class="btn btn-gold btn-sm" id="cf2-open-full-order">🛍️ ثبت سفارش کامل</button>`
+              : ''
+          }
+        </div>
+
+        <div class="field">
+          <label for="cf2-sum">توضیح کوتاه مکالمه</label>
+          <textarea class="textarea" id="cf2-sum" rows="2" placeholder="خلاصه کوتاه نتیجه یا درخواست مشتری..."></textarea>
+        </div>
+
+        <details class="prof-section cf2-more-details">
+          <summary class="prof-summary"><span>⚙️ جزئیات بیشتر ▾</span></summary>
+          <div class="prof-section-body stack">
+            <div class="form-grid-2">
               <div class="field">
-                <label for="cf2-t-${esc(f.key)}">${esc(f.label)}</label>
-                <input class="input" id="cf2-t-${esc(f.key)}" list="cf2-dl-${esc(f.key)}" placeholder="${esc(f.placeholder)}" />
-                <datalist id="cf2-dl-${esc(f.key)}">
-                  ${(tasteStats.byField[f.key]?.top25 || []).map((v) => `<option value="${esc(v)}"></option>`).join('')}
-                </datalist>
-              </div>`
-            ).join('')}
+                <label for="cf2-dir">جهت تماس</label>
+                <select class="select" id="cf2-dir">
+                  <option value="outbound" ${presetDir === 'outbound' ? 'selected' : ''}>📞 خروجی (تماس ما با مشتری)</option>
+                  <option value="inbound" ${presetDir === 'inbound' ? 'selected' : ''}>📲 ورودی (تماس مشتری با ما)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cf2-op">نام اپراتور ${role.isAdmin ? '(قابل ویرایش برای مدیر)' : '(فقط خواندنی)'}</label>
+                <input class="input" id="cf2-op" value="${esc(rememberedOp)}" ${role.isAdmin ? '' : 'readonly'} />
+              </div>
+              <div class="field">
+                <label for="cf2-time">ساعت تماس (HH:MM)</label>
+                <input class="input ltr" id="cf2-time" value="${esc(preset.time || defaultTime)}" placeholder="14:30" />
+              </div>
+              <div class="field">
+                <label for="cf2-dur">مدت مکالمه (ثانیه)</label>
+                <input class="input ltr" id="cf2-dur" type="number" min="0" value="${esc(String(initDur))}" />
+              </div>
+              <div class="field">
+                <label for="cf2-topic">موضوع تماس</label>
+                <select class="select" id="cf2-topic">
+                  ${CALL_TOPICS.map((t) => `<option value="${esc(t)}" ${initTopic === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="cf2-res">نتیجه تماس</label>
+                <select class="select" id="cf2-res">
+                  ${CALL_RESULTS.map((r) => `<option value="${esc(r)}" ${initResult === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="cf2-prod">محصول مورد سوال</label>
+                <input class="input" id="cf2-prod" placeholder="مثلاً نیم‌بوت چرم هورس" />
+              </div>
+              <div class="field">
+                <label for="cf2-ord">سفارش مربوطه (اختیاری)</label>
+                <select class="select" id="cf2-ord"><option value="">— انتخاب سفارش —</option></select>
+              </div>
+              <div class="field">
+                <label for="cf2-rem">یادآوری پیگیری خودکار</label>
+                <select class="select" id="cf2-rem">
+                  <option value="0">نیاز ندارد</option>
+                  <option value="1">فردا</option>
+                  <option value="3">۳ روز دیگر</option>
+                  <option value="7">یک هفته دیگر</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="stack">
+              <strong class="small">🎨 ویرایش هم‌زمان سلیقه‌های مشتری</strong>
+              <div class="form-grid-2">
+                ${TASTE_FIELDS.map(
+                  (f) => `
+                  <div class="field">
+                    <label for="cf2-t-${esc(f.key)}">${esc(f.label)}</label>
+                    <input class="input" id="cf2-t-${esc(f.key)}" list="cf2-dl-${esc(f.key)}" placeholder="${esc(f.placeholder)}" />
+                    <datalist id="cf2-dl-${esc(f.key)}">
+                      ${(tasteStats.byField[f.key]?.top25 || []).map((v) => `<option value="${esc(v)}"></option>`).join('')}
+                    </datalist>
+                  </div>`
+                ).join('')}
+              </div>
+            </div>
           </div>
         </details>
 
@@ -895,6 +1002,63 @@ export function openCallFormModal(ctx, preset = {}) {
       const nameEl = body.querySelector('#cf2-name');
       const ordSel = body.querySelector('#cf2-ord');
       const histBox = body.querySelector('#cf2-live-history');
+      const topicSel = body.querySelector('#cf2-topic');
+      const resSel = body.querySelector('#cf2-res');
+      const remSel = body.querySelector('#cf2-rem');
+      const durEl = body.querySelector('#cf2-dur');
+      const saleBox = body.querySelector('#cf2-quick-sale-box');
+
+      const syncQuickActive = (attr, value) => {
+        body.querySelectorAll(`[${attr}]`).forEach((btn) => {
+          btn.classList.toggle('active', btn.getAttribute(attr) === String(value));
+        });
+      };
+      const updateSaleVisibility = () => {
+        if (saleBox) saleBox.hidden = !isSaleResult(resSel?.value);
+      };
+
+      body.querySelectorAll('[data-cf2-qtopic]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (topicSel) topicSel.value = btn.dataset.cf2Qtopic;
+          syncQuickActive('data-cf2-qtopic', btn.dataset.cf2Qtopic);
+        });
+      });
+      body.querySelectorAll('[data-cf2-qres]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (resSel) resSel.value = btn.dataset.cf2Qres;
+          syncQuickActive('data-cf2-qres', btn.dataset.cf2Qres);
+          updateSaleVisibility();
+        });
+      });
+      body.querySelectorAll('[data-cf2-qrem]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (remSel) remSel.value = btn.dataset.cf2Qrem;
+          syncQuickActive('data-cf2-qrem', btn.dataset.cf2Qrem);
+        });
+      });
+      body.querySelectorAll('[data-cf2-qdur]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (durEl) durEl.value = btn.dataset.cf2Qdur;
+          syncQuickActive('data-cf2-qdur', btn.dataset.cf2Qdur);
+        });
+      });
+
+      topicSel?.addEventListener('change', () => syncQuickActive('data-cf2-qtopic', topicSel.value));
+      resSel?.addEventListener('change', () => {
+        syncQuickActive('data-cf2-qres', resSel.value);
+        updateSaleVisibility();
+      });
+      remSel?.addEventListener('change', () => syncQuickActive('data-cf2-qrem', remSel.value));
+      durEl?.addEventListener('input', () => syncQuickActive('data-cf2-qdur', durEl.value));
+
+      body.querySelector('#cf2-open-full-order')?.addEventListener('click', () => {
+        const prefill = {
+          phone: phoneEl?.value?.trim() || '',
+          customerName: nameEl?.value?.trim() || '',
+          product: body.querySelector('#cf2-qs-prod')?.value?.trim() || body.querySelector('#cf2-prod')?.value?.trim() || '',
+        };
+        ctx.actions.openOrderForm?.(null, { prefill });
+      });
 
       const lookupLive = () => {
         const raw = phoneEl.value.trim();
@@ -917,7 +1081,7 @@ export function openCallFormModal(ctx, preset = {}) {
         histBox.innerHTML = renderCallerPreviewCardHtml(found, { compact: true });
         bindCallerPreviewEvents(histBox, ctx);
         ordSel.innerHTML = `<option value="">— انتخاب سفارش —</option>${found.orders
-          .map((o) => `<option value="${esc(o.id)}">#${faNumber(o.stableCode)} · ${esc(o.product)} (${displayJalali(o.date)})</option>`)
+          .map((o) => `<option value="${esc(o.id)}">#${formatCodeFa(o.stableCode)} · ${esc(o.product)} (${displayJalali(o.date)})</option>`)
           .join('')}`;
         for (const f of TASTE_FIELDS) {
           const inp = body.querySelector(`#cf2-t-${f.key}`);
@@ -940,11 +1104,11 @@ export function openCallFormModal(ctx, preset = {}) {
           phoneEl?.focus();
           return;
         }
-        const rawDurStr = String(body.querySelector('#cf2-dur')?.value ?? '').trim();
+        const rawDurStr = String(durEl?.value ?? '').trim();
         const rawDurNum = rawDurStr === '' ? 0 : Number(rawDurStr);
         if (!Number.isFinite(rawDurNum) || rawDurNum < 0) {
           showToast('مدت تماس نمی‌تواند منفی باشد.', 'bad');
-          body.querySelector('#cf2-dur')?.focus();
+          durEl?.focus();
           return;
         }
         callSubmitting = true;
@@ -968,11 +1132,17 @@ export function openCallFormModal(ctx, preset = {}) {
         }
 
         const customerName = cleanText(nameEl.value, 80) || 'مخاطب جدید';
-        const topic = body.querySelector('#cf2-topic').value;
-        const result = body.querySelector('#cf2-res').value;
-        const remDays = Number(body.querySelector('#cf2-rem').value) || 0;
-        const summary = cleanText(body.querySelector('#cf2-sum').value, 500);
-        const productAsked = cleanText(body.querySelector('#cf2-prod').value, 100);
+        const topic = topicSel.value;
+        const result = resSel.value;
+        const remDays = Number(remSel.value) || 0;
+        const qsProd = cleanText(body.querySelector('#cf2-qs-prod')?.value, 100);
+        const qsAmtRaw = cleanText(body.querySelector('#cf2-qs-amt')?.value, 30).replace(/[^\d۰-۹٠-٩]/g, '');
+        const rawSummary = cleanText(body.querySelector('#cf2-sum').value, 500);
+        const summary =
+          isSaleResult(result) && qsAmtRaw
+            ? `${rawSummary ? `${rawSummary} ` : ''}(مبلغ تقریبی: ${qsAmtRaw} تومان)`
+            : rawSummary;
+        const productAsked = cleanText(body.querySelector('#cf2-prod').value, 100) || (isSaleResult(result) ? qsProd : '');
         const orderId = body.querySelector('#cf2-ord').value;
         const direction = body.querySelector('#cf2-dir').value;
 

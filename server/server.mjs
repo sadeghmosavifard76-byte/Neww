@@ -31,6 +31,7 @@ import {
 } from './supabaseCustomers.mjs';
 import {
   canRole,
+  deriveCustomRules,
   normalizeRoleName,
   sanitizeLinkOrderForRole,
   filterPublicSnapshotForRole,
@@ -857,12 +858,29 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
   if (roleName === 'staff') {
     const cleanChat = stripDangerousKeys(isPlainObject(rawIncoming) ? rawIncoming : {});
     const mergedStaffPriv = { ...prevPrivate };
-    if (canRole(roleName, 'teamChat', 'create')) {
+    if (canRole(user, 'teamChat', 'create')) {
       if (isPlainObject(cleanChat.teamChat)) {
-        mergedStaffPriv.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, cleanChat.teamChat);
+        mergedStaffPriv.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, cleanChat.teamChat, { forceSender: user.name });
       }
       if (isPlainObject(cleanChat.supportChat)) {
         mergedStaffPriv.supportChat = mergeChatObjectAppendOnly(prevPrivate.supportChat, cleanChat.supportChat);
+      }
+    }
+    // کاربر با مجوز «ثبت تماس» (crm.create): گزارش تماس‌ها فقط افزوده می‌شود (حذف/بازنویسی ممکن نیست)
+    // و crmData بدون تماس‌های خطی (pbxCalls که فقط وبهوک سرور می‌نویسد) پذیرفته می‌شود.
+    if (user && user.customRules && canRole(user, 'calls', 'create')) {
+      if (Array.isArray(cleanChat.calls)) {
+        const prevCalls = Array.isArray(prevPrivate.calls) ? prevPrivate.calls : [];
+        const seen = new Set(prevCalls.map((c) => c && c.id));
+        const added = cleanChat.calls.filter((c) => c && typeof c === 'object' && c.id && !seen.has(c.id));
+        mergedStaffPriv.calls = [...added, ...prevCalls];
+      }
+      if (isPlainObject(cleanChat.crmData)) {
+        const prevCrm = isPlainObject(prevPrivate.crmData) ? prevPrivate.crmData : {};
+        const nextCrm = { ...cleanChat.crmData };
+        if ('pbxCalls' in prevCrm) nextCrm.pbxCalls = prevCrm.pbxCalls;
+        else delete nextCrm.pbxCalls;
+        mergedStaffPriv.crmData = nextCrm;
       }
     }
     return mergedStaffPriv;
@@ -896,7 +914,7 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
 
   if (roleName === 'accountant') {
     if (isPlainObject(incomingPrivate.teamChat)) {
-      merged.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, incomingPrivate.teamChat);
+      merged.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, incomingPrivate.teamChat, { forceSender: user.name });
     }
     if (isPlainObject(incomingPrivate.supportChat)) {
       merged.supportChat = mergeChatObjectAppendOnly(prevPrivate.supportChat, incomingPrivate.supportChat);
@@ -1537,6 +1555,8 @@ function authenticate(req) {
     return {
       email: u.email, role: u.role, hasPrivateAccess: u.role === 'accountant',
       uid: u.id, sid: String(user.sid), name: u.name, jti: user.jti, exp: user.exp,
+      perms: Array.isArray(u.permissions) ? { keys: u.permissions, sections: u.sections || [], roleKey: u.roleKey || '' } : null,
+      customRules: u.role !== 'admin' && Array.isArray(u.permissions) ? deriveCustomRules({ keys: u.permissions }) : null,
     };
   }
   if (!user.pv || user.pv !== passwordVersion(user.role)) return null;
@@ -1549,6 +1569,9 @@ function issueAccountLogin(req, u) {
   const user = {
     email: u.email, role: u.role, hasPrivateAccess: u.role === 'accountant',
     uid: u.id, name: u.name, mustChangePassword: Boolean(u.mustChangePassword),
+    permissions: Array.isArray(u.permissions) ? u.permissions : null,
+    sections: Array.isArray(u.sections) ? u.sections : null,
+    roleKey: u.roleKey || '',
   };
   const accessToken = signToken({ email: u.email, uid: u.id, sid: session.id });
   return { accessToken, expiresIn: TOKEN_TTL_SECONDS, user };
@@ -1701,6 +1724,306 @@ function pushCdrInbox(entry) {
 }
 
 
+// ---------- تماس زنده (Live Calls): زنگ خوردن تلفنچی، استعلام مشتری و ثبت سریع گزارش ----------
+// جریان کار: وبهوک تلفنچی (ringing/answer/hangup) → فهرست تماس‌های زنده → Long-Poll برای وب و اپ اندروید
+// پنجره‌ی شناور اندروید و بنر داخل برنامه هر دو از همین رابط‌ها می‌خوانند.
+const LIVE_REPORTS_FILE = path.join(RAW_DATA_DIR, 'live-reports.json');
+const LIVE_MAX_EVENTS = 200;
+const LIVE_CALL_TTL_MS = 10 * 60 * 1000;
+let liveSeq = 0;
+const liveEvents = []; // {seq, at, type, call}
+const liveCalls = new Map(); // id -> call
+const liveWaiters = new Set(); // { res, after, timer }
+
+function liveNormalizePhone(raw) {
+  const d = cdrPhoneDigits(raw);
+  if (!d) return '';
+  if (d.startsWith('98') && d.length >= 12) return d;
+  return `98${d.replace(/^0+/, '')}`;
+}
+
+function liveLocalPhone(intl) {
+  return intl.startsWith('98') ? `0${intl.slice(2)}` : intl;
+}
+
+function livePublicCall(c) {
+  return {
+    id: c.id,
+    phone: c.phone,
+    localPhone: liveLocalPhone(c.phone),
+    direction: c.direction,
+    state: c.state,
+    ext: c.ext || '',
+    operator: c.operator || '',
+    startedAt: c.startedAt,
+    updatedAt: c.updatedAt,
+    answeredAt: c.answeredAt || 0,
+    endedAt: c.endedAt || 0,
+    durationSec: c.durationSec || 0,
+  };
+}
+
+function liveFlushWaiters() {
+  for (const w of Array.from(liveWaiters)) {
+    const items = liveEvents.filter((e) => e.seq > w.after);
+    if (!items.length) continue;
+    liveWaiters.delete(w);
+    clearTimeout(w.timer);
+    w.respond(items);
+  }
+}
+
+function livePublish(type, call) {
+  liveSeq += 1;
+  liveEvents.push({ seq: liveSeq, at: Date.now(), type, call: livePublicCall(call) });
+  while (liveEvents.length > LIVE_MAX_EVENTS) liveEvents.shift();
+  liveFlushWaiters();
+}
+
+function livePrune() {
+  const now = Date.now();
+  for (const [id, c] of liveCalls) {
+    if (now - c.updatedAt > LIVE_CALL_TTL_MS) liveCalls.delete(id);
+  }
+}
+
+/** رویداد خام تلفنچی را به وضعیت تماس زنده تبدیل می‌کند (ringing | answer | hangup) */
+function handleLiveCdrEvent(payload) {
+  try {
+    const d = payload?.data && typeof payload.data === 'object' ? payload.data : payload || {};
+    const ev = String(d.event || '').toLowerCase();
+    if (!ev) return;
+    const id = String(d.unique_id || d.call_id || d.cuid || d.uniqueid || '').slice(0, 64);
+    if (!id) return;
+    const type = String(d.type || d.direction || '').toLowerCase();
+    const outbound = type.startsWith('out');
+    const did = cdrPhoneDigits(d.did || d.trunk_number || '');
+    const stripDid = (raw) => {
+      const x = cdrPhoneDigits(raw);
+      if (did && x.startsWith(did) && x.length > did.length) return x.slice(did.length);
+      return x;
+    };
+    const cust = outbound ? cdrPhoneDigits(d.dst || d.dest || d.call_dest) : cdrPhoneDigits(d.src || d.call_source);
+    if (!cust) return;
+    const own = outbound ? cdrPhoneDigits(d.src || d.call_source) : stripDid(d.dst || d.dest || d.call_dest);
+    livePrune();
+    const now = Date.now();
+    let c = liveCalls.get(id);
+    if (!c) {
+      c = {
+        id,
+        phone: liveNormalizePhone(cust),
+        direction: outbound ? 'outbound' : 'inbound',
+        state: 'ringing',
+        ext: own,
+        operator: resolveCdrOperator(own) || '',
+        startedAt: now,
+        updatedAt: now,
+      };
+      liveCalls.set(id, c);
+    }
+    c.updatedAt = now;
+    if (ev === 'ringing' || ev === 'ring' || ev === 'start' || ev === 'dial') {
+      c.state = 'ringing';
+      livePublish('ringing', c);
+    } else if (ev === 'answer' || ev === 'answered' || ev === 'bridge' || ev === 'connect') {
+      c.state = 'answered';
+      c.answeredAt = now;
+      livePublish('answered', c);
+    } else if (ev === 'hangup' || ev === 'end') {
+      const status = String(d.disposition || d.status || '').toUpperCase();
+      const talk = Math.max(0, Math.round(Number(d.billsec ?? d.time_talk ?? 0) || 0));
+      c.state = status === 'ANSWERED' || talk > 0 ? 'ended' : 'missed';
+      c.endedAt = now;
+      c.durationSec = talk;
+      livePublish(c.state, c);
+    }
+  } catch {
+    /* وبهوک هرگز نباید به‌خاطر رویداد زنده خطا بدهد */
+  }
+}
+
+function liveSummarizeCustomer(phoneIntl) {
+  const db = readDb();
+  const pub = db.publicPart || {};
+  const priv = db.privatePart || {};
+  const last10 = phoneIntl.slice(-10);
+  const sameCust = (p) => {
+    const d = cdrPhoneDigits(p);
+    return d.length >= 10 && d.slice(-10) === last10;
+  };
+  const orders = (Array.isArray(pub.orders) ? pub.orders : []).filter((o) => o && !o.archived && sameCust(o.phone));
+  const calls = (Array.isArray(pub.calls) ? pub.calls : priv.calls || []).filter((c) => c && sameCust(c.phone));
+  const crmData = priv.crmData && typeof priv.crmData === 'object' ? priv.crmData : {};
+  const cx = crmData.cx && typeof crmData.cx === 'object' ? crmData.cx[phoneIntl] || {} : {};
+  const cd = crmData.cd && typeof crmData.cd === 'object' ? crmData.cd[phoneIntl] || {} : {};
+  const done = orders.filter((o) => o.status !== 'cancelled');
+  const spent = done.reduce((s, o) => s + (Number(o.amount) || 0), 0);
+  const sorted = orders.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const lastOrder = sorted[0];
+  const open = orders.filter((o) => ['pending', 'packing'].includes(o.status)).length;
+  const recentCalls = calls
+    .slice()
+    .sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0))
+    .slice(0, 3)
+    .map((c) => ({ date: c.date, time: c.time, topic: c.topic || '', result: c.result || '', summary: String(c.summary || '').slice(0, 120) }));
+  const nm = cx.name || (lastOrder && lastOrder.customerName) || (calls[0] && calls[0].customerName) || '';
+  const notes = Array.isArray(cd.notes) ? cd.notes : [];
+  let tier = 'new';
+  if (done.length >= 5 || spent >= 30_000_000) tier = 'vip';
+  else if (done.length >= 2) tier = 'repeat';
+  else if (done.length === 1) tier = 'buyer';
+  else if (calls.length) tier = 'lead';
+  return {
+    found: Boolean(orders.length || calls.length || cx.name),
+    name: String(nm || ''),
+    phone: phoneIntl,
+    localPhone: liveLocalPhone(phoneIntl),
+    code: crmData.codes && crmData.codes[phoneIntl] ? String(crmData.codes[phoneIntl]) : '',
+    tier,
+    orderCount: done.length,
+    totalSpent: spent,
+    openOrders: open,
+    lastOrder: lastOrder
+      ? { date: lastOrder.date || '', product: String(lastOrder.product || lastOrder.productName || '').slice(0, 60), status: lastOrder.status || '', amount: Number(lastOrder.amount) || 0 }
+      : null,
+    recentCalls,
+    lastNote: notes[0] ? String(notes[0].text || '').slice(0, 160) : '',
+  };
+}
+
+function liveReadReports() {
+  try {
+    const arr = JSON.parse(fs.readFileSync(LIVE_REPORTS_FILE, 'utf8'));
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function liveWriteReports(arr) {
+  fs.writeFileSync(LIVE_REPORTS_FILE, JSON.stringify(arr.slice(-500)), { mode: 0o600 });
+}
+
+const LIVE_ALLOWED_RESULTS = new Set(['پاسخ داد', 'عدم پاسخ', 'درخواست پیگیری مجدد', 'منجر به خرید شد', 'نیاز به تعویض']);
+
+async function handleLiveApi(req, res, pathname) {
+  const user = authenticate(req);
+  if (!user) {
+    sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    return true;
+  }
+  const routeKey = `${req.method}:${pathname}`;
+  if (!hasRouteRole(user, routeKey)) {
+    auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+    sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه این کار را ندارد.' });
+    return true;
+  }
+  // تماس زنده شماره و سوابق مشتری را برمی‌گرداند؛ فقط کسی که واقعاً دسترسی مشتریان/تماس‌ها دارد
+  if (
+    user.role !== 'admin' &&
+    !canRole(user, 'calls', 'view') &&
+    !canRole(user, 'customers', 'view')
+  ) {
+    auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+    sendJson(req, res, 403, { error: 'دسترسی تماس زنده برای حساب شما فعال نیست.' });
+    return true;
+  }
+  const url = new URL(req.url || '/', 'http://localhost');
+
+  if (pathname === '/api/v1/live/events' && req.method === 'GET') {
+    const after = Math.max(0, Number(url.searchParams.get('after') || 0) || 0);
+    const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait') || 0) || 0));
+    livePrune();
+    const active = Array.from(liveCalls.values()).filter((c) => c.state === 'ringing' || c.state === 'answered').map(livePublicCall);
+    const reply = (items) => sendJson(req, res, 200, { seq: liveSeq, items, active });
+    // اگر کلاینت شماره‌ی خیلی بزرگ‌تری دارد (ری‌استارت سرور)، همگام شو
+    if (after > liveSeq) return reply([]), true;
+    const items = liveEvents.filter((e) => e.seq > after);
+    if (items.length || !wait) return reply(items), true;
+    await new Promise((resolve) => {
+      const w = {
+        after,
+        timer: setTimeout(() => {
+          liveWaiters.delete(w);
+          reply([]);
+          resolve();
+        }, wait * 1000),
+        respond: (list) => {
+          reply(list);
+          resolve();
+        },
+      };
+      liveWaiters.add(w);
+      req.on('close', () => {
+        if (liveWaiters.delete(w)) {
+          clearTimeout(w.timer);
+          resolve();
+        }
+      });
+    });
+    return true;
+  }
+
+  if (pathname === '/api/v1/live/lookup' && req.method === 'GET') {
+    const phone = liveNormalizePhone(url.searchParams.get('phone') || '');
+    if (phone.length < 11) {
+      sendJson(req, res, 400, { error: 'شماره تلفن نامعتبر است.' });
+      return true;
+    }
+    sendJson(req, res, 200, liveSummarizeCustomer(phone));
+    return true;
+  }
+
+  if (pathname === '/api/v1/live/report' && req.method === 'POST') {
+    const body = await readJsonBody(req, 16 * 1024);
+    const phone = liveNormalizePhone(body?.phone || '');
+    if (phone.length < 11) {
+      sendJson(req, res, 400, { error: 'شماره تلفن نامعتبر است.' });
+      return true;
+    }
+    const result = LIVE_ALLOWED_RESULTS.has(body?.result) ? body.result : 'پاسخ داد';
+    const rec = {
+      id: `lr_${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`,
+      at: Date.now(),
+      callId: cleanStr(body?.callId, 64),
+      phone,
+      name: cleanStr(body?.name, 80),
+      topic: cleanStr(body?.topic, 60) || 'پیگیری',
+      result,
+      summary: cleanStr(body?.summary, 500),
+      followUpDays: Math.min(60, Math.max(0, Math.round(Number(body?.followUpDays) || 0))),
+      direction: body?.direction === 'outbound' ? 'outbound' : 'inbound',
+      durationSec: Math.min(36000, Math.max(0, Math.round(Number(body?.durationSec) || 0))),
+      by: cleanStr(user.name || user.email, 60),
+    };
+    const list = liveReadReports();
+    list.push(rec);
+    liveWriteReports(list);
+    auditLog.append({ event: 'live_call_report', actor: user.email, role: user.role, target: rec.phone, ip: clientIp(req) });
+    sendJson(req, res, 200, { ok: true, id: rec.id });
+    return true;
+  }
+
+  if (pathname === '/api/v1/live/reports' && req.method === 'GET') {
+    sendJson(req, res, 200, { items: liveReadReports() });
+    return true;
+  }
+
+  if (pathname === '/api/v1/live/reports/ack' && req.method === 'POST') {
+    const body = await readJsonBody(req, 16 * 1024);
+    const ids = new Set(Array.isArray(body?.ids) ? body.ids.map((x) => String(x)) : []);
+    const left = liveReadReports().filter((r) => !ids.has(r.id));
+    liveWriteReports(left);
+    sendJson(req, res, 200, { ok: true, left: left.length });
+    return true;
+  }
+
+  sendJson(req, res, 404, { error: 'پیدا نشد.' });
+  return true;
+}
+
+
 // ---------- پراکسی امن تلفنچی (جزئیات تماس و صدا؛ صدا ذخیره نمی‌شود) ----------
 const TELEFONCHY_CFG_FILE = path.join(RAW_DATA_DIR, 'telefonchy.json');
 function resolveTelefonchyBase() {
@@ -1814,7 +2137,11 @@ async function handleAccountsApi(req, res, pathname) {
   if (pathname === '/api/v1/auth/me' && method === 'GET') {
     const user = authenticate(req);
     if (!user) return sendJson(req, res, 401, { error: 'نشست کاربری معتبر نیست.' }), true;
-    return sendJson(req, res, 200, { user }), true;
+    const { customRules: _cr, perms: _pm, ...safeMe } = user;
+    safeMe.permissions = _pm ? _pm.keys : null;
+    safeMe.sections = _pm ? _pm.sections : null;
+    safeMe.roleKey = _pm ? _pm.roleKey : '';
+    return sendJson(req, res, 200, { user: safeMe }), true;
   }
 
   if (pathname === '/api/v1/auth/invite/accept' && method === 'POST') {
@@ -1934,9 +2261,9 @@ async function handleAccountsApi(req, res, pathname) {
     }
     if (!action && method === 'PATCH') {
       const before = accounts.getUser(id);
-      const body = await readJsonBody(req, 4096);
+      const body = await readJsonBody(req, 32768);
       const patch = {};
-      for (const k of ['name', 'title', 'role']) if (body[k] !== undefined) patch[k] = body[k];
+      for (const k of ['name', 'title', 'role', 'permissions', 'sections', 'roleKey', 'clearPermissions']) if (body[k] !== undefined) patch[k] = body[k];
       const result = accounts.updateUser(id, patch);
       if (result.ok) {
         const ev = before && patch.role !== undefined && before.role !== result.user.role ? 'role_change' : 'user_update';
@@ -2154,12 +2481,17 @@ async function handleApi(req, res, pathname) {
     }
     if (req.method === 'POST') {
       const body = await readJsonBody(req, 64 * 1024, { requireJsonContentType: false });
+      handleLiveCdrEvent(body);
       const call = cdrToPbxCall(body);
       pushCdrInbox({ at: Date.now(), parsed: Boolean(call), body });
       if (!call) return sendJson(req, res, 200, { ok: true, stored: false });
       return sendJson(req, res, 200, { ok: true, stored: ingestCdrCall(call) === 'stored' });
     }
     return sendJson(req, res, 405, { error: 'روش درخواست مجاز نیست.' });
+  }
+
+  if (pathname.startsWith('/api/v1/live/')) {
+    if (await handleLiveApi(req, res, pathname)) return;
   }
 
   if (pathname.startsWith('/api/v1/telefonchy/') && pathname !== '/api/v1/telefonchy/') {
@@ -2611,9 +2943,12 @@ async function handleApi(req, res, pathname) {
       });
     };
 
-    const roleScope = normalizeRoleName(user);
-    const scopedPriv = roleScope === 'staff' ? buildScopedPrivatePartForUser(db, user) : null;
-    const hasScopedPriv = roleScope === 'staff' && Boolean(scopedPriv?.accData?.delegations?.length);
+    // کلید کش باید شامل دسترسی دقیق همان کاربر باشد؛ وگرنه پاسخ فیلترشده‌ی کاربر دیگر با همان نقش برگردانده می‌شود
+    const roleScope = user.customRules
+      ? `${normalizeRoleName(user)}#${crypto.createHash('sha1').update(JSON.stringify(user.perms?.keys || [])).digest('hex').slice(0, 12)}`
+      : normalizeRoleName(user);
+    const scopedPriv = normalizeRoleName(user) === 'staff' ? buildScopedPrivatePartForUser(db, user) : null;
+    const hasScopedPriv = normalizeRoleName(user) === 'staff' && Boolean(scopedPriv?.accData?.delegations?.length);
     const fullPub = filterPublicSnapshotForRole(db.publicPart || {}, user);
     const fullPriv = filterPrivateSnapshotForRole(db.privatePart || {}, user, scopedPriv);
 
@@ -3441,7 +3776,7 @@ function streamFileSafely(filePath, res) {
 
 /* ---------- سرویس‌ورکر برنامه (نسخه‌بندی‌شده؛ کد برنامه روی گوشی می‌ماند) ---------- */
 const SW_PRECACHE_DIRS = ['src', 'styles', 'config', 'assets'];
-let swCache = { at: 0, body: '' };
+let swCache = { at: 0, body: '', build: '', builtAt: 0 };
 
 function listSwFiles(dirAbs, relBase, out) {
   let items = [];
@@ -3468,11 +3803,17 @@ function buildServiceWorkerSource() {
   files.sort((a, b) => (a.rel < b.rel ? -1 : 1));
   const h = crypto.createHash('sha1');
   const urls = [];
+  let builtAt = 0;
   for (const f of files) {
     const entry = getStaticEntry(f.abs);
     if (!entry) continue;
     urls.push(f.rel);
     h.update(`${f.rel}:${entry.etag}\n`);
+    try {
+      builtAt = Math.max(builtAt, fs.statSync(f.abs).mtimeMs);
+    } catch {
+      /* ignore */
+    }
   }
   const build = h.digest('hex').slice(0, 16);
   const body = `/* Emperor service worker — build ${build} */
@@ -3531,25 +3872,14 @@ self.addEventListener('fetch', (event) => {
   })());
 });
 `;
-  swCache = { at: now, body };
+  swCache = { at: now, body, build, builtAt: Math.round(builtAt) };
   return body;
 }
 
 function serveVersionInfo(req, res) {
-  const files = [];
-  for (const d of SW_PRECACHE_DIRS) listSwFiles(path.join(WEB_ROOT, d), `/${d}`, files);
-  let builtAt = 0;
-  for (const f of files) {
-    try {
-      builtAt = Math.max(builtAt, fs.statSync(f.abs).mtimeMs);
-    } catch {
-      /* ignore */
-    }
-  }
-  const sw = buildServiceWorkerSource();
-  const build = (sw.match(/const BUILD = "([0-9a-f]+)"/) || [])[1] || '';
+  buildServiceWorkerSource();
   setCommonHeaders(req, res);
-  const body = Buffer.from(JSON.stringify({ build, builtAt: Math.round(builtAt) }), 'utf8');
+  const body = Buffer.from(JSON.stringify({ build: swCache.build, builtAt: swCache.builtAt }), 'utf8');
   res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length });
   res.end(req.method === 'HEAD' ? undefined : body);
 }

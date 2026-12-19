@@ -6,7 +6,7 @@
  */
 
 import { esc } from '../core/security.js';
-import { faNumber, normalizePersian, displayJalali, toLatinDigits } from '../core/jalali.js';
+import { faNumber, normalizePersian, displayJalali, toLatinDigits, toJalaliISO } from '../core/jalali.js';
 import { pbxCallOperator, toCanonicalPhone, formatDisplayPhone } from '../core/crmEngine.js';
 
 export const TELEFONCHY_PAGE_SIZE = 50;
@@ -236,8 +236,14 @@ export function computeTelefonchySummary(
     .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`));
 
   const q = normalizePersian(search);
+  const todayIso = toJalaliISO();
+  let todayCount = 0;
+  for (let i = 0; i < enriched.length; i += 1) {
+    if (String(enriched[i].date || '').trim() === todayIso) todayCount += 1;
+  }
   const items = enriched
     .filter((item) => {
+      if (directionFilter === 'inbound' && item.direction === 'outbound') return false;
       if (directionFilter === 'answered' && item.kind !== 'answered') return false;
       if (directionFilter === 'missed' && item.kind !== 'missed') return false;
       if (directionFilter === 'unfollowed' && !item.isUnfollowed) return false;
@@ -255,6 +261,7 @@ export function computeTelefonchySummary(
 
   return {
     total: enriched.length,
+    todayCount,
     inboundAnswered,
     missed,
     unfollowedCount: unfollowedMissed.length,
@@ -457,130 +464,82 @@ export function renderTelefonchyTabHtml(
         ${isAdmin ? '<button type="button" class="btn btn-sm btn-primary" id="tf-open-settings">⚙️ تنظیمات تلفنچی</button>' : ''}
       </div>
 
-      <div class="kpi-grid">
-        <div class="kpi-card ok">
-          <span class="kpi-label">✅ ورودی پاسخ‌داده</span>
-          <strong class="kpi-value">${faNumber(summary.inboundAnswered)}</strong>
-        </div>
+      <div class="kpi-grid tf-kpi-3">
         <div class="kpi-card bad">
-          <span class="kpi-label">📵 بی‌پاسخ</span>
+          <span class="kpi-label">📵 ورودی بی‌پاسخ</span>
           <strong class="kpi-value">${faNumber(summary.missed)}</strong>
-          ${summary.unfollowedCount ? `<span class="kpi-sub">${faNumber(summary.unfollowedCount)} بدون پیگیری</span>` : ''}
         </div>
-        <div class="kpi-card info">
-          <span class="kpi-label">📤 خروجی</span>
-          <strong class="kpi-value">${faNumber(summary.outbound)}</strong>
+        <div class="kpi-card warn">
+          <span class="kpi-label">⏳ در انتظار پیگیری</span>
+          <strong class="kpi-value">${faNumber(summary.unfollowedCount)}</strong>
         </div>
-        <div class="kpi-card gold-bar">
-          <span class="kpi-label">📊 درصد پاسخ‌گویی</span>
-          <strong class="kpi-value">${faNumber(summary.answerRatePct)}٪</strong>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-label">⏱️ مجموع مدت</span>
-          <strong class="kpi-value">${formatTelefonchyDuration(summary.totalDurationSec)}</strong>
+        <div class="kpi-card ok">
+          <span class="kpi-label">📅 امروز</span>
+          <strong class="kpi-value">${faNumber(summary.todayCount)}</strong>
         </div>
       </div>
     </section>
 
-    ${
-      summary.unfollowedCount
-        ? `<section class="panel">
-            <div class="panel-header">
-              <div>
-                <h3>🚨 تماس‌های از دست‌رفته‌ی بدون پیگیری (${faNumber(summary.unfollowedCount)})</h3>
-                <p class="small muted">تماس‌های ورودی بی‌پاسخ که بعد از آن‌ها تماس خروجی یا پاسخ‌داده‌شده ثبت نشده است.</p>
-              </div>
-              <button type="button" class="btn btn-sm btn-primary" data-tf-dir="unfollowed">نمایش همه در لیست</button>
-            </div>
-            <div class="stack" id="tf-unfollowed-list">
-              ${summary.unfollowedMissed.slice(0, 5).map(renderTelefonchyCallRowHtml).join('')}
-            </div>
-          </section>`
-        : ''
-    }
-
     <section class="panel">
-      <h3>👥 آمار به تفکیک اپراتور</h3>
-      ${
-        summary.byOperator.length
-          ? `<div class="table-wrap">
-              <table class="data-table u-list-table">
-                <thead>
-                  <tr>
-                    <th>اپراتور</th>
-                    <th>پاسخ‌داده</th>
-                    <th>بی‌پاسخ</th>
-                    <th>خروجی</th>
-                    <th>پاسخ‌گویی</th>
-                    <th class="col-hide-sm">مجموع مدت</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${summary.byOperator
-                    .map(
-                      (op) => `<tr class="clickable-row" data-tf-op-pick="${esc(op.operator)}">
-                        <td>
-                          <strong>${esc(op.operator)}</strong>
-                          <div class="small muted show-sm-only">${formatTelefonchyDuration(op.totalDurationSec)}</div>
-                        </td>
-                        <td><span class="pill pill-ok">${faNumber(op.inboundAnswered)}</span></td>
-                        <td><span class="pill ${op.missed ? 'pill-bad' : 'pill-muted'}">${faNumber(op.missed)}</span></td>
-                        <td>${faNumber(op.outbound)}</td>
-                        <td><strong>${faNumber(op.answerRatePct)}٪</strong></td>
-                        <td class="col-hide-sm small">${formatTelefonchyDuration(op.totalDurationSec)}</td>
-                      </tr>`
-                    )
-                    .join('')}
-                </tbody>
-              </table>
-            </div>`
-          : '<p class="small muted">هنوز آماری برای اپراتورها ثبت نشده است.</p>'
-      }
-    </section>
-
-    <div class="two-col">
-      <section class="panel">
-        <h3>📈 نمودار تماس‌های اخیر</h3>
-        ${buildTelefonchyChartSvg(summary.dailyBuckets)}
-      </section>
-      <section class="panel">
-        <h3>🕒 ساعت‌های شلوغ تماس</h3>
-        ${buildTelefonchyBusyHoursSvg(summary.hourlyBuckets, summary.busyHours)}
-      </section>
-    </div>
-
-    <section class="panel">
-      <div class="panel-header">
-        <h3>📋 لیست تماس‌ها (${faNumber(summary.items.length)})</h3>
-      </div>
-
       <div class="toolbar">
         <input
           type="search"
           class="input search-grow"
           id="tf-search"
-          placeholder="جستجوی نام مشتری، شماره تماس یا اپراتور..."
+          placeholder="جستجوی شماره یا نام..."
           value="${esc(search)}"
         />
-        <select class="select w-date" id="tf-op-filter" aria-label="فیلتر اپراتور">
-          <option value="all" ${operatorFilter === 'all' ? 'selected' : ''}>همه اپراتورها</option>
-          ${summary.byOperator
-            .map(
-              (op) => `<option value="${esc(op.operator)}" ${operatorFilter === op.operator ? 'selected' : ''}>${esc(op.operator)} (${faNumber(op.total)})</option>`
-            )
-            .join('')}
-        </select>
       </div>
 
-      <div class="chip-bar mob-scroll-chips">
+      <div class="chip-bar mob-subtabs-4" role="tablist" aria-label="فیلتر نوع تماس">
         <button type="button" class="chip ${directionFilter === 'all' ? 'active' : ''}" data-tf-dir="all">همه (${faNumber(summary.total)})</button>
-        <button type="button" class="chip ${directionFilter === 'answered' ? 'active' : ''}" data-tf-dir="answered">پاسخ‌داده (${faNumber(summary.inboundAnswered)})</button>
-        <button type="button" class="chip ${directionFilter === 'missed' ? 'active' : ''}" data-tf-dir="missed">بی‌پاسخ (${faNumber(summary.missed)})</button>
-        <button type="button" class="chip ${directionFilter === 'unfollowed' ? 'active' : ''}" data-tf-dir="unfollowed">بدون پیگیری (${faNumber(summary.unfollowedCount)})</button>
+        <button type="button" class="chip ${directionFilter === 'inbound' || directionFilter === 'answered' ? 'active' : ''}" data-tf-dir="inbound">ورودی (${faNumber(summary.inboundTotal)})</button>
         <button type="button" class="chip ${directionFilter === 'outbound' ? 'active' : ''}" data-tf-dir="outbound">خروجی (${faNumber(summary.outbound)})</button>
+        <button type="button" class="chip ${directionFilter === 'missed' || directionFilter === 'unfollowed' ? 'active' : ''}" data-tf-dir="missed">از دست رفته (${faNumber(summary.missed)})</button>
       </div>
 
-      <div class="stack" id="tf-calls-list">
+      <details class="tf-more-filters">
+        <summary class="btn btn-sm mt-1">⚙️ فیلتر بیشتر (آمار، اپراتور و نمودار ساعات) ▾</summary>
+        <div class="stack mt-2">
+          <div class="kpi-grid tf-kpi-3">
+            <div class="kpi-card ok">
+              <span class="kpi-label">ورودی پاسخ‌داده</span>
+              <strong class="kpi-value">${faNumber(summary.inboundAnswered)}</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">مجموع مدت</span>
+              <strong class="kpi-value">${esc(formatTelefonchyDuration(summary.totalDurationSec))}</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">درصد پاسخ‌گویی</span>
+              <strong class="kpi-value">${faNumber(summary.answerRatePct)}٪</strong>
+            </div>
+          </div>
+          <div class="field">
+            <label for="tf-op-filter">فیلتر اپراتور</label>
+            <select class="select" id="tf-op-filter" aria-label="فیلتر اپراتور">
+              <option value="all" ${operatorFilter === 'all' ? 'selected' : ''}>همه اپراتورها</option>
+              ${summary.byOperator
+                .map(
+                  (op) => `<option value="${esc(op.operator)}" ${operatorFilter === op.operator ? 'selected' : ''}>${esc(op.operator)} (${faNumber(op.total)})</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="two-col">
+            <div class="panel pad-sm">
+              <h4 class="small">📈 نمودار تماس‌های اخیر</h4>
+              ${buildTelefonchyChartSvg(summary.dailyBuckets)}
+            </div>
+            <div class="panel pad-sm">
+              <h4 class="small">🕒 ساعت‌های شلوغ تماس</h4>
+              ${buildTelefonchyBusyHoursSvg(summary.hourlyBuckets, summary.busyHours)}
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <div class="stack mt-2" id="tf-calls-list">
         ${
           pagedItems.length
             ? pagedItems.map(renderTelefonchyCallRowHtml).join('')

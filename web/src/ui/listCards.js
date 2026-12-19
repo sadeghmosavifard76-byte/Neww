@@ -138,3 +138,51 @@ export function renderEntityCard({
 
   return `<article class="u-card tone-${safeTone} ${classes}" ${attrs}><div class="u-card-head"><div class="u-card-head-main">${leadingHtml}${codeHtml}<div class="u-card-title-wrap"><span class="u-card-title">${titleHtml}</span>${badgeHtml}</div></div>${statusHtml ? `<div class="u-card-status">${statusHtml}</div>` : ''}</div>${metaHtml}${highlightHtml ? `<div class="u-card-highlight">${highlightHtml}</div>` : ''}${financeHtml ? `<div class="u-card-fin">${financeHtml}</div>` : ''}${stripHtml ? `<div class="u-card-strip">${stripHtml}</div>` : ''}${bodyHtml}${actionsHtml ? `<div class="u-card-actions">${actionsHtml}</div>` : ''}</article>`;
 }
+
+/**
+ * دکمهٔ باز و بسته‌شدن کشویی جزئیات داخل هر کارت (فقط با کلاس CSS بدون استایل خطی)
+ */
+export function renderDetailsSummaryHtml(closedLabel = 'نمایش جزئیات ▾', openLabel = 'بستن جزئیات ▴') {
+  return `<summary class="op-details-sum"><span class="op-sum-closed">${esc(closedLabel)}</span><span class="op-sum-open">${esc(openLabel)}</span></summary>`;
+}
+
+/**
+ * نوار بالای لیست کارت‌ها برای باز کردن همه یا بستن همه‌ی جزئیات کشویی
+ */
+export function renderBulkDetailsBarHtml(prefix, { label = 'جزئیات زیر کارت‌ها', allOpen = false } = {}) {
+  const safePrefix = esc(prefix);
+  return `
+    <div class="op-bulk-acc-bar" role="group" aria-label="${esc(label)}">
+      <span class="op-bulk-acc-lbl small muted">${esc(label)}:</span>
+      <div class="op-bulk-acc-actions">
+        <button type="button" class="btn btn-sm op-bulk-acc-btn ${allOpen ? 'btn-gold' : ''}" id="${safePrefix}-expand-all" data-acc-expand="${safePrefix}" aria-pressed="${allOpen ? 'true' : 'false'}">▾ باز کردن همه</button>
+        <button type="button" class="btn btn-sm op-bulk-acc-btn ${!allOpen ? 'btn-gold' : ''}" id="${safePrefix}-collapse-all" data-acc-collapse="${safePrefix}" aria-pressed="${!allOpen ? 'true' : 'false'}">▴ بستن همه</button>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * اتصال رویدادهای باز/بستن همه روی details.op-details-acc داخل یک کانتینر کارت
+ */
+export function bindBulkDetailsBarEvents(root, prefix, containerSelector, onStateChange) {
+  if (!root) return;
+  const expandBtn = root.querySelector(`[data-acc-expand="${prefix}"]`);
+  const collapseBtn = root.querySelector(`[data-acc-collapse="${prefix}"]`);
+  const syncButtons = (isOpen) => {
+    expandBtn?.classList.toggle('btn-gold', isOpen);
+    expandBtn?.setAttribute('aria-pressed', String(isOpen));
+    collapseBtn?.classList.toggle('btn-gold', !isOpen);
+    collapseBtn?.setAttribute('aria-pressed', String(!isOpen));
+  };
+  const setAll = (isOpen) => {
+    const box = root.querySelector(containerSelector);
+    box?.querySelectorAll('details.op-details-acc').forEach((d) => {
+      d.open = isOpen;
+    });
+    syncButtons(isOpen);
+    if (typeof onStateChange === 'function') onStateChange(isOpen);
+  };
+  expandBtn?.addEventListener('click', () => setAll(true));
+  collapseBtn?.addEventListener('click', () => setAll(false));
+}

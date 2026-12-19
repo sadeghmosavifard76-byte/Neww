@@ -304,8 +304,10 @@ test(
             document.querySelectorAll('#app-dialog details.more-group-acc').forEach((d) => { d.open = true; });
           });
           await page.click('#app-dialog [data-more-go="customers"]');
-          await page.waitForSelector('[data-mob-csub="club"]', { timeout: 6000 });
-          await page.click('[data-mob-csub="club"]');
+          await page.waitForSelector('#cus-mob-more-tabs', { timeout: 6000 });
+          await page.click('#cus-mob-more-tabs');
+          await page.waitForSelector('[data-cus-mpick="club"]', { timeout: 6000 });
+          await page.click('[data-cus-mpick="club"]');
           await page.waitForSelector('.club-tier-kpis', { timeout: 6000 });
           const clubCheck = await page.evaluate(() => {
             const kpis = Array.from(document.querySelectorAll('.club-tier-kpis .kpi-card'));
@@ -352,6 +354,7 @@ test(
       assert.equal(navyCheck.burgundyVar, '#0f2342');
       assert.equal(navyCheck.metaColor, '#0f2342');
 
+      await page.click('[data-appear-sec="motion"] > summary');
       await page.click('#appearance-motion-3d');
       assert.equal(await page.evaluate(() => document.documentElement.dataset.motion3d), 'off');
       await page.click('#appearance-modal-done');
