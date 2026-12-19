@@ -10708,3 +10708,58 @@ html[dir="rtl"] .op-kebab-panel {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* کارت پایش تماس زنده و حباب شناور (فقط داخل اپلیکیشن اندروید) */
+.live-android-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.live-android-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.live-android-btn {
+  min-height: 44px;
+}
+
+.live-android-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 2px 0;
+}
+
+.live-android-warn {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft, rgba(165, 42, 66, 0.1));
+  border: 1px solid var(--danger, #a52a42);
+  color: var(--danger, #a52a42);
+  font-size: 0.85rem;
+}
+
+.live-android-guide {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface);
+}
+
+.live-android-guide summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-weight: 700;
+  font-size: 0.88rem;
+}
+
+.live-android-guide p {
+  margin: 6px 0 8px;
+  line-height: 1.65;
+}

@@ -1415,6 +1415,69 @@ export async function renderToolsView(root, ctx) {
                  </div>`
               : ''
           }
+          ${(() => {
+            const android = typeof window !== 'undefined' ? window.EmperorAndroid : null;
+            if (!android || typeof android.startCallMonitor !== 'function') return '';
+            const enabled = Boolean(android.isCallMonitorEnabled?.() || android.isCallMonitorRunning?.());
+            const hasOverlay = Boolean(android.canDrawOverlays?.());
+            const portSipOn = Boolean(android.isPortSipFallbackEnabled?.());
+            const hasNotifAccess = Boolean(android.hasNotificationListenerPermission?.());
+            const ignoringBattery = Boolean(android.isIgnoringBatteryOptimizations?.());
+            const lastErr = String(android.getCallMonitorError?.() || '').trim();
+            return `
+              <div class="order-card mb-2 live-android-card" id="android-live-card">
+                <div class="order-card-top">
+                  <div>
+                    <strong>🫧 حباب شناور تماس زنده (اندروید)</strong>
+                    <div class="small muted">نمایش شناور نام، سوابق و ثبت سریع گزارش هنگام تماس ورودی</div>
+                  </div>
+                  <label class="tool-toggle">
+                    <span>پایش تماس زنده</span>
+                    <input type="checkbox" id="android-live-toggle" ${enabled ? 'checked' : ''} />
+                  </label>
+                </div>
+                ${
+                  lastErr
+                    ? `<div class="live-android-warn">${esc(lastErr)}</div>`
+                    : ''
+                }
+                ${
+                  !hasOverlay
+                    ? `<div class="live-android-row">
+                         <span class="small muted">برای نمایش حباب روی برنامه‌های دیگر، مجوز لازم است. در غیر این صورت اعلان فوری (heads-up) نمایش داده می‌شود.</span>
+                         <button type="button" class="btn btn-gold btn-sm live-android-btn" id="android-overlay-btn">اعطای مجوز نمایش روی برنامه‌ها</button>
+                       </div>`
+                    : `<div class="small ok-text">✔ مجوز نمایش روی برنامه‌ها فعال است.</div>`
+                }
+                <div class="live-android-sep"></div>
+                <div class="order-card-top">
+                  <div>
+                    <strong>📲 پشتیبان اعلان PortSIP UC (اختیاری)</strong>
+                    <div class="small muted">پیش‌فرض خاموش. فقط وقتی اعلان از PortSIP بیاید شماره موقتاً در حافظه خوانده می‌شود؛ هیچ متن اعلانی ذخیره یا لاگ نمی‌شود.</div>
+                  </div>
+                  <label class="tool-toggle">
+                    <span>فعال</span>
+                    <input type="checkbox" id="android-portsip-toggle" ${portSipOn ? 'checked' : ''} />
+                  </label>
+                </div>
+                ${
+                  portSipOn && !hasNotifAccess
+                    ? `<div class="live-android-row">
+                         <span class="small muted">برای خواندن اعلان PortSIP، دسترسی اعلان‌ها را فعال کنید.</span>
+                         <button type="button" class="btn btn-sm live-android-btn" id="android-notif-listener-btn">تنظیم دسترسی اعلان‌ها</button>
+                       </div>`
+                    : ''
+                }
+                <details class="live-android-guide">
+                  <summary>راهنمای بهینه‌سازی باتری و اجرای پس‌زمینه</summary>
+                  <p class="small muted">برای جلوگیری از بسته‌شدن پایش تماس در پس‌زمینه، برنامه را در بخش «بهینه‌سازی باتری» بدون محدودیت قرار دهید و در گوشی‌های شیائومی/هوآوی/سامسونگ گزینه «شروع خودکار (Autostart)» را فعال کنید.</p>
+                  <div class="live-android-row">
+                    <span class="small muted">${ignoringBattery ? '✔ برنامه از محدودیت باتری مستثنی است.' : 'در صورت قطع شدن پایش در پس‌زمینه، محدودیت باتری را خاموش کنید.'}</span>
+                    <button type="button" class="btn btn-sm live-android-btn" id="android-battery-btn">تنظیمات باتری</button>
+                  </div>
+                </details>
+              </div>`;
+          })()}
           <p class="small muted">
             لینک رهگیری مستقیم هر شرکت ارسال را مدیریت کنید. برای شرکت‌هایی که لینک مستقیم با کد ندارند، هنگام باز کردن صفحه رهگیری کد به‌صورت خودکار کپی می‌شود.
           </p>
@@ -1797,6 +1860,63 @@ export async function renderToolsView(root, ctx) {
   root.querySelector('#open-widget-settings-btn')?.addEventListener('click', () => {
     ctx.actions.openWidgetSettings?.();
   });
+
+  // تنظیمات حباب شناور تماس زنده (فقط درون اپلیکیشن اندروید)
+  const androidBridge = typeof window !== 'undefined' ? window.EmperorAndroid : null;
+  if (androidBridge && typeof androidBridge.startCallMonitor === 'function') {
+    const resolveBaseOrigin = () => {
+      const raw = String(state.settings?.domesticBaseUrl || '').trim();
+      if (/^https:\/\//i.test(raw)) {
+        return raw.replace(/\/api\/v1\/?$/i, '').replace(/\/+$/, '');
+      }
+      return String(window.location.origin || '').replace(/\/+$/, '');
+    };
+    root.querySelector('#android-live-toggle')?.addEventListener('change', (ev) => {
+      const chk = ev.currentTarget;
+      if (chk.checked) {
+        const token = sessionStore.getToken();
+        const origin = resolveBaseOrigin();
+        if (!token) {
+          chk.checked = false;
+          showToast('ابتدا وارد حساب سرور شوید.', 'warn');
+          return;
+        }
+        if (!/^https:\/\//i.test(origin)) {
+          chk.checked = false;
+          showToast('پایش تماس زنده فقط با اتصال امن HTTPS فعال می‌شود.', 'bad');
+          return;
+        }
+        const started = Boolean(androidBridge.startCallMonitor(origin, token));
+        if (!started) {
+          chk.checked = false;
+          showToast('فعال‌سازی پایش تماس زنده ناموفق بود.', 'bad');
+          return;
+        }
+        showToast('پایش تماس زنده فعال شد ✔', 'ok');
+      } else {
+        androidBridge.stopCallMonitor?.();
+        showToast('پایش تماس زنده متوقف شد.', 'ok');
+      }
+      openToolCards.add('carriers');
+      renderToolsView(root, ctx);
+    });
+    root.querySelector('#android-overlay-btn')?.addEventListener('click', () => {
+      androidBridge.requestOverlayPermission?.();
+    });
+    root.querySelector('#android-portsip-toggle')?.addEventListener('change', (ev) => {
+      const chk = ev.currentTarget;
+      androidBridge.setPortSipFallbackEnabled?.(Boolean(chk.checked));
+      showToast(chk.checked ? 'پشتیبان اعلان PortSIP فعال شد.' : 'پشتیبان اعلان PortSIP خاموش شد.', 'ok');
+      openToolCards.add('carriers');
+      renderToolsView(root, ctx);
+    });
+    root.querySelector('#android-notif-listener-btn')?.addEventListener('click', () => {
+      androidBridge.requestNotificationListenerPermission?.();
+    });
+    root.querySelector('#android-battery-btn')?.addEventListener('click', () => {
+      androidBridge.openBatteryOptimizationSettings?.();
+    });
+  }
 
   // شرکت‌های ارسال و لینک رهگیری (گام ۱۲)
   root.querySelectorAll('[data-carrier-toggle]').forEach((chk) => {

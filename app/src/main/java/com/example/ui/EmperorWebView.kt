@@ -1,9 +1,15 @@
 package com.example.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -27,12 +33,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.webkit.WebViewAssetLoader
-import android.content.ContextWrapper
 import androidx.fragment.app.FragmentActivity
+import androidx.webkit.WebViewAssetLoader
 import com.example.R
 import com.example.data.BiometricVault
+import com.example.live.CallMonitorService
+import com.example.live.LiveHelpers
+import com.example.live.LivePrefsStore
 import org.json.JSONObject
 import java.io.File
 
@@ -171,6 +181,139 @@ private class EmperorJsBridge(
             Toast.makeText(context, context.getString(R.string.file_exported_msg), Toast.LENGTH_SHORT).show()
         }
     }
+
+    // --- پایش تماس زنده و حباب شناور (فقط از صفحه معتبر) ---
+
+    @JavascriptInterface
+    fun startCallMonitor(baseUrl: String, token: String): Boolean {
+        if (!isTrusted()) return false
+        val cleanUrl = LiveHelpers.normalizeBaseUrl(baseUrl)
+        if (!LiveHelpers.isValidBaseUrl(cleanUrl)) return false
+        val targetHost = try {
+            Uri.parse(cleanUrl).host?.lowercase().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        val activeHost = trustedHost
+        if (activeHost.isNotBlank() && activeHost != "appassets.androidplatform.net" && targetHost != activeHost) {
+            return false
+        }
+        if (token.isBlank()) return false
+
+        val saved = LivePrefsStore.saveCredentials(context, cleanUrl, token)
+        if (!saved) return false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                activity?.let { act ->
+                    act.runOnUiThread {
+                        ActivityCompat.requestPermissions(
+                            act,
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            REQ_POST_NOTIFICATIONS,
+                        )
+                    }
+                }
+            }
+        }
+        CallMonitorService.start(context.applicationContext)
+        return true
+    }
+
+    @JavascriptInterface
+    fun stopCallMonitor() {
+        if (!isTrusted()) return
+        LivePrefsStore.clearCredentials(context)
+        CallMonitorService.stop(context.applicationContext)
+    }
+
+    @JavascriptInterface
+    fun canDrawOverlays(): Boolean {
+        if (!isTrusted()) return false
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+    }
+
+    @JavascriptInterface
+    fun requestOverlayPermission() {
+        if (!isTrusted()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            )
+            safeStartIntent(context, intent)
+        }
+    }
+
+    @JavascriptInterface
+    fun isCallMonitorRunning(): Boolean {
+        if (!isTrusted()) return false
+        return CallMonitorService.isRunning()
+    }
+
+    @JavascriptInterface
+    fun isCallMonitorEnabled(): Boolean {
+        if (!isTrusted()) return false
+        return LivePrefsStore.isMonitorEnabled(context)
+    }
+
+    @JavascriptInterface
+    fun getCallMonitorError(): String {
+        if (!isTrusted()) return ""
+        return LivePrefsStore.getLastError(context)
+    }
+
+    @JavascriptInterface
+    fun setPortSipFallbackEnabled(enabled: Boolean) {
+        if (!isTrusted()) return
+        LivePrefsStore.setPortSipFallbackEnabled(context, enabled)
+    }
+
+    @JavascriptInterface
+    fun isPortSipFallbackEnabled(): Boolean {
+        if (!isTrusted()) return false
+        return LivePrefsStore.isPortSipFallbackEnabled(context)
+    }
+
+    @JavascriptInterface
+    fun hasNotificationListenerPermission(): Boolean {
+        if (!isTrusted()) return false
+        val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
+        return flat.contains(context.packageName)
+    }
+
+    @JavascriptInterface
+    fun requestNotificationListenerPermission() {
+        if (!isTrusted()) return
+        safeStartIntent(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    @JavascriptInterface
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        if (!isTrusted()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    @JavascriptInterface
+    fun openBatteryOptimizationSettings() {
+        if (!isTrusted()) return
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        } else {
+            Intent(Settings.ACTION_SETTINGS)
+        }
+        safeStartIntent(context, intent)
+    }
+
+    private companion object {
+        const val REQ_POST_NOTIFICATIONS = 4201
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -186,6 +329,8 @@ fun EmperorWebView(
     onPageError: (String) -> Unit,
     onOpenServerSettings: () -> Unit = {},
     onTopEdgeColorChange: (String) -> Unit = {},
+    pendingProfilePhone: String? = null,
+    onConsumeProfilePhone: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -193,6 +338,7 @@ fun EmperorWebView(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var bridgeRef by remember { mutableStateOf<EmperorJsBridge?>(null) }
     var lastLoadedUrl by remember { mutableStateOf("") }
+    var pageReady by remember { mutableStateOf(false) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -219,7 +365,19 @@ fun EmperorWebView(
 
     LaunchedEffect(reloadSignal) {
         if (reloadSignal > 0) {
+            pageReady = false
             webViewRef?.reload()
+        }
+    }
+
+    LaunchedEffect(pendingProfilePhone, pageReady, webViewRef) {
+        val phone = pendingProfilePhone?.let { LiveHelpers.normalizePhoneDigits(it) }.orEmpty()
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (phone.length >= 10 && pageReady) {
+            wv.post {
+                wv.evaluateJavascript("window.__openLiveProfile && window.__openLiveProfile('$phone')", null)
+            }
+            onConsumeProfilePhone()
         }
     }
 
@@ -315,6 +473,7 @@ fun EmperorWebView(
                     }
 
                     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        pageReady = false
                         if (!url.isNullOrBlank()) {
                             bridge.currentPageUrl = url
                         }
@@ -325,6 +484,7 @@ fun EmperorWebView(
                         if (!url.isNullOrBlank()) {
                             bridge.currentPageUrl = url
                         }
+                        pageReady = true
                         onPageFinished(view?.canGoBack() == true)
                     }
 

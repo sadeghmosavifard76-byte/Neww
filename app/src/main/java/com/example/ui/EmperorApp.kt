@@ -56,6 +56,8 @@ import com.example.ui.theme.MatteGold
 
 @Composable
 fun EmperorLeatherApp(
+    pendingProfilePhone: String? = null,
+    onConsumeProfilePhone: () -> Unit = {},
     viewModel: EmperorViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -99,6 +101,8 @@ fun EmperorLeatherApp(
                 onPageError = { viewModel.onPageError(it) },
                 onOpenServerSettings = { viewModel.openServerSheet() },
                 onTopEdgeColorChange = { viewModel.setTopEdgeColor(it) },
+                pendingProfilePhone = pendingProfilePhone,
+                onConsumeProfilePhone = onConsumeProfilePhone,
                 modifier = Modifier.fillMaxSize(),
             )
 

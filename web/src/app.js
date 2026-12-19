@@ -257,7 +257,22 @@ const ctx = {
 
 let themeEnginePromise = null;
 let typoPrefsPromise = null;
+let lastAndroidMonitorUid = '';
+function stopAndroidMonitorIfAccountChanged() {
+  const curUid = sessionStore.isAuthenticated()
+    ? String(sessionStore.getUser()?.id || sessionStore.getUser()?.email || '').trim().toLowerCase()
+    : '';
+  if (lastAndroidMonitorUid && curUid !== lastAndroidMonitorUid) {
+    try {
+      window.EmperorAndroid?.stopCallMonitor?.();
+    } catch {
+      // ignore outside Android host
+    }
+  }
+  lastAndroidMonitorUid = curUid;
+}
 function syncTypography() {
+  stopAndroidMonitorIfAccountChanged();
   typoPrefsPromise = typoPrefsPromise || import('./services/typographyPrefs.js');
   typoPrefsPromise.then((m) => m.syncTypographyForCurrentAccount()).catch(() => {});
 }
@@ -1022,7 +1037,18 @@ async function bootstrap() {
   applyTheme();
 
   let reloginInProgress = false;
+  window.__openLiveProfile = (rawPhone) => {
+    const digits = String(rawPhone || '').replace(/\D+/g, '');
+    if (digits.length < 10) return;
+    if (!sessionStore.isAuthenticated()) return;
+    ctx.actions.openCustomerProfile(digits);
+  };
   sessionStore.onExpired((reason) => {
+    try {
+      window.EmperorAndroid?.stopCallMonitor?.();
+    } catch {
+      // ignore outside Android host
+    }
     syncTypography();
     refreshConnectionBadge();
     showToast(

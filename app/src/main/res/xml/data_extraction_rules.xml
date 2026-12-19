@@ -5,15 +5,11 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="emperor_live_secure.xml" />
+        <exclude domain="sharedpref" path="emperor_bio.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="emperor_live_secure.xml" />
+        <exclude domain="sharedpref" path="emperor_bio.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>

@@ -142,6 +142,11 @@ export async function logoutAndReload() {
   } catch {
     // proceed to clear local session
   }
+  try {
+    window.EmperorAndroid?.stopCallMonitor?.();
+  } catch {
+    // ignore outside Android host
+  }
   sessionStore.clear('logout');
   window.location.reload();
 }
