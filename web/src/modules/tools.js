@@ -1160,6 +1160,11 @@ export function openMemberAccessEditor(
       const editorRoot = body.querySelector('#perm-editor-root');
 
       const renderEditor = () => {
+        // پنجره‌ی دسترسی با هر کلیک از نو ساخته می‌شود؛ جای اسکرول را نگه می‌داریم
+        const scrollers = [];
+        for (let el = editorRoot; el; el = el.parentElement) {
+          if (el.scrollHeight > el.clientHeight + 4 && el.scrollTop > 0) scrollers.push([el, el.scrollTop]);
+        }
         editorRoot.innerHTML = buildMemberEditorHtml({
           draftName,
           draftEmail,
@@ -1180,6 +1185,9 @@ export function openMemberAccessEditor(
           canDeleteLocal,
           otherUsers,
           serverStatus: srvStatusState,
+        });
+        scrollers.forEach(([el, top]) => {
+          el.scrollTop = top;
         });
 
         editorRoot.querySelector('#up-name')?.addEventListener('input', (e) => {

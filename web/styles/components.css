@@ -9996,7 +9996,7 @@ input[type="search"].input::placeholder,
   transition: inset-inline-start var(--dur-fast) var(--ease-lux);
 }
 .perm-item-chk:checked + .perm-switch-ui {
-  background: var(--primary);
+  background: linear-gradient(135deg, var(--burgundy), var(--gold));
 }
 .perm-item-chk:checked + .perm-switch-ui::after {
   inset-inline-start: 23px;
