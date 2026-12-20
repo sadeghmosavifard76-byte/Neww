@@ -394,6 +394,9 @@ function canViewAllOperators(user) {
   return perms.includes('*') || perms.includes('crm.view_all');
 }
 const UNATTRIBUTED_OPERATORS = new Set(['', 'نامشخص', 'خط فروش', 'unknown']);
+export function normalizePersonName(v) {
+  return normOp(v);
+}
 function normOp(v) {
   return String(v || '')
     .replace(/\u064a/g, '\u06cc') // ي عربی → ی
@@ -419,6 +422,14 @@ export function operatorMatches(a, b) {
   if (short.some((t) => t.length < 2)) return false;
   const set = new Set(long);
   return short.every((t) => set.has(t));
+}
+/** تماس زنده: فقط تماس‌های خود اپراتور (تماسِ بی‌اپراتور فقط برای مدیر/دارنده‌ی crm.view_all) */
+export function filterLiveCallsStrict(rows, user) {
+  if (!Array.isArray(rows)) return rows;
+  if (canViewAllOperators(user)) return rows;
+  const mine = normOp(user?.name);
+  if (!mine) return [];
+  return rows.filter((r) => r && typeof r === 'object' && operatorMatches(normOp(r.operator), mine));
 }
 export function filterRowsByOperator(rows, user) {
   if (!Array.isArray(rows)) return rows;

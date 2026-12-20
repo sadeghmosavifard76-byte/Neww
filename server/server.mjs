@@ -41,6 +41,8 @@ import {
   mergeChatObjectAppendOnly,
   getAllowedRouteRoles,
   filterRowsByOperator,
+  filterLiveCallsStrict,
+  normalizePersonName,
   operatorMatches,
 } from './permissions.mjs';
 
@@ -2039,7 +2041,7 @@ async function handleLiveApi(req, res, pathname) {
     const after = Math.max(0, Number(url.searchParams.get('after') || 0) || 0);
     const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait') || 0) || 0));
     livePrune();
-    const scopeCalls = (rows) => filterRowsByOperator(rows, user);
+    const scopeCalls = (rows) => filterLiveCallsStrict(rows, user);
     const active = scopeCalls(Array.from(liveCalls.values()).filter((c) => c.state === 'ringing' || c.state === 'answered')).map(livePublicCall);
     const meName = String(user.name || '').trim();
     // پیش‌نمایش چت فقط برای کسی که دسترسی چت تیمی دارد
@@ -2050,8 +2052,9 @@ async function handleLiveApi(req, res, pathname) {
           if (e.type !== 'chat') return e;
           if (!canSeeChat) return null;
           const ch = e.chat || {};
-          if (ch.from && ch.from === meName) return null;
-          if (ch.dmTo && ch.dmTo !== meName) return null;
+          const meN = normalizePersonName(meName);
+          if (ch.from && normalizePersonName(ch.from) === meN) return null;
+          if (ch.dmTo && normalizePersonName(ch.dmTo) !== meN) return null;
           return { ...e, chat: { id: ch.id, from: ch.from, channelId: ch.channelId, preview: ch.preview, toMe: Boolean(ch.dmTo) } };
         })
         .filter((e) => e && (e.type === 'chat' || scopeCalls([e.call || {}]).length > 0));
