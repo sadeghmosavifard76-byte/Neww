@@ -255,6 +255,14 @@ const STAFF_PASSWORD_RAW = (process.env.STAFF_PASSWORD || '').trim();
 const VIEWER_EMAIL = (process.env.VIEWER_EMAIL || 'viewer@emperor.local').trim().toLowerCase();
 const VIEWER_PASSWORD_RAW = (process.env.VIEWER_PASSWORD || '').trim();
 
+// نام نمایشی ثابت حساب‌های محیطی (برای چت تیمی و ...) تا اسم از تنظیمات محلی دستگاه گرفته نشود
+const ENV_ROLE_NAMES = Object.freeze({
+  admin: String(process.env.ADMIN_NAME || 'مدیر کل').trim().slice(0, 60),
+  accountant: String(process.env.ACCOUNTANT_NAME || 'حسابدار').trim().slice(0, 60),
+  staff: String(process.env.STAFF_NAME || 'کارمند').trim().slice(0, 60),
+  viewer: String(process.env.VIEWER_NAME || 'مشاهده‌گر').trim().slice(0, 60),
+});
+
 const ROLE_CREDENTIALS = Object.freeze({
   admin: buildRoleCredential(ADMIN_PASSWORD_RAW),
   accountant: buildRoleCredential(ACCOUNTANT_PASSWORD_RAW),
@@ -1562,7 +1570,7 @@ function authenticate(req) {
     };
   }
   if (!user.pv || user.pv !== passwordVersion(user.role)) return null;
-  return user;
+  return user.name ? user : { ...user, name: ENV_ROLE_NAMES[user.role] || '' };
 }
 
 function issueAccountLogin(req, u) {
@@ -2530,7 +2538,7 @@ async function handleApi(req, res, pathname) {
     }
 
     clearLoginFails(ip, email);
-    const user = { email, role, hasPrivateAccess: role === 'admin' || role === 'accountant' };
+    const user = { email, role, name: ENV_ROLE_NAMES[role] || '', hasPrivateAccess: role === 'admin' || role === 'accountant' };
     const accessToken = signToken({ ...user, pv: passwordVersion(role) });
     auditLog.append({ event: 'login_ok', actor: email, role, ip });
     return sendJson(req, res, 200, {

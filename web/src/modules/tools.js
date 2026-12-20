@@ -265,7 +265,7 @@ const QUICK_PRESETS = Object.freeze([
 
 export const JOB_TITLE_HELPER_TEXT = 'فقط برای نمایش؛ دسترسی‌ها را قالب و تیک‌ها تعیین می‌کنند.';
 export const OPERATOR_NAME_HELPER_TEXT =
-  'دقیقاً همان نامی که در تنظیمات تلفنچی ثبت شده تا تماس‌های خودش را ببیند.';
+  'برای اینکه این همکار تماس‌های خودش را در تلفنچی ببیند، نام او باید با نام اپراتور در تلفنچی یکی باشد (مثلاً «منصوری»).';
 export const BASE_ROLE_HELPER_TEXT =
   'با انتخاب هر کارت، دسترسی‌های همان قالب روی این عضو تنظیم می‌شود.';
 export const BASE_ROLE_CONFIRM_TEXT = 'تیک‌های فعلی عوض شود؟';
@@ -2336,7 +2336,11 @@ export async function renderToolsView(root, ctx) {
       title: 'افزودن عضو جدید',
       html: `
         <form id="usr-form" class="view-container gap-sm">
-          <div class="field"><label for="uf-name">نام عضو *</label><input class="input" id="uf-name" required placeholder="مثلاً علی" /></div>
+          <div class="field">
+            <label for="uf-name">نام عضو *</label>
+            <input class="input" id="uf-name" required placeholder="مثلاً منصوری" />
+            <p class="ua-field-helper">${esc(OPERATOR_NAME_HELPER_TEXT)}</p>
+          </div>
           <div class="field"><label for="uf-job">شغل یا سمت</label><input class="input" id="uf-job" placeholder="مثلاً اپراتور فروش یا حسابدار" /></div>
           <div class="field"><label for="uf-email">ایمیل (اختیاری)</label><input class="input ltr" id="uf-email" type="email" placeholder="staff@domain.ir" /></div>
           <div class="field">

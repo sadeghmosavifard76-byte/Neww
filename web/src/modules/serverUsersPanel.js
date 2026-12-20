@@ -408,8 +408,8 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
           <div class="form-grid-2">
             <div class="field">
               <label for="srv-u-name">نام در تلفنچی (اپراتور) *</label>
-              <input class="input" id="srv-u-name" required value="${esc(attachTarget?.name || '')}" placeholder="مثلاً سارا احمدی" />
-              <p class="ua-field-helper">باید دقیقاً همان نامی باشد که در تنظیمات تلفنچی برای داخلی شما ثبت شده، وگرنه تماس‌های شما دیده نمی‌شود.</p>
+              <input class="input" id="srv-u-name" required value="${esc(attachTarget?.name || '')}" placeholder="مثلاً منصوری" />
+              <p class="ua-field-helper">برای اینکه این همکار تماس‌های خودش را در تلفنچی ببیند، نام او باید با نام اپراتور در تلفنچی یکی باشد (مثلاً «منصوری»).</p>
             </div>
             <div class="field">
               <label for="srv-u-title">عنوان شغلی (اختیاری)</label>
