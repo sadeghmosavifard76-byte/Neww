@@ -2804,6 +2804,23 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  // دفترچه‌ی تیم برای چت: فقط نام، عنوان و نقش حساب‌های فعال (بدون ایمیل و بدون وابستگی به فهرست محلی)
+  if (pathname === '/api/v1/team/directory' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    if (!hasRouteRole(user, 'GET:/api/v1/team/directory')) {
+      return sendJson(req, res, 403, { error: 'دسترسی مجاز نیست.' });
+    }
+    const people = accounts
+      .listUsers()
+      .filter((u) => u.status === 'active' && u.name)
+      .map((u) => ({ name: u.name, title: u.title || '', role: u.role, roleKey: u.roleKey || '' }));
+    if (!people.some((p) => p.role === 'admin') && ENV_ROLE_NAMES.admin) {
+      people.unshift({ name: ENV_ROLE_NAMES.admin, title: 'صاحب مغازه', role: 'admin', roleKey: 'admin' });
+    }
+    return sendJson(req, res, 200, { ok: true, people });
+  }
+
   // فهرست عمومی محصولات (فقط نام، کد، دسته و قیمت فروش — بدون قیمت خرید، سود یا تأمین‌کننده)
   if (pathname === '/api/v1/products/public' && req.method === 'GET') {
     const user = authenticate(req);

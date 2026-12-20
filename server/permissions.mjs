@@ -600,6 +600,7 @@ export function getAllowedRouteRoles() {
     'GET:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff', 'viewer'],
     'PUT:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff'],
     'GET:/api/v1/products/public': ['admin', 'accountant', 'staff', 'viewer'],
+    'GET:/api/v1/team/directory': ['admin', 'accountant', 'staff', 'viewer'],
     'GET:/api/v1/products': ['admin', 'accountant'],
     'GET:/api/v1/link-orders': ['admin', 'accountant', 'staff', 'viewer'],
     'GET:/api/v1/backups': ['admin'],
