@@ -117,7 +117,11 @@ function syncOperatorIdentity() {
 
 function handleStateChange() {
   syncOperatorIdentity();
+  const y = scrollY;
   renderCurrentView();
+  const back = () => scrollTo(0, y);
+  back();
+  requestAnimationFrame(back);
   const profileMod = moduleCache.get('mod:customerProfile');
   if (profileMod?.refreshOpenCustomerProfile) {
     profileMod.refreshOpenCustomerProfile(ctx);
