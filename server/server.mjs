@@ -40,6 +40,7 @@ import {
   mergeChatObjectAppendOnly,
   getAllowedRouteRoles,
   filterRowsByOperator,
+  operatorMatches,
 } from './permissions.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1851,7 +1852,7 @@ function liveMarkReported(callId, phone, by) {
   if (!hit) {
     const mine = String(by || '').trim();
     hit = list
-      .filter((r) => !r.reported && r.phone === phone && (!r.operator || !mine || r.operator.includes(mine) || mine.includes(r.operator)))
+      .filter((r) => !r.reported && r.phone === phone && (!r.operator || !mine || operatorMatches(r.operator, mine)))
       .sort((a, b) => b.endedAt - a.endedAt)[0];
   }
   if (hit) {
@@ -2017,10 +2018,13 @@ async function handleLiveApi(req, res, pathname) {
     const scopeCalls = (rows) => filterRowsByOperator(rows, user);
     const active = scopeCalls(Array.from(liveCalls.values()).filter((c) => c.state === 'ringing' || c.state === 'answered')).map(livePublicCall);
     const meName = String(user.name || '').trim();
+    // پیش‌نمایش چت فقط برای کسی که دسترسی چت تیمی دارد
+    const canSeeChat = user.role === 'admin' || canRole(user, 'teamChat', 'view');
     const scopeEvents = (list) =>
       list
         .map((e) => {
           if (e.type !== 'chat') return e;
+          if (!canSeeChat) return null;
           const ch = e.chat || {};
           if (ch.from && ch.from === meName) return null;
           if (ch.dmTo && ch.dmTo !== meName) return null;

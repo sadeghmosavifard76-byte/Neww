@@ -358,7 +358,30 @@ function canViewAllOperators(user) {
 }
 const UNATTRIBUTED_OPERATORS = new Set(['', 'نامشخص', 'خط فروش', 'unknown']);
 function normOp(v) {
-  return String(v || '').replace(/[\u200c\s]+/g, ' ').trim().toLowerCase();
+  return String(v || '')
+    .replace(/\u064a/g, '\u06cc') // ي عربی → ی
+    .replace(/\u0643/g, '\u06a9') // ك عربی → ک
+    .replace(/[\u064b-\u065f\u0670]/g, '') // اعراب
+    .replace(/[\u200c\s]+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+/**
+ * تطبیق دقیق نام اپراتور: یا دو نام کاملاً برابرند، یا همه‌ی «واژه‌های» نام کوتاه‌تر
+ * (هر واژه حداقل ۲ حرف) به‌صورت واژه‌ی کامل در نام بلندتر باشند (مثلاً «منصوری» با «علی منصوری»).
+ * زیررشته‌ی ساده (includes) دیگر کافی نیست تا «ع» یا «علی» با نام‌های دیگر قاطی نشود.
+ */
+export function operatorMatches(a, b) {
+  const x = normOp(a);
+  const y = normOp(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const tx = x.split(' ').filter(Boolean);
+  const ty = y.split(' ').filter(Boolean);
+  const [short, long] = tx.length <= ty.length ? [tx, ty] : [ty, tx];
+  if (short.some((t) => t.length < 2)) return false;
+  const set = new Set(long);
+  return short.every((t) => set.has(t));
 }
 export function filterRowsByOperator(rows, user) {
   if (!Array.isArray(rows)) return rows;
@@ -368,7 +391,7 @@ export function filterRowsByOperator(rows, user) {
   return rows.filter((r) => {
     if (!r || typeof r !== 'object') return false;
     const op = normOp(r.operator);
-    return UNATTRIBUTED_OPERATORS.has(op) || op === mine || op.includes(mine) || mine.includes(op);
+    return UNATTRIBUTED_OPERATORS.has(op) || operatorMatches(op, mine);
   });
 }
 function scopeCrmRows(priv, user) {
