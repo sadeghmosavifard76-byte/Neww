@@ -7411,6 +7411,17 @@ export class AccountingRepository {
     this.#emit();
   }
 
+  mutateWithAudit(mutatorFn, { actor = 'کاربر', entity = 'extension', entityId = '', action = 'update', before = null, after = null } = {}) {
+    const draft = JSON.parse(JSON.stringify(this.#data));
+    const next = mutatorFn(draft);
+    if (!next || typeof next !== 'object') return this.#data;
+    this.#data = next;
+    this.#appendAudit({ by: actor, action, entity, entityId, before, after });
+    this.#persist(this.#data);
+    this.#emit();
+    return this.#data;
+  }
+
   exportSnapshot() {
     return JSON.parse(JSON.stringify(this.#data));
   }

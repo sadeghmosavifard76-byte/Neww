@@ -1,4 +1,4 @@
-# پکیج کامل انتشار اپلیکیشن «Ecrm» در Google Play
+# پکیج کامل انتشار اپلیکیشن «امپراطور پنل (E Panel)» در Google Play
 
 تمام فیلدهای زیر مطابق قوانین **Google Play Developer Program** و **Google Play Creator Program** آماده شده و قابل کپی مستقیم در **Google Play Console** هستند.
 
@@ -7,7 +7,7 @@
 ## ۱. مشخصات اصلی (Store Listing)
 
 - **App Name (حداکثر ۳۰ کاراکتر):**
-  `Ecrm`
+  `E Panel` *(یا `امپراطور پنل`)*
 - **Default Language:**
   `Persian (fa)` یا `English (United States)` (متن هر دو زبان پایین آماده است)
 - **Category (دسته‌بندی):**
@@ -28,9 +28,9 @@
 
 ### توضیح کامل (Full Description):
 ```
-Ecrm یک سامانه یکپارچه و کاربردی برای مدیریت روزانه سفارش‌ها، ارسال پستی، ارتباط با مشتریان (CRM) و حسابداری فروشگاه‌ها و کسب‌وکارهای آنلاین است.
+امپراطور پنل (E Panel) یک سامانه یکپارچه و کاربردی برای مدیریت روزانه سفارش‌ها، ارسال پستی، ارتباط با مشتریان (CRM) و حسابداری فروشگاه‌ها و کسب‌وکارهای آنلاین است.
 
-امکانات کلیدی Ecrm:
+امکانات کلیدی امپراطور پنل:
 • مدیریت کامل سفارش‌ها: ثبت سریع سفارش با کد یکتا، فیلترهای پیشرفته بر اساس وضعیت کاری و ارسال، رنگ، سایز، فروشنده و روش پرداخت.
 • صف بسته‌بندی و کد رهگیری پست: مدیریت مرسوله‌های آماده ارسال، ثبت و تطبیق هوشمند بارکدهای ۲۴ رقمی پست، چاپ برچسب پستی و اطلاع‌رسانی سریع به مشتری.
 • CRM و باشگاه مشتریان: پروفایل جامع هر مشتری، ثبت سلیقه و سابقه خرید، یادآوری تولد و پیگیری تماس‌های روزانه اپراتور.
@@ -41,7 +41,7 @@ Ecrm یک سامانه یکپارچه و کاربردی برای مدیریت ر
 
 ### یادداشت انتشار نسخه ۱.۰ (Release Notes — فارسی):
 ```
-انتشار اولیه Ecrm با طراحی جدید، مدیریت یکپارچه سفارش‌ها، صف بسته‌بندی و کد رهگیری پست، استعلام فوری شماره و پروفایل جامع مشتری، CRM و باشگاه مشتریان و حسابداری فروشگاهی.
+انتشار اولیه امپراطور پنل (E Panel) با طراحی جدید، مدیریت یکپارچه سفارش‌ها، صف بسته‌بندی و کد رهگیری پست، استعلام فوری شماره و پروفایل جامع مشتری، CRM و باشگاه مشتریان و حسابداری فروشگاهی.
 ```
 
 ---
@@ -55,7 +55,7 @@ Order tracking, shipping, CRM, customer club, and store accounting.
 
 ### Full Description:
 ```
-Ecrm is an all-in-one business workspace for online stores and retail teams to manage orders, parcel tracking, customer relationships (CRM), and store accounting from one clean interface.
+Emperor Panel (E Panel) is an all-in-one business workspace for online stores and retail teams to manage orders, parcel tracking, customer relationships (CRM), and store accounting from one clean interface.
 
 Key Features:
 • Order Management: Create and track orders with unique order codes, workflow statuses, payment methods, deposits, and advanced filters.
@@ -68,7 +68,7 @@ Key Features:
 
 ### Release Notes (v1.0 — English):
 ```
-Initial release of Ecrm featuring order management, packing and parcel tracking, instant phone lookup and customer profiles, CRM loyalty club, and store accounting.
+Initial release of Emperor Panel (E Panel) featuring order management, packing and parcel tracking, instant phone lookup and customer profiles, CRM loyalty club, and store accounting.
 ```
 
 ---
@@ -107,4 +107,4 @@ Initial release of Ecrm featuring order management, packing and parcel tracking,
 ## ۶. مراحل نهایی آپلود
 1. پروژه را از AI Studio روی **GitHub** پوش کنید تا صفحه `privacy.html` روی دامنه شما فعال شود.
 2. از منوی خروجی AI Studio فایل **AAB** (Android App Bundle) را دریافت کنید.
-3. در **Google Play Console** اپلیکیشن جدید با نام **Ecrm** بسازید، متن‌ها و پاسخ‌های بالا را وارد کنید و فایل AAB را در بخش **Internal testing** یا **Production** بارگذاری و ارسال کنید.
+3. در **Google Play Console** اپلیکیشن جدید با نام **E Panel** (یا **امپراطور پنل**) بسازید، متن‌ها و پاسخ‌های بالا را وارد کنید و فایل AAB را در بخش **Internal testing** یا **Production** بارگذاری و ارسال کنید.

@@ -437,6 +437,8 @@ export function renderCrmCardsTab(profiles, role) {
 
   const viewMode = getSavedViewMode('crm', 'c');
   const pagedCards = visible.slice(0, crmUi.cardsLimit);
+  const activeFilterMeta = filters.find((f) => f.key === crmUi.cardFilter) || filters[0];
+  const hasExpandableCards = pagedCards.some((p) => Boolean(p.taste.budget || p.feedback || p.expertNotes[0]));
 
   const html = `
     <section class="panel">
@@ -447,31 +449,44 @@ export function renderCrmCardsTab(profiles, role) {
         </div>
       </div>
 
-      <input
-        type="search"
-        class="input"
-        id="crm-cards-search"
-        placeholder="جست‌وجوی نام، شماره، شهر، یادداشت"
-        value="${esc(crmUi.cardQuery)}"
-      />
-
-      <div class="scroll-fade-wrap">
-        <div class="chip-bar mob-scroll-chips scroll-fade-x">
-          ${filters
-            .map((f) => {
-              const cnt = filterCounts[f.key] || 0;
-              return `<button type="button" class="chip ${crmUi.cardFilter === f.key ? 'active' : ''}" data-cflt="${esc(f.key)}">
-                ${esc(f.label)} (${faNumber(cnt)})
-              </button>`;
-            })
-            .join('')}
-        </div>
+      <div class="crm-search-filter-row">
+        <input
+          type="search"
+          class="input"
+          id="crm-cards-search"
+          placeholder="جست‌وجوی نام، شماره، شهر، یادداشت"
+          value="${esc(crmUi.cardQuery)}"
+        />
+        <details class="crm-filter-panel"${crmUi.cardFilter !== 'all' ? ' open' : ''}>
+          <summary class="btn btn-sm crm-filter-toggle">
+            <span>⚙️ فیلترها${crmUi.cardFilter !== 'all' ? ' (۱)' : ''}</span>
+          </summary>
+          <div class="crm-filter-grid" role="group" aria-label="فیلترهای کارت مشتریان">
+            ${filters
+              .map((f) => {
+                const cnt = filterCounts[f.key] || 0;
+                return `<button type="button" class="chip ${crmUi.cardFilter === f.key ? 'active' : ''}" data-cflt="${esc(f.key)}">
+                  ${esc(f.label)} (${faNumber(cnt)})
+                </button>`;
+              })
+              .join('')}
+          </div>
+        </details>
       </div>
+
+      ${
+        crmUi.cardFilter !== 'all'
+          ? `<div class="crm-active-filter-bar" role="status">
+              <span class="chip active">فیلتر فعال: ${esc(activeFilterMeta.label)} (${faNumber(filterCounts[activeFilterMeta.key] || 0)})</span>
+              <button type="button" class="btn btn-sm" data-cflt="all">× نمایش همه</button>
+            </div>`
+          : ''
+      }
 
       ${
         pagedCards.length
           ? viewMode === 'c'
-            ? `${renderBulkDetailsBarHtml('crm-cards', { label: 'جزئیات زیر کارت‌ها', allOpen: crmCardsDetailsOpen })}
+            ? `${hasExpandableCards ? renderBulkDetailsBarHtml('crm-cards', { label: 'جزئیات زیر کارت‌ها', allOpen: crmCardsDetailsOpen }) : ''}
               <div class="u-card-grid" id="crm-cards-container">
                 ${pagedCards.map((p) => renderCrmCardHtml(p, { openDetails: crmCardsDetailsOpen })).join('')}
               </div>`

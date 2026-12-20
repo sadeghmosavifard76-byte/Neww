@@ -245,4 +245,81 @@ class LiveCallTest {
         assertEquals(95, obj.getInt("durationSec"))
         assertEquals("call_123", obj.getString("callId"))
     }
+
+    @Test
+    fun `normalizeAccountName folds Arabic variants removes ZWNJ and extra whitespace`() {
+        assertEquals(
+            "خانم فرشته کلاه کج",
+            LiveHelpers.normalizeAccountName("  خانم\u200Cفرشته\u00A0كلاه\u064A  کج "),
+        )
+        assertEquals(
+            "علی کریمی",
+            LiveHelpers.normalizeAccountName("علي\u200E كریمی"),
+        )
+        assertEquals("fereshte@emperor.local", LiveHelpers.normalizeAccountName("  Fereshte@Emperor.Local "))
+        assertEquals("", LiveHelpers.normalizeAccountName("   \u200C "))
+    }
+
+    @Test
+    fun `shouldNotifyChat blocks self sender and checks DM recipient after normalization`() {
+        val myName = "خانم فرشته کلاه کج"
+        val myEmail = "fereshte@emperor.local"
+
+        // Self message with Arabic ي/ك and ZWNJ must NEVER notify
+        val selfGroup = LiveChatEvent(
+            id = "m1",
+            from = "خانم فرشته\u200Cكلاه كج",
+            dmTo = "",
+            preview = "سلام",
+        )
+        assertFalse(LiveHelpers.shouldNotifyChat(selfGroup, myName, myEmail))
+
+        // Message from someone else in group channel notifies
+        val otherGroup = LiveChatEvent(
+            id = "m2",
+            from = "مدیر کل",
+            dmTo = "",
+            preview = "لطفاً پیگیری شود",
+        )
+        assertTrue(LiveHelpers.shouldNotifyChat(otherGroup, myName, myEmail))
+
+        // DM to me notifies
+        val dmToMe = LiveChatEvent(
+            id = "m3",
+            from = "مدیر کل",
+            dmTo = "خانم فرشته كلاه کج",
+            preview = "پیام خصوصی",
+        )
+        assertTrue(LiveHelpers.shouldNotifyChat(dmToMe, myName, myEmail))
+
+        // DM to another colleague must NOT notify me
+        val dmToOther = LiveChatEvent(
+            id = "m4",
+            from = "مدیر کل",
+            dmTo = "بهار حسینی",
+            preview = "پیام خصوصی",
+        )
+        assertFalse(LiveHelpers.shouldNotifyChat(dmToOther, myName, myEmail))
+
+        // Self DM must NOT notify
+        val selfDm = LiveChatEvent(
+            id = "m5",
+            from = myEmail,
+            dmTo = myName,
+            preview = "یادداشت",
+        )
+        assertFalse(LiveHelpers.shouldNotifyChat(selfDm, myName, myEmail))
+
+        // Missing active account fails closed (never notifies)
+        assertFalse(LiveHelpers.shouldNotifyChat(otherGroup, "", ""))
+    }
+
+    @Test
+    fun `formatPhoneNotificationLtr wraps Latin grouped digits in LTR isolate`() {
+        assertEquals("\u20660919 138 3227\u2069", LiveHelpers.formatPhoneNotificationLtr("09191383227"))
+        assertEquals("\u20660919 138 3227\u2069", LiveHelpers.formatPhoneNotificationLtr("+98 919 138 3227"))
+        assertEquals("\u20660919 138 3227\u2069", LiveHelpers.formatPhoneNotificationLtr("۰۹۱۹۱۳۸۳۲۲۷"))
+        assertEquals("\u2066021 1234 5678\u2069", LiveHelpers.formatPhoneNotificationLtr("02112345678"))
+        assertEquals("—", LiveHelpers.formatPhoneNotificationLtr(""))
+    }
 }

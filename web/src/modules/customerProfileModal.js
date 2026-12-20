@@ -315,6 +315,23 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   const topSize = p.topSizes?.[0]?.[0] || '';
   const topColor = p.topColors?.[0]?.[0] || p.taste?.color || '';
   const favProduct = p.taste?.favProduct || p.topProducts?.[0]?.[0] || '';
+  const seenCallIds = new Set();
+  const combinedCalls = [];
+  for (const c of p.calls || []) {
+    const cid = c?.id || `m_${c?.date || ''}_${c?.time || ''}_${c?.topic || ''}`;
+    if (!seenCallIds.has(cid)) { seenCallIds.add(cid); combinedCalls.push({ date: c?.date || '', time: c?.time || '', result: c?.result || '', missed: Boolean(c?.missed) }); }
+  }
+  for (const c of p.pbxCalls || []) {
+    const cid = c?.id || `p_${c?.date || ''}_${c?.time || ''}`;
+    if (!seenCallIds.has(cid)) { seenCallIds.add(cid); combinedCalls.push({ date: c?.date || '', time: c?.time || '', result: c?.result || (c?.answered ? 'پاسخ داده شد' : 'بی‌پاسخ'), missed: Boolean(c?.missed || c?.answered === false) }); }
+  }
+  combinedCalls.sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+  const callSum = {
+    total: combinedCalls.length,
+    answered: combinedCalls.filter((c) => c.result === 'پاسخ داده شد' || c.result === 'سفارش ثبت شد' || (!c.missed && c.result && !/بی‌پاسخ|عدم پاسخ|ناموفق/.test(c.result))).length,
+    missed: combinedCalls.filter((c) => c.missed || /بی‌پاسخ|عدم پاسخ/.test(c.result)).length,
+    last: combinedCalls[0] || null,
+  };
 
   dialog.innerHTML = `
     <div class="dialog-header prof-header-clean">
@@ -342,7 +359,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         const extraMoreItems = [];
         return `
       <div class="prof-header-actions prof-actions-two-plus">
-        ${contactActionsHtml({ phone: p.displayPhone, name: p.name, canMessage, address: p.address || '', primaryCall: true })}
+        ${contactActionsHtml({ phone: p.displayPhone, name: p.name, canMessage, address: p.address || '' })}
         ${canMessage ? '<button type="button" class="btn btn-gold prof-primary-act" id="prof-msg-btn">💬 پیام با قالب</button>' : ''}
         ${canCreateOrder ? '<button type="button" class="btn btn-gold prof-primary-act" id="prof-new-order">＋ سفارش جدید</button>' : ''}
         ${
@@ -385,9 +402,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             <span class="small muted">${favProduct ? esc(favProduct) : 'قابل تکمیل'}</span>
           </div>
           <div class="prof-glance-cell">
-            <span class="small muted">📦 وضعیت ارسال</span>
-            <strong>${unshippedCnt ? `${faNumber(unshippedCnt)} ارسال‌نشده` : 'ارسال تکمیل'}</strong>
-            <span class="small muted">${p.openReminders.length ? `${faNumber(p.openReminders.length)} یادآوری` : `${faNumber(p.callsStats.total)} تماس`}</span>
+            <span class="small muted">📞 خلاصه تماس‌ها</span>
+            <strong>${faNumber(callSum.total)} تماس${callSum.total ? ` (${faNumber(callSum.answered)} پاسخ)` : ''}</strong>
+            <span class="small muted">${callSum.last ? `${displayJalali(callSum.last.date)}${callSum.last.result ? ` · ${esc(callSum.last.result)}` : ''}` : unshippedCnt ? `${faNumber(unshippedCnt)} ارسال‌نشده` : 'تماسی ثبت نشده'}</span>
           </div>
         </div>
       </section>
@@ -739,8 +756,8 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       <!-- 9. تماس‌ها (۱۲ تماس آخر) -->
       <details class="prof-section" data-sec="calls" ${openMap.calls ? 'open' : ''}>
         <summary class="prof-summary">
-          <span>📞 تماس‌ها (${faNumber(p.callsStats.total)})</span>
-          <span class="small muted">پاسخ: ${faNumber(p.callsStats.answered)} · بی‌پاسخ: ${faNumber(p.callsStats.missed)}</span>
+          <span>📞 تماس‌ها (${faNumber(callSum.total)})</span>
+          <span class="small muted">پاسخ: ${faNumber(callSum.answered)} · بی‌پاسخ: ${faNumber(callSum.missed)}</span>
         </summary>
         <div class="prof-section-body stack">
           ${

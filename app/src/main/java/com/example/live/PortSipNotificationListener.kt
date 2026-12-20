@@ -18,7 +18,11 @@ class PortSipNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         if (!LivePrefsStore.isPortSipFallbackEnabled(this)) return
-        if (!LivePrefsStore.isMonitorEnabled(this) || !LivePrefsStore.hasCredentials(this)) return
+        if (!LivePrefsStore.isMonitorEnabled(this) ||
+            !LivePrefsStore.isCrmEnabled(this) ||
+            LivePrefsStore.needsRelogin(this) ||
+            !LivePrefsStore.hasCredentials(this)
+        ) return
 
         val pkg = sbn.packageName?.lowercase().orEmpty()
         if (!pkg.contains("portsip")) return

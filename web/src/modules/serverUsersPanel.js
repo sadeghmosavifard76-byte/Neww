@@ -1,87 +1,104 @@
 /**
- * پنل مدیریت کاربران سرور، لینک دعوت یک‌بارمصرف، نشست‌های فعال و گزارش فعالیت‌های سرور (مرحله ۶)
- * فقط برای مالک (ADMIN محیطی سرور) بارگذاری می‌شود (Lazy chunk).
+ * پنل یکپارچه تیم و دسترسی‌ها (ساده‌سازی‌شده — موبایل ۳۶۰px، بدون style inline)
+ * - ادغام اعضای تیم و حساب‌های ورود در یک فهرست واحد (هر ردیف ۶۴px)
+ * - مدیر کل (شما) همیشه در ردیف اول با برچسب «شما» و بدون دکمه‌های ویرایش/حذف
+ * - ویزارد سه‌مرحله‌ای «➕ همکار جدید» با ۵ کارت نقش بزرگ
+ * - عدم دست‌کاری در APIهای موجود (/admin/users, /admin/sessions, /admin/invites, /admin/audit)
  */
 import { esc, cleanText, safeJsonParse, sessionStore } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
-import { showToast } from '../ui/feedback.js';
+import { openDialog, showToast } from '../ui/feedback.js';
 import { resolveServerApiBase } from '../ui/invitePage.js';
+import {
+  findPossibleDuplicatePerson,
+  upsertDirectoryCachePerson,
+  removeDirectoryCachePerson,
+  writeCachedTeamDirectory,
+  ensureSellerNameInList,
+  normalizePersonName,
+} from '../ui/teamDirectory.js';
 
-/**
- * نگاشت صریح ۸ نقش/الگوی محلی قبلی به ۳ نقش مجاز در سرور (accountant / staff / viewer)
- * توجه مهم:
- * - سرور اجازه ایجاد حساب «admin» دوم را نمی‌دهد؛ نقش‌های غیرحسابدار با «سرپرست» روی سرور
- *   به صورت ایمن به «staff» نگاشت می‌شوند (یا در صورت نیاز مالک می‌تواند «accountant» انتخاب کند).
- * - «none» روی سرور به «viewer» نگاشت می‌شود (در سرور بیننده می‌تواند سفارش‌ها را بدون شماره و مالی ببیند).
- */
 export const LEGACY_TO_SERVER_ROLE_MAP = Object.freeze([
-  { id: 'none', label: '🚫 هیچ دسترسی (محلی)', serverRole: 'viewer', note: 'در سرور بیننده (بدون تلفن و مالی)' },
-  { id: 'viewer', label: '👁️ فقط مشاهده', serverRole: 'viewer', note: 'مشاهده سفارش/ارسال با شماره پنهان' },
-  { id: 'packer', label: '📦 بسته‌بندی', serverRole: 'staff', note: 'کارمند (سفارش، ارسال، بسته‌بندی)' },
-  { id: 'operator', label: '🛒 اپراتور فروش', serverRole: 'staff', note: 'کارمند (سفارش، مشتری، تماس — بدون مالی)' },
-  { id: 'crm_only', label: '☎️ CRM و تماس', serverRole: 'staff', note: 'کارمند (سفارش، مشتری، تماس — بدون مالی)' },
-  { id: 'seller', label: '🛍️ فروشنده (قدیمی)', serverRole: 'staff', note: 'کارمند (هم‌معنی اپراتور فروش)' },
-  { id: 'accountant', label: '🧾 حسابدار', serverRole: 'accountant', note: 'دسترسی کامل مالی + مشاهده سفارش و مشتری' },
-  { id: 'supervisor', label: '⭐ سرپرست / مدیر محلی', serverRole: 'staff', note: 'حساب مدیر دوم در سرور ساخته نمی‌شود؛ پیش‌فرض کارمند (یا با انتخاب دستی حسابدار)' },
+  { id: 'none', label: 'فقط لیست', serverRole: 'viewer', note: 'بدون دسترسی ویرایش' },
+  { id: 'viewer', label: 'فقط مشاهده', serverRole: 'viewer', note: 'مشاهده با شماره پنهان' },
+  { id: 'packer', label: 'بسته‌بندی', serverRole: 'staff', note: 'سفارش، ارسال و بسته‌بندی' },
+  { id: 'operator', label: 'فروش', serverRole: 'staff', note: 'سفارش، مشتری و تماس' },
+  { id: 'crm_only', label: 'پیگیری و تماس', serverRole: 'staff', note: 'مشتریان و پیگیری تماس‌ها' },
+  { id: 'seller', label: 'فروشنده', serverRole: 'staff', note: 'هم‌معنی فروش' },
+  { id: 'accountant', label: 'حسابدار', serverRole: 'accountant', note: 'گزارش‌های مالی و مشاهده سفارش' },
+  { id: 'supervisor', label: 'سرپرست', serverRole: 'staff', note: 'همکار با دسترسی گسترده‌تر' },
+]);
+
+/** ۵ کارت نقش ساده در ویزارد «➕ همکار جدید» (نگاشت خودکار نقش در پس‌زمینه) */
+export const WIZARD_ROLE_CARDS = Object.freeze([
+  { id: 'operator', icon: '🛒', label: 'فروش', desc: 'سفارش‌ها، مشتریان و ثبت تماس', serverRole: 'staff' },
+  { id: 'packer', icon: '📦', label: 'بسته‌بندی', desc: 'آماده‌سازی، ارسال و بارکد مرسوله‌ها', serverRole: 'staff' },
+  { id: 'accountant', icon: '🧾', label: 'حسابدار', desc: 'حسابداری، هزینه‌ها و مشاهده سفارش‌ها', serverRole: 'accountant' },
+  { id: 'viewer', icon: '👁️', label: 'فقط مشاهده', desc: 'فقط دیدن سفارش‌ها با شماره پنهان', serverRole: 'viewer' },
+  { id: 'crm_only', icon: '☎️', label: 'پیگیری و تماس', desc: 'تماس‌ها، یادآورها و پیگیری مشتریان', serverRole: 'staff' },
 ]);
 
 export const SERVER_ROLE_LABELS = Object.freeze({
   accountant: '🧾 حسابدار',
-  staff: '👤 کارمند',
-  viewer: '👁️ بیننده',
+  staff: '👤 همکار',
+  viewer: '👁️ فقط مشاهده',
 });
 
 export const USER_STATUS_META = Object.freeze({
-  invited: { label: 'دعوت‌شده', cls: 'pill-gold' },
-  active: { label: 'فعال', cls: 'pill-ok' },
-  disabled: { label: 'غیرفعال', cls: 'pill-warn' },
-  blocked: { label: 'مسدود', cls: 'pill-bad' },
-  deleted: { label: 'حذف‌شده', cls: 'pill-muted' },
+  invited: { label: 'دعوت‌شده', cls: 'pill-gold', dot: 'is-gold', active: true },
+  active: { label: 'فعال', cls: 'pill-ok', dot: 'is-ok', active: true },
+  disabled: { label: 'غیرفعال', cls: 'pill-warn', dot: 'is-off', active: false },
+  blocked: { label: 'مسدود', cls: 'pill-bad', dot: 'is-bad', active: false },
+  deleted: { label: 'حذف‌شده', cls: 'pill-muted', dot: 'is-off', active: false },
+});
+
+const PRESET_SHORT_LABELS = Object.freeze({
+  admin: 'مدیر کل',
+  operator: 'فروش',
+  sales: 'فروش',
+  seller: 'فروش',
+  packer: 'بسته‌بندی',
+  accountant: 'حسابدار',
+  viewer: 'فقط مشاهده',
+  crm_only: 'پیگیری و تماس',
+  supervisor: 'سرپرست',
+  none: 'بدون دسترسی',
 });
 
 const AUDIT_EVENT_LABELS = Object.freeze({
   login_ok: 'ورود موفق',
-  login_fail: 'ورود ناموفق / قفل',
+  login_fail: 'ورود ناموفق',
   logout: 'خروج',
-  invite_accept: 'پذیرش دعوت‌نامه',
-  invite_issue: 'صدور لینک دعوت/بازنشانی',
-  invite_revoke: 'لغو دعوت‌نامه',
+  invite_accept: 'پذیرش لینک ورود',
+  invite_issue: 'ساخت لینک ورود',
+  invite_revoke: 'لغو لینک ورود',
   password_change: 'تغییر رمز عبور',
-  user_create: 'ساخت حساب همکار',
-  user_update: 'ویرایش مشخصات کاربر',
-  role_change: 'تغییر نقش',
-  user_status: 'تغییر وضعیت کاربر',
-  session_revoke: 'لغو نشست فعال',
-  forbidden_403: 'تلاش غیرمجاز (۴۰۳)',
-  finance_edit: 'تغییر مالی در همگام‌سازی',
-  backup_create: 'ایجاد پشتیبان سرور',
-  backup_download: 'دانلود پشتیبان سرور',
-  backup_restore: 'بازیابی پشتیبان سرور',
-  backup_delete: 'حذف پشتیبان سرور',
+  user_create: 'افزودن همکار',
+  user_update: 'ویرایش مشخصات',
+  role_change: 'تغییر دسترسی',
+  user_status: 'تغییر وضعیت همکار',
+  session_revoke: 'خروج از دستگاه',
+  forbidden_403: 'تلاش غیرمجاز',
+  finance_edit: 'تغییر مالی',
+  backup_create: 'ساخت پشتیبان',
+  backup_download: 'دانلود پشتیبان',
+  backup_restore: 'بازیابی پشتیبان',
+  backup_delete: 'حذف پشتیبان',
+  dm_supervise_view: 'بازدید نظارتی پیام خصوصی',
+  product_photo_upload: 'افزودن عکس محصول',
+  product_photo_replace: 'جایگزینی عکس محصول',
+  product_photo_delete: 'حذف عکس محصول',
 });
 
-/**
- * تبدیل هر نقش/الگوی محلی قدیمی به یکی از ۳ نقش استاندارد سرور
- * @param {string} presetOrRoleKey
- * @returns {'accountant' | 'staff' | 'viewer'}
- */
 export function mapPresetToServerRole(presetOrRoleKey) {
   const key = String(presetOrRoleKey || '').trim().toLowerCase();
   if (key === 'accountant') return 'accountant';
   if (key === 'viewer' || key === 'none') return 'viewer';
-  if (key === 'sales' || key === 'seller' || key === 'packer' || key === 'operator' || key === 'crm_only') {
-    return 'staff';
-  }
-  // admin / supervisor محلی -> هرگز admin سرور ساخته نمی‌شود؛ نگاشت ایمن به staff
+  if (key === 'sales' || key === 'seller' || key === 'packer' || key === 'operator' || key === 'crm_only') return 'staff';
   if (key === 'supervisor' || key === 'admin') return 'staff';
   return 'staff';
 }
 
-/**
- * بررسی تکراری نبودن ایمیل بین حساب‌های سرور (شامل دعوت‌شده و حذف‌شده برای حفظ یکتایی ایمیل)
- * @param {string} email
- * @param {Array<{email?: string}>} serverUsers
- */
 export function hasDuplicateServerEmail(email, serverUsers = []) {
   const norm = String(email || '').trim().toLowerCase();
   if (!norm) return false;
@@ -98,6 +115,124 @@ export function buildInviteShareUrl(invitePath = '') {
       ? window.location.origin
       : '';
   return origin ? `${origin}${path.startsWith('/') ? '' : '/'}${path}` : path;
+}
+
+function getInitialChar(name = '') {
+  const s = String(name || '').trim();
+  return s ? s.slice(0, 1) : '؟';
+}
+
+function normEmail(e) {
+  return String(e || '').trim().toLowerCase();
+}
+
+/**
+ * ادغام رکوردهای تیم و حساب‌های ورود در یک فهرست واحد (بدون ردیف تکراری)
+ * ردیف اول همیشه کاربر فعلی (مدیر) است.
+ */
+export function buildUnifiedTeamList({ localUsers = [], serverUsers = [], currentUser = null } = {}) {
+  const myEmail = normEmail(currentUser?.email);
+  const myName = String(currentUser?.name || '').trim();
+  const seenLocalIds = new Set();
+  const byEmail = new Map();
+
+  for (const lu of Array.isArray(localUsers) ? localUsers : []) {
+    if (!lu) continue;
+    const em = normEmail(lu.email);
+    if (em) byEmail.set(em, lu);
+  }
+
+  const rows = [];
+  let hasSelf = false;
+
+  for (const su of Array.isArray(serverUsers) ? serverUsers : []) {
+    if (!su || su.status === 'deleted') continue;
+    const em = normEmail(su.email);
+    const lu = em ? byEmail.get(em) : null;
+    if (lu?.id) seenLocalIds.add(lu.id);
+    const isSelf = Boolean((myEmail && em === myEmail) || (currentUser?.uid && su.id === currentUser.uid));
+    if (isSelf) hasSelf = true;
+    const roleKey = su.perms?.roleKey || su.roleKey || lu?.roleKey || su.role || 'staff';
+    const jobLabel = PRESET_SHORT_LABELS[roleKey] || lu?.job || SERVER_ROLE_LABELS[su.role]?.replace(/^[^\s]+\s*/, '') || 'همکار';
+    const st = USER_STATUS_META[su.status] || USER_STATUS_META.active;
+    rows.push({
+      key: `srv:${su.id}`,
+      serverUser: su,
+      localUser: lu || null,
+      id: su.id,
+      name: su.name || lu?.name || su.email || 'همکار',
+      email: su.email || lu?.email || '',
+      jobLabel,
+      roleKey,
+      status: su.status || 'active',
+      statusLabel: st.label,
+      dotCls: st.dot,
+      isActive: Boolean(st.active),
+      hasAccount: true,
+      isSelf,
+    });
+  }
+
+  for (const lu of Array.isArray(localUsers) ? localUsers : []) {
+    if (!lu || seenLocalIds.has(lu.id)) continue;
+    const em = normEmail(lu.email);
+    const isSelf = Boolean(
+      !hasSelf &&
+        ((myEmail && em && em === myEmail) ||
+          (myName && String(lu.name || '').trim() === myName) ||
+          lu.roleKey === 'admin')
+    );
+    if (isSelf) hasSelf = true;
+    const roleKey = lu.roleKey || 'operator';
+    const isActive = lu.active !== false;
+    const jobLabel = isSelf && lu.roleKey === 'admin'
+      ? 'مدیر کل'
+      : (PRESET_SHORT_LABELS[roleKey] || lu.job || 'همکار');
+    rows.push({
+      key: `loc:${lu.id}`,
+      serverUser: null,
+      localUser: lu,
+      id: lu.id,
+      name: lu.name || 'همکار',
+      email: lu.email || '',
+      jobLabel,
+      roleKey,
+      status: isActive ? 'active' : 'disabled',
+      statusLabel: isActive ? 'فعال' : 'غیرفعال',
+      dotCls: isActive ? 'is-ok' : 'is-off',
+      isActive,
+      hasAccount: isSelf && Boolean(currentUser?.role === 'admin'),
+      isSelf,
+    });
+  }
+
+  if (!hasSelf && currentUser && currentUser.role === 'admin') {
+    rows.unshift({
+      key: 'self:admin',
+      serverUser: null,
+      localUser: null,
+      id: 'self',
+      name: currentUser.name || 'مدیر کل',
+      email: currentUser.email || '',
+      jobLabel: 'مدیر کل',
+      roleKey: 'admin',
+      status: 'active',
+      statusLabel: 'فعال',
+      dotCls: 'is-ok',
+      isActive: true,
+      hasAccount: true,
+      isSelf: true,
+    });
+  }
+
+  // مدیر (شما) همیشه ردیف اول؛ فعال‌ها بالا، غیرفعال‌ها پایین
+  rows.sort((a, b) => {
+    if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    return String(a.name || '').localeCompare(String(b.name || ''), 'fa');
+  });
+
+  return rows;
 }
 
 async function adminFetch(store, path, options = {}) {
@@ -119,7 +254,7 @@ async function adminFetch(store, path, options = {}) {
     const err = new Error(
       res.status === 403
         ? 'دسترسی این کار برای حساب شما فعال نیست.'
-        : json?.error || `HTTP ${res.status}`
+        : json?.error || 'انجام این کار ناموفق بود.'
     );
     err.status = res.status;
     throw err;
@@ -133,9 +268,7 @@ async function copyTextSafe(text) {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch {
-    // fallback below
-  }
+  } catch { /* fallback below */ }
   try {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -151,312 +284,515 @@ async function copyTextSafe(text) {
   }
 }
 
+/** باز کردن پنجره راهنمای ساده نقش‌ها (جایگزین جدول شلوغ قبلی) */
+export function openTeamHelpDialog() {
+  openDialog({
+    title: 'راهنمای دسترسی همکاران',
+    bottomSheet: true,
+    html: `
+      <div class="stack gap-xs">
+        <p class="small"><strong>🛒 فروش:</strong> سفارش‌ها، مشتریان و ثبت تماس‌های خودش را می‌بیند.</p>
+        <p class="small"><strong>📦 بسته‌بندی:</strong> صف بسته‌بندی، ارسال‌ها و بارکد مرسوله‌ها را مدیریت می‌کند.</p>
+        <p class="small"><strong>🧾 حسابدار:</strong> حسابداری و گزارش‌های مالی را می‌بیند و سفارش‌ها را بررسی می‌کند.</p>
+        <p class="small"><strong>👁️ فقط مشاهده:</strong> فقط فهرست سفارش‌ها را می‌بیند (بدون شماره و بدون اطلاعات مالی).</p>
+        <p class="small muted">روی نام هر همکار بزنید تا دسترسی‌هایش را در بخش «تنظیم دقیق‌تر» تغییر دهید.</p>
+      </div>
+    `,
+  });
+}
+
 /**
- * رندر بخش مدیریت حساب‌های سرور داخل کارت «اعضا و دسترسی‌ها»
+ * ویزارد سه‌مرحله‌ای «➕ همکار جدید» (با پشتیبانی از ساخت حساب و دریافت لینک ورود)
+ */
+export function openNewColleagueWizard({
+  ctx,
+  serverUsers = [],
+  prefillMember = null,
+  onCreated = null,
+} = {}) {
+  let step = 1;
+  let draftName = String(prefillMember?.name || '').trim();
+  let draftEmail = String(prefillMember?.email || '').trim().toLowerCase();
+  let draftRoleKey = WIZARD_ROLE_CARDS.some((c) => c.id === prefillMember?.roleKey)
+    ? prefillMember.roleKey
+    : 'operator';
+  let createdInvite = null;
+  let busy = false;
+  let dupCandidate = null;
+  let ignoreDupOnce = false;
+
+  const isOnlineAdmin = () => {
+    const u = sessionStore.getUser();
+    return Boolean(sessionStore.isAuthenticated() && u && u.role === 'admin' && !u.sid);
+  };
+
+  openDialog({
+    title: prefillMember ? `ساخت حساب برای «${prefillMember.name}»` : '➕ همکار جدید',
+    bottomSheet: true,
+    html: `<div id="tm-wiz-host" class="stack gap-sm"></div>`,
+    onMount(body, close) {
+      const host = body.querySelector('#tm-wiz-host');
+      if (!host) return;
+
+      const renderStep = () => {
+        if (createdInvite) {
+          const shareUrl = buildInviteShareUrl(createdInvite.path);
+          host.innerHTML = `
+            <div class="srv-invite-once stack gap-xs" role="status">
+              <strong>✅ لینک ورود آماده است (${esc(draftName)})</strong>
+              <p class="small">این لینک فقط همین یک‌بار نمایش داده می‌شود و تا ۲۴ ساعت اعتبار دارد.</p>
+              <input class="input ltr" id="tm-wiz-url" readonly value="${esc(shareUrl)}" />
+              <div class="tool-btn-grid-2">
+                <button type="button" class="btn btn-primary btn-lg-eq" id="tm-wiz-copy">📋 کپی لینک</button>
+                <button type="button" class="btn btn-lg-eq" id="tm-wiz-done">تمام</button>
+              </div>
+            </div>
+          `;
+          host.querySelector('#tm-wiz-copy')?.addEventListener('click', async () => {
+            const ok = await copyTextSafe(shareUrl);
+            showToast(ok ? 'لینک ورود کپی شد ✔' : 'لینک را از کادر بالا کپی کنید.', ok ? 'ok' : 'warn');
+          });
+          host.querySelector('#tm-wiz-done')?.addEventListener('click', close);
+          return;
+        }
+
+        const roleCard = WIZARD_ROLE_CARDS.find((c) => c.id === draftRoleKey) || WIZARD_ROLE_CARDS[0];
+        const online = isOnlineAdmin();
+
+        host.innerHTML = `
+          <div class="tm-wiz-steps" aria-label="مراحل افزودن همکار">
+            <span class="tm-wiz-dot ${step >= 1 ? 'is-on' : ''}">۱</span>
+            <span class="tm-wiz-line"></span>
+            <span class="tm-wiz-dot ${step >= 2 ? 'is-on' : ''}">۲</span>
+            <span class="tm-wiz-line"></span>
+            <span class="tm-wiz-dot ${step >= 3 ? 'is-on' : ''}">۳</span>
+          </div>
+
+          <form id="usr-form" class="stack gap-sm">
+            ${step === 1 ? `
+              <div class="field">
+                <label for="uf-name">نام همکار (نام اپراتور در تلفنچی) *</label>
+                <input class="input" id="uf-name" required maxlength="60" value="${esc(draftName)}" placeholder="مثلاً منصوری" />
+              </div>
+              <div class="field">
+                <label for="uf-email">ایمیل برای ورود${online ? ' *' : ' (اختیاری)'}</label>
+                <input class="input ltr" id="uf-email" type="email" maxlength="120" value="${esc(draftEmail)}" placeholder="name@example.com" ${online ? 'required' : ''} />
+              </div>
+              ${
+                dupCandidate
+                  ? `<div class="tm-dup-suggest stack gap-xs" role="alert">
+                      <p class="small"><strong>⚠️ نام مشابه پیدا شد:</strong> «${esc(dupCandidate.name)}» قبلاً ثبت شده است. می‌خواهید با همین نفر ادغام شود؟</p>
+                      <div class="toolbar gap-xs">
+                        <button type="button" class="btn btn-sm btn-gold" id="tm-dup-merge">✓ ادغام با «${esc(dupCandidate.name)}»</button>
+                        <button type="button" class="btn btn-sm" id="tm-dup-ignore">نفر جدید است</button>
+                      </div>
+                    </div>`
+                  : ''
+              }
+              <div class="tool-btn-grid-2">
+                <button type="button" class="btn btn-lg-eq" id="tm-wiz-cancel">انصراف</button>
+                <button type="submit" class="btn btn-primary btn-lg-eq" id="tm-wiz-next1">${online ? 'ادامه ←' : 'افزودن همکار'}</button>
+              </div>
+            ` : ''}
+
+            ${step === 2 ? `
+              <div class="small muted">نقش اصلی ${esc(draftName)} را انتخاب کنید:</div>
+              <div class="tm-role-grid">
+                ${WIZARD_ROLE_CARDS.map((c) => `
+                  <button type="button" class="tm-role-card ${draftRoleKey === c.id ? 'is-selected' : ''}" data-wiz-role="${esc(c.id)}">
+                    <span class="tm-role-ic" aria-hidden="true">${c.icon}</span>
+                    <span class="tm-role-copy">
+                      <strong>${esc(c.label)}</strong>
+                      <span class="small muted">${esc(c.desc)}</span>
+                    </span>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="tool-btn-grid-2">
+                <button type="button" class="btn btn-lg-eq" id="tm-wiz-back2">→ قبلی</button>
+                <button type="button" class="btn btn-primary btn-lg-eq" id="tm-wiz-next2">ادامه ←</button>
+              </div>
+            ` : ''}
+
+            ${step === 3 ? `
+              <div class="tm-wiz-summary">
+                <div><span class="muted">نام:</span> <strong>${esc(draftName)}</strong></div>
+                <div><span class="muted">ایمیل:</span> <strong class="ltr">${esc(draftEmail || '—')}</strong></div>
+                <div><span class="muted">نقش:</span> <strong>${roleCard.icon} ${esc(roleCard.label)}</strong></div>
+              </div>
+              <div class="tool-btn-grid-2">
+                <button type="button" class="btn btn-lg-eq" id="tm-wiz-back3" ${busy ? 'disabled' : ''}>→ قبلی</button>
+                <button type="submit" class="btn btn-primary btn-lg-eq" id="tm-wiz-submit" ${busy ? 'disabled' : ''}>${busy ? 'در حال ساخت...' : 'ساخت و دریافت لینک ورود'}</button>
+              </div>
+            ` : ''}
+          </form>
+        `;
+
+        host.querySelector('#tm-wiz-cancel')?.addEventListener('click', close);
+        host.querySelector('#tm-dup-merge')?.addEventListener('click', () => {
+          if (dupCandidate?.name) {
+            draftName = dupCandidate.name;
+            if (!draftEmail && dupCandidate.email) draftEmail = dupCandidate.email;
+            if (dupCandidate.id && !prefillMember) prefillMember = dupCandidate;
+          }
+          dupCandidate = null;
+          ignoreDupOnce = true;
+          renderStep();
+        });
+        host.querySelector('#tm-dup-ignore')?.addEventListener('click', () => {
+          dupCandidate = null;
+          ignoreDupOnce = true;
+          renderStep();
+        });
+        host.querySelector('#tm-wiz-back2')?.addEventListener('click', () => { step = 1; renderStep(); });
+        host.querySelector('#tm-wiz-back3')?.addEventListener('click', () => { step = 2; renderStep(); });
+        host.querySelector('#tm-wiz-next2')?.addEventListener('click', () => { step = 3; renderStep(); });
+
+        host.querySelectorAll('[data-wiz-role]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            draftRoleKey = btn.dataset.wizRole || 'operator';
+            renderStep();
+          });
+        });
+
+        host.querySelector('#usr-form')?.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          if (busy) return;
+
+          if (step === 1) {
+            const rawName = cleanText(String(host.querySelector('#uf-name')?.value || '').replace(/\s+/g, ' '), 60);
+            const rawEmail = cleanText(host.querySelector('#uf-email')?.value || '', 120).toLowerCase();
+            if (!rawName || !/[\p{L}]/u.test(rawName)) {
+              showToast('نام همکار باید شامل حروف باشد.', 'bad');
+              host.querySelector('#uf-name')?.focus();
+              return;
+            }
+            draftName = rawName;
+            draftEmail = rawEmail;
+
+            // بررسی تکراری‌های احتمالی با نرمال‌سازی فارسی/عربی و القاب
+            if (!ignoreDupOnce && !prefillMember) {
+              const localList = Array.isArray(ctx.store.getState().users) ? ctx.store.getState().users : [];
+              const candidates = [
+                ...(Array.isArray(serverUsers) ? serverUsers.filter((u) => u && u.status !== 'deleted') : []),
+                ...localList.filter((u) => u && u.roleKey !== 'admin'),
+              ];
+              const hit = findPossibleDuplicatePerson(draftName, candidates);
+              if (hit && normalizePersonName(hit.name) !== '') {
+                dupCandidate = hit;
+                renderStep();
+                return;
+              }
+            }
+
+            if (online) {
+              if (!draftEmail) {
+                showToast('ایمیل همکار برای ساخت لینک ورود الزامی است.', 'bad');
+                host.querySelector('#uf-email')?.focus();
+                return;
+              }
+              if (hasDuplicateServerEmail(draftEmail, serverUsers)) {
+                showToast('این ایمیل قبلاً برای همکار دیگری ثبت شده است.', 'bad');
+                host.querySelector('#uf-email')?.focus();
+                return;
+              }
+              step = 2;
+              renderStep();
+              return;
+            }
+
+            // حالت آفلاین / محلی (بدون اتصال مدیریتی)
+            await saveLocalOnlyMember();
+            return;
+          }
+
+          if (step === 3 && online) {
+            await createOnlineMember();
+          }
+        });
+      };
+
+      const saveLocalOnlyMember = async () => {
+        busy = true;
+        try {
+          const id = prefillMember?.id || `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+          const newUser = {
+            id,
+            name: draftName,
+            job: PRESET_SHORT_LABELS[draftRoleKey] || 'همکار',
+            email: draftEmail,
+            roleKey: draftRoleKey,
+            canViewPrivate: draftRoleKey === 'accountant' || draftRoleKey === 'crm_only',
+            sections: draftRoleKey === 'accountant' ? ['o', 'priv', 'v2'] : ['o', 'v2', 'w1'],
+            permissions: [],
+            active: true,
+          };
+          ctx.store.update((s) => {
+            if (!Array.isArray(s.users)) s.users = [];
+            const idx = s.users.findIndex((x) => x.id === id);
+            if (idx >= 0) s.users[idx] = { ...s.users[idx], ...newUser };
+            else s.users.push(newUser);
+            if (Array.isArray(s.lists?.sellers) && !s.lists.sellers.includes(draftName)) {
+              s.lists.sellers.push(draftName);
+            }
+          }, `افزودن عضو جدید: ${draftName}`);
+          showToast('عضو جدید اضافه شد.', 'ok');
+          close();
+          await onCreated?.(newUser);
+        } finally {
+          busy = false;
+        }
+      };
+
+      const createOnlineMember = async () => {
+        busy = true;
+        renderStep();
+        try {
+          const roleCard = WIZARD_ROLE_CARDS.find((c) => c.id === draftRoleKey) || WIZARD_ROLE_CARDS[0];
+          const created = await adminFetch(ctx.store, '/admin/users', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: draftName,
+              title: roleCard.label,
+              email: draftEmail,
+              role: roleCard.serverRole,
+            }),
+          });
+
+          // ادغام با رکورد موجود بدون ساخت ردیف تکراری
+          const curLocal = Array.isArray(ctx.store.getState().users) ? ctx.store.getState().users : [];
+          const matchIdx = prefillMember?.id
+            ? curLocal.findIndex((x) => x.id === prefillMember.id)
+            : curLocal.findIndex((x) => normEmail(x?.email) === draftEmail);
+
+          ctx.store.update((s) => {
+            if (!Array.isArray(s.users)) s.users = [];
+            if (matchIdx >= 0 && s.users[matchIdx]) {
+              s.users[matchIdx].email = created.user?.email || draftEmail;
+              s.users[matchIdx].name = draftName;
+              s.users[matchIdx].job = roleCard.label;
+              s.users[matchIdx].roleKey = draftRoleKey;
+              s.users[matchIdx].serverUserId = created.user?.id;
+            }
+            if (!s.lists) s.lists = {};
+            s.lists.sellers = ensureSellerNameInList(s.lists.sellers, draftName);
+          }, `افزودن همکار: ${draftName}`);
+
+          // همگام‌سازی فوری با کش منبع واحد چت و گروه‌ها
+          upsertDirectoryCachePerson({
+            name: draftName,
+            title: roleCard.label,
+            role: roleCard.serverRole,
+            roleKey: draftRoleKey,
+          });
+
+          createdInvite = created.invite || null;
+          showToast('همکار اضافه شد؛ در چت، گروه‌ها و فروشنده‌ها هم در دسترس است ✔', 'ok');
+          await onCreated?.(created.user || null);
+          if (createdInvite) {
+            renderStep();
+          } else {
+            close();
+          }
+        } catch (err) {
+          showToast(err?.message || 'ساخت حساب انجام نشد.', 'bad');
+          busy = false;
+          renderStep();
+        }
+      };
+
+      renderStep();
+    },
+  });
+}
+
+/**
+ * رندر یکپارچه فهرست تیم و دسترسی‌ها داخل کارت اصلی «تیم»
  */
 export async function mountServerUsersSection({ container, ctx, openAccessEditor = null }) {
   if (!container) return;
   const sessUser = sessionStore.getUser();
   const isAuthenticated = sessionStore.isAuthenticated();
-
-  if (!isAuthenticated) {
-    container.innerHTML = '';
-    return;
-  }
-
-  if (!sessUser || sessUser.role !== 'admin' || sessUser.sid) {
-    container.innerHTML = `
-      <hr class="divider" />
-      <div class="section-alert-bar is-info">
-        <strong>🔐 حساب‌های ورود به سرور</strong>
-        <p class="small">مدیریت دعوت‌نامه‌ها، نقش‌های سرور و نشست‌های فعال فقط وقتی با حساب مالک اصلی سرور (ADMIN) وارد شده باشید فعال است.</p>
-      </div>
-    `;
-    return;
-  }
+  const isOnlineAdmin = Boolean(isAuthenticated && sessUser && sessUser.role === 'admin' && !sessUser.sid);
 
   let serverUsers = [];
   let pendingInvites = [];
-  let activeSessions = [];
-  let oneTimeInvite = null; // فقط تا وقتی صفحه باز است نگهداری می‌شود
-  let attachTargetLocalUserId = '';
-  let confirmDeleteUserId = '';
+  let oneTimeInvite = null;
+  let confirmDeleteId = '';
+  let searchTerm = '';
   let loadError = '';
 
   const loadData = async () => {
+    if (!isOnlineAdmin) return;
     try {
-      const [uRes, sRes] = await Promise.all([
-        adminFetch(ctx.store, '/admin/users'),
-        adminFetch(ctx.store, '/admin/sessions'),
-      ]);
+      const uRes = await adminFetch(ctx.store, '/admin/users');
       serverUsers = Array.isArray(uRes.users) ? uRes.users : [];
       pendingInvites = Array.isArray(uRes.invites) ? uRes.invites : [];
-      activeSessions = Array.isArray(sRes.sessions) ? sRes.sessions : [];
+      // همگام‌سازی کش منبع واحد چت با حساب‌های فعال سرور (بدون ایمیل)
+      writeCachedTeamDirectory(
+        serverUsers
+          .filter((u) => u && u.status === 'active')
+          .map((u) => ({
+            name: u.name,
+            title: u.title || '',
+            role: u.role || 'staff',
+            roleKey: u.perms?.roleKey || u.roleKey || u.role || 'staff',
+          }))
+      );
       loadError = '';
     } catch (err) {
-      loadError = err?.message || 'خطا در دریافت لیست حساب‌های سرور';
+      loadError = err?.message || 'خطا در دریافت فهرست همکاران.';
     }
   };
 
   await loadData();
 
+  const renderRow = (row) => {
+    const isConfirmDel = confirmDeleteId === row.key;
+    const inv = row.serverUser ? pendingInvites.find((i) => i && i.userId === row.serverUser.id && i.status === 'pending') : null;
+    const canManage = !row.isSelf;
+    return `
+      <article class="member-card member-row-simple tm-row ${row.isActive ? '' : 'is-inactive'}" data-srv-user="${esc(row.id)}" ${row.isSelf ? 'data-tm-self="1"' : ''}>
+        <button type="button" class="tm-row-tap" ${canManage ? `data-srv-edit-access="${esc(row.id)}" data-tm-key="${esc(row.key)}"` : 'disabled'}>
+          <span class="tm-avatar" aria-hidden="true">${esc(getInitialChar(row.name))}</span>
+          <span class="member-row-main">
+            <span class="tm-name-line">
+              <strong class="member-row-name">${esc(row.name)}</strong>
+              ${row.isSelf ? '<span class="pill pill-info">شما</span>' : ''}
+              ${!row.hasAccount && !row.isSelf ? '<span class="pill pill-muted">بدون حساب</span>' : ''}
+            </span>
+            <span class="tm-sub-line small muted">
+              <span class="tm-status-dot ${esc(row.dotCls)}" aria-hidden="true"></span>
+              <span>${esc(row.jobLabel)} · ${esc(row.statusLabel)}</span>
+            </span>
+          </span>
+        </button>
+        ${canManage ? `
+          <details class="srv-more-details">
+            <summary class="ua-more-btn" aria-label="گزینه‌های ${esc(row.name)}">⋮</summary>
+            <div class="srv-more-body stack gap-xs">
+              ${row.email ? `<div class="member-email ltr small muted">${esc(row.email)}</div>` : ''}
+              <div class="toolbar gap-xs">
+                ${row.hasAccount ? `
+                  <button type="button" class="btn btn-sm" data-srv-act="${row.status === 'invited' || inv ? 'invite' : 'reset-link'}" data-id="${esc(row.id)}">🔑 لینک ورود جدید</button>
+                  ${row.status === 'active'
+                    ? `<button type="button" class="btn btn-sm" data-srv-act="disable" data-id="${esc(row.id)}">غیرفعال کردن</button>`
+                    : `<button type="button" class="btn btn-sm btn-primary" data-srv-act="enable" data-id="${esc(row.id)}">فعال کردن</button>`}
+                  <button type="button" class="btn btn-sm btn-warn" data-srv-act="revoke-sessions" data-id="${esc(row.id)}">خروج از همه‌ی دستگاه‌ها</button>
+                  ${isConfirmDel
+                    ? `<button type="button" class="btn btn-sm btn-danger" data-srv-act="delete" data-id="${esc(row.id)}">تأیید حذف؟</button>
+                       <button type="button" class="btn btn-sm" data-srv-cancel-del="1">انصراف</button>`
+                    : `<button type="button" class="btn btn-sm btn-danger" data-srv-ask-del="${esc(row.key)}">حذف</button>`}
+                ` : `
+                  <button type="button" class="btn btn-sm btn-gold" data-tm-create-acct="${esc(row.localUser?.id || '')}">ساخت حساب و لینک ورود</button>
+                  ${row.localUser ? `
+                    <button type="button" class="btn btn-sm" data-tm-toggle-loc="${esc(row.localUser.id)}">${row.isActive ? 'غیرفعال کردن' : 'فعال کردن'}</button>
+                    ${isConfirmDel
+                      ? `<button type="button" class="btn btn-sm btn-danger" data-tm-del-loc="${esc(row.localUser.id)}">تأیید حذف؟</button>
+                         <button type="button" class="btn btn-sm" data-srv-cancel-del="1">انصراف</button>`
+                      : `<button type="button" class="btn btn-sm btn-danger" data-srv-ask-del="${esc(row.key)}">حذف</button>`}
+                  ` : ''}
+                `}
+              </div>
+            </div>
+          </details>
+        ` : ''}
+      </article>
+    `;
+  };
+
   const render = () => {
     const localUsers = Array.isArray(ctx.store.getState().users) ? ctx.store.getState().users : [];
-    const serverEmailSet = new Set(serverUsers.map((u) => String(u.email || '').trim().toLowerCase()).filter(Boolean));
-    const unlinkedLocal = localUsers.filter((lu) => {
-      const mail = String(lu?.email || '').trim().toLowerCase();
-      return !mail || !serverEmailSet.has(mail);
+    const allRows = buildUnifiedTeamList({
+      localUsers,
+      serverUsers,
+      currentUser: isOnlineAdmin ? sessUser : { name: ctx.store.getState().settings?.operatorName, role: 'admin' },
     });
 
-    const inviteByUser = new Map();
-    for (const inv of pendingInvites) {
-      if (inv && inv.userId && inv.status === 'pending') {
-        inviteByUser.set(inv.userId, inv);
-      }
-    }
+    const activeCount = allRows.filter((r) => r.isActive).length;
+    const showSearch = allRows.length > 8;
+    const q = searchTerm.trim().toLowerCase();
+    const filtered = q
+      ? allRows.filter((r) => `${r.name} ${r.email} ${r.jobLabel}`.toLowerCase().includes(q))
+      : allRows;
 
-    const sessionsByUser = new Map();
-    for (const s of activeSessions) {
-      if (!s || !s.userId) continue;
-      if (!sessionsByUser.has(s.userId)) sessionsByUser.set(s.userId, []);
-      sessionsByUser.get(s.userId).push(s);
-    }
-
-    const activeUsersList = serverUsers.filter((u) => u.status !== 'deleted');
-    const deletedUsersList = serverUsers.filter((u) => u.status === 'deleted');
-    const attachTarget = unlinkedLocal.find((u) => u.id === attachTargetLocalUserId) || null;
+    const activeRows = filtered.filter((r) => r.isActive && (r.hasAccount || r.isSelf || !isOnlineAdmin));
+    const inactiveRows = filtered.filter((r) => !r.isActive && (r.hasAccount || !isOnlineAdmin));
+    const legacyLocalRows = isOnlineAdmin
+      ? filtered.filter((r) => !r.hasAccount && !r.isSelf)
+      : [];
 
     const inviteBannerHtml = oneTimeInvite
       ? `
         <div class="srv-invite-once stack gap-xs" role="status">
           <div class="order-card-top">
-            <strong>🔗 لینک یک‌بارمصرف ${oneTimeInvite.kind === 'reset' ? 'بازنشانی رمز' : 'دعوت عضو جدید'} (${esc(oneTimeInvite.email || '')})</strong>
+            <strong>🔗 لینک ورود جدید (${esc(oneTimeInvite.email || '')})</strong>
             <button type="button" class="btn btn-sm" id="srv-close-invite-once">بستن</button>
           </div>
-          <p class="small">⚠️ این لینک <strong>فقط همین یک‌بار</strong> نمایش داده می‌شود و تا ۲۴ ساعت اعتبار دارد. آن را کپی کنید و برای همکار بفرستید:</p>
+          <p class="small">این لینک فقط همین یک‌بار نمایش داده می‌شود و تا ۲۴ ساعت اعتبار دارد.</p>
           <input class="input ltr" id="srv-invite-url-box" readonly value="${esc(buildInviteShareUrl(oneTimeInvite.path))}" />
-          <div class="toolbar">
-            <button type="button" class="btn btn-primary btn-sm" id="srv-copy-invite-once">📋 کپی لینک دعوت</button>
-          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="srv-copy-invite-once">📋 کپی لینک ورود</button>
         </div>
       `
       : '';
 
-    const unlinkedHtml = unlinkedLocal.length
-      ? `
-        <div class="panel pad-sm stack gap-xs">
-          <strong class="small">👥 اعضای قبلی تیم بدون حساب سرور (${faNumber(unlinkedLocal.length)} نفر)</strong>
-          <p class="small muted">برای اینکه این همکاران بدون ساخت عضو تکراری بتوانند وارد سرور شوند، روی «اتصال و ساخت حساب سرور» بزنید:</p>
-          <div class="stack gap-xs">
-            ${unlinkedLocal
-              .map((lu) => {
-                const mapped = mapPresetToServerRole(lu.roleKey);
-                return `
-                  <div class="carrier-row-item">
-                    <div>
-                      <strong>${esc(lu.name)}</strong>
-                      <span class="small muted">· ${esc(lu.job || lu.roleKey || '')} ← در سرور: ${esc(SERVER_ROLE_LABELS[mapped])}</span>
-                      ${lu.email ? `<div class="small muted ltr">${esc(lu.email)}</div>` : ''}
-                    </div>
-                    <button type="button" class="btn btn-sm btn-gold" data-srv-attach="${esc(lu.id)}">🔗 اتصال و ساخت حساب سرور</button>
-                  </div>
-                `;
-              })
-              .join('')}
+    const renderLegacyRow = (row) => {
+      const isConfirmDel = confirmDeleteId === row.key;
+      return `
+        <article class="member-card member-row-simple tm-row is-legacy" data-tm-legacy="${esc(row.id)}">
+          <div class="tm-row-tap">
+            <span class="tm-avatar" aria-hidden="true">${esc(getInitialChar(row.name))}</span>
+            <span class="member-row-main">
+              <strong class="member-row-name">${esc(row.name)}</strong>
+              <span class="tm-sub-line small muted">${esc(row.jobLabel)} · بدون حساب (در چت نمایش داده نمی‌شود)</span>
+            </span>
           </div>
-        </div>
-      `
-      : '';
-
-    const presetLabels = {
-      operator: '🧑‍💼 فروش و پشتیبانی',
-      packer: '📦 بسته‌بندی و ارسال',
-      accountant: '🧾 حسابدار',
-      viewer: '👁️ فقط مشاهده',
+          <div class="toolbar gap-xs">
+            <button type="button" class="btn btn-sm btn-gold" data-tm-create-acct="${esc(row.localUser?.id || '')}">ساخت حساب</button>
+            ${
+              isConfirmDel
+                ? `<button type="button" class="btn btn-sm btn-danger" data-tm-del-loc="${esc(row.localUser?.id || '')}">تأیید حذف؟</button>
+                   <button type="button" class="btn btn-sm" data-srv-cancel-del="1">انصراف</button>`
+                : `<button type="button" class="btn btn-sm btn-danger" data-srv-ask-del="${esc(row.key)}">حذف</button>`
+            }
+          </div>
+        </article>
+      `;
     };
-    const usersCardsHtml = activeUsersList.length
-      ? activeUsersList
-          .map((u) => {
-            const st = USER_STATUS_META[u.status] || { label: u.status, cls: 'pill-muted' };
-            const inv = inviteByUser.get(u.id);
-            const uSessions = sessionsByUser.get(u.id) || [];
-            const isConfirmDel = confirmDeleteUserId === u.id;
-            const roleKey = u.perms?.roleKey || u.roleKey || '';
-            const roleLabel =
-              presetLabels[roleKey] || SERVER_ROLE_LABELS[u.role] || u.role;
-            return `
-              <article class="member-card member-row-simple" data-srv-user="${esc(u.id)}">
-                <div class="member-row-main">
-                  <strong class="member-row-name">${esc(u.name || u.email)}</strong>
-                  <div class="member-row-meta">
-                    <span class="pill pill-muted">${esc(roleLabel)}</span>
-                    <span class="pill ${st.cls}">${esc(st.label)}</span>
-                  </div>
-                </div>
-                <div class="member-row-actions">
-                  <button type="button" class="btn btn-sm btn-gold member-row-edit-btn" data-srv-edit-access="${esc(u.id)}">ویرایش</button>
-                  <details class="srv-more-details">
-                    <summary class="ua-more-btn" aria-label="گزینه‌های بیشتر ${esc(u.name || u.email)}">⋮</summary>
-                    <div class="srv-more-body stack gap-xs">
-                      <div class="member-email ltr small muted">${esc(u.email)}</div>
-                      ${
-                        inv
-                          ? `<div class="small muted">دعوت‌نامه در انتظار پذیرش (اعتبار تا ${esc(new Date(inv.expiresAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))})</div>`
-                          : ''
-                      }
-                      <div class="toolbar gap-xs">
-                        ${
-                          u.status === 'invited' || inv
-                            ? `<button type="button" class="btn btn-sm" data-srv-act="invite" data-id="${esc(u.id)}">📨 ارسال مجدد دعوت</button>`
-                            : ''
-                        }
-                        ${
-                          inv
-                            ? `<button type="button" class="btn btn-sm btn-warn" data-srv-revoke-inv="${esc(inv.id)}">✖ لغو دعوت</button>`
-                            : ''
-                        }
-                        ${
-                          u.status === 'active' || u.status === 'disabled'
-                            ? `<button type="button" class="btn btn-sm" data-srv-act="reset-link" data-id="${esc(u.id)}">🔑 بازنشانی رمز با لینک</button>`
-                            : ''
-                        }
-                        ${
-                          u.status === 'active'
-                            ? `<button type="button" class="btn btn-sm" data-srv-act="disable" data-id="${esc(u.id)}">⏸ غیرفعال</button>
-                               <button type="button" class="btn btn-sm btn-warn" data-srv-act="block" data-id="${esc(u.id)}">⛔ مسدود</button>`
-                            : u.status === 'disabled' || u.status === 'blocked'
-                              ? `<button type="button" class="btn btn-sm btn-primary" data-srv-act="enable" data-id="${esc(u.id)}">▶ فعال‌سازی</button>`
-                              : ''
-                        }
-                        ${
-                          isConfirmDel
-                            ? `<button type="button" class="btn btn-sm btn-danger" data-srv-act="delete" data-id="${esc(u.id)}">تأیید حذف؟</button>
-                               <button type="button" class="btn btn-sm" data-srv-cancel-del="${esc(u.id)}">انصراف</button>`
-                            : `<button type="button" class="btn btn-sm btn-danger" data-srv-ask-del="${esc(u.id)}">🗑 حذف</button>`
-                        }
-                      </div>
-                      ${
-                        uSessions.length
-                          ? `<div class="panel pad-sm stack gap-xs">
-                              <div class="order-card-top">
-                                <span class="small"><strong>نشست‌های فعال: ${faNumber(uSessions.length)}</strong></span>
-                                <button type="button" class="btn btn-sm btn-warn" data-srv-act="revoke-sessions" data-id="${esc(u.id)}">لغو همه</button>
-                              </div>
-                              ${uSessions
-                                .slice(0, 5)
-                                .map(
-                                  (ses) => `
-                                <div class="audit-meta-row small muted">
-                                  <span>${esc(new Date(ses.lastSeenAt || ses.createdAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }))}</span>
-                                  ${ses.ip ? `<span class="ltr">(${esc(ses.ip)})</span>` : ''}
-                                  <button type="button" class="btn btn-sm" data-srv-revoke-ses="${esc(ses.id)}">لغو</button>
-                                </div>`
-                                )
-                                .join('')}
-                            </div>`
-                          : `<div class="small muted">نشست فعالی روی سرور ندارد.</div>`
-                      }
-                    </div>
-                  </details>
-                </div>
-              </article>
-            `;
-          })
-          .join('')
-      : '<p class="small muted">هنوز حساب مستقلی برای همکاران روی سرور ساخته نشده است.</p>';
 
     container.innerHTML = `
-      <hr class="divider" />
       <div class="stack gap-sm">
-        <div class="order-card-top">
-          <strong>🔐 حساب‌های ورود به سرور (${faNumber(activeUsersList.length)} حساب)</strong>
-          <button type="button" class="btn btn-sm" id="srv-refresh-users">↻ به‌روزرسانی</button>
-        </div>
-        <p class="small muted">
-          هر همکار با ایمیل و رمز شخصی خودش وارد می‌شود. لینک دعوت یک‌بارمصرف است و برای امنیت بیشتر پس از بسته شدن دوباره نمایش داده نمی‌شود.
-        </p>
-
-        ${loadError ? `<div class="section-alert-bar is-danger"><strong>خطا:</strong> <span>${esc(loadError)}</span></div>` : ''}
+        <div class="tm-summary-line small muted">${faNumber(activeRows.length + inactiveRows.length)} همکار با حساب · ${faNumber(activeRows.length)} فعال</div>
+        ${showSearch ? `<input class="input" id="tm-search-in" type="search" placeholder="جستجو در نام یا شغل همکاران..." value="${esc(searchTerm)}" />` : ''}
+        ${loadError ? `<div class="section-alert-bar is-danger"><span>${esc(loadError)}</span></div>` : ''}
         ${inviteBannerHtml}
-        ${unlinkedHtml}
-
-        <div class="stack gap-xs">${usersCardsHtml}</div>
-
-        ${
-          deletedUsersList.length
-            ? `<details class="panel pad-sm">
-                <summary class="small muted">حساب‌های حذف‌شدۀ سابق (${faNumber(deletedUsersList.length)} مورد — ایمیل برای حفظ سابقه رزرو می‌ماند)</summary>
-                <div class="stack gap-xs mt-2">
-                  ${deletedUsersList
-                    .map((du) => `<div class="small muted">${esc(du.name)} — <span class="ltr">${esc(du.email)}</span></div>`)
-                    .join('')}
-                </div>
-              </details>`
-            : ''
-        }
-
-        <form id="srv-create-user-form" class="panel pad-sm stack gap-xs">
-          <strong>${attachTarget ? `🔗 ساخت حساب سرور و اتصال به «${esc(attachTarget.name)}»` : '＋ ساخت حساب سرور جدید و لینک دعوت'}</strong>
-          ${
-            attachTarget
-              ? `<div class="toolbar justify-between">
-                  <span class="small muted">این حساب به پروفایل تیمی قبلی متصل می‌شود (بدون عضو تکراری).</span>
-                  <button type="button" class="btn btn-sm" id="srv-cancel-attach">لغو اتصال</button>
-                </div>`
-              : ''
-          }
-          <div class="form-grid-2">
-            <div class="field">
-              <label for="srv-u-name">نام در تلفنچی (اپراتور) *</label>
-              <input class="input" id="srv-u-name" required value="${esc(attachTarget?.name || '')}" placeholder="مثلاً منصوری" />
-              <p class="ua-field-helper">برای اینکه این همکار تماس‌های خودش را در تلفنچی ببیند، نام او باید با نام اپراتور در تلفنچی یکی باشد (مثلاً «منصوری»).</p>
-            </div>
-            <div class="field">
-              <label for="srv-u-title">عنوان شغلی (اختیاری)</label>
-              <input class="input" id="srv-u-title" value="${esc(attachTarget?.job || '')}" placeholder="مثلاً مسئول بسته‌بندی" />
-              <p class="ua-field-helper">فقط برای نمایش؛ دسترسی‌ها را تیک‌ها تعیین می‌کنند.</p>
-            </div>
+        <div class="stack gap-xs">
+          ${activeRows.length ? activeRows.map(renderRow).join('') : '<p class="small muted">همکاری با این جستجو پیدا نشد.</p>'}
+        </div>
+        ${inactiveRows.length ? `
+          <div class="tm-inactive-group stack gap-xs">
+            <div class="small muted fw-bold">غیرفعال‌ها (${faNumber(inactiveRows.length)})</div>
+            ${inactiveRows.map(renderRow).join('')}
           </div>
-          <div class="field">
-            <label for="srv-u-email">ایمیل کاری (برای ورود) *</label>
-            <input class="input ltr" id="srv-u-email" type="email" required value="${esc(attachTarget?.email || '')}" placeholder="colleague@example.com" />
-          </div>
-          <div class="form-grid-2">
-            <div class="field">
-              <label for="srv-u-preset">الگوی آشنای قبلی (راهنما)</label>
-              <select class="select" id="srv-u-preset">
-                ${LEGACY_TO_SERVER_ROLE_MAP.map(
-                  (m) =>
-                    `<option value="${esc(m.id)}" ${
-                      attachTarget?.roleKey === m.id ? 'selected' : ''
-                    }>${esc(m.label)} ← ${esc(SERVER_ROLE_LABELS[m.serverRole])}</option>`
-                ).join('')}
-              </select>
+        ` : ''}
+        ${legacyLocalRows.length ? `
+          <details class="tm-legacy-box">
+            <summary class="btn btn-sm">قدیمی‌ها بدون حساب (${faNumber(legacyLocalRows.length)})</summary>
+            <div class="stack gap-xs mt-1">
+              <p class="tiny muted">این ردیف‌های قدیمی حساب ورود ندارند و در فهرست همکاران چت نمی‌آیند. می‌توانید برایشان حساب بسازید یا حذف کنید.</p>
+              ${legacyLocalRows.map(renderLegacyRow).join('')}
             </div>
-            <div class="field">
-              <label for="srv-u-role">نقش واقعی در سرور *</label>
-              <select class="select" id="srv-u-role">
-                ${Object.entries(SERVER_ROLE_LABELS)
-                  .map(([rKey, rLbl]) => {
-                    const targetRole = attachTarget ? mapPresetToServerRole(attachTarget.roleKey) : 'staff';
-                    return `<option value="${esc(rKey)}" ${targetRole === rKey ? 'selected' : ''}>${esc(rLbl)}</option>`;
-                  })
-                  .join('')}
-              </select>
-            </div>
-          </div>
-          <p class="small muted" id="srv-role-hint">
-            جدول ۸ نقش به ۳ نقش: «حسابدار» ↦ حسابدار | «اپراتور/فروشنده/بسته‌بندی/CRM/سرپرست» ↦ کارمند | «فقط مشاهده/هیچ دسترسی» ↦ بیننده. (حساب مدیر دوم در سرور ساخته نمی‌شود.)
-          </p>
-          <button type="submit" class="btn btn-primary btn-lg-eq">ساخت حساب و دریافت لینک دعوت</button>
-        </form>
+          </details>
+        ` : ''}
+        <button type="button" class="btn btn-primary btn-lg-eq member-add-btn" id="usr-add-btn">➕ همکار جدید</button>
       </div>
     `;
 
-    // Bind events
-    container.querySelector('#srv-refresh-users')?.addEventListener('click', async () => {
-      await loadData();
+    container.querySelector('#tm-search-in')?.addEventListener('input', (ev) => {
+      searchTerm = ev.target.value || '';
       render();
+      const el = container.querySelector('#tm-search-in');
+      if (el) { el.focus(); el.setSelectionRange(searchTerm.length, searchTerm.length); }
     });
 
     container.querySelector('#srv-close-invite-once')?.addEventListener('click', () => {
@@ -465,81 +801,19 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
     });
 
     container.querySelector('#srv-copy-invite-once')?.addEventListener('click', async () => {
-      const val = container.querySelector('#srv-invite-url-box')?.value || '';
-      const ok = await copyTextSafe(val);
-      showToast(ok ? 'لینک دعوت کپی شد ✔' : 'لینک را به‌صورت دستی از کادر بالا کپی کنید.', ok ? 'ok' : 'warn');
+      const ok = await copyTextSafe(container.querySelector('#srv-invite-url-box')?.value || '');
+      showToast(ok ? 'لینک ورود کپی شد ✔' : 'لینک را از کادر بالا کپی کنید.', ok ? 'ok' : 'warn');
     });
 
-    container.querySelector('#srv-cancel-attach')?.addEventListener('click', () => {
-      attachTargetLocalUserId = '';
-      render();
-    });
-
-    container.querySelectorAll('[data-srv-attach]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        attachTargetLocalUserId = btn.dataset.srvAttach || '';
-        render();
-        container.querySelector('#srv-u-email')?.focus();
+    container.querySelector('#usr-add-btn')?.addEventListener('click', () => {
+      openNewColleagueWizard({
+        ctx,
+        serverUsers,
+        onCreated: async () => {
+          await loadData();
+          render();
+        },
       });
-    });
-
-    const presetSel = container.querySelector('#srv-u-preset');
-    const roleSel = container.querySelector('#srv-u-role');
-    presetSel?.addEventListener('change', () => {
-      if (roleSel) roleSel.value = mapPresetToServerRole(presetSel.value);
-    });
-
-    container.querySelector('#srv-create-user-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const name = cleanText(String(container.querySelector('#srv-u-name')?.value || '').replace(/\s+/g, ' '), 60);
-      const title = cleanText(container.querySelector('#srv-u-title')?.value || '', 60);
-      const email = cleanText(container.querySelector('#srv-u-email')?.value || '', 254).toLowerCase();
-      const role = String(container.querySelector('#srv-u-role')?.value || 'staff');
-
-      if (!name || !email) {
-        showToast('نام و ایمیل همکار الزامی است.', 'bad');
-        return;
-      }
-      if (!/[\p{L}]/u.test(name)) {
-        showToast('نام همکار باید شامل حروف باشد و فقط عدد یا علامت نباشد.', 'bad');
-        container.querySelector('#srv-u-name')?.focus();
-        return;
-      }
-      if (hasDuplicateServerEmail(email, serverUsers)) {
-        showToast('برای این ایمیل قبلاً حساب سرور ثبت شده است.', 'bad');
-        return;
-      }
-
-      try {
-        const created = await adminFetch(ctx.store, '/admin/users', {
-          method: 'POST',
-          body: JSON.stringify({ name, title, email, role }),
-        });
-
-        // همگام‌سازی عضو متناظر محلی بدون ایجاد ردیف تکراری
-        const curLocal = Array.isArray(ctx.store.getState().users) ? ctx.store.getState().users : [];
-        const matchedIdx = attachTargetLocalUserId
-          ? curLocal.findIndex((x) => x.id === attachTargetLocalUserId)
-          : curLocal.findIndex((x) => String(x?.email || '').trim().toLowerCase() === email);
-
-        ctx.store.update((s) => {
-          if (!Array.isArray(s.users)) s.users = [];
-          if (matchedIdx >= 0 && s.users[matchedIdx]) {
-            s.users[matchedIdx].email = created.user?.email || email;
-            s.users[matchedIdx].name = name;
-            if (title) s.users[matchedIdx].job = title;
-            s.users[matchedIdx].serverUserId = created.user?.id;
-          }
-        }, `اتصال حساب سرور: ${name}`);
-
-        attachTargetLocalUserId = '';
-        oneTimeInvite = created.invite ? { ...created.invite, email: created.user?.email || email } : null;
-        await loadData();
-        render();
-        showToast('حساب سرور ساخته شد و لینک دعوت آماده کپی است ✔', 'ok');
-      } catch (err) {
-        showToast(err?.message || 'ساخت حساب سرور انجام نشد.', 'bad');
-      }
     });
 
     const runServerUserAction = async (id, act) => {
@@ -548,13 +822,17 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
           method: 'POST',
           body: '{}',
         });
-        confirmDeleteUserId = '';
+        confirmDeleteId = '';
         if (res.invite) {
           const targetUser = serverUsers.find((x) => x.id === id);
           oneTimeInvite = { ...res.invite, email: targetUser?.email || '' };
-          showToast('لینک جدید صادر شد — فقط همین یک‌بار نمایش داده می‌شود ✔', 'ok');
+          showToast('لینک جدید آماده کپی است ✔', 'ok');
         } else {
-          showToast('عملیات با موفقیت انجام شد ✔', 'ok');
+          showToast('تغییرات ذخیره شد ✔', 'ok');
+        }
+        if (act === 'delete' || act === 'disable' || act === 'block') {
+          const targetUser = serverUsers.find((x) => x.id === id);
+          if (targetUser?.name) removeDirectoryCachePerson(targetUser.name);
         }
         await loadData();
         render();
@@ -567,10 +845,13 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
 
     container.querySelectorAll('[data-srv-edit-access]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const id = btn.dataset.srvEditAccess;
-        const srvUser = serverUsers.find((u) => u.id === id);
-        if (!srvUser) return;
-        const editorOpts = {
+        const rowKey = btn.dataset.tmKey || '';
+        const row = allRows.find((r) => r.key === rowKey);
+        if (!row || row.isSelf) return;
+        const target = row.serverUser || row.localUser;
+        if (!target) return;
+        const opts = {
+          serverUser: row.serverUser || undefined,
           onSaved: async () => {
             await loadData();
             render();
@@ -578,70 +859,71 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
           onServerAction: runServerUserAction,
         };
         if (typeof openAccessEditor === 'function') {
-          openAccessEditor(srvUser, editorOpts);
+          openAccessEditor(target, opts);
           return;
         }
         import('./tools.js')
-          .then((m) =>
-            m.openMemberAccessEditor(ctx, srvUser, {
-              serverUser: srvUser,
-              ...editorOpts,
-            })
-          )
-          .catch(() => showToast('باز کردن صفحه‌ی دسترسی انجام نشد.', 'bad'));
+          .then((m) => m.openMemberAccessEditor(ctx, target, opts))
+          .catch(() => showToast('باز کردن صفحه دسترسی انجام نشد.', 'bad'));
+      });
+    });
+
+    container.querySelectorAll('[data-tm-create-acct]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const locId = btn.dataset.tmCreateAcct;
+        const lu = localUsers.find((u) => u.id === locId);
+        if (!lu) return;
+        openNewColleagueWizard({
+          ctx,
+          serverUsers,
+          prefillMember: lu,
+          onCreated: async () => {
+            await loadData();
+            render();
+          },
+        });
+      });
+    });
+
+    container.querySelectorAll('[data-tm-toggle-loc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const locId = btn.dataset.tmToggleLoc;
+        ctx.store.update((s) => {
+          const u = (s.users || []).find((x) => x.id === locId);
+          if (u) u.active = u.active === false;
+        }, 'تغییر وضعیت همکار');
+        render();
+        showToast('وضعیت همکار تغییر کرد ✔', 'ok');
+      });
+    });
+
+    container.querySelectorAll('[data-tm-del-loc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const locId = btn.dataset.tmDelLoc;
+        confirmDeleteId = '';
+        ctx.store.update((s) => {
+          s.users = (s.users || []).filter((x) => x.id !== locId);
+        }, 'حذف همکار');
+        render();
+        showToast('همکار حذف شد.', 'ok');
       });
     });
 
     container.querySelectorAll('[data-srv-ask-del]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        confirmDeleteUserId = btn.dataset.srvAskDel || '';
+        confirmDeleteId = btn.dataset.srvAskDel || '';
         render();
       });
     });
     container.querySelectorAll('[data-srv-cancel-del]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        confirmDeleteUserId = '';
+        confirmDeleteId = '';
         render();
       });
     });
-
     container.querySelectorAll('[data-srv-act]').forEach((btn) => {
       btn.addEventListener('click', () => {
         runServerUserAction(btn.dataset.id, btn.dataset.srvAct);
-      });
-    });
-
-    container.querySelectorAll('[data-srv-revoke-inv]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const invId = btn.dataset.srvRevokeInv;
-        try {
-          await adminFetch(ctx.store, `/admin/invites/${encodeURIComponent(invId)}/revoke`, {
-            method: 'POST',
-            body: '{}',
-          });
-          showToast('دعوت‌نامه لغو شد.', 'ok');
-          await loadData();
-          render();
-        } catch (err) {
-          showToast(err?.message || 'لغو دعوت‌نامه انجام نشد.', 'bad');
-        }
-      });
-    });
-
-    container.querySelectorAll('[data-srv-revoke-ses]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const sesId = btn.dataset.srvRevokeSes;
-        try {
-          await adminFetch(ctx.store, `/admin/sessions/${encodeURIComponent(sesId)}/revoke`, {
-            method: 'POST',
-            body: '{}',
-          });
-          showToast('نشست کاربر لغو شد.', 'ok');
-          await loadData();
-          render();
-        } catch (err) {
-          showToast(err?.message || 'لغو نشست انجام نشد.', 'bad');
-        }
       });
     });
   };
@@ -650,7 +932,7 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
 }
 
 /**
- * رندر گزارش فعالیت‌های امنیتی سرور (Audit Log) داخل کارت «گزارش فعالیت‌ها»
+ * رندر گزارش فعالیت‌ها (فقط برای مدیر کل داخل آکاردئون جمع‌شده در پایین صفحه)
  */
 export async function mountServerAuditSection({ container, ctx }) {
   if (!container) return;
@@ -672,7 +954,7 @@ export async function mountServerAuditSection({ container, ctx }) {
       data = await adminFetch(ctx.store, `/admin/audit?${params.toString()}`);
       loadError = '';
     } catch (err) {
-      loadError = err?.message || 'خطا در دریافت گزارش فعالیت‌های سرور';
+      loadError = err?.message || 'خطا در دریافت گزارش فعالیت‌ها.';
     }
   };
 
@@ -687,9 +969,9 @@ export async function mountServerAuditSection({ container, ctx }) {
       <hr class="divider" />
       <div class="stack gap-xs">
         <div class="order-card-top">
-          <strong>🛡️ گزارش امنیتی سرور (${faNumber(total)} رویداد)</strong>
+          <strong>گزارش امنیتی (${faNumber(total)} رویداد)</strong>
           <div class="toolbar gap-xs">
-            <select class="select" id="srv-audit-filter" aria-label="فیلتر نوع رویداد">
+            <select class="select" id="srv-audit-filter" aria-label="فیلتر رویداد">
               <option value="">همه رویدادها</option>
               ${Object.entries(AUDIT_EVENT_LABELS)
                 .map(([k, lbl]) => `<option value="${esc(k)}" ${eventFilter === k ? 'selected' : ''}>${esc(lbl)}</option>`)
@@ -702,33 +984,23 @@ export async function mountServerAuditSection({ container, ctx }) {
         <div class="table-wrap scroll-y-md">
           <table class="data-table">
             <thead>
-              <tr>
-                <th>زمان</th>
-                <th>رویداد</th>
-                <th>کاربر</th>
-                <th>هدف / توضیح</th>
-              </tr>
+              <tr><th>زمان</th><th>رویداد</th><th>کاربر</th><th>توضیح</th></tr>
             </thead>
             <tbody>
-              ${
-                items.length
-                  ? items
-                      .map((it) => {
-                        const dt = it.ts ? new Date(it.ts).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
-                        const evLbl = AUDIT_EVENT_LABELS[it.event] || it.event || 'رویداد';
-                        const tgt = [it.target, it.status, it.ip].filter(Boolean).join(' · ');
-                        return `
-                          <tr>
-                            <td class="small muted">${esc(dt)}</td>
-                            <td class="small"><strong>${esc(evLbl)}</strong></td>
-                            <td class="small ltr">${esc(it.actor || '—')}</td>
-                            <td class="small muted">${esc(tgt || '—')}</td>
-                          </tr>
-                        `;
-                      })
-                      .join('')
-                  : '<tr><td colspan="4" class="small muted">رویدادی با این فیلتر ثبت نشده است.</td></tr>'
-              }
+              ${items.length
+                ? items.map((it) => {
+                    const dt = it.ts ? new Date(it.ts).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+                    const evLbl = AUDIT_EVENT_LABELS[it.event] || it.event || 'رویداد';
+                    const tgt = [it.target, it.status, it.ip].filter(Boolean).join(' · ');
+                    return `
+                      <tr>
+                        <td class="small muted">${esc(dt)}</td>
+                        <td class="small"><strong>${esc(evLbl)}</strong></td>
+                        <td class="small ltr">${esc(it.actor || '—')}</td>
+                        <td class="small muted">${esc(tgt || '—')}</td>
+                      </tr>`;
+                  }).join('')
+                : '<tr><td colspan="4" class="small muted">رویدادی ثبت نشده است.</td></tr>'}
             </tbody>
           </table>
         </div>

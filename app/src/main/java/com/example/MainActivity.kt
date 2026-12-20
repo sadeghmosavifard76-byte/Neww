@@ -35,6 +35,16 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        LiveNotifications.isAppInForeground = true
+    }
+
+    override fun onPause() {
+        LiveNotifications.isAppInForeground = false
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -42,10 +52,17 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun extractNotificationTarget(intent: Intent?) {
-        val rawAction = intent?.getStringExtra(LiveNotifications.EXTRA_OPEN_ACTION)
-        if (rawAction == LiveNotifications.ACTION_OPEN_CHAT || rawAction == LiveNotifications.ACTION_OPEN_UNREPORTED) {
-            pendingLiveAction.value = rawAction
-            intent.removeExtra(LiveNotifications.EXTRA_OPEN_ACTION)
+        val chatTarget = intent?.getStringExtra(LiveNotifications.EXTRA_OPEN_CHAT_TARGET).orEmpty()
+        if (chatTarget.startsWith("chat:dm:") || chatTarget.startsWith("chat:ch:")) {
+            pendingLiveAction.value = chatTarget
+            intent?.removeExtra(LiveNotifications.EXTRA_OPEN_CHAT_TARGET)
+            intent?.removeExtra(LiveNotifications.EXTRA_OPEN_ACTION)
+        } else {
+            val rawAction = intent?.getStringExtra(LiveNotifications.EXTRA_OPEN_ACTION)
+            if (rawAction == LiveNotifications.ACTION_OPEN_CHAT || rawAction == LiveNotifications.ACTION_OPEN_UNREPORTED) {
+                pendingLiveAction.value = rawAction
+                intent.removeExtra(LiveNotifications.EXTRA_OPEN_ACTION)
+            }
         }
         val raw = intent?.getStringExtra(LiveNotifications.EXTRA_OPEN_PROFILE_PHONE) ?: return
         val digits = LiveHelpers.normalizePhoneDigits(LiveHelpers.toLocalPhone(raw))

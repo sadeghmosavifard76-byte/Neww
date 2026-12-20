@@ -27,7 +27,7 @@ export function getChatHubCounts(state, metaCounts = null) {
 export async function mountChatHubInto(
   hostEl,
   ctx,
-  { initialTab = 'support', initialTeamTab = 'channels', close = () => {}, deps = null } = {}
+  { initialTab = 'support', initialTeamTab = 'channels', initialChannelId = '', initialPeer = '', close = () => {}, deps = null } = {}
 ) {
   const role = ctx?.store?.getRoleState?.();
   if (role && !hasPermission(role, 'chat.use')) {
@@ -137,6 +137,8 @@ export async function mountChatHubInto(
       } else {
         teamMod.mountTeamChatInto(bodyHost, ctx, {
           initialTab: activeTeamTab,
+          initialChannelId,
+          initialPeer,
           close,
           embedded: true,
           onStatsChange: syncCounters,
@@ -171,7 +173,10 @@ export async function mountChatHubInto(
   };
 }
 
-export function openChatHubModal(ctx, { initialTab = 'support', initialTeamTab = 'channels' } = {}) {
+export function openChatHubModal(
+  ctx,
+  { initialTab = 'support', initialTeamTab = 'channels', initialChannelId = '', initialPeer = '' } = {}
+) {
   const role = ctx?.store?.getRoleState?.();
   if (role && !hasPermission(role, 'chat.use')) {
     openDialog({
@@ -188,7 +193,7 @@ export function openChatHubModal(ctx, { initialTab = 'support', initialTeamTab =
     hideDefaultHeader: true,
     onMount: (bodyEl, close) => {
       bodyEl.innerHTML = '<div class="fs-chat-shell"><div class="empty-state"><div class="brand-splash-spinner" aria-hidden="true"></div><strong>در حال بارگذاری گفتگوها...</strong></div></div>';
-      mountChatHubInto(bodyEl, ctx, { initialTab, initialTeamTab, close }).catch(() => {
+      mountChatHubInto(bodyEl, ctx, { initialTab, initialTeamTab, initialChannelId, initialPeer, close }).catch(() => {
         bodyEl.innerHTML = '<div class="empty-state"><strong>⚠️ خطا در بارگذاری گفتگوها</strong><p class="small muted">لطفاً دوباره تلاش کنید.</p></div>';
       });
     },

@@ -287,3 +287,49 @@ test('EmperorWebView.kt gates all new JS bridge methods with isTrusted()', () =>
   }
   assert.equal(/\bLog\.[dvieaw]\s*\(/.test(kt), false, 'EmperorWebView.kt must not log sensitive values');
 });
+
+test('syncAndroidAccountSession passes account metadata & crmAllowed and falls back safely', async () => {
+  const mod = await import('../web/src/ui/androidSetupWizard.js');
+  const { sessionStore } = await import('../web/src/core/security.js');
+
+  const calls = [];
+  const bridge = {
+    syncAccountSession: (...args) => { calls.push(['sync', ...args]); return true; },
+    stopCallMonitor: () => calls.push(['stop']),
+  };
+
+  sessionStore.clear('test');
+  assert.equal(mod.syncAndroidAccountSession({ store: { getState: () => ({ settings: { domesticBaseUrl: 'https://shop.example.com' } }), getRoleState: () => ({ role: 'admin', isAdmin: true }) } }, { bridgeOverride: bridge }), false);
+  assert.deepEqual(calls, [['stop']]);
+
+  calls.length = 0;
+  sessionStore.set({
+    accessToken: 'tok-test-123',
+    user: { email: 'Fereshte@Example.com', name: 'خانم فرشته کلاه کج', role: 'staff' },
+  });
+  const ok = mod.syncAndroidAccountSession(
+    {
+      store: {
+        getState: () => ({ settings: { domesticBaseUrl: 'https://shop.example.com/api/v1' } }),
+        getRoleState: () => ({ role: 'staff', sections: ['o'], permissions: ['crm.view'] }),
+      },
+    },
+    { bridgeOverride: bridge }
+  );
+  assert.equal(ok, true);
+  assert.deepEqual(calls, [['sync', 'https://shop.example.com', 'tok-test-123', 'fereshte@example.com', 'خانم فرشته کلاه کج', true]]);
+
+  // Without CRM access: crmAllowed must be false
+  calls.length = 0;
+  mod.syncAndroidAccountSession(
+    {
+      store: {
+        getState: () => ({ settings: { domesticBaseUrl: 'https://shop.example.com' } }),
+        getRoleState: () => ({ role: 'staff', sections: ['w'], permissions: ['packing.view'] }),
+      },
+    },
+    { bridgeOverride: bridge }
+  );
+  assert.deepEqual(calls, [['sync', 'https://shop.example.com', 'tok-test-123', 'fereshte@example.com', 'خانم فرشته کلاه کج', false]]);
+  sessionStore.clear('test');
+});

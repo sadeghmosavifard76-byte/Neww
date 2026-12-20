@@ -103,6 +103,15 @@ const PERM_SECTIONS = Object.freeze([
       { key: 'acc.del', label: 'حذف هزینه حسابداری', level: 4 },
       { key: 'acc.unlock', label: 'باز کردن ماه بسته‌شده', level: 4 },
       { key: 'acc.audit', label: 'مشاهده گزارش تغییرات مالی', level: 4 },
+      { key: 'payroll.view', label: 'مشاهده حقوق پرسنل', level: 3 },
+      { key: 'payroll.manage', label: 'مدیریت پرونده و فیش حقوقی', level: 4 },
+      { key: 'payroll.pay', label: 'پرداخت حقوق پرسنل', level: 4 },
+      { key: 'commitments.view', label: 'مشاهده تعهدات و بدهی‌ها', level: 3 },
+      { key: 'commitments.manage', label: 'ثبت و ویرایش تعهدات', level: 3 },
+      { key: 'commitments.pay', label: 'ثبت پرداخت تعهدات', level: 4 },
+      { key: 'products.photos.view', label: 'مشاهده و دانلود عکس محصولات', level: 1 },
+      { key: 'products.photos.edit', label: 'افزودن و ویرایش عکس محصولات', level: 3 },
+      { key: 'products.photos.delete', label: 'حذف عکس محصولات', level: 4 },
     ],
   },
   {
@@ -201,6 +210,18 @@ const PERM_SECTIONS = Object.freeze([
         key: 'crm.view_all',
         label: 'دیدن تماس و گزارش همه‌ی همکاران',
         helper: 'خاموش = فقط تماس‌های خودش',
+        level: 4,
+      },
+      {
+        key: 'chat.supervise',
+        label: 'نظارت بر چت‌های خصوصی همکاران',
+        helper: 'پیش‌فرض خاموش — هر بازدید در گزارش فعالیت‌ها ثبت می‌شود',
+        level: 4,
+      },
+      {
+        key: 'analytics.staff',
+        label: 'مشاهده گزارش مدیریتی پرسنل',
+        helper: 'پیش‌فرض خاموش — فقط با تأیید مدیر',
         level: 4,
       },
     ],
@@ -369,7 +390,7 @@ export function detectMatchingPreset(roleOrKey, permSet = null, serverRole = '')
 }
 
 export function diffPermsFromPreset(draftPerms, draftPriv, presetKey) {
-  const preset = getPresetSelection(presetKey);
+  const preset = presetKey === 'manager' ? getManagerPresetSelection() : getPresetSelection(presetKey);
   const cur = new Set(Array.from(draftPerms || []).filter((k) => k !== '*'));
   if (draftPriv) cur.add('priv.view');
   else cur.delete('priv.view');
@@ -470,6 +491,220 @@ function getSimpleGroups() {
     isPrivate: g.isPrivate,
     items: g.items(),
   }));
+}
+
+/* ---------- نگاشت ثابت و تست‌شده‌ی ۹ «خانه» به کلیدهای PERM_SECTIONS (بدون گم‌شدن هیچ کلید) ---------- */
+export const GRID_ROLE_CARDS = Object.freeze([
+  ...SIMPLE_ROLE_CARDS,
+  Object.freeze({
+    id: 'manager',
+    icon: '⭐',
+    label: 'مدیر',
+    serverRole: 'staff',
+    desc: 'همه‌ی خانه‌ها برای مدیریت روزانه روشن می‌شود (بدون تغییر مالک اصلی).',
+    points: [
+      { ok: true, text: 'دیدن و ویرایش همه‌ی بخش‌ها' },
+      { ok: true, text: 'گزارش‌های مالی و مدیریتی' },
+      { ok: false, text: 'حساب مالک اصلی تغییر نمی‌کند' },
+    ],
+  }),
+]);
+
+export const PERM_GRID_TILES = Object.freeze([
+  Object.freeze({
+    id: 'orders',
+    icon: '🛍',
+    label: 'سفارش‌ها',
+    isPrivate: false,
+    fineGroupId: 'orders',
+    viewKeys: Object.freeze(['orders.view', 'o.filter', 'o.payf', 'o.urgent', 'o.unship', 'o.export', 'o.copy', 'o.print', 'o.sms', 'orders.message']),
+    editKeys: Object.freeze(['orders.create', 'orders.edit', 'o.import', 'o.manual', 'o.edit', 'o.flag', 'o.note', 'o.pay', 'o.img', 'o.lists', 'o.review', 'o.importdel', 'o.listdel']),
+    extraKeys: Object.freeze([]),
+    desc: Object.freeze({
+      none: 'سفارش‌ها را نمی‌بیند',
+      view: 'سفارش‌ها را می‌بیند، قیمت خرید را نه',
+      edit: 'سفارش ثبت و ویرایش می‌کند',
+    }),
+  }),
+  Object.freeze({
+    id: 'customers',
+    icon: '👥',
+    label: 'مشتریان',
+    isPrivate: true,
+    fineGroupId: 'customers',
+    viewKeys: Object.freeze(['customers.view', 'crm.export_csv']),
+    editKeys: Object.freeze(['customers.edit']),
+    extraKeys: Object.freeze([]),
+    desc: Object.freeze({
+      none: 'اطلاعات مشتری مخفی است',
+      view: 'نام و خرید مشتری را می‌بیند',
+      edit: 'سلیقه و مشخصات را ویرایش می‌کند',
+    }),
+  }),
+  Object.freeze({
+    id: 'crm',
+    icon: '☎️',
+    label: 'تماس و CRM',
+    isPrivate: true,
+    fineGroupId: 'crm',
+    viewKeys: Object.freeze(['crm.view']),
+    editKeys: Object.freeze(['crm.create']),
+    extraKeys: Object.freeze(['crm.view_all']),
+    desc: Object.freeze({
+      none: 'صف تماس را نمی‌بیند',
+      view: 'فقط تماس‌ها را می‌بیند',
+      edit: 'گزارش تماس و پیگیری ثبت می‌کند',
+    }),
+  }),
+  Object.freeze({
+    id: 'accounting',
+    icon: '🧾',
+    label: 'حسابداری',
+    isPrivate: true,
+    fineGroupId: 'accounting',
+    viewKeys: Object.freeze(['accounting.view', 'acc.exp', 'acc.csv', 'acc.backup', 'payroll.view', 'commitments.view']),
+    editKeys: Object.freeze(['accounting.edit', 'acc.add', 'acc.miss', 'acc.set', 'acc.edit', 'acc.settle', 'acc.supplier', 'acc.cheque', 'acc.ledger', 'acc.close', 'acc.del', 'acc.unlock', 'acc.audit', 'payroll.manage', 'payroll.pay', 'commitments.manage', 'commitments.pay']),
+    extraKeys: Object.freeze([]),
+    desc: Object.freeze({
+      none: 'اعداد مالی و هزینه‌ها مخفی است',
+      view: 'فهرست هزینه‌ها را می‌بیند',
+      edit: 'هزینه، چک و تسویه ثبت می‌کند',
+    }),
+  }),
+  Object.freeze({
+    id: 'products',
+    icon: '📦',
+    label: 'محصولات',
+    isPrivate: true,
+    fineGroupId: 'accounting',
+    viewKeys: Object.freeze(['products.photos.view']),
+    editKeys: Object.freeze(['products.photos.edit', 'products.photos.delete']),
+    extraKeys: Object.freeze([]),
+    desc: Object.freeze({
+      none: 'عکس محصولات را نمی‌بیند',
+      view: 'عکس‌ها را می‌بیند و دانلود می‌کند',
+      edit: 'عکس اضافه، ویرایش یا حذف می‌کند',
+    }),
+  }),
+  Object.freeze({
+    id: 'shipping',
+    icon: '🚚',
+    label: 'بسته‌بندی و ارسال',
+    isPrivate: false,
+    fineGroupId: 'packing',
+    viewKeys: Object.freeze(['packing.view', 'parcels.view', 'p.smart', 'p.pdfed', 'p.barcode']),
+    editKeys: Object.freeze(['packing.update', 'w.pack', 'parcels.import', 'p.pickpdf', 'p.pickx', 'p.confirm', 'p.bulk', 'p.addapp', 'p.paste', 'p.clear']),
+    extraKeys: Object.freeze([]),
+    desc: Object.freeze({
+      none: 'صف ارسال و بارکد مخفی است',
+      view: 'صف ارسال و کد رهگیری را می‌بیند',
+      edit: 'بسته‌بندی و بارکد ثبت می‌کند',
+    }),
+  }),
+  Object.freeze({
+    id: 'analytics',
+    icon: '📊',
+    label: 'تحلیل',
+    isPrivate: true,
+    fineGroupId: 'other',
+    viewKeys: Object.freeze(['analytics.view', 'tools.export', 'data.view']),
+    editKeys: Object.freeze(['analytics.staff']),
+    extraKeys: Object.freeze([]),
+    desc: Object.freeze({
+      none: 'نمودارها و گزارش‌ها مخفی است',
+      view: 'آمار فروش را می‌بیند',
+      edit: 'گزارش پرسنل را هم می‌بیند',
+    }),
+  }),
+  Object.freeze({
+    id: 'chat',
+    icon: '💬',
+    label: 'چت تیمی',
+    isPrivate: true,
+    fineGroupId: 'crm',
+    viewKeys: Object.freeze(['chat.use']),
+    editKeys: Object.freeze(['chat.supervise']),
+    extraKeys: Object.freeze([]),
+    desc: Object.freeze({
+      none: 'چت تیمی بسته است',
+      view: 'در چت و گروه‌ها پیام می‌دهد',
+      edit: 'چت و نظارت مدیریتی فعال است',
+    }),
+  }),
+  Object.freeze({
+    id: 'settings_team',
+    icon: '⚙️',
+    label: 'تنظیمات و تیم',
+    isPrivate: false,
+    fineGroupId: 'other',
+    viewKeys: Object.freeze(['today.view']),
+    editKeys: Object.freeze(['users.manage']),
+    extraKeys: Object.freeze([]),
+    desc: Object.freeze({
+      none: 'صفحه امروز و تنظیمات بسته است',
+      view: 'صفحه امروز و کارهای روزانه باز است',
+      edit: 'مدیریت همکاران و تنظیمات باز است',
+    }),
+  }),
+]);
+
+export function getGridTileState(tile, draftPerms, draftPriv = true) {
+  if (!tile) return 'none';
+  if (tile.isPrivate && !draftPriv) return 'none';
+  const perms = draftPerms instanceof Set ? draftPerms : new Set(draftPerms || []);
+  const hasEdit = tile.editKeys.some((k) => perms.has(k));
+  if (hasEdit) return 'edit';
+  const hasView = tile.viewKeys.some((k) => perms.has(k));
+  if (hasView) return 'view';
+  return 'none';
+}
+
+export function cycleGridTileState(currentState) {
+  if (currentState === 'none') return 'view';
+  if (currentState === 'view') return 'edit';
+  return 'none';
+}
+
+export function applyGridTileState(tile, nextState, draftPerms, draftPriv) {
+  const perms = new Set(draftPerms instanceof Set ? draftPerms : draftPerms || []);
+  let priv = Boolean(draftPriv);
+  if (!tile) return { permissions: perms, canViewPrivate: priv };
+
+  if (nextState === 'none') {
+    for (const k of [...tile.viewKeys, ...tile.editKeys, ...tile.extraKeys]) perms.delete(k);
+  } else if (nextState === 'view') {
+    if (tile.isPrivate) {
+      priv = true;
+      perms.add('priv.view');
+    }
+    for (const k of tile.viewKeys) perms.add(k);
+    for (const k of tile.editKeys) perms.delete(k);
+  } else if (nextState === 'edit') {
+    if (tile.isPrivate) {
+      priv = true;
+      perms.add('priv.view');
+    }
+    for (const k of [...tile.viewKeys, ...tile.editKeys]) perms.add(k);
+    // برای CRM، پیش‌فرض دیدن همه‌ی تماس‌ها خاموش می‌ماند تا مدیر صریح انتخاب کند
+  }
+  return { permissions: perms, canViewPrivate: priv };
+}
+
+export function getManagerPresetSelection() {
+  const perms = new Set(['priv.view']);
+  for (const sec of PERM_SECTIONS) {
+    for (const it of sec.items) perms.add(it.key);
+  }
+  perms.add('data.view');
+  perms.delete('*');
+  return {
+    roleKey: 'manager',
+    serverRole: 'staff',
+    label: 'مدیر',
+    permissions: perms,
+    sections: ['v2', 'o', 'p', 'w', 'priv', 'w1'],
+    canViewPrivate: true,
+  };
 }
 
 export function normalizeBaseRole(roleOrKey) {
@@ -780,6 +1015,13 @@ export function buildMemberEditorHtml({
   const summaryRows = buildMemberAccessSummary({ perms: draftPerms, canViewPrivate: draftPriv });
   const srvEffectiveStatus = hasServerUser ? serverStatus || initialStatus : '';
 
+  const crmTileState = getGridTileState(
+    PERM_GRID_TILES.find((t) => t.id === 'crm'),
+    draftPerms,
+    draftPriv
+  );
+  const crmViewAllOn = draftPriv && draftPerms.has('crm.view_all');
+
   return `
     <div class="perm-ed-scroll ua-simple-scroll">
       <!-- قدم ۱ — «این همکار کیست؟» (فقط ۳ فیلد + دکمه کوچک «بیشتر ⋮») -->
@@ -844,7 +1086,7 @@ export function buildMemberEditorHtml({
         </div>
       </section>
 
-      <!-- قدم ۲ — «کارش چیست؟» (۴ کارت بزرگ از ROLE_PRESETS) -->
+      <!-- قدم ۲ — ۵ کارت شغل -->
       <section class="ua-step-card" aria-label="قدم ۲: کارش چیست؟">
         <div class="ua-step-head">
           <div class="ua-step-title-wrap">
@@ -852,66 +1094,98 @@ export function buildMemberEditorHtml({
             <h3 class="ua-step-title">کارش چیست؟</h3>
           </div>
         </div>
-        <div class="ua-preset-grid" role="radiogroup" aria-label="انتخاب قالب دسترسی">
-          ${SIMPLE_ROLE_CARDS.map((card) => {
+        <div class="ua-role-chips-5" role="radiogroup" aria-label="انتخاب قالب شغل">
+          ${GRID_ROLE_CARDS.map((card) => {
             const isSelected = draftRoleKey === card.id;
             return `
               <button
                 type="button"
-                class="ua-preset-card ${isSelected ? 'is-selected' : ''}"
+                class="ua-role-chip5 ${isSelected ? 'is-selected' : ''}"
                 data-role-card="${esc(card.id)}"
                 role="radio"
                 aria-checked="${isSelected ? 'true' : 'false'}"
               >
-                <span class="ua-preset-head">
-                  <span class="ua-preset-icon" aria-hidden="true">${card.icon}</span>
-                  <strong class="ua-preset-title">${esc(card.label)}</strong>
-                  <span class="ua-preset-check" aria-hidden="true">${isSelected ? '✓' : ''}</span>
-                </span>
-                <span class="ua-preset-desc">${esc(card.desc)}</span>
-                <span class="ua-preset-points">
-                  ${card.points
-                    .map(
-                      (pt) =>
-                        `<span class="ua-preset-pt ${pt.ok ? 'is-ok' : 'is-no'}">${pt.ok ? '✓' : '✕'} ${esc(pt.text)}</span>`
-                    )
-                    .join('')}
-                </span>
+                <span class="ua-preset-icon" aria-hidden="true">${card.icon}</span>
+                <span class="ua-role-chip5-lbl">${esc(card.label)}</span>
               </button>`;
           }).join('')}
         </div>
-      </section>
 
-      <!-- قدم ۳ — «چیز خاصی می‌خواهی عوض کنی؟» (پیش‌فرض بسته) -->
-      <section class="ua-step-card" aria-label="قدم ۳: تنظیم دقیق‌تر">
-        <div class="ua-step-head">
-          <div class="ua-step-title-wrap">
-            <span class="ua-step-num" aria-hidden="true">۳</span>
-            <h3 class="ua-step-title">چیز خاصی می‌خواهی عوض کنی؟</h3>
-          </div>
+        <!-- شبکه‌ی ۲ ستونه‌ی «خانه‌خانه‌ای» -->
+        <div class="perm-tile-legend tiny muted">
+          <span class="pt-leg-dot is-none"></span> بسته
+          <span class="pt-leg-dot is-view"></span> فقط دیدن
+          <span class="pt-leg-dot is-edit"></span> دیدن و ویرایش
         </div>
 
-        <div class="ua-adv-bar">
+        <div class="perm-tile-grid" role="group" aria-label="خانه‌های دسترسی بخش‌های برنامه">
+          ${PERM_GRID_TILES.map((tile) => {
+            const st = getGridTileState(tile, draftPerms, draftPriv);
+            const stLabel = st === 'edit' ? 'دیدن و ویرایش' : st === 'view' ? 'فقط دیدن' : 'بدون دسترسی';
+            return `
+              <div class="perm-tile is-${st}" data-tile-wrap="${esc(tile.id)}">
+                <button
+                  type="button"
+                  class="perm-tile-tap"
+                  data-tile-cycle="${esc(tile.id)}"
+                  aria-label="${esc(tile.label)}: ${esc(stLabel)} — لمس برای تغییر"
+                >
+                  <span class="perm-tile-top">
+                    <span class="perm-tile-icon" aria-hidden="true">${tile.icon}</span>
+                    <span class="perm-tile-badge">${esc(stLabel)}</span>
+                  </span>
+                  <strong class="perm-tile-title">${esc(tile.label)}</strong>
+                  <span class="perm-tile-desc">${esc(tile.desc[st])}</span>
+                </button>
+                <button
+                  type="button"
+                  class="perm-tile-fine-btn"
+                  data-tile-fine="${esc(tile.id)}"
+                  aria-label="تنظیم ریز ${esc(tile.label)}"
+                >ریز</button>
+              </div>
+            `;
+          }).join('')}
+
+          <button
+            type="button"
+            class="perm-tile perm-tile-adv ${advancedOpen ? 'is-open' : ''}"
+            id="ua-adv-toggle"
+            aria-expanded="${advancedOpen ? 'true' : 'false'}"
+            aria-controls="ua-adv-body"
+          >
+            <span class="perm-tile-icon" aria-hidden="true">🎛️</span>
+            <strong class="perm-tile-title">تنظیم دقیق‌تر</strong>
+            <span class="perm-tile-desc">${advancedOpen ? 'بستن کلیدهای ریز ▴' : 'کلیدهای ریز و جستجو ▾'}</span>
+          </button>
+        </div>
+
+        ${
+          crmTileState !== 'none'
+            ? `<div class="perm-crm-scope-prompt" role="group" aria-label="محدوده تماس‌های همکار">
+                <strong class="small">☎️ محدوده دیدن تماس‌ها:</strong>
+                <div class="toolbar gap-xs mt-1">
+                  <button type="button" class="btn btn-xs ${!crmViewAllOn ? 'btn-primary' : ''}" data-crm-scope="own">فقط تماس‌های خودش (پیش‌فرض)</button>
+                  <button type="button" class="btn btn-xs ${crmViewAllOn ? 'btn-gold' : ''}" data-crm-scope="all">همه‌ی تماس‌ها</button>
+                </div>
+              </div>`
+            : ''
+        }
+
+        <div class="ua-adv-bar mt-1">
           <p class="ua-adv-summary ${diff.isModified ? 'is-modified' : ''}" id="ua-adv-summary" aria-live="polite">
             ${esc(diff.summaryText)}
           </p>
-          <div class="ua-adv-bar-btns">
-            ${
-              diff.isModified
-                ? `<button type="button" class="btn btn-sm" id="ua-reset-preset">برگشت به قالب</button>`
-                : ''
-            }
-            <button
-              type="button"
-              class="btn btn-sm ua-adv-toggle-btn"
-              id="ua-adv-toggle"
-              aria-expanded="${advancedOpen ? 'true' : 'false'}"
-              aria-controls="ua-adv-body"
-            >
-              تنظیم دقیق‌تر (اختیاری) ${advancedOpen ? '▴' : '▾'}
-            </button>
-          </div>
+          ${
+            diff.isModified
+              ? `<button type="button" class="btn btn-sm" id="ua-reset-preset">برگشت به قالب</button>`
+              : ''
+          }
         </div>
+      </section>
+
+      <!-- کلیدهای ریز (فقط با باز کردن خانه‌ی «تنظیم دقیق‌تر») -->
+      <section class="ua-step-card ua-adv-section" aria-label="تنظیم دقیق‌تر">
 
         ${
           advancedOpen
@@ -1115,7 +1389,8 @@ export function openMemberAccessEditor(
     rawInitialPerms,
     serverUser?.role || user?.role
   );
-  const initialPreset = getPresetSelection(draftRoleKey);
+  const initialPreset =
+    draftRoleKey === 'manager' ? getManagerPresetSelection() : getPresetSelection(draftRoleKey);
 
   let draftName = serverUser?.name || user.name || '';
   let draftJob = serverUser?.title || (user.job ? String(user.job).trim() : '');
@@ -1160,11 +1435,8 @@ export function openMemberAccessEditor(
       const editorRoot = body.querySelector('#perm-editor-root');
 
       const renderEditor = () => {
-        // پنجره‌ی دسترسی با هر کلیک از نو ساخته می‌شود؛ جای اسکرول را نگه می‌داریم
-        const scrollers = [];
-        for (let el = editorRoot; el; el = el.parentElement) {
-          if (el.scrollHeight > el.clientHeight + 4 && el.scrollTop > 0) scrollers.push([el, el.scrollTop]);
-        }
+        const prevScrollEl = editorRoot.querySelector('.perm-ed-scroll');
+        const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
         editorRoot.innerHTML = buildMemberEditorHtml({
           draftName,
           draftEmail,
@@ -1186,9 +1458,8 @@ export function openMemberAccessEditor(
           otherUsers,
           serverStatus: srvStatusState,
         });
-        scrollers.forEach(([el, top]) => {
-          el.scrollTop = top;
-        });
+        const nextScrollEl = editorRoot.querySelector('.perm-ed-scroll');
+        if (nextScrollEl && prevScrollTop > 0) nextScrollEl.scrollTop = prevScrollTop;
 
         editorRoot.querySelector('#up-name')?.addEventListener('input', (e) => {
           draftName = e.target.value;
@@ -1204,10 +1475,11 @@ export function openMemberAccessEditor(
           renderEditor();
         });
 
-        // انتخاب یکی از ۴ کارت قالب (ROLE_PRESETS مستقیم)
+        // انتخاب یکی از ۵ کارت شغل
         editorRoot.querySelectorAll('[data-role-card]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const nextPreset = getPresetSelection(btn.dataset.roleCard);
+            const cardId = btn.dataset.roleCard;
+            const nextPreset = cardId === 'manager' ? getManagerPresetSelection() : getPresetSelection(cardId);
             draftRoleKey = nextPreset.roleKey;
             draftPerms = new Set(nextPreset.permissions);
             draftPriv = nextPreset.canViewPrivate;
@@ -1217,7 +1489,50 @@ export function openMemberAccessEditor(
           });
         });
 
-        // باز و بسته کردن قدم ۳ (تنظیم دقیق‌تر)
+        // چرخش سه‌حالته‌ی هر «خانه» (خاکستری -> طلایی -> سبز)
+        editorRoot.querySelectorAll('[data-tile-cycle]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const tile = PERM_GRID_TILES.find((t) => t.id === btn.dataset.tileCycle);
+            if (!tile) return;
+            const cur = getGridTileState(tile, draftPerms, draftPriv);
+            const next = cycleGridTileState(cur);
+            const applied = applyGridTileState(tile, next, draftPerms, draftPriv);
+            draftPerms = applied.permissions;
+            draftPriv = applied.canViewPrivate;
+            saveArmed = false;
+            renderEditor();
+          });
+        });
+
+        // دکمه‌ی «ریز» روی هر خانه -> باز کردن کشوی تنظیم دقیق‌تر روی همان بخش
+        editorRoot.querySelectorAll('[data-tile-fine]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const tile = PERM_GRID_TILES.find((t) => t.id === btn.dataset.tileFine);
+            if (!tile) return;
+            advancedOpen = true;
+            if (tile.fineGroupId) openGroups.add(tile.fineGroupId);
+            renderEditor();
+            editorRoot.querySelector(`[data-grp-details="${tile.fineGroupId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+        });
+
+        // انتخاب صریح محدوده تماس‌ها وقتی خانه‌ی CRM روشن است
+        editorRoot.querySelectorAll('[data-crm-scope]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            if (btn.dataset.crmScope === 'all') {
+              draftPriv = true;
+              draftPerms.add('priv.view');
+              draftPerms.add('crm.view_all');
+            } else {
+              draftPerms.delete('crm.view_all');
+            }
+            saveArmed = false;
+            renderEditor();
+          });
+        });
+
+        // باز و بسته کردن تنظیم دقیق‌تر
         editorRoot.querySelector('#ua-adv-toggle')?.addEventListener('click', () => {
           advancedOpen = !advancedOpen;
           renderEditor();
@@ -1225,7 +1540,7 @@ export function openMemberAccessEditor(
 
         // برگشت به قالب انتخاب‌شده
         editorRoot.querySelector('#ua-reset-preset')?.addEventListener('click', () => {
-          const preset = getPresetSelection(draftRoleKey);
+          const preset = draftRoleKey === 'manager' ? getManagerPresetSelection() : getPresetSelection(draftRoleKey);
           draftPerms = new Set(preset.permissions);
           draftPriv = preset.canViewPrivate;
           saveArmed = false;
@@ -1417,7 +1732,7 @@ export function openMemberAccessEditor(
           const finalName = checkName.value;
           const finalJob = cleanText(draftJob, 60);
           const finalEmail = cleanText(draftEmail, 120).toLowerCase();
-          const presetSel = getPresetSelection(draftRoleKey);
+          const presetSel = draftRoleKey === 'manager' ? getManagerPresetSelection() : getPresetSelection(draftRoleKey);
           const diffNow = diffPermsFromPreset(draftPerms, draftPriv, draftRoleKey);
 
           let finalPermSet;
@@ -1690,176 +2005,52 @@ export async function renderToolsView(root, ctx) {
       <div class="tools-submenu-scroll">
         ${!activeToolsGroup ? groupEmptyPromptHtml : ''}
         <div class="tools-stack" ${!activeToolsGroup ? 'hidden' : ''}>
-          ${showGrp('admin') ? secHead('🛡️', 'مدیریت تیم، دسترسی‌ها و نقش‌ها') : ''}
+          ${showGrp('admin') ? `<section class="tool-acc tm-page-card" data-tool-card="perms">
+            <div class="tm-card-head">
+              <div class="tm-card-title-row">
+                <span aria-hidden="true">👥</span>
+                <h3 class="tm-card-title">تیم</h3>
+                <button type="button" class="tm-help-btn" id="tm-help-btn" aria-label="راهنمای نقش‌ها و دسترسی‌ها">❓</button>
+              </div>
+            </div>
+            <div class="tool-acc-body">
+              <div id="tools-server-users-slot"></div>
+            </div>
+          </section>` : ''}
 
-          <!-- ۱. اعضا و دسترسی‌ها (الگوی ساده و منظم مرجع) -->
-          ${showGrp('admin') ? `<details class="tool-acc" data-tool-card="perms" ${isOpen('perms') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">👥</span>
-            <span>اعضا و دسترسی‌ها</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status">${faNumber(usersList.length)} عضو</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <div class="perm-legend">
-            <span class="perm-legend-pill">🌐 عمومی: سفارش‌ها، ارسال و بسته‌بندی</span>
-            <span class="perm-legend-pill is-priv">🔒 خصوصی: مشتریان، تماس‌ها، CRM و حسابداری</span>
-          </div>
-          <p class="small muted">
-            هر عضو فقط بخش‌هایی را می‌بیند که برایش باز کرده‌اید. برای تنظیم یا تغییر، روی «ویرایش دسترسی» بزنید.
-          </p>
-
-          <div class="member-card-list">
-            ${usersList
-              .map((u) => {
-                const isSelf = isSameOperatorUser(u, state);
-                const rKey = normalizeRoleKey(u.roleKey);
-                const isMemberAdmin = rKey === 'admin';
-                const card = isMemberAdmin ? null : getSimpleRoleCard(detectMatchingPreset(rKey, getUserEffectivePerms(u)));
-                const roleLabel = isMemberAdmin ? '⭐ مدیر کل' : `${card.icon} ${card.label}`;
-                const st = getMemberStatusBadge('', u.active !== false);
-
-                return `
-                  <article class="member-card member-row-simple ${u.active === false ? 'is-inactive' : ''}">
-                    <div class="member-row-main">
-                      <strong class="member-row-name">${esc(u.name)}${isSelf ? ' <span class="pill pill-info">شما</span>' : ''}</strong>
-                      <div class="member-row-meta">
-                        <span class="pill pill-muted">${esc(roleLabel)}</span>
-                        <span class="pill ${st.cls}">${esc(st.label)}</span>
-                      </div>
-                    </div>
-                    ${
-                      canOpenMemberAccessEditor(role) && !isSelf
-                        ? `<button type="button" class="btn btn-gold btn-sm member-row-edit-btn" data-usr-perms="${esc(u.id)}">ویرایش</button>`
-                        : ''
-                    }
-                  </article>`;
-              })
-              .join('')}
-          </div>
-
-          ${
-            isAdmin
-              ? '<button type="button" class="btn btn-lg-eq member-add-btn" id="usr-add-btn">＋ افزودن عضو جدید</button>'
-              : '<p class="small muted">تغییر دسترسی اعضا فقط برای مدیر کل فعال است.</p>'
-          }
-          <div id="tools-server-users-slot"></div>
-        </div>
-      </details>` : ''}
-
-      <!-- جدول شفاف دسترسی چهار نقش اصلی -->
-      ${showGrp('admin') ? `<details class="tool-acc" data-tool-card="role-matrix" ${isOpen('role-matrix') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">📋</span>
-            <span>جدول دسترسی چهار نقش اصلی</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status">۴ نقش · سرور + ظاهر</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <p class="small muted">
-            دسترسی‌ها هم در منوها و دکمه‌ها اعمال می‌شوند و هم در درخواست‌های مستقیم به سرور بررسی و مسدود می‌شوند.
-          </p>
-          <div class="table-wrap">
-            <table class="data-table rbac-matrix-table">
-              <thead>
-                <tr>
-                  <th>بخش / منو</th>
-                  <th>⭐ مدیر</th>
-                  <th>🧾 حسابدار</th>
-                  <th>👤 کارمند</th>
-                  <th>👁️ فقط‌مشاهده</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${ROLE_ACCESS_MATRIX.map(
-                  (row) => `
-                  <tr>
-                    <td><strong>${esc(row.area)}</strong></td>
-                    <td>${esc(row.admin)}</td>
-                    <td>${esc(row.accountant)}</td>
-                    <td>${esc(row.operator)}</td>
-                    <td>${esc(row.viewer)}</td>
-                  </tr>`
-                ).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </details>` : ''}
-
-      <!-- ۶. نام و نقش شما -->
-      ${showGrp('admin') ? `<details class="tool-acc" data-tool-card="role" ${isOpen('role') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">👤</span>
-            <span>نام و نقش شما</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status">${esc(state.settings.operatorName || 'همکار')} · ${esc(activeRoleLabel)}</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <div class="field">
-            <label for="op-name-in">نام شما (در ثبت سفارش و تماس نشان داده می‌شود)</label>
-            <input class="input" id="op-name-in" value="${esc(isAuthed ? (sessionStore.getUser()?.name || state.settings.operatorName || '') : (state.settings.operatorName || ''))}" ${isAuthed ? 'readonly aria-readonly="true"' : ''} />
-            ${isAuthed ? '<span class="small muted">در حالت متصل به سرور، نام شما همان نام حساب کاربری است و فقط مدیر آن را تغییر می‌دهد.</span>' : ''}
-          </div>
-          <div class="field">
-            <label for="role-select">نقش فعال شما</label>
-            <select class="select" id="role-select" ${isAuthed ? 'disabled' : ''}>
-              ${Object.entries(ROLE_PRESETS)
-                .map(([k, p]) => `<option value="${esc(k)}" ${normalizeRoleKey(state.settings.activeRoleKey) === k ? 'selected' : ''}>${esc(p.label)}</option>`)
-                .join('')}
-            </select>
-            ${isAuthed ? '<span class="small muted">در حالت متصل به سرور، نقش هر نفر توسط مدیر تعیین می‌شود.</span>' : ''}
-          </div>
-          <button type="button" class="btn btn-primary btn-lg-eq" id="save-identity-btn">ذخیره</button>
-        </div>
-      </details>` : ''}
-
-      <!-- ۷. گزارش فعالیت‌ها -->
-      ${showGrp('admin') ? `<details class="tool-acc" data-tool-card="audit" ${isOpen('audit') ? 'open' : ''}>
-        <summary class="tool-acc-head">
-          <span class="tool-acc-title">
-            <span class="tool-acc-icon" aria-hidden="true">📜</span>
-            <span>گزارش فعالیت‌ها</span>
-          </span>
-          <span class="tool-acc-end">
-            <span class="tool-status">${faNumber(state.auditLog.length)} ثبت</span>
-            <span class="tool-acc-chev" aria-hidden="true">▾</span>
-          </span>
-        </summary>
-        <div class="tool-acc-body">
-          <div class="table-wrap scroll-y-md">
-            <table class="data-table">
-              <thead><tr><th>زمان</th><th>کاربر</th><th>عملیات</th></tr></thead>
-              <tbody>
-                ${state.auditLog
-                  .slice(0, 30)
-                  .map((entry) => {
-                    const dt = new Date(entry.at).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
-                    return `<tr>
-                      <td class="small muted">${esc(dt)}</td>
-                      <td class="small"><strong>${esc(entry.actor)}</strong></td>
-                      <td class="small">${esc(entry.action)}</td>
-                    </tr>`;
-                  })
-                  .join('')}
-              </tbody>
-            </table>
-          </div>
-          <div id="tools-server-audit-slot"></div>
-        </div>
-      </details>` : ''}
+          ${showGrp('admin') && isAdmin ? `<details class="tool-acc tm-audit-acc" data-tool-card="audit" ${isOpen('audit') ? 'open' : ''}>
+            <summary class="tool-acc-head">
+              <span class="tool-acc-title">
+                <span class="tool-acc-icon" aria-hidden="true">📜</span>
+                <span>گزارش فعالیت‌ها</span>
+              </span>
+              <span class="tool-acc-end">
+                <span class="tool-status">${faNumber(state.auditLog.length)} ثبت</span>
+                <span class="tool-acc-chev" aria-hidden="true">▾</span>
+              </span>
+            </summary>
+            <div class="tool-acc-body">
+              <div class="table-wrap scroll-y-md">
+                <table class="data-table">
+                  <thead><tr><th>زمان</th><th>کاربر</th><th>عملیات</th></tr></thead>
+                  <tbody>
+                    ${state.auditLog
+                      .slice(0, 30)
+                      .map((entry) => {
+                        const dt = new Date(entry.at).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
+                        return `<tr>
+                          <td class="small muted">${esc(dt)}</td>
+                          <td class="small"><strong>${esc(entry.actor)}</strong></td>
+                          <td class="small">${esc(entry.action)}</td>
+                        </tr>`;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+              <div id="tools-server-audit-slot"></div>
+            </div>
+          </details>` : ''}
 
       ${showGrp('appearance') ? secHead('🎨', 'ظاهر') : ''}
 
@@ -2292,139 +2483,25 @@ export async function renderToolsView(root, ctx) {
     ctx,
   });
 
-  // بخش مدیریت حساب‌های سرور و گزارش امنیتی (بارگذاری تنبل فقط در حالت متصل به سرور)
-  if (isAuthed) {
-    const srvUsersSlot = root.querySelector('#tools-server-users-slot');
-    const srvAuditSlot = root.querySelector('#tools-server-audit-slot');
-    if (srvUsersSlot || srvAuditSlot) {
-      import('./serverUsersPanel.js')
-        .then((m) => {
-          if (srvUsersSlot) {
-            m.mountServerUsersSection({
-              container: srvUsersSlot,
-              ctx,
-              openAccessEditor: (srvUser, opts) =>
-                openMemberAccessEditor(ctx, srvUser, { serverUser: srvUser, ...(opts || {}) }),
-            });
-          }
-          if (srvAuditSlot) m.mountServerAuditSection({ container: srvAuditSlot, ctx });
-        })
-        .catch(() => {});
-    }
+  // فهرست یکپارچه تیم و گزارش فعالیت‌ها (بارگذاری تنبل — مشترک برای حالت آنلاین و محلی)
+  const srvUsersSlot = root.querySelector('#tools-server-users-slot');
+  const srvAuditSlot = root.querySelector('#tools-server-audit-slot');
+  if (srvUsersSlot || srvAuditSlot) {
+    import('./serverUsersPanel.js')
+      .then((m) => {
+        root.querySelector('#tm-help-btn')?.addEventListener('click', () => m.openTeamHelpDialog?.());
+        if (srvUsersSlot) {
+          m.mountServerUsersSection({
+            container: srvUsersSlot,
+            ctx,
+            openAccessEditor: (targetUser, opts) =>
+              openMemberAccessEditor(ctx, targetUser, { ...(opts || {}) }),
+          });
+        }
+        if (srvAuditSlot && isAuthed) m.mountServerAuditSection({ container: srvAuditSlot, ctx });
+      })
+      .catch(() => {});
   }
-
-  // نام و نقش فعال
-  root.querySelector('#save-identity-btn')?.addEventListener('click', () => {
-    let opName = '';
-    if (sessionStore.isAuthenticated() && sessionStore.getUser()?.name) {
-      opName = cleanText(sessionStore.getUser().name, 60);
-    } else {
-      const checkName = validateMemberName(root.querySelector('#op-name-in')?.value || '');
-      if (!checkName.ok) {
-        showToast(checkName.error, 'bad');
-        root.querySelector('#op-name-in')?.focus();
-        return;
-      }
-      opName = checkName.value;
-    }
-    const roleKey = root.querySelector('#role-select').value;
-    ctx.store.update((s) => {
-      s.settings.operatorName = opName;
-      if (!sessionStore.isAuthenticated()) {
-        s.settings.activeRoleKey = roleKey;
-      }
-    }, `به‌روزرسانی نام و نقش (${opName})`);
-    showToast('نام و نقش شما ذخیره شد.', 'ok');
-  });
-
-  // افزودن عضو جدید
-  root.querySelector('#usr-add-btn')?.addEventListener('click', () => {
-    if (!isAdmin) return;
-    openDialog({
-      title: 'افزودن عضو جدید',
-      html: `
-        <form id="usr-form" class="view-container gap-sm">
-          <div class="field">
-            <label for="uf-name">نام عضو *</label>
-            <input class="input" id="uf-name" required placeholder="مثلاً منصوری" />
-            <p class="ua-field-helper">${esc(OPERATOR_NAME_HELPER_TEXT)}</p>
-          </div>
-          <div class="field"><label for="uf-job">شغل یا سمت</label><input class="input" id="uf-job" placeholder="مثلاً اپراتور فروش یا حسابدار" /></div>
-          <div class="field"><label for="uf-email">ایمیل (اختیاری)</label><input class="input ltr" id="uf-email" type="email" placeholder="staff@domain.ir" /></div>
-          <div class="field">
-            <label for="uf-role">الگوی اولیه دسترسی</label>
-            <select class="select" id="uf-role">
-              ${Object.entries(ROLE_PRESETS)
-                .filter(([k]) => k !== 'admin')
-                .map(([k, p]) => `<option value="${esc(k)}">${esc(p.label)}</option>`)
-                .join('')}
-            </select>
-          </div>
-          <label class="tool-toggle">
-            <span>دسترسی به اطلاعات خصوصی (مشتریان، CRM و حسابداری)</span>
-            <input type="checkbox" id="uf-priv" />
-          </label>
-          <div class="tool-btn-grid-2">
-            <button type="button" class="btn btn-lg-eq" id="uf-cancel">انصراف</button>
-            <button type="submit" class="btn btn-primary btn-lg-eq">افزودن و تنظیم دسترسی</button>
-          </div>
-        </form>
-      `,
-      onMount(body, close) {
-        let submitting = false;
-        body.querySelector('#uf-cancel')?.addEventListener('click', close);
-        body.querySelector('#usr-form')?.addEventListener('submit', (e) => {
-          e.preventDefault();
-          if (submitting) return;
-          const checkName = validateMemberName(body.querySelector('#uf-name')?.value || '');
-          if (!checkName.ok) {
-            showToast(checkName.error, 'bad');
-            body.querySelector('#uf-name')?.focus();
-            return;
-          }
-          const name = checkName.value;
-          submitting = true;
-          const submitBtn = body.querySelector('#usr-form button[type="submit"]');
-          if (submitBtn) submitBtn.disabled = true;
-          const job = cleanText(body.querySelector('#uf-job').value, 60);
-          const email = cleanText(body.querySelector('#uf-email').value, 120).toLowerCase();
-          const roleKey = normalizeRoleKey(body.querySelector('#uf-role').value);
-          const canViewPrivate = body.querySelector('#uf-priv').checked || roleKey === 'admin' || roleKey === 'accountant';
-          const preset = ROLE_PRESETS[roleKey] || ROLE_PRESETS.operator;
-          const sections = Array.from(new Set([...(preset.sections || ['o', 'v2', 'w1']), ...(canViewPrivate ? ['priv'] : [])]));
-          const newUser = {
-            id: uid('usr'),
-            name,
-            job: job || getUserJobLabel({ roleKey }),
-            email,
-            roleKey,
-            canViewPrivate,
-            sections,
-            permissions: [...(preset.permissions || [])],
-            active: true,
-          };
-          ctx.store.update((s) => {
-            if (!Array.isArray(s.users)) s.users = [];
-            s.users.push(newUser);
-            if (!s.lists.sellers.includes(name)) s.lists.sellers.push(name);
-          }, `افزودن عضو جدید: ${name}`);
-          getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
-          close();
-          showToast('عضو جدید اضافه شد.', 'ok');
-          openMemberAccessEditor(ctx, newUser);
-        });
-      },
-    });
-  });
-
-  // باز کردن صفحه یکپارچه ویرایش دسترسی یک عضو
-  root.querySelectorAll('[data-usr-perms]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (!canOpenMemberAccessEditor(role)) return;
-      const u = (state.users || []).find((x) => x.id === btn.dataset.usrPerms);
-      if (u) openMemberAccessEditor(ctx, u);
-    });
-  });
 
   // هشدارها و دکمه سریع
   root.querySelector('#save-ux-btn')?.addEventListener('click', () => {
@@ -2566,7 +2643,13 @@ export async function renderToolsView(root, ctx) {
           showToast('پایش تماس زنده فقط با اتصال امن HTTPS فعال می‌شود.', 'bad');
           return;
         }
-        const started = Boolean(androidBridge.startCallMonitor(origin, token));
+        const user = sessionStore.getUser() || {};
+        const email = String(user.email || '').trim().toLowerCase();
+        const name = String(user.name || user.displayName || email).trim();
+        const started =
+          typeof androidBridge.syncAccountSession === 'function'
+            ? Boolean(androidBridge.syncAccountSession(origin, token, email, name, true))
+            : Boolean(androidBridge.startCallMonitor(origin, token));
         if (!started) {
           chk.checked = false;
           showToast('فعال‌سازی پایش تماس زنده ناموفق بود.', 'bad');

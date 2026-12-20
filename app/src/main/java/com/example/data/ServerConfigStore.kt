@@ -85,13 +85,13 @@ class ServerConfigStore(private val context: Context) {
         // First probe Docker REST API /api/v1/health
         val apiHealth = probeUrl("$base/api/v1/health")
         if (apiHealth) {
-            return@withContext HealthCheckResult.Success("سرور داکر امپراطور چرم متصل و آماده همگام‌سازی است")
+            return@withContext HealthCheckResult.Success("سرور داکر امپراطور پنل متصل و آماده همگام‌سازی است")
         }
 
         // Fallback: probe static website root (e.g., GitHub Pages or static hosting)
         val siteOk = probeUrl("$base/")
         if (siteOk) {
-            return@withContext HealthCheckResult.Success("وب‌سایت امپراطور چرم در دسترس است")
+            return@withContext HealthCheckResult.Success("وب‌سایت امپراطور پنل در دسترس است")
         }
 
         HealthCheckResult.Failure("پاسخی از سرور دریافت نشد؛ آدرس و روشن بودن سرویس را بررسی کنید.")

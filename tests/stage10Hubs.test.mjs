@@ -278,7 +278,7 @@ test('Stage 10.3: Analytics Hub enforces 4-role matrix, personal team filtering,
   // 1) Exact 4-role tab matrix
   assert.deepEqual(
     analyticsHubMod.getAllowedAnalyticsTabs(ROLE_PRESETS.admin).map((t) => t.id),
-    ['overview', 'crm_calls', 'team', 'orders_sales', 'shipping', 'finance']
+    ['overview', 'crm_calls', 'team', 'orders_sales', 'shipping', 'finance', 'staff_mgr']
   );
   assert.deepEqual(
     analyticsHubMod.getAllowedAnalyticsTabs(ROLE_PRESETS.accountant).map((t) => t.id),

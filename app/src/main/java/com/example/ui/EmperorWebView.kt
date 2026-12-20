@@ -43,6 +43,7 @@ import com.example.R
 import com.example.data.BiometricVault
 import com.example.live.CallMonitorService
 import com.example.live.LiveHelpers
+import com.example.live.LiveNotifications
 import com.example.live.LivePrefsStore
 import org.json.JSONObject
 import java.io.File
@@ -186,7 +187,13 @@ private class EmperorJsBridge(
     // --- پایش تماس زنده و حباب شناور (فقط از صفحه معتبر) ---
 
     @JavascriptInterface
-    fun startCallMonitor(baseUrl: String, token: String): Boolean {
+    fun syncAccountSession(
+        baseUrl: String,
+        token: String,
+        email: String,
+        name: String,
+        crmAllowed: Boolean,
+    ): Boolean {
         if (!isTrusted()) return false
         val cleanUrl = LiveHelpers.normalizeBaseUrl(baseUrl)
         if (!LiveHelpers.isValidBaseUrl(cleanUrl)) return false
@@ -201,9 +208,62 @@ private class EmperorJsBridge(
         }
         if (token.isBlank()) return false
 
-        val saved = LivePrefsStore.saveCredentials(context, cleanUrl, token)
-        if (!saved) return false
+        val saveRes = LivePrefsStore.saveSession(
+            context = context,
+            baseUrl = cleanUrl,
+            token = token,
+            email = email,
+            name = name,
+            crmEnabled = crmAllowed,
+        )
+        if (!saveRes.saved) return false
 
+        if (saveRes.accountChanged) {
+            LiveNotifications.cancelUserAlerts(context)
+        }
+
+        // اگر کاربر دسترسی CRM/تماس ندارد، سرویس تماس اصلاً شروع نمی‌شود و سرویس قبلی متوقف می‌شود
+        if (!crmAllowed) {
+            CallMonitorService.stop(context.applicationContext)
+            return true
+        }
+
+        requestPostNotificationsIfNeeded()
+        if (saveRes.accountChanged || !CallMonitorService.isRunning()) {
+            CallMonitorService.restartForAccountSwitch(context.applicationContext)
+        } else {
+            CallMonitorService.start(context.applicationContext)
+        }
+        return true
+    }
+
+    @JavascriptInterface
+    fun startCallMonitor(baseUrl: String, token: String): Boolean {
+        if (!isTrusted()) return false
+        return syncAccountSession(
+            baseUrl = baseUrl,
+            token = token,
+            email = LivePrefsStore.getAccountEmail(context),
+            name = LivePrefsStore.getAccountName(context),
+            crmAllowed = true,
+        )
+    }
+
+    @JavascriptInterface
+    fun stopCallMonitor() {
+        if (!isTrusted()) return
+        LivePrefsStore.clearCredentials(context)
+        LiveNotifications.cancelUserAlerts(context)
+        CallMonitorService.stop(context.applicationContext)
+    }
+
+    @JavascriptInterface
+    fun setActiveChatScope(scope: String) {
+        if (!isTrusted()) return
+        LiveNotifications.activeChatScope = scope.take(120)
+    }
+
+    private fun requestPostNotificationsIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -221,15 +281,6 @@ private class EmperorJsBridge(
                 }
             }
         }
-        CallMonitorService.start(context.applicationContext)
-        return true
-    }
-
-    @JavascriptInterface
-    fun stopCallMonitor() {
-        if (!isTrusted()) return
-        LivePrefsStore.clearCredentials(context)
-        CallMonitorService.stop(context.applicationContext)
     }
 
     @JavascriptInterface
@@ -503,9 +554,11 @@ fun EmperorWebView(
     LaunchedEffect(pendingLiveAction, pageReady, webViewRef) {
         val act = pendingLiveAction ?: return@LaunchedEffect
         val wv = webViewRef ?: return@LaunchedEffect
-        if (pageReady && (act == "chat" || act == "unreported")) {
+        val allowed = act == "chat" || act == "unreported" || act.startsWith("chat:dm:") || act.startsWith("chat:ch:")
+        if (pageReady && allowed) {
+            val quoted = JSONObject.quote(act)
             wv.post {
-                wv.evaluateJavascript("window.__openLiveProfile && window.__openLiveProfile('$act')", null)
+                wv.evaluateJavascript("window.__openLiveProfile && window.__openLiveProfile($quoted)", null)
             }
             onConsumeLiveAction()
         }

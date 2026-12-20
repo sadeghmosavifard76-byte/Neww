@@ -266,7 +266,7 @@ export function renderPhoneLookupResults(resultsEl, rawValue, allProfiles, ctx, 
         <div class="caller-card-head">
           <div>
             <strong>مشتری جدید در سامانه</strong>
-            <div class="small muted">شماره <span class="ltr mono">${esc(disp)}</span> هنوز در Ecrm ثبت نشده است.</div>
+            <div class="small muted">شماره <span class="ltr mono">${esc(disp)}</span> هنوز در امپراطور پنل ثبت نشده است.</div>
           </div>
           ${
             canCreateOrder || canCreateCall

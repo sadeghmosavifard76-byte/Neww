@@ -42,8 +42,8 @@ export function requireLogin() {
     gate.className = 'login-gate';
     gate.innerHTML = `
       <form class="login-gate-card" id="gate-form" autocomplete="on">
-        <img src="./assets/emperor-logo.webp" srcset="./assets/emperor-logo-192.webp 192w, ./assets/emperor-logo-512.webp 512w" sizes="84px" alt="لوگوی امپراطور چرم" class="auth-brand-logo login-gate-logo" width="84" height="84" decoding="async" />
-        <h2>امپراطور چرم</h2>
+        <img src="./assets/emperor-logo.webp" srcset="./assets/emperor-logo-192.webp 192w, ./assets/emperor-logo-512.webp 512w" sizes="84px" alt="لوگوی امپراطور پنل" class="auth-brand-logo login-gate-logo" width="84" height="84" decoding="async" />
+        <h2>امپراطور پنل</h2>
         <p>برای ورود، ایمیل و رمز را بنویسید.</p>
         <input id="gate-email" type="email" class="input ltr" placeholder="ایمیل" autocomplete="username" required />
         <input id="gate-pass" type="password" class="input ltr" placeholder="رمز" autocomplete="current-password" required />

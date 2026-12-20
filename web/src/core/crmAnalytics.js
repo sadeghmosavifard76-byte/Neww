@@ -464,14 +464,18 @@ function formatDurationSec(sec) {
  */
 export function buildStackedCallSvg(buckets, { chartKind = 'hourly', includeUnknown = null } = {}) {
   const items = includeUnknown && includeUnknown.total > 0 ? [...buckets, includeUnknown] : [...buckets];
+  const isFit = chartKind === 'weekday';
   const maxVal = Math.max(1, ...items.map((b) => b.total));
-  const barW = chartKind === 'hourly' ? 20 : 52;
-  const gap = chartKind === 'hourly' ? 6 : 16;
-  const padX = 16;
+  const barW = chartKind === 'hourly' ? 20 : 34;
+  const gap = chartKind === 'hourly' ? 6 : 10;
+  const padX = isFit ? 10 : 16;
   const topPad = 18;
   const plotH = 128;
   const bottomPad = 28;
-  const width = Math.max(320, padX * 2 + items.length * (barW + gap));
+  const width = Math.max(
+    isFit ? 310 : 320,
+    padX * 2 + items.length * barW + Math.max(0, items.length - 1) * gap
+  );
   const height = topPad + plotH + bottomPad;
 
   const barsSvg = items
@@ -495,14 +499,14 @@ export function buildStackedCallSvg(buckets, { chartKind = 'hourly', includeUnkn
           ${hMiss > 0 ? `<rect class="svg-bar-miss" x="${x}" y="${yMiss}" width="${barW}" height="${hMiss}" rx="2"></rect>` : ''}
           ${hOut > 0 ? `<rect class="svg-bar-out" x="${x}" y="${yOut}" width="${barW}" height="${hOut}" rx="2"></rect>` : ''}
           ${b.total > 0 ? `<text class="svg-val-text" x="${x + barW / 2}" y="${Math.max(12, totalY - 4)}" text-anchor="middle">${faNumber(b.total)}</text>` : ''}
-          <text class="svg-axis-text" x="${x + barW / 2}" y="${baseY + 16}" text-anchor="middle">${esc(b.label)}</text>
+          <text class="svg-axis-text${isFit ? ' svg-axis-text-sm' : ''}" x="${x + barW / 2}" y="${baseY + 16}" text-anchor="middle">${esc(b.label)}</text>
         </g>`;
     })
     .join('');
 
   return `
-    <div class="svg-chart-scroll">
-      <svg class="svg-call-chart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="نمودار توزیع تماس‌ها">
+    <div class="svg-chart-scroll${isFit ? ' is-fit' : ''}">
+      <svg class="svg-call-chart${isFit ? ' svg-call-chart-fit' : ''}" viewBox="0 0 ${width} ${height}" ${isFit ? 'width="100%"' : `width="${width}" height="${height}"`} role="img" aria-label="نمودار توزیع تماس‌ها">
         <line class="svg-axis-line" x1="${padX}" y1="${topPad + plotH}" x2="${width - padX}" y2="${topPad + plotH}"></line>
         ${barsSvg}
       </svg>
@@ -725,7 +729,32 @@ export function renderCallAnalyticsDashboardHtml({
       </div>
       ${
         missedReport.rows.length
-          ? `<div class="table-wrap">
+          ? `<div class="ca-missed-cards">
+              ${missedReport.rows
+                .slice(0, 60)
+                .map(
+                  (r) => `
+                <article class="ca-missed-card">
+                  <div class="ca-mc-head">
+                    <div class="ca-mc-who">
+                      <strong>${esc(r.customerName)}</strong>
+                      <span class="small muted ltr mono">${esc(r.displayPhone)}</span>
+                    </div>
+                    <span class="pill ${r.missedCountForPhone > 1 ? 'pill-bad' : 'pill-warn'}">${faNumber(r.missedCountForPhone)} بار</span>
+                  </div>
+                  <div class="ca-mc-meta small">
+                    <span>${displayJalali(r.date)} ${r.time ? `<span class="ltr">${esc(r.time)}</span>` : '<span class="muted">نامشخص</span>'}</span>
+                    ${r.calledBack ? '<span class="pill pill-ok">✓ تماس مجدد شد</span>' : '<span class="pill pill-bad">نیازمند تماس مجدد</span>'}
+                  </div>
+                  <div class="ca-mc-acts">
+                    <button type="button" class="btn btn-sm btn-gold" data-ca-callback="${esc(r.displayPhone)}" data-ca-cbname="${esc(r.customerName)}">✍️ ثبت تماس مجدد</button>
+                    ${r.phone ? `<button type="button" class="btn btn-sm" data-open-profile="${esc(r.phone)}">پروفایل</button>` : ''}
+                  </div>
+                </article>`
+                )
+                .join('')}
+            </div>
+            <div class="table-wrap ca-missed-table">
               <table class="data-table">
                 <thead>
                   <tr><th>مشتری / شماره</th><th>تاریخ و ساعت</th><th>دفعات بی‌پاسخ</th><th>وضعیت تماس مجدد</th><th>عملیات</th></tr>

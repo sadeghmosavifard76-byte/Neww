@@ -125,9 +125,9 @@ export function openInviteAcceptPage({ token, store, sessionStore, showToast }) 
     gate.className = 'login-gate invite-shell';
     gate.innerHTML = `
       <form class="login-gate-card invite-card" id="invite-accept-form" autocomplete="off">
-        <img src="./assets/emperor-logo.webp" srcset="./assets/emperor-logo-192.webp 192w, ./assets/emperor-logo-512.webp 512w" sizes="84px" alt="لوگوی امپراطور چرم" class="auth-brand-logo login-gate-logo" width="84" height="84" decoding="async" />
+        <img src="./assets/emperor-logo.webp" srcset="./assets/emperor-logo-192.webp 192w, ./assets/emperor-logo-512.webp 512w" sizes="84px" alt="لوگوی امپراطور پنل" class="auth-brand-logo login-gate-logo" width="84" height="84" decoding="async" />
         <h2>تنظیم رمز و فعال‌سازی حساب</h2>
-        <p class="small muted">یک رمز عبور مطمئن برای حساب کاری خود در امپراطور چرم انتخاب کنید.</p>
+        <p class="small muted">یک رمز عبور مطمئن برای حساب کاری خود در امپراطور پنل انتخاب کنید.</p>
 
         <div class="field">
           <label for="inv-pw">رمز عبور جدید *</label>

@@ -39,6 +39,7 @@ import {
   PRE_CLEANUP_SNAPSHOT_KEY,
 } from '../core/dataHygiene.js';
 import { renderUnifiedSettingsHeaderHtml, bindUnifiedSettingsHeaderEvents } from './settingsHub.js';
+import { fetchProductPhotoStats } from '../services/productPhotosApi.js';
 
 let pendingMigrationPreview = null;
 let pendingMigrationFileName = '';
@@ -51,6 +52,8 @@ let hygienePreview = null;
 let lastHygieneReport = null;
 let hygieneBusy = false;
 let serverBackupsMeta = null;
+let productPhotosStats = null;
+let productPhotosStatsLoaded = false;
 
 const openDataCards = new Set(['status', 'sync']);
 let pendingScrollCard = '';
@@ -225,6 +228,20 @@ export async function renderDataBackupView(root, ctx) {
   const snapshots = await ctx.store.listSnapshots();
   const isAuthed = sessionStore.isAuthenticated();
   const sessUser = sessionStore.getUser();
+  if (isAuthed && sessUser?.role === 'admin' && !productPhotosStatsLoaded) {
+    productPhotosStatsLoaded = true;
+    fetchProductPhotoStats(ctx.store).then((st) => {
+      if (st) {
+        productPhotosStats = st;
+        if (root?.isConnected) {
+          const box = root.querySelector('#db-prod-photos-stats');
+          if (box) {
+            box.textContent = `عکس محصولات روی سرور: ${faNumber(st.photosCount)} عکس در ${faNumber(st.productsCount)} محصول · حجم کل: ${formatFileSizeFa(st.totalBytes)} (نسخه‌های نمایشی فشرده: ${formatFileSizeFa(st.displayVariantBytes)})`;
+          }
+        }
+      }
+    }).catch(() => {});
+  }
   const userEmail = sessUser?.email || '';
   const isAdmin = isAuthed
     ? sessUser?.role === 'admin'
@@ -449,7 +466,14 @@ export async function renderDataBackupView(root, ctx) {
                           }
                         </div>`
                      : ''
-                 }`
+                 }
+                 <div class="small muted mt-2" id="db-prod-photos-stats">
+                   ${
+                     productPhotosStats
+                       ? `عکس محصولات روی سرور: ${faNumber(productPhotosStats.photosCount)} عکس در ${faNumber(productPhotosStats.productsCount)} محصول · حجم کل: ${esc(formatFileSizeFa(productPhotosStats.totalBytes))} (نسخه‌های نمایشی فشرده: ${esc(formatFileSizeFa(productPhotosStats.displayVariantBytes))})`
+                       : 'عکس محصولات خارج از فایل JSON و در مسیر اختصاصی سرور (DATA_DIR/product_photos) نگهداری می‌شوند.'
+                   }
+                 </div>`
               : ''
           }
         </div>

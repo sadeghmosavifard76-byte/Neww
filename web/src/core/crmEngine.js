@@ -18,9 +18,10 @@ import {
   formatToman,
   normalizePersian,
   toJalaliISO,
+  jalaliToGregorian,
 } from './jalali.js';
 import { downloadBlob } from '../services/importExport.js';
-import { calculateCustomerTier } from './tiers.js';
+import { calculateCustomerTier, getTierRank } from './tiers.js';
 import { APP_CONFIG } from '../../config/app.config.js';
 import { calculateOrderPaymentStatus } from './paymentStatus.js';
 
@@ -2453,6 +2454,7 @@ export function buildDailyCallQueue(profiles) {
           name: p.name,
           reason: diff === 0 ? `یادآوری امروز: ${r.text}` : `عقب‌افتاده (${faNumber(diff)} روز): ${r.text}`,
           suggestedTopic: 'پیگیری سفارش و ارسال',
+          sortMs: jalaliDateTimeToTimestamp(r.date, r.time || ''),
           profile: p,
         });
       }
@@ -2475,6 +2477,7 @@ export function buildDailyCallQueue(profiles) {
         name: p.name,
         reason: `سفارش #${formatCodeFa(oldUnshipped.stableCode)} بیش از ۷ روز ارسال‌نشده و بدون یادداشت`,
         suggestedTopic: 'پیگیری سفارش و ارسال',
+        sortMs: jalaliDateTimeToTimestamp(oldUnshipped.date, oldUnshipped.time || ''),
         profile: p,
       });
     }
@@ -2523,6 +2526,7 @@ export function buildDailyCallQueue(profiles) {
           name: p.name,
           reason: `ارسال سفارش #${formatCodeFa(recentShipped.stableCode)} (${recentShipped.product}) بدون تماس نظرسنجی`,
           suggestedTopic: 'پیگیری پس از خرید',
+          sortMs: jalaliDateTimeToTimestamp(recentShipped.date, recentShipped.time || ''),
           profile: p,
         });
       }
@@ -2550,6 +2554,7 @@ export function buildDailyCallQueue(profiles) {
         name: p.name,
         reason: `تماس قبلی در ${formatJalaliDateTimeFa(lastCall.date)} بی‌پاسخ مانده است`,
         suggestedTopic: lastCall.topic || 'پیگیری سفارش و ارسال',
+        sortMs: Number(lastCall.ts) || jalaliDateTimeToTimestamp(lastCall.date, lastCall.time || ''),
         profile: p,
       });
     }
@@ -2572,6 +2577,7 @@ export function buildDailyCallQueue(profiles) {
           name: p.name,
           reason: `تماس ورودی بی‌پاسخ خط (${formatJalaliDateTimeFa(latestMissedPbx.date, latestMissedPbx.time || '')})${latestMissedPbx.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
           suggestedTopic: 'سوال درباره محصول',
+          sortMs: Number(latestMissedPbx.ts) || jalaliDateTimeToTimestamp(latestMissedPbx.date, latestMissedPbx.time || ''),
           profile: p,
         });
       }
@@ -2596,6 +2602,7 @@ export function buildDailyCallQueue(profiles) {
       name: p.name,
       reason: `ورودی از طریق تلفنچی (${formatJalaliDateTimeFa(lastTf.date, lastTf.time || '')})`,
       suggestedTopic: 'پیگیری تماس ورودی',
+      sortMs: Number(lastTf.ts) || jalaliDateTimeToTimestamp(lastTf.date, lastTf.time || ''),
       profile: p,
     });
   }
@@ -2633,6 +2640,7 @@ export function buildDailyCallQueue(profiles) {
         name: 'شماره ناشناس',
         reason: `تماس ورودی بی‌پاسخ از شماره‌ی ثبت‌نشده (${formatJalaliDateTimeFa(lastMissed.date, lastMissed.time || '')})${lastMissed.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
         suggestedTopic: 'سوال درباره محصول',
+        sortMs: Number(lastMissed.ts) || jalaliDateTimeToTimestamp(lastMissed.date, lastMissed.time || ''),
         profile: null,
       });
     }
@@ -2754,6 +2762,316 @@ const UNIFIED_REASON_META = Object.freeze({
   lead: { key: 'lead', bucket: 'lead', label: '🎯 سرنخ', tone: 'gold', priority: 13, isTodayTask: false },
 });
 
+const TODAY_REASONS_STORAGE_KEY = 'emperor_today_reasons_v1';
+export const TODAY_REASON_OPTIONS = Object.freeze(
+  Object.values(UNIFIED_REASON_META).map((m) => ({
+    key: m.key,
+    label: m.label,
+    defaultEnabled: Boolean(m.isTodayTask),
+  }))
+);
+export const DEFAULT_TODAY_REASON_KEYS = Object.freeze(
+  TODAY_REASON_OPTIONS.filter((o) => o.defaultEnabled).map((o) => o.key)
+);
+const VALID_TODAY_REASON_SET = new Set(TODAY_REASON_OPTIONS.map((o) => o.key));
+
+export function getTodayReasonSettings() {
+  try {
+    const raw = globalThis.localStorage?.getItem(TODAY_REASONS_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_TODAY_REASON_KEYS];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...DEFAULT_TODAY_REASON_KEYS];
+    return parsed.filter((k) => VALID_TODAY_REASON_SET.has(k));
+  } catch {
+    return [...DEFAULT_TODAY_REASON_KEYS];
+  }
+}
+
+export function saveTodayReasonSettings(keys) {
+  const clean = Array.from(new Set((Array.isArray(keys) ? keys : []).filter((k) => VALID_TODAY_REASON_SET.has(k))));
+  try {
+    globalThis.localStorage?.setItem(TODAY_REASONS_STORAGE_KEY, JSON.stringify(clean));
+  } catch { /* ignore */ }
+  return clean;
+}
+
+export function resetTodayReasonSettings() {
+  try {
+    globalThis.localStorage?.removeItem(TODAY_REASONS_STORAGE_KEY);
+  } catch { /* ignore */ }
+  return [...DEFAULT_TODAY_REASON_KEYS];
+}
+
+export const CALL_ORDER_SORT_OPTIONS = Object.freeze([
+  Object.freeze({ key: 'oldest', label: 'قدیمی‌ترین اول' }),
+  Object.freeze({ key: 'newest', label: 'جدیدترین اول' }),
+  Object.freeze({ key: 'tier', label: 'سطح مشتری (VIP اول)' }),
+  Object.freeze({ key: 'spent', label: 'بیشترین خرید اول' }),
+  Object.freeze({ key: 'name', label: 'نام الفبایی' }),
+]);
+
+export const CALL_ORDER_TIEBREAK_OPTIONS = Object.freeze([
+  Object.freeze({ key: 'tier', label: 'سطح مشتری' }),
+  Object.freeze({ key: 'spent', label: 'جمع خرید' }),
+  Object.freeze({ key: 'oldest', label: 'قدیمی‌ترین' }),
+]);
+
+export const CALL_ORDER_CATEGORIES = Object.freeze([
+  Object.freeze({ key: 'promise_overdue', label: 'وعده موعدرسیده', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'unanswered_msg', label: 'پیام بی‌جواب', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'promise_today', label: 'وعده امروز', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'reminder', label: 'یادآوری امروز', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'pbx_missed', label: 'تماس بی‌پاسخ (ورودی)', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'retry', label: 'تلاش مجدد (جواب نداده)', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'birthday', label: 'تولد', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'unshipped', label: 'ارسال‌نشده دیرکرده', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'balance_due', label: 'بیعانه / مانده', defaultSort: 'spent', defaultEnabled: true }),
+  Object.freeze({ key: 'post_purchase', label: 'پس از خرید', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'feedback', label: 'پیشنهاد و انتقاد', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'churn', label: 'ریزش', defaultSort: 'spent', defaultEnabled: true }),
+  Object.freeze({ key: 'lapsed', label: 'مشتری قدیمی', defaultSort: 'spent', defaultEnabled: true }),
+  Object.freeze({ key: 'lead', label: 'سرنخ', defaultSort: 'oldest', defaultEnabled: true }),
+]);
+
+const VALID_CALL_ORDER_SORTS = new Set(CALL_ORDER_SORT_OPTIONS.map((o) => o.key));
+const VALID_CALL_ORDER_TIEBREAKS = new Set(CALL_ORDER_TIEBREAK_OPTIONS.map((o) => o.key));
+const CALL_ORDER_CAT_MAP = new Map(CALL_ORDER_CATEGORIES.map((c) => [c.key, c]));
+
+export const DEFAULT_CALL_ORDER_CONFIG = Object.freeze({
+  version: 1,
+  categories: Object.freeze(
+    CALL_ORDER_CATEGORIES.map((c) =>
+      Object.freeze({ key: c.key, enabled: c.defaultEnabled, sort: c.defaultSort })
+    )
+  ),
+  tieBreak: Object.freeze(['tier', 'spent', 'oldest']),
+});
+
+export function cloneDefaultCallOrderConfig() {
+  return {
+    version: 1,
+    categories: DEFAULT_CALL_ORDER_CONFIG.categories.map((c) => ({ ...c })),
+    tieBreak: [...DEFAULT_CALL_ORDER_CONFIG.tieBreak],
+  };
+}
+
+/**
+ * تبدیل تاریخ و ساعت شمسی (مثل 1405/09/29 و 10:04) به timestamp میلی‌ثانیه.
+ * مقدار خالی یا نامعتبر -> 0 (تا در مرتب‌سازی به انتهای دسته برود).
+ */
+export function jalaliDateTimeToTimestamp(dateStr, timeStr = '') {
+  const rd = toLatinDigits(String(dateStr ?? '')).trim().replace(/-/g, '/');
+  const dm = rd.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+  if (!dm) return 0;
+  const jy = Number(dm[1]);
+  const jm = Number(dm[2]);
+  const jd = Number(dm[3]);
+  if (!jy || jm < 1 || jm > 12 || jd < 1 || jd > 31) return 0;
+  const [gy, gm, gd] = jalaliToGregorian(jy, jm, jd);
+  const tm = toLatinDigits(String(timeStr ?? '')).trim().match(/^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/);
+  const hh = tm ? Math.min(23, Math.max(0, Number(tm[1]))) : 0;
+  const mm = tm ? Math.min(59, Math.max(0, Number(tm[2]))) : 0;
+  const ss = tm && tm[3] !== undefined ? Math.min(59, Math.max(0, Number(tm[3]))) : 0;
+  const dt = new Date(gy, gm - 1, gd, hh, mm, ss, 0);
+  const ms = dt.getTime();
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+export function sanitizeCallOrderConfig(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return cloneDefaultCallOrderConfig();
+  }
+  const seen = new Set();
+  const categories = [];
+  if (Array.isArray(raw.categories)) {
+    for (let i = 0; i < raw.categories.length; i += 1) {
+      const item = raw.categories[i];
+      if (!item || typeof item !== 'object') continue;
+      const key = String(item.key || '');
+      const meta = CALL_ORDER_CAT_MAP.get(key);
+      if (!meta || seen.has(key)) continue;
+      seen.add(key);
+      categories.push({
+        key,
+        enabled: typeof item.enabled === 'boolean' ? item.enabled : meta.defaultEnabled,
+        sort: VALID_CALL_ORDER_SORTS.has(item.sort) ? item.sort : meta.defaultSort,
+      });
+    }
+  }
+  for (let i = 0; i < CALL_ORDER_CATEGORIES.length; i += 1) {
+    const meta = CALL_ORDER_CATEGORIES[i];
+    if (!seen.has(meta.key)) {
+      categories.push({
+        key: meta.key,
+        enabled: meta.defaultEnabled,
+        sort: meta.defaultSort,
+      });
+    }
+  }
+  const tieSeen = new Set();
+  const tieBreak = [];
+  if (Array.isArray(raw.tieBreak)) {
+    for (let i = 0; i < raw.tieBreak.length; i += 1) {
+      const k = String(raw.tieBreak[i] || '');
+      if (!VALID_CALL_ORDER_TIEBREAKS.has(k) || tieSeen.has(k)) continue;
+      tieSeen.add(k);
+      tieBreak.push(k);
+    }
+  }
+  for (let i = 0; i < DEFAULT_CALL_ORDER_CONFIG.tieBreak.length; i += 1) {
+    const k = DEFAULT_CALL_ORDER_CONFIG.tieBreak[i];
+    if (!tieSeen.has(k)) tieBreak.push(k);
+  }
+  return { version: 1, categories, tieBreak };
+}
+
+export function getEffectiveCallOrderConfig(appState = {}) {
+  return sanitizeCallOrderConfig(appState?.settings?.callOrder);
+}
+
+export function describeCallOrderSummary(config) {
+  const cfg = sanitizeCallOrderConfig(config);
+  const enabled = cfg.categories.filter((c) => c.enabled);
+  if (!enabled.length) return 'همه‌ی دسته‌ها در فهرست فرعی «بقیه» قرار گرفته‌اند.';
+  const topNames = enabled.slice(0, 4).map((c) => {
+    const label = CALL_ORDER_CAT_MAP.get(c.key)?.label || c.key;
+    return label.replace(' (ورودی)', '').replace(' امروز', '');
+  });
+  const firstSort = enabled[0]?.sort || 'oldest';
+  const sortHint =
+    firstSort === 'oldest'
+      ? 'قدیمی‌تر اول'
+      : firstSort === 'newest'
+        ? 'جدیدتر اول'
+        : firstSort === 'tier'
+          ? 'VIP اول'
+          : firstSort === 'spent'
+            ? 'بیشترین خرید'
+            : 'الفبایی';
+  return `به ترتیب: ${topNames.join(' ← ')}${enabled.length > 4 ? ' ← …' : ''} (${sortHint})`;
+}
+
+export function getQueueItemTierRank(profileOrItem) {
+  const p = profileOrItem?.profile || profileOrItem;
+  if (!p) return -1;
+  const rawRank = p?.tierInfo?.rank ?? p?.tierInfo?.level;
+  if (typeof rawRank === 'number' && Number.isFinite(rawRank)) return rawRank;
+  const id = p?.tierInfo?.id || p?.tierInfo?.key || p?.tierInfo?.label || p?.tier || '';
+  if (!id) return -1;
+  return getTierRank(id);
+}
+
+function compareTimestamps(aMs, bMs, direction = 'oldest') {
+  const aValid = Number(aMs) > 0;
+  const bValid = Number(bMs) > 0;
+  if (aValid !== bValid) return aValid ? -1 : 1; // مقدار خالی همیشه انتهای دسته
+  if (!aValid && !bValid) return 0;
+  return direction === 'newest' ? Number(bMs) - Number(aMs) : Number(aMs) - Number(bMs);
+}
+
+function compareBySortMode(mode, a, b) {
+  if (mode === 'oldest') return compareTimestamps(a.orderSortMs, b.orderSortMs, 'oldest');
+  if (mode === 'newest') return compareTimestamps(a.orderSortMs, b.orderSortMs, 'newest');
+  if (mode === 'tier') return getQueueItemTierRank(b) - getQueueItemTierRank(a);
+  if (mode === 'spent') return (Number(b.netSales) || 0) - (Number(a.netSales) || 0);
+  if (mode === 'name') return String(a.name || '').localeCompare(String(b.name || ''), 'fa');
+  return 0;
+}
+
+function resolveCanonicalOrderKey(reasonKey) {
+  if (reasonKey === 'telefonchy_in') return 'pbx_missed';
+  return CALL_ORDER_CAT_MAP.has(reasonKey) ? reasonKey : reasonKey;
+}
+
+function buildCallOrderMaps(config) {
+  const cfg = sanitizeCallOrderConfig(config);
+  const rankMap = new Map();
+  const enabledMap = new Map();
+  const sortMap = new Map();
+  for (let i = 0; i < cfg.categories.length; i += 1) {
+    const c = cfg.categories[i];
+    rankMap.set(c.key, i);
+    enabledMap.set(c.key, Boolean(c.enabled));
+    sortMap.set(c.key, c.sort);
+  }
+  return { cfg, rankMap, enabledMap, sortMap };
+}
+
+function annotateItemForCallOrder(item, { rankMap, enabledMap }) {
+  const reasons = Array.isArray(item.reasons) ? item.reasons : [];
+  let bestEnabled = null;
+  let bestEnabledRank = Infinity;
+  let bestAny = null;
+  let bestAnyRank = Infinity;
+
+  for (let i = 0; i < reasons.length; i += 1) {
+    const r = reasons[i];
+    const key = resolveCanonicalOrderKey(r.key);
+    const rank = rankMap.has(key) ? rankMap.get(key) : 900;
+    const isEnabled = enabledMap.has(key) ? enabledMap.get(key) : true;
+    const rMs = Number(r.sortMs) > 0 ? Number(r.sortMs) : 0;
+
+    if (
+      !bestAny ||
+      rank < bestAnyRank ||
+      (rank === bestAnyRank && compareTimestamps(rMs, Number(bestAny.sortMs) || 0, 'oldest') < 0)
+    ) {
+      bestAny = r;
+      bestAnyRank = rank;
+    }
+    if (isEnabled) {
+      if (
+        !bestEnabled ||
+        rank < bestEnabledRank ||
+        (rank === bestEnabledRank && compareTimestamps(rMs, Number(bestEnabled.sortMs) || 0, 'oldest') < 0)
+      ) {
+        bestEnabled = r;
+        bestEnabledRank = rank;
+      }
+    }
+  }
+
+  const chosen = bestEnabled || bestAny || item.primaryReason || null;
+  const chosenKey = chosen ? resolveCanonicalOrderKey(chosen.key) : '';
+  const chosenRank = bestEnabled ? bestEnabledRank : 1000 + (bestAnyRank < Infinity ? bestAnyRank : 900);
+  const chosenSortMs = Number(chosen?.sortMs) > 0 ? Number(chosen.sortMs) : 0;
+  return {
+    ...item,
+    orderCategoryKey: chosenKey,
+    orderRank: chosenRank,
+    orderSortMs: chosenSortMs,
+    orderDisabled: !bestEnabled && reasons.length > 0,
+  };
+}
+
+export function compareQueueItemsByCallOrder(a, b, config) {
+  const { cfg, sortMap } = buildCallOrderMaps(config);
+  const aDis = Boolean(a.orderDisabled);
+  const bDis = Boolean(b.orderDisabled);
+  if (aDis !== bDis) return aDis ? 1 : -1;
+  if (a.orderRank !== b.orderRank) return a.orderRank - b.orderRank;
+
+  const innerSort = sortMap.get(a.orderCategoryKey) || 'oldest';
+  const innerCmp = compareBySortMode(innerSort, a, b);
+  if (innerCmp !== 0) return innerCmp;
+
+  for (let i = 0; i < cfg.tieBreak.length; i += 1) {
+    const tbCmp = compareBySortMode(cfg.tieBreak[i], a, b);
+    if (tbCmp !== 0) return tbCmp;
+  }
+
+  const nameCmp = String(a.name || '').localeCompare(String(b.name || ''), 'fa');
+  if (nameCmp !== 0) return nameCmp;
+  return String(a.phone || '').localeCompare(String(b.phone || ''));
+}
+
+export function sortQueueItemsByCallOrder(items = [], config) {
+  const maps = buildCallOrderMaps(config);
+  const annotated = (Array.isArray(items) ? items : []).map((it) => annotateItemForCallOrder(it, maps));
+  annotated.sort((a, b) => compareQueueItemsByCallOrder(a, b, maps.cfg));
+  return annotated;
+}
+
 /**
  * صف یکپارچه‌ی «مشتری و تماس» (هر شماره حداکثر یک ردیف)
  * ترکیب وعده‌های باز، پیام‌های بی‌جواب پشتیبانی، یادآوری‌ها، تماس بی‌پاسخ تلفنچی،
@@ -2763,6 +3081,11 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
   const crmData = opts.crmData || crmRepo.getData();
   const today = opts.todayIso || toJalaliISO();
   const nowMs = Number(opts.nowMs) > 0 ? Number(opts.nowMs) : Date.now();
+  const enabledTodaySet = new Set(
+    Array.isArray(opts.todayReasonKeys) ? opts.todayReasonKeys : getTodayReasonSettings()
+  );
+  const callOrder = sanitizeCallOrderConfig(opts.callOrder ?? appState?.settings?.callOrder);
+  const callOrderMaps = buildCallOrderMaps(callOrder);
   const handledMap = crmData?.dailyHandled?.[today] || {};
   const list = Array.isArray(profiles) ? profiles : [];
 
@@ -2792,8 +3115,9 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
     return entry;
   };
 
-  const addReason = (entry, typeKey, text, { isTodayTask = false, suggestedTopic = '', eventMs = 0, metaOverride = null } = {}) => {
+  const addReason = (entry, typeKey, text, { isTodayTask = false, suggestedTopic = '', eventMs = 0, sortMs = 0, metaOverride = null } = {}) => {
     const meta = metaOverride || UNIFIED_REASON_META[typeKey] || { key: typeKey, bucket: typeKey, label: typeKey, tone: 'info', priority: 20 };
+    const effectiveSortMs = Number(sortMs) > 0 ? Number(sortMs) : Number(eventMs) > 0 ? Number(eventMs) : 0;
     entry.reasons.push({
       key: meta.key,
       bucket: meta.bucket,
@@ -2802,10 +3126,11 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
       text,
       suggestedTopic: suggestedTopic || 'پیگیری سفارش و ارسال',
       priority: meta.priority,
+      sortMs: effectiveSortMs,
     });
     entry.reasonKeys.add(meta.key);
     entry.reasonKeys.add(meta.bucket);
-    if (isTodayTask || meta.isTodayTask) entry.hasTodayTask = true;
+    if (enabledTodaySet.has(meta.key)) entry.hasTodayTask = true;
     if (eventMs > entry.latestEventMs) entry.latestEventMs = eventMs;
     if (meta.priority < entry.priority) {
       entry.priority = meta.priority;
@@ -2852,6 +3177,7 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
           addReason(entry, 'pbx_missed', r.reason, {
             isTodayTask: String(r.reason || '').includes(today),
             suggestedTopic: r.suggestedTopic,
+            sortMs: Number(r.sortMs) || 0,
             metaOverride: { key: 'telefonchy_in', bucket: 'pbx_missed', label: '📞 ورودی از تلفنچی', tone: 'info', priority: 6 },
           });
         }
@@ -2873,6 +3199,7 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
       addReason(entry, bucketKey, r.reason, {
         isTodayTask: isBdayToday || isMissedToday || isRemToday || isUnshipped,
         suggestedTopic: r.suggestedTopic,
+        sortMs: Number(r.sortMs) || 0,
       });
     }
   }
@@ -2915,6 +3242,7 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
           isTodayTask: true,
           suggestedTopic: 'پیگیری سفارش و ارسال',
           eventMs: Number(pr.createdAt || 0),
+          sortMs: Number(pr.dueAt || pr.createdAt || 0),
         });
       }
     }
@@ -2998,12 +3326,13 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
     if (finalItem.hasOverduePromise) overduePromiseCount += 1;
   }
 
-  items.sort((a, b) => {
-    if (a.hasOverduePromise !== b.hasOverduePromise) return a.hasOverduePromise ? -1 : 1;
-    if (a.priority !== b.priority) return a.priority - b.priority;
-    if (a.hasTodayTask !== b.hasTodayTask) return a.hasTodayTask ? -1 : 1;
-    return (b.netSales || 0) - (a.netSales || 0);
-  });
+  let disabledCount = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    items[i] = annotateItemForCallOrder(items[i], callOrderMaps);
+    if (items[i].orderDisabled) disabledCount += 1;
+  }
+
+  items.sort((a, b) => compareQueueItemsByCallOrder(a, b, callOrder));
 
   return {
     items,
@@ -3011,6 +3340,8 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
     overduePromiseCount,
     bucketCounts,
     viaCounts,
+    callOrder,
+    disabledCount,
   };
 }
 

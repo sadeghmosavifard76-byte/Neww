@@ -9,20 +9,12 @@ const HTML_ESCAPE_MAP = Object.freeze({
   '/': '&#x2F;',
 });
 
-/**
- * ایمن‌سازی متن پیش از درج در قالب HTML
- * @param {unknown} value
- * @returns {string}
- */
+// ایمن‌سازی متن پیش از درج در قالب HTML
 export function esc(value) {
   return String(value ?? '').replace(/[&<>"'`/]/g, (ch) => HTML_ESCAPE_MAP[ch]);
 }
 
-/**
- * اعتبارسنجی آدرس اینترنتی برای جلوگیری از تزریق اسکریپت در href/src
- * @param {string} url
- * @returns {string}
- */
+// اعتبارسنجی آدرس اینترنتی در href/src
 export function safeUrl(url) {
   const raw = String(url ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim();
   if (!raw) return '#';
@@ -42,12 +34,7 @@ export function safeUrl(url) {
   return '#';
 }
 
-/**
- * اعتبارسنجی امن تصویر Base64 (فقط JPEG/PNG/WebP — مسدودسازی SVG و سایر پروتکل‌ها)
- * @param {unknown} url
- * @param {number} maxLen
- * @returns {string}
- */
+// اعتبارسنجی امن تصویر Base64 (بدون SVG)
 export function safeImageDataUrl(url, maxLen = 2_400_000) {
   if (typeof url !== 'string') return '';
   const trimmed = url.trim();
@@ -58,11 +45,7 @@ export function safeImageDataUrl(url, maxLen = 2_400_000) {
   return '';
 }
 
-/**
- * محافظت سلول‌های CSV/Excel در برابر Formula Injection (=, +, -, @, |)
- * @param {unknown} value
- * @returns {string}
- */
+// محافظت سلول‌های CSV در برابر Formula Injection
 export function sanitizeCsvCell(value) {
   let str = String(value ?? '')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
@@ -74,13 +57,7 @@ export function sanitizeCsvCell(value) {
   return `"${str.replace(/"/g, '""')}"`;
 }
 
-/**
- * تجزیه امن JSON با حذف کلیدهای خطرناک Prototype Pollution
- * @template T
- * @param {string} raw
- * @param {T} fallback
- * @returns {T}
- */
+// تجزیه امن JSON بدون Prototype Pollution
 export function safeJsonParse(raw, fallback) {
   if (typeof raw !== 'string' || !raw.length) return fallback;
   try {
@@ -103,12 +80,7 @@ export function safeJsonParse(raw, fallback) {
   }
 }
 
-/**
- * پاک‌سازی و کوتاه‌سازی ورودی متنی کاربر
- * @param {unknown} value
- * @param {number} maxLen
- * @returns {string}
- */
+// پاک‌سازی و کوتاه‌سازی ورودی متنی کاربر
 const CLEAN_TEXT_DIRTY_RE = /[\u0000-\u001F\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]| {2}/;
 
 export function cleanText(value, maxLen = 200) {
@@ -125,11 +97,7 @@ export function cleanText(value, maxLen = 200) {
     .slice(0, maxLen);
 }
 
-/**
- * محاسبه هش SHA-256 استاندارد برای بررسی تغییرات داده
- * @param {string} text
- * @returns {Promise<string>}
- */
+// هش SHA-256 برای بررسی تغییرات داده
 export async function sha256Hex(text) {
   if (globalThis.crypto?.subtle) {
     const data = new TextEncoder().encode(String(text));
@@ -147,11 +115,7 @@ export async function sha256Hex(text) {
   return h.toString(16).padStart(8, '0');
 }
 
-/**
- * تولید شناسه یکتای ایمن
- * @param {string} prefix
- * @returns {string}
- */
+// تولید شناسه یکتای ایمن
 export function uid(prefix = 'id') {
   if (globalThis.crypto?.randomUUID) {
     return `${prefix}_${crypto.randomUUID().slice(0, 12)}`;
@@ -244,6 +208,12 @@ export const PERMG = Object.freeze([
       { key: 'acc.close', label: 'بستن ماه حسابداری' },
       { key: 'acc.unlock', label: 'باز کردن ماه بسته‌شده (فقط سرپرست)' },
       { key: 'acc.audit', label: 'مشاهده لاگ ممیزی حسابداری' },
+      { key: 'payroll.view', label: 'مشاهده حقوق پرسنل' },
+      { key: 'payroll.manage', label: 'مدیریت پرونده و فیش حقوقی' },
+      { key: 'payroll.pay', label: 'پرداخت حقوق پرسنل' },
+      { key: 'commitments.view', label: 'مشاهده تعهدات و بدهی‌ها' },
+      { key: 'commitments.manage', label: 'ثبت و ویرایش تعهدات و قراردادها' },
+      { key: 'commitments.pay', label: 'ثبت پرداخت تعهدات' },
     ],
   },
 ]);
@@ -279,6 +249,8 @@ export const ROLE_PRESETS = Object.freeze({
       'accounting.view', 'accounting.edit',
       'acc.exp', 'acc.csv', 'acc.add', 'acc.miss', 'acc.set', 'acc.edit', 'acc.del',
       'acc.ledger', 'acc.close', 'acc.settle', 'acc.supplier', 'acc.cheque', 'acc.backup',
+      'payroll.view', 'payroll.manage', 'payroll.pay',
+      'commitments.view', 'commitments.manage', 'commitments.pay',
       // عمداً بدون acc.unlock و acc.audit طبق سیاست دسترسی
       'data.view',
       'tools.export',
@@ -334,6 +306,7 @@ const WRITE_PERMS = new Set([
   'o.import', 'o.manual', 'o.edit', 'o.flag', 'o.note', 'o.pay', 'o.img', 'o.lists', 'o.review',
   'o.importdel', 'o.listdel', 'p.smart', 'p.clear', 'p.barcode', 'p.confirm', 'p.addapp', 'w.pack',
   'accounting.edit', 'acc.add', 'acc.miss', 'acc.set', 'acc.edit', 'acc.del', 'acc.close', 'acc.unlock',
+  'payroll.manage', 'payroll.pay', 'commitments.manage', 'commitments.pay',
 ]);
 
 export function can(roleState, permission) {
@@ -447,3 +420,16 @@ class MemorySessionStore {
 }
 
 export const sessionStore = new MemorySessionStore();
+
+/** منبع واحد نام نمایشی کاربر: اول نام حساب واردشده، بعد ایمیل (هرگز برچسب نقش نشان داده نمی‌شود) */
+export function resolveUserDisplayName(state = null, sessUser = undefined) {
+  const u = sessUser === undefined ? sessionStore.getUser() : sessUser;
+  if (u && typeof u === 'object') {
+    const nm = cleanText(u.name || '', 60);
+    if (nm) return nm;
+    const em = cleanText(u.email || '', 120);
+    if (em) return em;
+    return 'کاربر';
+  }
+  return cleanText(state?.settings?.operatorName || '', 60) || 'کاربر';
+}

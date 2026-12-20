@@ -21,6 +21,18 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createAccountsStore } from './accounts.mjs';
 import { createAuditLogger } from './auditLog.mjs';
+import {
+  canSuperviseChats,
+  canViewStaffReport,
+  checkDmThreadAccess,
+  filterPrivateDmsForUser,
+  getDmMessagesForThread,
+  getChatCacheScopeToken,
+} from './chatSecurity.mjs';
+import { createChatAttachmentStore } from './chatAttachments.mjs';
+import { computeStaffManagementReport } from './staffAnalytics.mjs';
+import { createProductPhotoStore, canProductPhoto } from './productPhotos.mjs';
+import { createRateLimitStore } from './rateLimitStore.mjs';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
@@ -81,6 +93,7 @@ const BACKUP_CLEANUP_INTERVAL_MS = Math.max(60_000, Number(process.env.BACKUP_CL
 const STALE_TMP_MAX_AGE_MS = Math.max(60_000, Number(process.env.STALE_TMP_MAX_AGE_MS || 3600_000));
 const BACKUP_ENCRYPTION_KEY = (process.env.BACKUP_ENCRYPTION_KEY || '').trim();
 const STRICT_PASSWORD_EXIT = process.env.STRICT_PASSWORD_EXIT === '1';
+const STRICT_BACKUP_KEY_EXIT = process.env.STRICT_BACKUP_KEY_EXIT === '1';
 const SAFE_BACKUP_FILENAME_RE = /^(backup|auto)_[A-Za-z0-9_-]{4,80}\.json(?:\.enc)?$/;
 const SCRYPT_PARAMS = Object.freeze({ N: 16384, r: 8, p: 1 });
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -284,6 +297,12 @@ if (STRICT_PASSWORD_EXIT && !ADMIN_AUTH_READY) {
   );
   process.exit(1);
 }
+if (STRICT_BACKUP_KEY_EXIT && !BACKUP_ENCRYPTION_KEY) {
+  console.error(
+    'FATAL SECURITY ERROR: BACKUP_ENCRYPTION_KEY is empty while STRICT_BACKUP_KEY_EXIT=1. Refusing to start.'
+  );
+  process.exit(1);
+}
 
 // مرحله‌ی A: حساب‌های کاربری مستقل (علاوه بر چهار حساب محیطی). فایل‌ها در DATA_DIR/accounts
 const INVITE_TTL_SECONDS = Math.max(300, Number(process.env.INVITE_TTL_SECONDS || 86400));
@@ -294,6 +313,9 @@ const accounts = createAccountsStore({
   inviteTtlMs: INVITE_TTL_SECONDS * 1000,
 });
 const auditLog = createAuditLogger({ dataDir: DATA_DIR });
+const chatAttachments = createChatAttachmentStore({ dataDir: DATA_DIR });
+const productPhotos = createProductPhotoStore({ dataDir: DATA_DIR });
+const chatTypingMap = new Map(); // key: scopeId -> Map<userName, expiresAt>
 
 const SAFE_ACCOUNT_FILENAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const ACCOUNTS_DIR = path.resolve(DATA_DIR, 'accounts');
@@ -598,101 +620,35 @@ function clientIp(req) {
   return fromProxy && last ? last : peer;
 }
 
-// محدودیت تلاش ناموفق ورود (بر اساس IP + ایمیل + سقف کلی با قفل موقت ۱۵ دقیقه‌ای)
+// محدودیت تلاش ناموفق ورود و نرخ درخواست‌ها (ماندگار روی دیسک در DATA_DIR/security-rate-limits.json)
 const LOGIN_WINDOW_MS = Number(process.env.LOGIN_WINDOW_MS || 15 * 60_000);
 const LOGIN_MAX_PER_IP = Math.max(3, Number(process.env.LOGIN_MAX_PER_IP || 8));
 const LOGIN_MAX_PER_EMAIL = Math.max(3, Number(process.env.LOGIN_MAX_PER_EMAIL || 8));
 const LOGIN_MAX_TOTAL = Math.max(20, Number(process.env.LOGIN_MAX_TOTAL || 200));
-const loginFails = new Map();
-function recentFails(key) {
-  const list = (loginFails.get(key) || []).filter((ts) => Date.now() - ts < LOGIN_WINDOW_MS);
-  if (list.length) loginFails.set(key, list);
-  else loginFails.delete(key);
-  return list;
-}
-function loginBlocked(ip, email = '') {
-  if (recentFails(`ip:${ip}`).length >= LOGIN_MAX_PER_IP) return true;
-  if (email && recentFails(`email:${email}`).length >= LOGIN_MAX_PER_EMAIL) return true;
-  return recentFails('all').length >= LOGIN_MAX_TOTAL;
-}
-function loginRetryAfterSeconds(ip, email = '') {
-  const lists = [recentFails(`ip:${ip}`), recentFails('all')];
-  if (email) lists.push(recentFails(`email:${email}`));
-  let oldest = Date.now();
-  for (const list of lists) {
-    if (list.length && list[0] < oldest) oldest = list[0];
-  }
-  return Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (Date.now() - oldest)) / 1000));
-}
-function recordLoginFail(ip, email = '') {
-  const now = Date.now();
-  const keys = [`ip:${ip}`, 'all'];
-  if (email) keys.push(`email:${email}`);
-  for (const key of keys) loginFails.set(key, [...recentFails(key), now]);
-  if (loginFails.size > 5000) {
-    for (const [k, v] of loginFails.entries()) {
-      if (k !== 'all' && (!v.length || now - v[v.length - 1] >= LOGIN_WINDOW_MS)) loginFails.delete(k);
-    }
-    while (loginFails.size > 5000) {
-      const oldestKey = loginFails.keys().next().value;
-      if (!oldestKey || oldestKey === 'all') break;
-      loginFails.delete(oldestKey);
-    }
-  }
-}
-function clearLoginFails(ip, email = '') {
-  loginFails.delete(`ip:${ip}`);
-  if (email) loginFails.delete(`email:${email}`);
-}
-
-// سقف کلی فرم عمومی سفارش (حتی اگر آدرس‌ها عوض شوند)
 const LINK_GLOBAL_PER_HOUR = Number(process.env.LINK_GLOBAL_PER_HOUR || 60);
 const LINK_MAX_PENDING = 500;
 const LINK_MAX_TOTAL_BYTES = 60 * 1024 * 1024;
-let linkGlobal = [];
+const MAX_LOGIN_BACKOFF_MS = Math.max(0, Number(process.env.MAX_LOGIN_BACKOFF_MS || 2500));
 
-// Per-IP in-memory rate limiter for public link-order submissions
-const linkRateMap = new Map();
-function checkLinkRateLimit(req) {
-  const ip = clientIp(req);
-  const now = Date.now();
-  linkGlobal = linkGlobal.filter((ts) => now - ts < 3_600_000);
-  if (linkGlobal.length >= LINK_GLOBAL_PER_HOUR) return false;
-  const bucket = (linkRateMap.get(ip) || []).filter((ts) => now - ts < LINK_RATE_WINDOW_MS);
-  if (bucket.length >= LINK_RATE_MAX) {
-    linkRateMap.set(ip, bucket);
-    return false;
-  }
-  bucket.push(now);
-  linkGlobal.push(now);
-  linkRateMap.set(ip, bucket);
-  if (linkRateMap.size > 5000) {
-    for (const [k, v] of linkRateMap.entries()) {
-      if (!v.length || now - v[v.length - 1] > LINK_RATE_WINDOW_MS) linkRateMap.delete(k);
-    }
-  }
-  return true;
-}
-
-// Per-IP general API rate limiter
-const apiRateMap = new Map();
-function checkApiRateLimit(req) {
-  const ip = clientIp(req);
-  const now = Date.now();
-  const bucket = (apiRateMap.get(ip) || []).filter((ts) => now - ts < API_RATE_WINDOW_MS);
-  if (bucket.length >= API_RATE_MAX) {
-    apiRateMap.set(ip, bucket);
-    return false;
-  }
-  bucket.push(now);
-  apiRateMap.set(ip, bucket);
-  if (apiRateMap.size > 5000) {
-    for (const [k, v] of apiRateMap.entries()) {
-      if (!v.length || now - v[v.length - 1] > API_RATE_WINDOW_MS) apiRateMap.delete(k);
-    }
-  }
-  return true;
-}
+const rateLimits = createRateLimitStore({
+  dataDir: DATA_DIR,
+  loginWindowMs: LOGIN_WINDOW_MS,
+  loginMaxPerIp: LOGIN_MAX_PER_IP,
+  loginMaxPerEmail: LOGIN_MAX_PER_EMAIL,
+  loginMaxTotal: LOGIN_MAX_TOTAL,
+  linkRateWindowMs: LINK_RATE_WINDOW_MS,
+  linkRateMax: LINK_RATE_MAX,
+  linkGlobalPerHour: LINK_GLOBAL_PER_HOUR,
+  apiRateWindowMs: API_RATE_WINDOW_MS,
+  apiRateMax: API_RATE_MAX,
+  maxBackoffMs: MAX_LOGIN_BACKOFF_MS,
+});
+const loginBlocked = (ip, email = '') => rateLimits.loginBlocked(ip, email);
+const loginRetryAfterSeconds = (ip, email = '') => rateLimits.loginRetryAfterSeconds(ip, email);
+const recordLoginFail = (ip, email = '') => rateLimits.recordLoginFail(ip, email);
+const clearLoginFails = (ip, email = '') => rateLimits.clearLoginFails(ip, email);
+const checkLinkRateLimit = (req) => rateLimits.checkLinkRateLimit(clientIp(req));
+const checkApiRateLimit = (req) => rateLimits.checkApiRateLimit(clientIp(req));
 
 /**
  * ادغام ایمن بخش عمومی:
@@ -873,7 +829,7 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
     const mergedStaffPriv = { ...prevPrivate };
     if (canRole(user, 'teamChat', 'create')) {
       if (isPlainObject(cleanChat.teamChat)) {
-        mergedStaffPriv.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, cleanChat.teamChat, { forceSender: user.name });
+        mergedStaffPriv.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, cleanChat.teamChat, { forceSender: user.name, forceSenderId: user.uid || '' });
       }
       if (isPlainObject(cleanChat.supportChat)) {
         mergedStaffPriv.supportChat = mergeChatObjectAppendOnly(prevPrivate.supportChat, cleanChat.supportChat);
@@ -927,11 +883,13 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
 
   if (roleName === 'accountant') {
     if (isPlainObject(incomingPrivate.teamChat)) {
-      merged.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, incomingPrivate.teamChat, { forceSender: user.name });
+      merged.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, incomingPrivate.teamChat, { forceSender: user.name, forceSenderId: user.uid || '' });
     }
     if (isPlainObject(incomingPrivate.supportChat)) {
       merged.supportChat = mergeChatObjectAppendOnly(prevPrivate.supportChat, incomingPrivate.supportChat);
     }
+  } else if (roleName === 'admin' && isPlainObject(incomingPrivate.teamChat)) {
+    merged.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, incomingPrivate.teamChat, { forceSender: user.name, forceSenderId: user.uid || '' });
   } else if (isPlainObject(prevPrivate?.crmData) && isPlainObject(merged?.crmData)) {
     const prevPromises = Array.isArray(prevPrivate.crmData.promises) ? prevPrivate.crmData.promises : null;
     const nextPromises = Array.isArray(merged.crmData.promises) ? merged.crmData.promises : null;
@@ -1515,11 +1473,20 @@ function sendJson(req, res, status, payload, { cacheKey = '' } = {}) {
     'Cache-Control': 'no-store',
     'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
   };
-  const acceptsGzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  const acceptsBr = /\bbr\b/.test(acceptEnc);
+  const acceptsGzip = /\bgzip\b/.test(acceptEnc);
 
   if (cacheKey && status === 200) {
     const cached = syncResponseCache.get(cacheKey);
     if (cached) {
+      if (acceptsBr && cached.br) {
+        headers['Content-Encoding'] = 'br';
+        headers.Vary = 'Accept-Encoding';
+        res.writeHead(status, headers);
+        res.end(cached.br);
+        return;
+      }
       if (acceptsGzip && cached.gzip) {
         headers['Content-Encoding'] = 'gzip';
         headers.Vary = 'Accept-Encoding';
@@ -1527,7 +1494,7 @@ function sendJson(req, res, status, payload, { cacheKey = '' } = {}) {
         res.end(cached.gzip);
         return;
       }
-      if (!acceptsGzip || !cached.gzip) {
+      if ((!acceptsGzip || !cached.gzip) && (!acceptsBr || !cached.br)) {
         res.writeHead(status, headers);
         res.end(cached.raw);
         return;
@@ -1537,8 +1504,18 @@ function sendJson(req, res, status, payload, { cacheKey = '' } = {}) {
 
   const rawBuf = Buffer.from(JSON.stringify(payload), 'utf8');
   let gzipBuf = null;
-  if (rawBuf.length > 2048 && (acceptsGzip || cacheKey)) {
-    gzipBuf = zlib.gzipSync(rawBuf, { level: 1 });
+  let brBuf = null;
+  if (rawBuf.length > 2048) {
+    if (acceptsBr || cacheKey) {
+      try {
+        brBuf = zlib.brotliCompressSync(rawBuf, {
+          params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+        });
+      } catch { brBuf = null; }
+    }
+    if (acceptsGzip || cacheKey) {
+      gzipBuf = zlib.gzipSync(rawBuf, { level: 1 });
+    }
   }
 
   if (cacheKey && status === 200) {
@@ -1546,7 +1523,15 @@ function sendJson(req, res, status, payload, { cacheKey = '' } = {}) {
       const oldestKey = syncResponseCache.keys().next().value;
       if (oldestKey !== undefined) syncResponseCache.delete(oldestKey);
     }
-    syncResponseCache.set(cacheKey, { raw: rawBuf, gzip: gzipBuf });
+    syncResponseCache.set(cacheKey, { raw: rawBuf, gzip: gzipBuf, br: brBuf });
+  }
+
+  if (acceptsBr && brBuf) {
+    headers['Content-Encoding'] = 'br';
+    headers.Vary = 'Accept-Encoding';
+    res.writeHead(status, headers);
+    res.end(brBuf);
+    return;
   }
 
   if (acceptsGzip && gzipBuf) {
@@ -2046,16 +2031,16 @@ async function handleLiveApi(req, res, pathname) {
     const meName = String(user.name || '').trim();
     // پیش‌نمایش چت فقط برای کسی که دسترسی چت تیمی دارد
     const canSeeChat = user.role === 'admin' || canRole(user, 'teamChat', 'view');
+    const canSupChat = canSuperviseChats(user);
     const scopeEvents = (list) =>
       list
         .map((e) => {
           if (e.type !== 'chat') return e;
           if (!canSeeChat) return null;
           const ch = e.chat || {};
-          const meN = normalizePersonName(meName);
-          if (ch.from && normalizePersonName(ch.from) === meN) return null;
-          if (ch.dmTo && normalizePersonName(ch.dmTo) !== meN) return null;
-          return { ...e, chat: { id: ch.id, from: ch.from, channelId: ch.channelId, preview: ch.preview, toMe: Boolean(ch.dmTo) } };
+          if (ch.from && operatorMatches(ch.from, meName)) return null;
+          if (ch.dmTo && !operatorMatches(ch.dmTo, meName) && !canSupChat) return null;
+          return { ...e, chat: { id: ch.id, from: ch.from, channelId: ch.channelId, preview: ch.preview, toMe: Boolean(ch.dmTo && operatorMatches(ch.dmTo, meName)) } };
         })
         .filter((e) => e && (e.type === 'chat' || scopeCalls([e.call || {}]).length > 0));
     const reply = (items) => sendJson(req, res, 200, { seq: liveSeq, items: scopeEvents(items), active });
@@ -2131,7 +2116,7 @@ async function handleLiveApi(req, res, pathname) {
   if (pathname === '/api/v1/live/unreported' && req.method === 'GET') {
     const cutoff = Date.now() - LIVE_CALL_LOG_TTL_MS;
     const rows = liveCallLogRead().filter((r) => !r.reported && r.endedAt >= cutoff);
-    const items = filterRowsByOperator(rows, user)
+    const items = filterLiveCallsStrict(rows, user)
       .sort((a, b) => b.endedAt - a.endedAt)
       .slice(0, 50)
       .map((r) => ({ id: r.id, phone: r.phone, direction: r.direction, endedAt: r.endedAt, durationSec: r.durationSec }));
@@ -2552,7 +2537,11 @@ async function handleApi(req, res, pathname) {
 
     if (!role) {
       recordLoginFail(ip, email);
-      auditLog.append({ event: 'login_fail', target: email, status: 'invalid_credentials', ip });
+      const backoffMs = rateLimits.getLoginBackoffMs(ip, email);
+      auditLog.append({ event: 'login_fail', target: email, status: 'invalid_credentials', ip, backoffMs });
+      if (backoffMs > 0 && process.env.DISABLE_LOGIN_BACKOFF !== '1') {
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
       return sendJson(req, res, 401, { error: 'ایمیل یا رمز عبور نادرست است.' });
     }
 
@@ -2632,6 +2621,162 @@ async function handleApi(req, res, pathname) {
 
   if (pathname.startsWith('/api/v1/live/')) {
     if (await handleLiveApi(req, res, pathname)) return;
+  }
+
+  // ---- مرحله ۳: چت خصوصی واقعی، تایپ زنده، پیوست امن و گزارش مدیریتی پرسنل ----
+  if (pathname.startsWith('/api/v1/chat/')) {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    if (normalizeRoleName(user) !== 'admin' && !canRole(user, 'teamChat', 'view')) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+      return sendJson(req, res, 403, { error: 'دسترسی چت تیمی برای حساب شما فعال نیست.' });
+    }
+
+    // ۱) خواندن امن یک گفتگوی خصوصی با بررسی عضویت در سرور + لاگ نظارت
+    const dmMatch = pathname.match(/^\/api\/v1\/chat\/dm\/(.+)$/);
+    if (dmMatch && req.method === 'GET') {
+      const threadId = decodeURIComponent(dmMatch[1] || '').trim();
+      const access = checkDmThreadAccess(threadId, user);
+      if (!access.valid) return sendJson(req, res, 400, { error: 'شناسه گفتگوی خصوصی نامعتبر است.' });
+      if (!access.allowed) {
+        auditLog.append({ event: 'dm_forbidden', actor: user.email, role: user.role, target: threadId, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'شما عضو این گفتگوی خصوصی نیستید.' });
+      }
+      if (access.requiresAudit) {
+        auditLog.append({
+          event: 'dm_supervise_view',
+          actor: user.email,
+          role: user.role,
+          target: threadId,
+          ip: clientIp(req),
+          detail: { participants: access.participants },
+        });
+      }
+      const db = readDb();
+      const messages = getDmMessagesForThread(db?.privatePart?.teamChat, threadId);
+      return sendJson(req, res, 200, { ok: true, threadId, supervised: access.requiresAudit, messages });
+    }
+
+    // ۲) وضعیت «در حال تایپ...» (موقت در حافظه با بررسی عضویت)
+    if (pathname === '/api/v1/chat/typing' && req.method === 'POST') {
+      const body = await readJsonBody(req, 4096);
+      const scopeId = String(body.scopeId || '').trim().slice(0, 160);
+      if (!scopeId) return sendJson(req, res, 400, { error: 'شناسه گفتگو الزامی است.' });
+      if (scopeId.startsWith('dm:')) {
+        const access = checkDmThreadAccess(scopeId, user);
+        if (!access.allowed) return sendJson(req, res, 403, { error: 'شما عضو این گفتگوی خصوصی نیستید.' });
+      }
+      const now = Date.now();
+      let room = chatTypingMap.get(scopeId);
+      if (!room) {
+        room = new Map();
+        chatTypingMap.set(scopeId, room);
+      }
+      const who = String(user.name || user.email || '').trim().slice(0, 80);
+      if (who) room.set(who, now + 5000);
+      for (const [k, exp] of room.entries()) if (exp <= now) room.delete(k);
+      return sendJson(req, res, 200, { ok: true });
+    }
+
+    if (pathname === '/api/v1/chat/typing' && req.method === 'GET') {
+      const reqUrl = new URL(req.url || '/', 'http://localhost');
+      const scopeId = String(reqUrl.searchParams.get('scopeId') || '').trim().slice(0, 160);
+      if (!scopeId) return sendJson(req, res, 200, { ok: true, typing: [] });
+      if (scopeId.startsWith('dm:')) {
+        const access = checkDmThreadAccess(scopeId, user);
+        if (!access.allowed) return sendJson(req, res, 403, { error: 'شما عضو این گفتگوی خصوصی نیستید.' });
+      }
+      const now = Date.now();
+      const me = String(user.name || user.email || '').trim();
+      const room = chatTypingMap.get(scopeId);
+      const typing = [];
+      if (room) {
+        for (const [k, exp] of room.entries()) {
+          if (exp <= now) room.delete(k);
+          else if (!operatorMatches(k, me)) typing.push(k);
+        }
+      }
+      return sendJson(req, res, 200, { ok: true, typing });
+    }
+
+    // ۳) آپلود امن پیوست چت (صدا، عکس، PDF، اکسل) با بررسی magic bytes و سقف حجم
+    if (pathname === '/api/v1/chat/attachments' && req.method === 'POST') {
+      if (normalizeRoleName(user) !== 'admin' && !canRole(user, 'teamChat', 'create')) {
+        return sendJson(req, res, 403, { error: 'اجازه ارسال فایل در چت را ندارید.' });
+      }
+      const body = await readJsonBody(req, 12 * 1024 * 1024);
+      const saved = chatAttachments.saveAttachment({
+        dataBase64: body.dataBase64,
+        fileName: body.fileName,
+        scope: body.scope === 'dm' ? 'dm' : 'channel',
+        channelId: body.channelId,
+        peer: body.peer,
+        user,
+      });
+      if (!saved.ok) return sendJson(req, res, saved.status || 400, { error: saved.error });
+      auditLog.append({
+        event: 'chat_attachment_upload',
+        actor: user.email,
+        role: user.role,
+        target: saved.attachment.id,
+        ip: clientIp(req),
+        detail: { kind: saved.attachment.kind, size: saved.attachment.size, scope: saved.attachment.scope },
+      });
+      return sendJson(req, res, 201, { ok: true, attachment: saved.attachment });
+    }
+
+    // ۴) دانلود/مشاهده امن پیوست چت (فقط برای اعضای مجاز همان گفتگو)
+    const attMatch = pathname.match(/^\/api\/v1\/chat\/attachments\/([A-Za-z0-9_-]+)$/);
+    if (attMatch && req.method === 'GET') {
+      const attId = attMatch[1];
+      const found = chatAttachments.getAttachmentForUser(attId, user);
+      if (!found.ok) {
+        if (found.status === 403) {
+          auditLog.append({ event: 'dm_attachment_forbidden', actor: user.email, role: user.role, target: attId, ip: clientIp(req) });
+        }
+        return sendJson(req, res, found.status || 404, { error: found.error });
+      }
+      if (found.requiresAudit) {
+        auditLog.append({
+          event: 'dm_attachment_supervise_view',
+          actor: user.email,
+          role: user.role,
+          target: attId,
+          ip: clientIp(req),
+          detail: { dmThreadId: found.record.dmThreadId },
+        });
+      }
+      const { record, filePath } = found;
+      const disp = record.kind === 'image' || record.kind === 'audio' ? 'inline' : 'attachment';
+      const safeEncodedName = encodeURIComponent(record.fileName || 'file');
+      res.writeHead(200, {
+        'Content-Type': record.mime,
+        'Content-Length': record.size,
+        'Content-Disposition': `${disp}; filename*=UTF-8''${safeEncodedName}`,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'",
+        'Cache-Control': 'private, no-store',
+      });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
+
+    return sendJson(req, res, 404, { error: 'مسیر چت یافت نشد.' });
+  }
+
+  // ---- مرحله ۳ (#8): گزارش مدیریتی پرسنل (فقط مدیر کل یا مجوز صریح analytics.staff) ----
+  if (pathname === '/api/v1/analytics/staff-report' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    if (!canViewStaffReport(user)) {
+      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+      return sendJson(req, res, 403, { error: 'دسترسی به گزارش مدیریتی پرسنل فقط برای مدیر کل یا دارای مجوز است.' });
+    }
+    const db = readDb();
+    const report = computeStaffManagementReport(db, {
+      accountsUsers: accounts.listUsers(),
+    });
+    return sendJson(req, res, 200, { ok: true, report });
   }
 
   if (pathname.startsWith('/api/v1/telefonchy/') && pathname !== '/api/v1/telefonchy/') {
@@ -2804,23 +2949,6 @@ async function handleApi(req, res, pathname) {
     });
   }
 
-  // دفترچه‌ی تیم برای چت: فقط نام، عنوان و نقش حساب‌های فعال (بدون ایمیل و بدون وابستگی به فهرست محلی)
-  if (pathname === '/api/v1/team/directory' && req.method === 'GET') {
-    const user = authenticate(req);
-    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
-    if (!hasRouteRole(user, 'GET:/api/v1/team/directory')) {
-      return sendJson(req, res, 403, { error: 'دسترسی مجاز نیست.' });
-    }
-    const people = accounts
-      .listUsers()
-      .filter((u) => u.status === 'active' && u.name)
-      .map((u) => ({ name: u.name, title: u.title || '', role: u.role, roleKey: u.roleKey || '' }));
-    if (!people.some((p) => p.role === 'admin') && ENV_ROLE_NAMES.admin) {
-      people.unshift({ name: ENV_ROLE_NAMES.admin, title: 'صاحب مغازه', role: 'admin', roleKey: 'admin' });
-    }
-    return sendJson(req, res, 200, { ok: true, people });
-  }
-
   // فهرست عمومی محصولات (فقط نام، کد، دسته و قیمت فروش — بدون قیمت خرید، سود یا تأمین‌کننده)
   if (pathname === '/api/v1/products/public' && req.method === 'GET') {
     const user = authenticate(req);
@@ -2840,6 +2968,47 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  // منبع واحد فهرست همکاران فعال (برای همه‌ی کاربران واردشده، بدون ایمیل؛ مدیر کل همیشه در لیست است)
+  if (pathname === '/api/v1/team/directory' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    if (!hasRouteRole(user, 'GET:/api/v1/team/directory')) {
+      return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه مشاهده فهرست همکاران را ندارد.' });
+    }
+    const seen = new Set();
+    const people = [];
+    const pushPerson = (raw) => {
+      const name = String(raw?.name || '').replace(/\s+/g, ' ').trim();
+      const key = normalizePersonName(name);
+      if (!name || !key || seen.has(key)) return;
+      seen.add(key);
+      people.push({
+        name,
+        title: String(raw?.title || '').replace(/\s+/g, ' ').trim(),
+        role: String(raw?.role || 'staff').trim().toLowerCase() || 'staff',
+        roleKey: String(raw?.roleKey || raw?.role || 'staff').trim().toLowerCase() || 'staff',
+      });
+    };
+    pushPerson({
+      name: ENV_ROLE_NAMES.admin,
+      title: 'مدیر کل',
+      role: 'admin',
+      roleKey: 'admin',
+    });
+    for (const u of accounts.listUsers()) {
+      if (!u || u.status !== 'active') continue;
+      pushPerson({
+        name: u.name,
+        title: u.title || '',
+        role: u.role || 'staff',
+        roleKey: u.perms?.roleKey || u.role || 'staff',
+      });
+    }
+    return sendJson(req, res, 200, { ok: true, people });
+  }
+
   // کاتالوگ کامل محصولات (شامل قیمت خرید و تاریخچه — صرفاً مدیر و حسابدار با مجوز accounting.view)
   if (pathname === '/api/v1/products' && req.method === 'GET') {
     const user = authenticate(req);
@@ -2857,6 +3026,208 @@ async function handleApi(req, res, pathname) {
       ok: true,
       items: catalog,
     });
+  }
+
+  // ---- تغییر ۱۳: مدیریت امن عکس محصولات (ذخیره خارج از وب‌روت با احراز هویت و مجوز مجزا) ----
+  if (pathname === '/api/v1/products/photos' || pathname.startsWith('/api/v1/products/photos/')) {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    const url = new URL(req.url || '/', 'http://localhost');
+
+    // آمار فضای دیسک عکس‌ها — فقط مدیر کل
+    if (pathname === '/api/v1/products/photos/stats' && req.method === 'GET') {
+      if (normalizeRoleName(user) !== 'admin') {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'مشاهده آمار فضای عکس‌ها فقط برای مدیر کل مجاز است.' });
+      }
+      return sendJson(req, res, 200, { ok: true, stats: productPhotos.getStats() });
+    }
+
+    // نقشه کاور همه محصولات دارای عکس (برای نمایش تنبل تصویر بندانگشتی)
+    if (pathname === '/api/v1/products/photos/covers' && req.method === 'GET') {
+      if (!canProductPhoto(user, 'view')) {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'اجازه مشاهده عکس محصولات را ندارید.' });
+      }
+      return sendJson(req, res, 200, { ok: true, covers: productPhotos.listCoverMap() });
+    }
+
+    // دانلود ZIP همه‌ی عکس‌های یک محصول با کیفیت انتخابی
+    if (pathname === '/api/v1/products/photos/zip' && req.method === 'GET') {
+      if (!canProductPhoto(user, 'view')) {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'اجازه دانلود عکس محصولات را ندارید.' });
+      }
+      const productKey = url.searchParams.get('productKey') || '';
+      const quality = url.searchParams.get('quality') || 'original';
+      const zipRes = productPhotos.buildProductZip(productKey, quality);
+      if (!zipRes.ok) return sendJson(req, res, zipRes.status || 404, { error: zipRes.error });
+      auditLog.append({
+        event: 'product_photo_zip_download',
+        actor: user.email,
+        role: user.role,
+        target: productKey,
+        ip: clientIp(req),
+        detail: { quality, size: zipRes.buffer.length },
+      });
+      const safeEncoded = encodeURIComponent(zipRes.zipName);
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Length': zipRes.buffer.length,
+        'Content-Disposition': `attachment; filename*=UTF-8''${safeEncoded}`,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'",
+        'Cache-Control': 'private, no-store',
+      });
+      res.end(zipRes.buffer);
+      return;
+    }
+
+    // فهرست عکس‌های یک محصول
+    if (pathname === '/api/v1/products/photos' && req.method === 'GET') {
+      if (!canProductPhoto(user, 'view')) {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'اجازه مشاهده عکس محصولات را ندارید.' });
+      }
+      const productKey = url.searchParams.get('productKey') || '';
+      return sendJson(req, res, 200, { ok: true, photos: productPhotos.listPhotos(productKey) });
+    }
+
+    // آپلود عکس جدید (حداکثر ۱۰ عکس در محصول، ۲۰ مگابایت هر عکس، بررسی واقعی محتوا)
+    if (pathname === '/api/v1/products/photos' && req.method === 'POST') {
+      if (!canProductPhoto(user, 'edit')) {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'اجازه افزودن یا ویرایش عکس محصولات را ندارید.' });
+      }
+      const body = await readJsonBody(req, 36 * 1024 * 1024);
+      const added = productPhotos.addPhoto({
+        productKey: body.productKey,
+        productName: body.productName,
+        productCode: body.productCode,
+        fileName: body.fileName,
+        dataBase64: body.dataBase64,
+        variants: body.variants && typeof body.variants === 'object' ? body.variants : {},
+        user,
+      });
+      if (!added.ok) return sendJson(req, res, added.status || 400, { error: added.error });
+      auditLog.append({
+        event: 'product_photo_upload',
+        actor: user.email,
+        role: user.role,
+        target: added.photo.productKey,
+        ip: clientIp(req),
+        detail: { photoId: added.photo.id, size: added.photo.sizes?.original || 0, fileName: added.photo.fileName },
+      });
+      return sendJson(req, res, 201, { ok: true, photo: added.photo });
+    }
+
+    // تغییر ترتیب یا تعیین عکس اصلی (کاور)
+    if (pathname === '/api/v1/products/photos/reorder' && req.method === 'POST') {
+      if (!canProductPhoto(user, 'edit')) {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'اجازه ویرایش ترتیب عکس محصولات را ندارید.' });
+      }
+      const body = await readJsonBody(req, 32 * 1024);
+      const r = productPhotos.reorderOrSetCover(body.productKey, {
+        orderedIds: Array.isArray(body.orderedIds) ? body.orderedIds : [],
+        coverId: typeof body.coverId === 'string' ? body.coverId : '',
+      });
+      if (!r.ok) return sendJson(req, res, r.status || 400, { error: r.error });
+      auditLog.append({
+        event: 'product_photo_reorder',
+        actor: user.email,
+        role: user.role,
+        target: String(body.productKey || ''),
+        ip: clientIp(req),
+        detail: { coverId: body.coverId || '' },
+      });
+      return sendJson(req, res, 200, { ok: true, photos: r.photos });
+    }
+
+    // جایگزینی عکس موجود (یا ذخیره نسخه چرخیده/برش‌خورده)
+    const replaceMatch = pathname.match(/^\/api\/v1\/products\/photos\/(pph_[a-f0-9]{20})\/replace$/);
+    if (replaceMatch && req.method === 'PUT') {
+      if (!canProductPhoto(user, 'edit')) {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'اجازه جایگزینی عکس محصولات را ندارید.' });
+      }
+      const body = await readJsonBody(req, 36 * 1024 * 1024);
+      const rep = productPhotos.replacePhoto(replaceMatch[1], {
+        fileName: body.fileName,
+        dataBase64: body.dataBase64,
+        variants: body.variants && typeof body.variants === 'object' ? body.variants : {},
+        user,
+      });
+      if (!rep.ok) return sendJson(req, res, rep.status || 400, { error: rep.error });
+      auditLog.append({
+        event: 'product_photo_replace',
+        actor: user.email,
+        role: user.role,
+        target: rep.photo.productKey,
+        ip: clientIp(req),
+        detail: { photoId: rep.photo.id, size: rep.photo.sizes?.original || 0 },
+      });
+      return sendJson(req, res, 200, { ok: true, photo: rep.photo });
+    }
+
+    // دریافت/دانلود یک عکس با کیفیت انتخابی (بدون لینک عمومی)
+    const fileMatch = pathname.match(/^\/api\/v1\/products\/photos\/(pph_[a-f0-9]{20})\/file$/);
+    if (fileMatch && req.method === 'GET') {
+      if (!canProductPhoto(user, 'view')) {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'اجازه مشاهده یا دانلود عکس محصولات را ندارید.' });
+      }
+      const quality = url.searchParams.get('quality') || 'original';
+      const asDownload = url.searchParams.get('download') === '1';
+      const found = productPhotos.getPhotoFile(fileMatch[1], quality);
+      if (!found.ok) return sendJson(req, res, found.status || 404, { error: found.error });
+      if (asDownload) {
+        auditLog.append({
+          event: 'product_photo_download',
+          actor: user.email,
+          role: user.role,
+          target: found.rec.productKey,
+          ip: clientIp(req),
+          detail: { photoId: found.rec.id, quality: found.quality, size: found.size },
+        });
+      }
+      const disp = asDownload ? 'attachment' : 'inline';
+      const safeEncoded = encodeURIComponent(found.downloadName);
+      res.writeHead(200, {
+        'Content-Type': found.mime,
+        'Content-Length': found.size,
+        'Content-Disposition': `${disp}; filename*=UTF-8''${safeEncoded}`,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'",
+        'Cache-Control': 'private, no-store',
+      });
+      fs.createReadStream(found.filePath).pipe(res);
+      return;
+    }
+
+    // حذف عکس (مجوز جداگانه products.photos.delete)
+    const delMatch = pathname.match(/^\/api\/v1\/products\/photos\/(pph_[a-f0-9]{20})$/);
+    if (delMatch && req.method === 'DELETE') {
+      if (!canProductPhoto(user, 'delete')) {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'اجازه حذف عکس محصولات را ندارید.' });
+      }
+      const del = productPhotos.deletePhoto(delMatch[1]);
+      if (!del.ok) return sendJson(req, res, del.status || 404, { error: del.error });
+      auditLog.append({
+        event: 'product_photo_delete',
+        actor: user.email,
+        role: user.role,
+        target: del.productKey,
+        ip: clientIp(req),
+        detail: { photoId: del.removedId },
+      });
+      return sendJson(req, res, 200, { ok: true, removedId: del.removedId });
+    }
+
+    return sendJson(req, res, 404, { error: 'مسیر عکس محصول یافت نشد.' });
   }
 
   // Stage 8: Admin-only daily backups (with SHA-256 deduplication, optional AES-256-GCM encryption, accounts bundle & 30-day retention)
@@ -3138,16 +3509,18 @@ async function handleApi(req, res, pathname) {
       });
     };
 
-    // کلید کش باید شامل دسترسی دقیق همان کاربر باشد؛ وگرنه پاسخ فیلترشده‌ی کاربر دیگر با همان نقش برگردانده می‌شود
+    // کلید کش باید شامل دسترسی دقیق همان کاربر و مجوز نظارت چت باشد؛ وگرنه پاسخ فیلترشده‌ی کاربر دیگر برگردانده می‌شود
+    const chatScope = getChatCacheScopeToken(user);
     const roleScope = user.customRules
-      ? `${normalizeRoleName(user)}#${crypto.createHash('sha1').update(JSON.stringify([user.perms?.keys || [], user.name || ''])).digest('hex').slice(0, 12)}`
-      : normalizeRoleName(user) === 'staff'
-        ? `staff@${crypto.createHash('sha1').update(String(user.name || '')).digest('hex').slice(0, 12)}`
-        : normalizeRoleName(user);
+      ? `${normalizeRoleName(user)}#${crypto.createHash('sha1').update(JSON.stringify([user.perms?.keys || [], chatScope])).digest('hex').slice(0, 12)}`
+      : `${normalizeRoleName(user)}@${crypto.createHash('sha1').update(chatScope).digest('hex').slice(0, 12)}`;
     const scopedPriv = normalizeRoleName(user) === 'staff' ? buildScopedPrivatePartForUser(db, user) : null;
     const hasScopedPriv = normalizeRoleName(user) === 'staff' && Boolean(scopedPriv?.accData?.delegations?.length);
     const fullPub = filterPublicSnapshotForRole(db.publicPart || {}, user);
-    const fullPriv = filterPrivateSnapshotForRole(db.privatePart || {}, user, scopedPriv);
+    const rawFullPriv = filterPrivateSnapshotForRole(db.privatePart || {}, user, scopedPriv);
+    const fullPriv = rawFullPriv?.teamChat
+      ? { ...rawFullPriv, teamChat: filterPrivateDmsForUser(rawFullPriv.teamChat, user) }
+      : rawFullPriv;
 
     if (!requestedSections || !requestedSections.length) {
       const fullCacheKey = !sinceUpdatedAt && !hasScopedPriv ? `${currentRev}:${roleScope}:*` : '';
@@ -3851,8 +4224,16 @@ function getStaticEntry(filePath) {
     if (st.size > 8 * 1024 * 1024) return null;
     const raw = fs.readFileSync(filePath);
     const gz = raw.length > 800 ? zlib.gzipSync(raw, { level: 9 }) : null;
+    let br = null;
+    if (raw.length > 800) {
+      try {
+        br = zlib.brotliCompressSync(raw, {
+          params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
+        });
+      } catch { br = null; }
+    }
     const etag = `"${crypto.createHash('sha1').update(raw).digest('hex').slice(0, 20)}"`;
-    const entry = { mtimeMs: st.mtimeMs, size: st.size, raw, gz, etag };
+    const entry = { mtimeMs: st.mtimeMs, size: st.size, raw, gz, br, etag };
     if (STATIC_ENTRY_CACHE.size >= MAX_STATIC_CACHE_ENTRIES) {
       const oldestKey = STATIC_ENTRY_CACHE.keys().next().value;
       if (oldestKey) STATIC_ENTRY_CACHE.delete(oldestKey);
@@ -3930,10 +4311,19 @@ function serveStatic(req, res, pathname) {
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self';"
   );
   const isCodeAsset = ext === '.html' || ext === '.js' || ext === '.mjs' || ext === '.css';
-  res.setHeader('Cache-Control', isCodeAsset ? 'no-cache' : 'public, max-age=86400');
+  const reqQuery = String(req.url || '').includes('?v=');
+  const cachePolicy =
+    ext === '.html'
+      ? 'no-cache'
+      : reqQuery && (ext === '.js' || ext === '.mjs' || ext === '.css' || ext === '.woff2' || ext === '.webp' || ext === '.png')
+        ? 'public, max-age=31536000, immutable'
+        : isCodeAsset
+          ? 'no-cache'
+          : 'public, max-age=86400';
+  res.setHeader('Cache-Control', cachePolicy);
 
-  // فایل‌های متنی: فشرده‌سازی (gzip) و ETag تا بارگذاری روی اینترنت موبایل سریع باشد
-  // و بار دوم به‌جای دانلود دوباره فقط «۳۰۴ تغییر نکرده» برگردد.
+  // فایل‌های متنی: فشرده‌سازی brotli/gzip و ETag تا بارگذاری روی اینترنت موبایل سریع باشد
+  // و فایل‌های نسخه‌دار (?v=...) با immutable بدون درخواست اضافه از کش مرورگر خوانده شوند.
   if (STATIC_COMPRESSIBLE.has(ext)) {
     const entry = getStaticEntry(filePath);
     if (entry) {
@@ -3944,9 +4334,17 @@ function serveStatic(req, res, pathname) {
         res.end();
         return;
       }
-      const acceptsGzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
-      const body = acceptsGzip && entry.gz ? entry.gz : entry.raw;
-      if (acceptsGzip && entry.gz) res.setHeader('Content-Encoding', 'gzip');
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      const acceptsBr = /\bbr\b/.test(acceptEnc);
+      const acceptsGzip = /\bgzip\b/.test(acceptEnc);
+      let body = entry.raw;
+      if (acceptsBr && entry.br) {
+        body = entry.br;
+        res.setHeader('Content-Encoding', 'br');
+      } else if (acceptsGzip && entry.gz) {
+        body = entry.gz;
+        res.setHeader('Content-Encoding', 'gzip');
+      }
       res.setHeader('Content-Length', body.length);
       res.writeHead(200, { 'Content-Type': contentType });
       if (req.method === 'HEAD') {
@@ -4150,12 +4548,14 @@ server.listen(PORT, HOST, () => {
   }, BACKUP_CLEANUP_INTERVAL_MS);
   if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
-  console.log(`Emperor Leather Server listening on http://${HOST}:${PORT}`);
+  console.log(`Emperor Panel Server listening on http://${HOST}:${PORT}`);
   console.log(`Serving web from: ${WEB_ROOT}`);
   console.log(`Data volume path: ${DATA_DIR}`);
   console.log(`Backup retention policy: ${BACKUP_RETENTION_DAYS} days (max ${BACKUP_MAX_FILES} files)`);
   if (BACKUP_ENCRYPTION_KEY) {
     console.log('Server backup encryption: AES-256-GCM (scrypt) enabled.');
+  } else if (process.env.NODE_ENV === 'production') {
+    console.error('CRITICAL SECURITY WARNING: BACKUP_ENCRYPTION_KEY is empty in production! Set BACKUP_ENCRYPTION_KEY or STRICT_BACKUP_KEY_EXIT=1.');
   } else {
     console.warn('SECURITY WARNING: BACKUP_ENCRYPTION_KEY is empty. Server backups are stored unencrypted.');
   }

@@ -12,8 +12,8 @@ export const SNOOZE_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 export const WIZARD_ITEMS = Object.freeze([
   {
     key: 'notifications',
-    title: 'اعلان‌ها',
-    hint: 'برای نمایش هشدار تماس ورودی و ماندن سرویس در پس‌زمینه',
+    title: 'اعلان‌ها (پیام‌های تیم و تماس)',
+    hint: 'برای نمایش اعلان پیام‌های جدید تیم، پیام خصوصی و تماس ورودی (اندروید ۱۳+)',
     actionLabel: 'فعال کن',
   },
   {
@@ -218,6 +218,49 @@ function buildRowsHtml(status) {
 let isWizardOpen = false;
 let cleanupActiveListeners = null;
 
+export function resolveActiveAccountInfo(ctx) {
+  const user = sessionStore.getUser() || {};
+  const roleState = ctx?.store?.getRoleState?.() || null;
+  const email = String(user?.email || '').trim().toLowerCase();
+  const name = String(user?.name || user?.displayName || email).trim();
+  const crmAllowed = canUseAndroidSetupWizard({ user, roleState });
+  return { user, roleState, email, name, crmAllowed };
+}
+
+export function syncAndroidAccountSession(ctx, { bridgeOverride = null } = {}) {
+  const bridge = bridgeOverride || (typeof window !== 'undefined' ? window.EmperorAndroid : null);
+  if (!bridge || typeof bridge !== 'object') return false;
+  if (!sessionStore.isAuthenticated()) {
+    try {
+      bridge.stopCallMonitor?.();
+    } catch {
+      // ignore outside Android host
+    }
+    return false;
+  }
+  const token = sessionStore.getToken();
+  const origin = resolveLiveBaseOrigin(ctx?.store?.getState?.());
+  if (!token || !/^https:\/\//i.test(origin)) return false;
+
+  const { email, name, crmAllowed } = resolveActiveAccountInfo(ctx);
+  try {
+    if (typeof bridge.syncAccountSession === 'function') {
+      return Boolean(bridge.syncAccountSession(origin, token, email, name, crmAllowed));
+    }
+    // سازگاری با نسخه‌ی قدیمی اپ اندروید
+    if (!crmAllowed) {
+      bridge.stopCallMonitor?.();
+      return true;
+    }
+    if (typeof bridge.startCallMonitor === 'function') {
+      return Boolean(bridge.startCallMonitor(origin, token));
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 function startMonitorViaBridge(bridge, ctx) {
   const token = sessionStore.getToken();
   const origin = resolveLiveBaseOrigin(ctx?.store?.getState?.());
@@ -229,28 +272,39 @@ function startMonitorViaBridge(bridge, ctx) {
     showToast('پایش تماس زنده فقط روی آدرس امن HTTPS فعال می‌شود.', 'bad');
     return false;
   }
-  try {
-    const ok = Boolean(bridge.startCallMonitor?.(origin, token));
-    if (!ok) {
-      showToast('فعال‌سازی پایش تماس زنده انجام نشد.', 'bad');
-      return false;
+  const { crmAllowed } = resolveActiveAccountInfo(ctx);
+  if (!crmAllowed) {
+    try {
+      bridge.stopCallMonitor?.();
+    } catch {
+      // ignore
     }
-    return true;
-  } catch {
+    showToast('دسترسی تماس و CRM برای حساب شما فعال نیست.', 'warn');
+    return false;
+  }
+  const ok = syncAndroidAccountSession(ctx, { bridgeOverride: bridge });
+  if (!ok) {
     showToast('فعال‌سازی پایش تماس زنده انجام نشد.', 'bad');
     return false;
   }
+  return true;
 }
 
 export function openAndroidSetupWizard(ctx, { force = true } = {}) {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   const bridge = window.EmperorAndroid;
-  if (!bridge || typeof bridge.startCallMonitor !== 'function') return false;
+  if (!bridge || (typeof bridge.startCallMonitor !== 'function' && typeof bridge.syncAccountSession !== 'function')) {
+    return false;
+  }
   if (!sessionStore.isAuthenticated()) return false;
 
   const user = sessionStore.getUser();
   const roleState = ctx?.store?.getRoleState?.() || null;
-  if (!canUseAndroidSetupWizard({ user, roleState })) return false;
+  if (!canUseAndroidSetupWizard({ user, roleState })) {
+    // کاربر بدون دسترسی CRM/تماس: ویزارد تماس نمایش داده نشود و سرویس قبلی متوقف بماند
+    syncAndroidAccountSession(ctx, { bridgeOverride: bridge });
+    return false;
+  }
 
   const uid = resolveUserUid(user);
   const storage = getSafeLocalStorage();
@@ -407,8 +461,13 @@ export function maybeOpenAndroidSetupWizard(ctx, { force = false } = {}) {
   if (typeof window === 'undefined') return false;
   if (isWizardOpen && !force) return false;
   const bridge = window.EmperorAndroid;
-  const hasBridge = Boolean(bridge && typeof bridge.startCallMonitor === 'function');
+  const hasBridge = Boolean(
+    bridge && (typeof bridge.startCallMonitor === 'function' || typeof bridge.syncAccountSession === 'function')
+  );
   if (!hasBridge) return false;
+
+  // همیشه حساب فعال را با اندروید همگام کن (حتی اگر ویزارد بسته/تعویق شده یا کاربر دسترسی CRM ندارد)
+  syncAndroidAccountSession(ctx, { bridgeOverride: bridge });
 
   const isAuthenticated = Boolean(sessionStore.isAuthenticated());
   const user = sessionStore.getUser();

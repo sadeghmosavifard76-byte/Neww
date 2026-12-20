@@ -2,7 +2,7 @@
  * ماژول «امروز» (میز کار روزانه، چت‌های پرکاربرد، کلیدهای قابل شخصی‌سازی و جابه‌جایی، استعلام فوری و هشدارهای امروز)
  */
 
-import { esc, can } from '../core/security.js';
+import { esc, can, resolveUserDisplayName } from '../core/security.js';
 import { daysBetweenJalali } from '../core/jalaliMath.js';
 import { faNumber, formatCodeFa, formatToman, todayLongPersian, daysUntilJalaliBirthday, displayJalali, toJalaliISO } from '../core/jalali.js';
 import { NAV_ROUTES, TODAY_SHORTCUT_SPECS, TODAY_WS_ROUTE_KEYS } from '../core/navMap.js';
@@ -495,7 +495,7 @@ export function renderTodayView(root, ctx) {
     ${today3dSvgDefs()}
     <section class="hero-banner today-hero today-hero-compact">
       <div class="today-hero-copy">
-        <h2>سلام ${esc(state.settings.operatorName || 'همکار گرامی')} <span class="today-hero-crown" aria-hidden="true">${today3dIcon('crown')}</span></h2>
+        <h2>سلام ${esc(resolveUserDisplayName(state))} <span class="today-hero-crown" aria-hidden="true">${today3dIcon('crown')}</span></h2>
         <p>${esc(todayLongPersian())} · ${faNumber(unshippedCount)} ارسال‌نشده</p>
       </div>
       ${
@@ -506,20 +506,28 @@ export function renderTodayView(root, ctx) {
     </section>
 
     ${
-      canCustomers
-        ? `<section class="today-lookup-bar" aria-label="استعلام سریع شماره مشتری">
+      canCustomers || canOrders || canCrm
+        ? `<section class="today-lookup-bar" aria-label="جستجوی مادر کل برنامه">
             <div class="phone-lookup-row">
               <div class="today-lookup-pill">
                 <span class="today-lookup-ic" aria-hidden="true">${today3dIcon('search')}</span>
                 <input
                   type="search"
-                  class="input ltr flex-1"
+                  class="input flex-1"
                   id="today-phone-lookup"
-                  placeholder="استعلام شماره (0912) یا نام مشتری..."
+                  placeholder="جستجو در کل اپ (نام، شماره، سفارش، بارکد، یادداشت)..."
                   autocomplete="off"
                 />
               </div>
               <button type="button" class="btn btn-primary btn-sm" id="today-phone-lookup-clear" hidden>پاک</button>
+            </div>
+            <div class="chip-bar today-gs-chips" id="today-gs-chips" hidden role="group" aria-label="فیلتر موضوع جستجو">
+              <button type="button" class="chip active" data-tgs-flt="all">همه</button>
+              ${canCustomers ? '<button type="button" class="chip" data-tgs-flt="customer">مشتری</button>' : ''}
+              ${canOrders ? '<button type="button" class="chip" data-tgs-flt="order">سفارش</button>' : ''}
+              ${canCrm ? '<button type="button" class="chip" data-tgs-flt="call">تماس</button>' : ''}
+              <button type="button" class="chip" data-tgs-flt="note">یادداشت</button>
+              <button type="button" class="chip" data-tgs-flt="section">بخش‌ها</button>
             </div>
             <div id="today-phone-lookup-results"></div>
           </section>`
@@ -798,45 +806,57 @@ export function renderTodayView(root, ctx) {
   const lookupResults = root.querySelector('#today-phone-lookup-results');
   const lookupClear = root.querySelector('#today-phone-lookup-clear');
   if (lookupInput && lookupResults) {
-    let cachedProfiles = null;
-    let cachedProfilesRev = -1;
-    let lookupModsPromise = null;
+    let gsModPromise = null;
     let lookupTimer = null;
+    let activeGsFilter = 'all';
+    const gsChips = root.querySelector('#today-gs-chips');
     const runLookup = async () => {
-      const val = lookupInput.value;
-      if (lookupClear) lookupClear.hidden = !val.trim();
-      if (!val.trim()) {
+      const val = lookupInput.value.trim();
+      if (lookupClear) lookupClear.hidden = !val;
+      if (gsChips) gsChips.hidden = !val;
+      if (!val) {
         lookupResults.innerHTML = '';
         return;
       }
-      if (!lookupModsPromise) {
-        lookupModsPromise = Promise.all([
-          import('../core/crmEngine.js'),
-          import('./phoneLookup.js'),
+      if (!gsModPromise) {
+        gsModPromise = Promise.all([
+          import('../ui/globalSearch.js'),
           ctx.store.ensureSectionsLoaded?.(['orders', 'customers', 'calls']),
         ]);
       }
-      const [crmMod, lookupMod] = await lookupModsPromise;
-      const curState = ctx.store.getState();
-      if (!cachedProfiles || cachedProfilesRev !== curState.rev) {
-        cachedProfiles = crmMod.buildAllCustomerProfiles(curState);
-        cachedProfilesRev = curState.rev;
-      }
-      if (lookupInput.value !== val) return;
-      lookupMod.renderPhoneLookupResults(lookupResults, val, cachedProfiles, ctx);
+      const [gsMod] = await gsModPromise;
+      if (lookupInput.value.trim() !== val) return;
+      const results = gsMod.runUnifiedSearch(val, ctx, { filter: activeGsFilter, limit: 15 });
+      lookupResults.innerHTML = gsMod.renderUnifiedSearchResultsHtml(results);
+      lookupResults.querySelectorAll('[data-gs-id]').forEach((btn) => {
+        btn.addEventListener('click', () => gsMod.openUnifiedSearchResult(ctx, btn));
+      });
     };
-    lookupInput.addEventListener('input', () => {
-      if (lookupClear) lookupClear.hidden = !lookupInput.value.trim();
-      clearTimeout(lookupTimer);
-      lookupTimer = setTimeout(runLookup, 200);
+    gsChips?.querySelectorAll('[data-tgs-flt]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        activeGsFilter = chip.dataset.tgsFlt || 'all';
+        gsChips.querySelectorAll('[data-tgs-flt]').forEach((c) => c.classList.toggle('active', c === chip));
+        runLookup();
+      });
     });
-    lookupInput.addEventListener('keydown', (e) => {
+    lookupInput.addEventListener('input', () => {
+      const hasVal = Boolean(lookupInput.value.trim());
+      if (lookupClear) lookupClear.hidden = !hasVal;
+      if (gsChips) gsChips.hidden = !hasVal;
+      clearTimeout(lookupTimer);
+      lookupTimer = setTimeout(runLookup, 180);
+    });
+    lookupInput.addEventListener('keydown', async (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
         clearTimeout(lookupTimer);
-        runLookup();
-        const firstOpen = lookupResults.querySelector('[data-lookup-open]');
-        if (firstOpen) firstOpen.click();
+        const firstRow = lookupResults.querySelector('[data-gs-id]');
+        if (firstRow) {
+          firstRow.click();
+          return;
+        }
+        const gsMod = await import('../ui/globalSearch.js');
+        gsMod.openGlobalSearchSheet(ctx, { initialQuery: lookupInput.value.trim(), initialFilter: activeGsFilter });
       }
     });
     lookupClear?.addEventListener('click', () => {
@@ -965,8 +985,34 @@ async function hydrateTodayRemindersPanel(root, ctx) {
     const allVisible = [...overdue, ...todayList, ...upcoming];
     const remById = new Map(allVisible.map((r) => [r.id, r]));
 
-    if (!allVisible.length && !overduePromises.length && !todayPromises.length) {
+    // نمایش یادآور حقوق سررسید برای مدیر و حسابدار (Stage 5)
+    let payrollAlertHtml = '';
+    if (can(role, 'payroll.view') && accSnap?.payroll) {
+      try {
+        const prMod = await import('../core/payrollEngine.js');
+        const prDue = prMod.computeDuePayrolls(accSnap, todayIso);
+        if (prDue.urgentCount > 0) {
+          payrollAlertHtml = `
+            <div class="rem-due-card is-warn stack gap-xs">
+              <div class="toolbar justify-between">
+                <div>
+                  <strong>👥 ${faNumber(prDue.urgentCount)} حقوق سررسید / نزدیک سررسید</strong>
+                  <div class="small muted">مجموع: ${formatToman(prDue.totalDue)}${prDue.overdueCount > 0 ? ` · ${faNumber(prDue.overdueCount)} معوق` : ''}</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-gold" data-today-act="go-payroll">مشاهده حقوق</button>
+              </div>
+            </div>`;
+        }
+      } catch { /* ignore */ }
+    }
+
+    if (!allVisible.length && !overduePromises.length && !todayPromises.length && !payrollAlertHtml) {
       body.innerHTML = '<p class="muted small">🎉 هیچ سررسید، قسط یا وعده مشتری معوق و نزدیکی وجود ندارد.</p>';
+      return;
+    }
+    if (payrollAlertHtml && !allVisible.length && !overduePromises.length && !todayPromises.length) {
+      body.innerHTML = payrollAlertHtml;
+      body.querySelector('[data-today-act="go-payroll"]')?.addEventListener('click', () => ctx.navigate?.('accounting'));
       return;
     }
 
@@ -1097,6 +1143,7 @@ async function hydrateTodayRemindersPanel(root, ctx) {
 
     body.innerHTML = `
       <div class="stack gap-sm">
+        ${payrollAlertHtml}
         ${renderPromiseGroup()}
         ${renderGroup('🔴 عقب‌افتاده', overdue, 'bad')}
         ${renderGroup('🟡 سررسید امروز', todayList, 'warn')}
@@ -1104,6 +1151,7 @@ async function hydrateTodayRemindersPanel(root, ctx) {
       </div>
     `;
 
+    body.querySelector('[data-today-act="go-payroll"]')?.addEventListener('click', () => ctx.navigate?.('accounting'));
     const refresh = () => hydrateTodayRemindersPanel(root, ctx);
     const actorName = state.settings.operatorName || 'کاربر';
 

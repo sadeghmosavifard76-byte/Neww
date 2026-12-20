@@ -1,8 +1,10 @@
 /**
- * پنجره‌ی جستجوی سراسری بخش‌ها و تنظیمات (lazy)
- * داده‌ی فهرست در searchIndex.js است؛ اینجا فقط نمایش و رفتن به مقصد.
+ * جستجوی مادر (یک جستجوی کامل برای کل اپ):
+ * بخش‌ها و تنظیمات (از searchIndex.js) + مشتری‌ها + سفارش‌ها + تماس‌ها + یادداشت‌ها
+ * با فیلتر موضوعی و کنترل دسترسی کامل بر اساس نقش کاربر (RBAC).
  */
-import { esc } from '../core/security.js';
+import { esc, can } from '../core/security.js';
+import { faNumber, formatCodeFa, formatToman, normalizePersian, toLatinDigits } from '../core/jalali.js';
 import { openDialog, closeDialog, showToast } from './feedback.js';
 import {
   SEARCH_RECENT_KEY,
@@ -13,6 +15,23 @@ import {
   getSearchItemById,
   isSearchItemAllowed,
 } from './searchIndex.js';
+
+export const UNIFIED_SEARCH_FILTERS = Object.freeze([
+  { key: 'all', label: 'همه' },
+  { key: 'customer', label: 'مشتری' },
+  { key: 'order', label: 'سفارش' },
+  { key: 'call', label: 'تماس' },
+  { key: 'note', label: 'یادداشت' },
+  { key: 'section', label: 'بخش‌ها' },
+]);
+
+const TYPE_META = Object.freeze({
+  section: { label: 'بخش', tone: 'muted' },
+  customer: { label: 'مشتری', tone: 'info' },
+  order: { label: 'سفارش', tone: 'gold' },
+  call: { label: 'تماس', tone: 'ok' },
+  note: { label: 'یادداشت', tone: 'warn' },
+});
 
 function readRecent() {
   try {
@@ -27,21 +46,289 @@ function pushRecent(id) {
   try {
     const next = [id, ...readRecent().filter((x) => x !== id)].slice(0, SEARCH_RECENT_MAX);
     localStorage.setItem(SEARCH_RECENT_KEY, JSON.stringify(next));
-  } catch {
-    /* ذخیره‌ی اختیاری است */
-  }
+  } catch { /* ذخیره‌ی اختیاری است */ }
 }
 
-function rowHtml(it, i) {
-  return `<button type="button" class="gs-row" data-gs-id="${esc(it.id)}" data-gs-i="${i}">
-    <span class="gs-row-ic" aria-hidden="true">${esc(it.icon || '•')}</span>
+function digitsOnly(val) {
+  return toLatinDigits(String(val || '')).replace(/\D+/g, '');
+}
+
+/**
+ * اجرای جستجوی یکپارچه روی بخش‌ها و داده‌های زنده برنامه با رعایت کامل دسترسی‌ها
+ */
+export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30 } = {}) {
+  const qRaw = String(query || '').trim();
+  const qNorm = normalizePersian(qRaw);
+  const qDigits = digitsOnly(qRaw);
+  if (!qNorm && !qDigits) return [];
+
+  const isCtx = Boolean(ctxOrState && typeof ctxOrState.store?.getState === 'function');
+  const state = isCtx ? ctxOrState.store.getState() : (ctxOrState?.state || ctxOrState || {});
+  const role = isCtx ? ctxOrState.store.getRoleState?.() : (ctxOrState?.role || { isAdmin: true, permissions: ['*'] });
+
+  const canCus = Boolean(role?.isAdmin) || can(role, 'customers.view');
+  const canOrd = Boolean(role?.isAdmin) || can(role, 'orders.view');
+  const canCrm = Boolean(role?.isAdmin) || can(role, 'crm.view');
+  const want = (k) => filter === 'all' || filter === k;
+  const maxPerType = filter === 'all' ? Math.max(6, Math.ceil(limit / 3)) : limit;
+  const out = [];
+
+  // ۱) بخش‌ها و تنظیمات (از searchIndex.js)
+  if (want('section')) {
+    const secs = filterSearchItems(qRaw, role).slice(0, maxPerType);
+    for (const it of secs) {
+      out.push({
+        type: 'section',
+        id: it.id,
+        icon: it.icon || '•',
+        title: it.title,
+        subtitle: it.subtitle || '',
+        parentTitle: it.parentTitle || '',
+        reason: 'نام بخش / کلیدواژه',
+        score: 90,
+        payload: { sectionId: it.id },
+      });
+    }
+  }
+
+  // ۲) مشتریان
+  if (want('customer') && canCus) {
+    let added = 0;
+    const customers = Array.isArray(state.customers) ? state.customers : [];
+    for (let i = 0; i < customers.length && added < maxPerType; i += 1) {
+      const c = customers[i];
+      if (!c) continue;
+      const nm = normalizePersian(c.name || '');
+      const ct = normalizePersian(c.city || '');
+      const phD = digitsOnly(c.phone || c.displayPhone || '');
+      const codeD = digitsOnly(c.code || c.customerCode || '');
+      let reason = '';
+      let score = 0;
+      if (qDigits && qDigits.length >= 3 && phD.includes(qDigits)) {
+        reason = 'شماره';
+        score = phD.endsWith(qDigits) ? 110 : 95;
+      } else if (qDigits && codeD && codeD === qDigits) {
+        reason = 'کد مشتری';
+        score = 105;
+      } else if (qNorm && nm.includes(qNorm)) {
+        reason = 'نام';
+        score = nm.startsWith(qNorm) ? 100 : 85;
+      } else if (qNorm && ct.includes(qNorm)) {
+        reason = 'شهر';
+        score = 65;
+      }
+      if (!reason) continue;
+      const phone = String(c.displayPhone || c.phone || '').trim();
+      out.push({
+        type: 'customer',
+        id: `cus_${c.id || phone}`,
+        icon: '👤',
+        title: c.name || 'مشتری',
+        subtitle: [phone, c.city].filter(Boolean).join(' · '),
+        parentTitle: c.code ? `کد #${formatCodeFa(c.code)}` : 'پرونده مشتری',
+        reason,
+        score,
+        payload: { phone: c.phone || phone },
+      });
+      added += 1;
+    }
+  }
+
+  // ۳) سفارش‌ها
+  if (want('order') && canOrd) {
+    let added = 0;
+    const orders = Array.isArray(state.orders) ? state.orders : [];
+    for (let i = 0; i < orders.length && added < maxPerType; i += 1) {
+      const o = orders[i];
+      if (!o || o.archived) continue;
+      const codeD = digitsOnly(o.oc || o.code || '');
+      const bcD = digitsOnly(o.barcode || o.trackingCode || '');
+      const nm = normalizePersian(o.customerName || '');
+      const pr = normalizePersian(o.product || '');
+      const phD = digitsOnly(o.phone || o.displayPhone || '');
+      let reason = '';
+      let score = 0;
+      if (qDigits && codeD && codeD === qDigits) {
+        reason = 'کد سفارش';
+        score = 115;
+      } else if (qDigits && qDigits.length >= 4 && bcD && bcD.includes(qDigits)) {
+        reason = 'کد رهگیری';
+        score = 112;
+      } else if (qDigits && qDigits.length >= 4 && phD.includes(qDigits)) {
+        reason = 'شماره';
+        score = 92;
+      } else if (qNorm && nm.includes(qNorm)) {
+        reason = 'نام مشتری';
+        score = 84;
+      } else if (qNorm && pr.includes(qNorm)) {
+        reason = 'محصول';
+        score = 72;
+      } else if (qDigits && codeD && codeD.includes(qDigits)) {
+        reason = 'کد سفارش';
+        score = 80;
+      }
+      if (!reason) continue;
+      out.push({
+        type: 'order',
+        id: `ord_${o.id}`,
+        icon: '🛍️',
+        title: `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.customerName || 'مشتری'}`,
+        subtitle: [o.product || '', o.amount ? formatToman(o.amount) : ''].filter(Boolean).join(' · '),
+        parentTitle: o.city ? `شهر: ${o.city}` : 'سفارش',
+        reason,
+        score,
+        payload: { orderId: o.id },
+      });
+      added += 1;
+    }
+  }
+
+  // ۴) تماس‌ها
+  if (want('call') && canCrm) {
+    let added = 0;
+    const calls = Array.isArray(state.calls) ? state.calls : [];
+    for (let i = 0; i < calls.length && added < maxPerType; i += 1) {
+      const c = calls[i];
+      if (!c) continue;
+      const nm = normalizePersian(c.customerName || '');
+      const phD = digitsOnly(c.phone || '');
+      const tp = normalizePersian(c.topic || '');
+      const sm = normalizePersian(c.summary || '');
+      let reason = '';
+      let score = 0;
+      if (qDigits && qDigits.length >= 4 && phD.includes(qDigits)) {
+        reason = 'شماره';
+        score = 86;
+      } else if (qNorm && nm.includes(qNorm)) {
+        reason = 'نام';
+        score = 80;
+      } else if (qNorm && tp.includes(qNorm)) {
+        reason = 'موضوع تماس';
+        score = 70;
+      } else if (qNorm && sm.includes(qNorm)) {
+        reason = 'خلاصه تماس';
+        score = 62;
+      }
+      if (!reason) continue;
+      out.push({
+        type: 'call',
+        id: `call_${c.id || i}`,
+        icon: '📞',
+        title: `${c.customerName || c.phone || 'تماس'}`,
+        subtitle: [c.topic || '', c.result || '', c.date || ''].filter(Boolean).join(' · '),
+        parentTitle: c.operator ? `اپراتور: ${c.operator}` : 'گزارش تماس',
+        reason,
+        score,
+        payload: { phone: canCus ? c.phone : '' },
+      });
+      added += 1;
+    }
+  }
+
+  // ۵) یادداشت‌ها (مشتری، تماس و سفارش)
+  if (want('note') && (canCus || canCrm) && qNorm.length >= 2) {
+    let added = 0;
+    if (canCus) {
+      for (const c of state.customers || []) {
+        if (added >= maxPerType) break;
+        const txt = String(c?.note || '').trim();
+        if (!txt || !normalizePersian(txt).includes(qNorm)) continue;
+        out.push({
+          type: 'note',
+          id: `ncus_${c.id || c.phone}`,
+          icon: '📝',
+          title: c.name || 'مشتری',
+          subtitle: txt.slice(0, 90),
+          parentTitle: 'یادداشت مشتری',
+          reason: 'متن یادداشت',
+          score: 68,
+          payload: { phone: c.phone || '' },
+        });
+        added += 1;
+      }
+    }
+    if (canCrm) {
+      for (const c of state.calls || []) {
+        if (added >= maxPerType) break;
+        const txt = String(c?.note || c?.feedback || '').trim();
+        if (!txt || !normalizePersian(txt).includes(qNorm)) continue;
+        out.push({
+          type: 'note',
+          id: `ncall_${c.id}`,
+          icon: '📝',
+          title: c.customerName || c.phone || 'تماس',
+          subtitle: txt.slice(0, 90),
+          parentTitle: 'یادداشت تماس',
+          reason: 'متن یادداشت',
+          score: 64,
+          payload: { phone: canCus ? c.phone : '' },
+        });
+        added += 1;
+      }
+    }
+    if (canOrd) {
+      for (const o of state.orders || []) {
+        if (added >= maxPerType) break;
+        if (!o || o.archived) continue;
+        const txt = String(o.note || '').trim();
+        if (!txt || !normalizePersian(txt).includes(qNorm)) continue;
+        out.push({
+          type: 'note',
+          id: `nord_${o.id}`,
+          icon: '📝',
+          title: `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.customerName || 'مشتری'}`,
+          subtitle: txt.slice(0, 90),
+          parentTitle: 'یادداشت سفارش',
+          reason: 'متن یادداشت',
+          score: 63,
+          payload: { orderId: o.id },
+        });
+        added += 1;
+      }
+    }
+  }
+
+  out.sort((a, b) => b.score - a.score);
+  return out.slice(0, limit);
+}
+
+function unifiedRowHtml(res, i) {
+  const tm = TYPE_META[res.type] || TYPE_META.section;
+  return `<button type="button" class="gs-row" data-gs-type="${esc(res.type)}" data-gs-id="${esc(res.id)}" data-gs-phone="${esc(res.payload?.phone || '')}" data-gs-order="${esc(res.payload?.orderId || '')}" data-gs-i="${i}">
+    <span class="gs-row-ic" aria-hidden="true">${esc(res.icon || '•')}</span>
     <span class="gs-row-main">
-      <span class="gs-row-top"><span class="gs-row-title">${esc(it.title)}</span></span>
-      <span class="gs-parent">${esc(it.parentTitle || '')}</span>
-      <span class="gs-sub">${esc(it.subtitle || '')}</span>
+      <span class="gs-row-top">
+        <span class="gs-row-title">${esc(res.title)}</span>
+        <span class="pill pill-${esc(tm.tone)} gs-type-badge">${esc(tm.label)}</span>
+      </span>
+      <span class="gs-meta-line">
+        ${res.parentTitle ? `<span class="gs-parent">${esc(res.parentTitle)}</span>` : ''}
+        ${res.reason ? `<span class="gs-match-reason">تطبیق: ${esc(res.reason)}</span>` : ''}
+      </span>
+      ${res.subtitle ? `<span class="gs-sub">${esc(res.subtitle)}</span>` : ''}
     </span>
     <span class="gs-row-go" aria-hidden="true">‹</span>
   </button>`;
+}
+
+export function renderUnifiedSearchResultsHtml(results) {
+  if (!Array.isArray(results) || !results.length) {
+    return '<div class="gs-empty"><div class="gs-empty-ic">🔎</div><div class="gs-empty-title">چیزی پیدا نشد</div></div>';
+  }
+  return `<div class="gs-sec-head">${faNumber(results.length)} نتیجه</div><div class="gs-list">${results.map(unifiedRowHtml).join('')}</div>`;
+}
+
+function sectionItemToUnified(it) {
+  return {
+    type: 'section',
+    id: it.id,
+    icon: it.icon || '•',
+    title: it.title,
+    subtitle: it.subtitle || '',
+    parentTitle: it.parentTitle || '',
+    reason: '',
+    payload: { sectionId: it.id },
+  };
 }
 
 function highlightTarget(selector) {
@@ -59,6 +346,36 @@ function highlightTarget(selector) {
       clearInterval(t);
     }
   }, 150);
+}
+
+export async function openUnifiedSearchResult(ctx, btn) {
+  const type = btn.getAttribute('data-gs-type') || 'section';
+  if (type === 'customer' || type === 'call' || type === 'note') {
+    const phone = btn.getAttribute('data-gs-phone') || '';
+    const orderId = btn.getAttribute('data-gs-order') || '';
+    if (phone && ctx.actions?.openCustomerProfile) {
+      ctx.actions.openCustomerProfile(phone);
+      return;
+    }
+    if (orderId && ctx.actions?.openOrderDetail) {
+      ctx.actions.openOrderDetail(orderId);
+      return;
+    }
+    ctx.navigate('crm');
+    return;
+  }
+  if (type === 'order') {
+    const orderId = btn.getAttribute('data-gs-order') || '';
+    if (orderId && ctx.actions?.openOrderDetail) ctx.actions.openOrderDetail(orderId);
+    else ctx.navigate('orders');
+    return;
+  }
+  const id = btn.getAttribute('data-gs-id') || '';
+  const item = getSearchItemById(id);
+  const role = ctx.store.getRoleState?.();
+  if (!item || !isSearchItemAllowed(item, role)) return;
+  pushRecent(item.id);
+  await go(ctx, item);
 }
 
 async function go(ctx, item) {
@@ -109,16 +426,23 @@ async function go(ctx, item) {
   highlightTarget(item.highlight);
 }
 
-export function openGlobalSearchSheet(ctx) {
+export function openGlobalSearchSheet(ctx, { initialQuery = '', initialFilter = 'all' } = {}) {
   const role = ctx.store.getRoleState();
+  let curFilter = initialFilter || 'all';
+
   openDialog({
-    title: '🔍 جستجو در بخش‌ها و تنظیمات',
+    title: '🔍 جستجوی مادر (کل برنامه)',
     bottomSheet: true,
     html: `<div class="gs-sheet">
       <div class="gs-search-wrap">
         <span class="gs-search-ic" aria-hidden="true">🔍</span>
-        <input class="gs-input" id="gs-q" type="search" autocomplete="off" placeholder="مثلاً: بانک، بکاپ، پیامک، تم…" />
-        <button type="button" class="gs-clear-btn" id="gs-clear" hidden aria-label="پاک کردن">✕</button>
+        <input class="gs-input" id="gs-q" type="search" autocomplete="off" value="${esc(initialQuery)}" placeholder="نام، شماره، کد سفارش، بارکد، یادداشت یا بخش…" />
+        <button type="button" class="gs-clear-btn" id="gs-clear" ${initialQuery ? '' : 'hidden'} aria-label="پاک کردن">✕</button>
+      </div>
+      <div class="chip-bar gs-filter-chips" role="group" aria-label="فیلتر موضوع جستجو">
+        ${UNIFIED_SEARCH_FILTERS.map(
+          (f) => `<button type="button" class="chip ${curFilter === f.key ? 'active' : ''}" data-gs-flt="${esc(f.key)}">${esc(f.label)}</button>`
+        ).join('')}
       </div>
       <div class="gs-results-area" id="gs-out"></div>
     </div>`,
@@ -126,17 +450,13 @@ export function openGlobalSearchSheet(ctx) {
       const input = body.querySelector('#gs-q');
       const out = body.querySelector('#gs-out');
       const clear = body.querySelector('#gs-clear');
-      let current = [];
       let active = -1;
 
       const bind = () => {
         out.querySelectorAll('[data-gs-id]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const item = getSearchItemById(btn.dataset.gsId);
-            if (!item || !isSearchItemAllowed(item, role)) return;
-            pushRecent(item.id);
             closeDialog();
-            setTimeout(() => go(ctx, item), 60);
+            setTimeout(() => openUnifiedSearchResult(ctx, btn), 60);
           });
         });
         out.querySelectorAll('[data-gs-q]').forEach((b) => {
@@ -148,26 +468,25 @@ export function openGlobalSearchSheet(ctx) {
         });
       };
 
-      const section = (title, items) =>
-        items.length
-          ? `<div class="gs-sec-head">${esc(title)}</div><div class="gs-list">${items.map((it) => rowHtml(it, current.push(it) - 1)).join('')}</div>`
-          : '';
-
       const render = () => {
         const q = input.value.trim();
         clear.hidden = !q;
-        current = [];
         active = -1;
         if (!q) {
           const recent = readRecent()
             .map((id) => getSearchItemById(id))
-            .filter((it) => it && isSearchItemAllowed(it, role));
-          out.innerHTML =
-            section('آخرین جستجوها', recent) + section('پرکاربردها', getPopularSearchItems(role));
+            .filter((it) => it && isSearchItemAllowed(it, role))
+            .map(sectionItemToUnified);
+          const popular = getPopularSearchItems(role).map(sectionItemToUnified);
+          const sec = (title, items) =>
+            items.length
+              ? `<div class="gs-sec-head">${esc(title)}</div><div class="gs-list">${items.map(unifiedRowHtml).join('')}</div>`
+              : '';
+          out.innerHTML = sec('آخرین جستجوها', recent) + sec('پرکاربردها', popular);
         } else {
-          const res = filterSearchItems(q, role).slice(0, 30);
+          const res = runUnifiedSearch(q, ctx, { filter: curFilter, limit: 35 });
           if (res.length) {
-            out.innerHTML = section(`${res.length} نتیجه`, res);
+            out.innerHTML = renderUnifiedSearchResultsHtml(res);
           } else {
             const sugs = getFallbackSuggestions(role);
             out.innerHTML = `<div class="gs-empty"><div class="gs-empty-ic">🔎</div>
@@ -179,6 +498,14 @@ export function openGlobalSearchSheet(ctx) {
         }
         bind();
       };
+
+      body.querySelectorAll('[data-gs-flt]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          curFilter = btn.dataset.gsFlt || 'all';
+          body.querySelectorAll('[data-gs-flt]').forEach((b) => b.classList.toggle('active', b === btn));
+          render();
+        });
+      });
 
       input.addEventListener('input', render);
       clear.addEventListener('click', () => {
@@ -198,6 +525,9 @@ export function openGlobalSearchSheet(ctx) {
           (rows[active] || rows[0])?.click();
         }
       });
+      ctx.store.ensureSectionsLoaded?.(['orders', 'customers', 'calls']).then(() => {
+        if (input.isConnected && input.value.trim()) render();
+      }).catch(() => {});
       render();
       setTimeout(() => input.focus(), 80);
     },

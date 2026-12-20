@@ -37,14 +37,36 @@ import {
   Fees,
   getLatestScheduleFeeBp,
 } from '../core/accountingEngine.js';
-import {
-  renderReceivablesTab,
-  renderSuppliersTab,
-  renderBankChequeTab,
-  renderLedgerTab,
-  renderReportsAuditTab,
-} from './accountingSubTabs.js';
 import { renderAccountingAuditPanel } from './accountingAuditPanel.js';
+
+const _accTabModCache = new Map();
+const _accTabLoaders = {
+  receivables: () => import('./accountingTabs/receivablesTab.js').then((m) => m.renderReceivablesTab),
+  suppliers: () => import('./accountingTabs/suppliersTab.js').then((m) => m.renderSuppliersTab),
+  bankCheque: () => import('./accountingTabs/bankChequeTab.js').then((m) => m.renderBankChequeTab),
+  ledger: () => import('./accountingTabs/ledgerTab.js').then((m) => m.renderLedgerTab),
+  reportsAudit: () => import('./accountingTabs/reportsAuditTab.js').then((m) => m.renderReportsAuditTab),
+  payroll: () => import('./accountingTabs/payrollTab.js').then((m) => m.renderPayrollTab),
+  commitments: () => import('./accountingTabs/commitmentsTab.js').then((m) => m.renderCommitmentsTab),
+};
+
+function renderLazyAccountingTab(key, container, shared) {
+  const cached = _accTabModCache.get(key);
+  if (cached) {
+    cached(container, shared);
+    return Promise.resolve();
+  }
+  container.innerHTML = '<div class="empty-state"><p>در حال بارگذاری بخش…</p></div>';
+  return _accTabLoaders[key]()
+    .then((renderFn) => {
+      _accTabModCache.set(key, renderFn);
+      if (container.isConnected !== false) renderFn(container, shared);
+    })
+    .catch((err) => {
+      if (container.isConnected === false) return;
+      container.innerHTML = `<div class="empty-state"><p>خطا در بارگذاری بخش: ${esc(err?.message || String(err))}</p></div>`;
+    });
+}
 
 export const ACC_MAIN_TABS = Object.freeze([
   { id: 'summary', label: '📊 خلاصه', mobLabel: 'خلاصه', icon: '📊' },
@@ -62,6 +84,8 @@ export const ACC_INNER_TABS = Object.freeze({
   money: [
     { id: 'bank', label: '🏦 صندوق، بانک و چک' },
     { id: 'expenses', label: '💸 هزینه‌ها' },
+    { id: 'payroll', label: '👥 حقوق پرسنل' },
+    { id: 'commitments', label: '📑 تعهدات و بدهی‌ها' },
   ],
   more: [
     { id: 'reports', label: '📈 گزارش‌ها' },
@@ -80,6 +104,8 @@ const LEGACY_TAB_MAP = Object.freeze({
   money: { subTab: 'money' },
   bank: { subTab: 'money', innerKey: 'moneyTab', innerVal: 'bank' },
   expenses: { subTab: 'money', innerKey: 'moneyTab', innerVal: 'expenses' },
+  payroll: { subTab: 'money', innerKey: 'moneyTab', innerVal: 'payroll' },
+  commitments: { subTab: 'money', innerKey: 'moneyTab', innerVal: 'commitments' },
   more: { subTab: 'more' },
   reports: { subTab: 'more', innerKey: 'moreTab', innerVal: 'reports' },
   ledger: { subTab: 'more', innerKey: 'moreTab', innerVal: 'ledger' },
@@ -1187,17 +1213,19 @@ export function renderAccountingView(root, ctx) {
 
   if (uiState.subTab === 'summary') renderSummaryTab(bodyEl, shared);
   else if (uiState.subTab === 'sales') {
-    if (uiState.salesTab === 'receivables') renderReceivablesTab(bodyEl, shared);
+    if (uiState.salesTab === 'receivables') return renderLazyAccountingTab('receivables', bodyEl, shared);
     else renderOrdersTab(bodyEl, shared);
-  } else if (uiState.subTab === 'suppliers') renderSuppliersTab(bodyEl, shared);
+  } else if (uiState.subTab === 'suppliers') return renderLazyAccountingTab('suppliers', bodyEl, shared);
   else if (uiState.subTab === 'money') {
     if (uiState.moneyTab === 'expenses') renderExpensesTab(bodyEl, shared);
-    else renderBankChequeTab(bodyEl, shared);
+    else if (uiState.moneyTab === 'payroll') return renderLazyAccountingTab('payroll', bodyEl, shared);
+    else if (uiState.moneyTab === 'commitments') return renderLazyAccountingTab('commitments', bodyEl, shared);
+    else return renderLazyAccountingTab('bankCheque', bodyEl, shared);
   } else if (uiState.subTab === 'more') {
-    if (uiState.moreTab === 'ledger') renderLedgerTab(bodyEl, shared);
+    if (uiState.moreTab === 'ledger') return renderLazyAccountingTab('ledger', bodyEl, shared);
     else if (uiState.moreTab === 'audit') renderAccountingAuditPanel(bodyEl, shared);
     else if (uiState.moreTab === 'settings') renderSettingsTab(bodyEl, shared);
-    else renderReportsAuditTab(bodyEl, shared);
+    else return renderLazyAccountingTab('reportsAudit', bodyEl, shared);
   }
 }
 
@@ -1318,6 +1346,18 @@ function renderSummaryTab(container, shared) {
       title: 'وصول مطالبات پلتفرم‌ها و مانده بیعانه‌ها',
       sub: `${esc(fmtShort(moneyInTransit, masked))} پولِ در راه`,
       btnHtml: '<button type="button" class="btn btn-xs" data-acc-go-target="sales:receivables">پیگیری مطالبات</button>',
+    });
+  }
+  const payrollStaffCount = (accData.payroll?.staff || []).filter((s) => s?.status === 'active').length;
+  const openPayrollSlips = (accData.payroll?.payslips || []).filter((s) => s && s.status !== 'paid');
+  if (hasPermission(role, 'payroll.view') && (openPayrollSlips.length > 0 || payrollStaffCount > 0)) {
+    const dueSlipSum = openPayrollSlips.reduce((s, x) => s + Math.max(0, (Number(x.netPay) || 0) - (Number(x.paidAmount) || 0)), 0);
+    todayTaskItems.push({
+      tone: openPayrollSlips.length > 0 ? 'is-warn' : 'is-info',
+      icon: '👥',
+      title: openPayrollSlips.length > 0 ? `${faNumber(openPayrollSlips.length)} فیش حقوقی در انتظار تسویه` : `${faNumber(payrollStaffCount)} پرسنل فعال حقوق`,
+      sub: dueSlipSum > 0 ? `مانده: ${esc(fmtShort(dueSlipSum, masked))}` : 'مدیریت سررسید و صدور فیش ماهانه',
+      btnHtml: '<button type="button" class="btn btn-xs" data-acc-go-target="money:payroll">حقوق پرسنل</button>',
     });
   }
   const todayTotalCount = pendingSubCount + pendingAccCount + todayTaskItems.length;

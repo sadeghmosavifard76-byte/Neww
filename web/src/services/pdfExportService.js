@@ -188,7 +188,7 @@ export async function generatePersianPdfBytes({
 
   const pdfDoc = await PDFLib.PDFDocument.create();
   pdfDoc.setTitle(cleanText(title, 100));
-  pdfDoc.setCreator('Emperor Leather System');
+  pdfDoc.setCreator('Emperor Panel System');
 
   const canCanvas =
     typeof document !== 'undefined' &&
@@ -211,7 +211,7 @@ export async function generatePersianPdfBytes({
   } else {
     // Fallback ساختاریافته در محیط تست بدون DOM/Canvas
     const page = pdfDoc.addPage([595.28, 841.89]);
-    page.drawText('Emperor Leather PDF Export', { x: 40, y: 800, size: 14 });
+    page.drawText('Emperor Panel PDF Export', { x: 40, y: 800, size: 14 });
     let py = 770;
     for (const r of (rows || []).slice(0, 35)) {
       const txt = typeof r === 'string' ? r : r?.text || '';

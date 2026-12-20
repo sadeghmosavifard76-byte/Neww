@@ -17,6 +17,7 @@ import {
 } from '../web/src/modules/tools.js';
 import { renderTelefonchyTabHtml } from '../web/src/modules/crmTelefonchyTab.js';
 import { ROLE_PRESETS, sessionStore } from '../web/src/core/security.js';
+import { buildUnifiedTeamList, WIZARD_ROLE_CARDS } from '../web/src/modules/serverUsersPanel.js';
 
 const read = (p) => fs.readFileSync(p, 'utf8');
 
@@ -140,7 +141,7 @@ test('No permissions deleted: CRM puts crm.view_all first and low-priority keys 
   }
 });
 
-test('Collapsed 3-step editor keeps <= 10 interactive form controls and hides details/summary', () => {
+test('Grid permissions editor shows 5 role cards, 9 square tiles, and keeps fine-grained keys collapsed', () => {
   const op = getPresetSelection('operator');
   const collapsedHtml = buildMemberEditorHtml({
     draftName: 'علی رضایی',
@@ -154,30 +155,23 @@ test('Collapsed 3-step editor keeps <= 10 interactive form controls and hides de
     serverStatus: 'active',
   });
 
-  // Hide advanced checkboxes and "این عضو چه می‌بیند" summary while Step 3 is closed
+  // Hide advanced checkboxes and "این عضو چه می‌بیند" summary while fine-grained drawer is closed
   assert.equal(collapsedHtml.includes('id="ua-adv-body"'), false);
   assert.equal(collapsedHtml.includes('id="ua-summary-acc"'), false);
   assert.equal(collapsedHtml.includes('data-item-key='), false);
   assert.ok(collapsedHtml.includes('این همکار کیست؟'));
   assert.ok(collapsedHtml.includes('کارش چیست؟'));
-  assert.ok(collapsedHtml.includes('چیز خاصی می‌خواهی عوض کنی؟'));
-  assert.ok(collapsedHtml.includes('تنظیم دقیق‌تر (اختیاری) ▾'));
+  assert.ok(collapsedHtml.includes('perm-tile-grid'));
+  assert.ok(collapsedHtml.includes('تنظیم دقیق‌تر'));
+  assert.ok(collapsedHtml.includes('کلیدهای ریز و جستجو ▾'));
   assert.ok(collapsedHtml.includes('بدون تغییر'));
   assert.equal(collapsedHtml.includes('مدیر کل'), false);
 
-  // Strip the closed <details id="ua-more-menu"> popover interior before counting visible controls
-  const visibleOnly = collapsedHtml.replace(
-    /<div class="ua-more-popover">[\s\S]*?<\/div>\s*<\/details>/,
-    '</details>'
-  );
-  const visibleFormControls = visibleOnly.match(/<(button|input|select)\b/gi) || [];
-  assert.ok(
-    visibleFormControls.length <= 10,
-    `expected <= 10 visible form controls when collapsed, got ${visibleFormControls.length}`
-  );
-  assert.equal(visibleFormControls.length, 10, '3 inputs + 4 role cards + 1 advanced toggle + Save + Cancel = 10');
+  assert.equal((collapsedHtml.match(/data-role-card="/g) || []).length, 5, '5 role chips at top');
+  assert.equal((collapsedHtml.match(/data-tile-cycle="/g) || []).length, 9, '9 permission grid tiles');
+  assert.equal((collapsedHtml.match(/data-tile-fine="/g) || []).length, 9, '9 fine-tune buttons');
 
-  // When Step 3 is expanded, groups start collapsed and summary card is inside Step 3 (closed)
+  // When fine-grained drawer is expanded, groups start collapsed and summary card is inside (closed)
   const expandedHtml = buildMemberEditorHtml({
     draftName: 'علی رضایی',
     draftEmail: 'ali@example.test',
@@ -317,7 +311,7 @@ test('Member lists are simplified and route to one unified editor with 360px-saf
   assert.ok(srvSrc.includes('data-srv-edit-access='));
   assert.ok(srvSrc.includes('member-row-simple'));
   assert.ok(srvSrc.includes('srv-more-details'));
-  assert.ok(toolsSrc.includes('member-row-simple'));
+  assert.ok(toolsSrc.includes('tools-server-users-slot'));
   assert.ok(toolsSrc.includes('openAccessEditor:'));
   assert.ok(toolsSrc.includes('export function openMemberAccessEditor'));
 
@@ -390,3 +384,35 @@ test('Android outgoing call support compiles structurally with zero Log calls an
     true
   );
 });
+
+test('Simplified Team screen merges local/server records, puts admin first, exposes 5 wizard cards, and removes duplicate sections', () => {
+  assert.equal(WIZARD_ROLE_CARDS.length, 5);
+  const unified = buildUnifiedTeamList({
+    localUsers: [
+      { id: 'loc_1', name: 'بهار', email: 'bahar@test.local', roleKey: 'packer', active: true },
+      { id: 'loc_2', name: 'قدیمی', email: '', roleKey: 'operator', active: false },
+    ],
+    serverUsers: [
+      { id: 'srv_admin', name: 'مدیر کل', email: 'admin@test.local', role: 'admin', status: 'active' },
+      { id: 'srv_bahar', name: 'بهار', email: 'bahar@test.local', role: 'staff', status: 'active', perms: { roleKey: 'packer' } },
+      { id: 'srv_off', name: 'غیرفعال', email: 'off@test.local', role: 'viewer', status: 'disabled' },
+    ],
+    currentUser: { uid: 'srv_admin', name: 'مدیر کل', email: 'admin@test.local', role: 'admin' },
+  });
+
+  // No duplicate row for bahar@test.local
+  assert.equal(unified.length, 4);
+  assert.equal(unified[0].isSelf, true, 'Admin/current user must always be first');
+  assert.equal(unified[1].name, 'بهار');
+  assert.equal(unified[1].hasAccount, true);
+  assert.equal(unified[2].isActive, false, 'Inactive members must be grouped at the bottom');
+  assert.equal(unified[3].isActive, false);
+
+  const srvSrc = read('web/src/modules/serverUsersPanel.js');
+  const toolsSrc = read('web/src/modules/tools.js');
+  assert.equal(srvSrc.includes('اعضای قبلی تیم بدون حساب سرور'), false);
+  assert.equal(srvSrc.includes('حساب‌های ورود به سرور'), false);
+  assert.equal(toolsSrc.includes('data-tool-card="role-matrix"'), false);
+  assert.ok(toolsSrc.includes('id="tm-help-btn"'));
+});
+

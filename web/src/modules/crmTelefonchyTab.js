@@ -7,7 +7,14 @@
 
 import { esc } from '../core/security.js';
 import { faNumber, formatJalaliDateTimeFa, normalizePersian, displayJalali, toLatinDigits, toJalaliISO } from '../core/jalali.js';
-import { pbxCallOperator, toCanonicalPhone, formatDisplayPhone } from '../core/crmEngine.js';
+import {
+  pbxCallOperator,
+  toCanonicalPhone,
+  formatDisplayPhone,
+  sanitizeCallOrderConfig,
+  jalaliDateTimeToTimestamp,
+  getQueueItemTierRank,
+} from '../core/crmEngine.js';
 import { formatReasonRichHtml } from '../ui/listCards.js';
 
 export const TELEFONCHY_PAGE_SIZE = 50;
@@ -102,16 +109,18 @@ export function computeUnfollowedMissedPbx(pbxCalls = [], manualCalls = []) {
 
 export function computeTelefonchySummary(
   pbxCalls = [],
-  { directionFilter = 'all', operatorFilter = 'all', search = '', profiles = [], manualCalls = [] } = {}
+  { directionFilter = 'all', operatorFilter = 'all', search = '', profiles = [], manualCalls = [], callOrder = null } = {}
 ) {
   const list = Array.isArray(pbxCalls) ? pbxCalls : [];
   const nameByPhone = new Map();
+  const profileByPhone = new Map();
   const savedCustomerPhones = new Set();
   for (let i = 0; i < (profiles || []).length; i += 1) {
     const p = profiles[i];
     if (!p?.phone) continue;
     const c = toCanonicalPhone(p.phone);
     if (!c) continue;
+    if (!profileByPhone.has(c)) profileByPhone.set(c, p);
     if (p.hasRealName || p.isBuyer || (p.orders && p.orders.length > 0)) {
       savedCustomerPhones.add(c);
     }
@@ -232,9 +241,38 @@ export function computeTelefonchySummary(
     .sort((a, b) => b.total - a.total || a.hour - b.hour)
     .slice(0, 3);
 
+  const cfg = sanitizeCallOrderConfig(callOrder);
+  const pbxCat = cfg.categories.find((c) => c.key === 'pbx_missed') || { sort: 'oldest' };
+  const cmpMissedByConfig = (a, b) => {
+    const tsA = Number(a.ts) > 0 ? Number(a.ts) : jalaliDateTimeToTimestamp(a.date, a.time || '');
+    const tsB = Number(b.ts) > 0 ? Number(b.ts) : jalaliDateTimeToTimestamp(b.date, b.time || '');
+    const pA = a.canonPhone ? profileByPhone.get(a.canonPhone) : null;
+    const pB = b.canonPhone ? profileByPhone.get(b.canonPhone) : null;
+    const byMode = (mode) => {
+      if (mode === 'oldest' || mode === 'newest') {
+        const av = tsA > 0;
+        const bv = tsB > 0;
+        if (av !== bv) return av ? -1 : 1;
+        if (!av && !bv) return 0;
+        return mode === 'newest' ? tsB - tsA : tsA - tsB;
+      }
+      if (mode === 'tier') return getQueueItemTierRank(pB) - getQueueItemTierRank(pA);
+      if (mode === 'spent') return (Number(pB?.netSales) || 0) - (Number(pA?.netSales) || 0);
+      if (mode === 'name') return String(a.customerName || a.displayPhone || '').localeCompare(String(b.customerName || b.displayPhone || ''), 'fa');
+      return 0;
+    };
+    const primary = byMode(pbxCat.sort || 'oldest');
+    if (primary !== 0) return primary;
+    for (let i = 0; i < cfg.tieBreak.length; i += 1) {
+      const tb = byMode(cfg.tieBreak[i]);
+      if (tb !== 0) return tb;
+    }
+    return String(a.customerName || a.displayPhone || '').localeCompare(String(b.customerName || b.displayPhone || ''), 'fa');
+  };
+
   const unfollowedMissed = enriched
     .filter((item) => item.isUnfollowed)
-    .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`));
+    .sort(cmpMissedByConfig);
 
   const q = normalizePersian(search);
   const todayIso = toJalaliISO();
@@ -258,7 +296,11 @@ export function computeTelefonchySummary(
       }
       return true;
     })
-    .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`));
+    .sort((a, b) =>
+      directionFilter === 'missed' || directionFilter === 'unfollowed'
+        ? cmpMissedByConfig(a, b)
+        : `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`)
+    );
 
   return {
     total: enriched.length,
@@ -438,7 +480,7 @@ export function renderTelefonchyTabHtml(
   state = {},
   profiles = [],
   tfUi = {},
-  { isAdmin = false, canViewAll = false, manualCalls = null } = {}
+  { isAdmin = false, canViewAll = false, manualCalls = null, callOrder = null } = {}
 ) {
   const showOperatorFilter = Boolean(isAdmin || canViewAll);
   const directionFilter = tfUi.direction || 'all';
@@ -453,6 +495,7 @@ export function renderTelefonchyTabHtml(
     search,
     profiles,
     manualCalls: callsList,
+    callOrder: callOrder ?? state?.settings?.callOrder,
   });
   const pagedItems = summary.items.slice(0, limit);
 

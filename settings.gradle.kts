@@ -24,6 +24,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Ecrm"
+rootProject.name = "EmperorPanel"
 
 include(":app")

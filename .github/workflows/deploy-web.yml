@@ -1,4 +1,4 @@
-name: Deploy Emperor Leather Web Panel
+name: Deploy Emperor Panel Web Panel
 
 on:
   push:

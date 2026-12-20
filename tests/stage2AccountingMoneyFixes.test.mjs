@@ -315,7 +315,7 @@ test('Stage2-UI) Return-to-Supplier and Receive-Money controls exist in UI modul
   const orderModal = readText('web/src/modules/ordersDetailModal.js');
   const delivModal = readText('web/src/modules/supplierDeliveryModal.js');
   const bankModals = readText('web/src/modules/accountingBankModals.js');
-  const subTabs = readText('web/src/modules/accountingSubTabs.js');
+  const subTabs = readText('web/src/modules/accountingTabs/suppliersTab.js');
 
   assert.match(orderModal, /data-od-sup-return/);
   assert.match(orderModal, /recordSupplierReturnAfterDelivery/);

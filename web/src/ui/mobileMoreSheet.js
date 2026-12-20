@@ -2,7 +2,7 @@
  * شیت پایینی فشرده و پین‌پذیر «بیشتر» (۳ ستونه + پرکاربردها + گروه‌های آکاردئونی)
  * و بنر هشدارهای فوری — بارگذاری تنبل (Lazy) برای حفظ حجم جاوااسکریپت شروع برنامه زیر ۱۸۰KB
  */
-import { esc, hasPermission, can } from '../core/security.js';
+import { esc, hasPermission, can, resolveUserDisplayName } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 import { NAV_ROUTES, DIAL_PERMS, getVisibleBottomNavSlots } from '../core/navMap.js';
 import { openDialog, showToast } from './feedback.js';
@@ -423,7 +423,7 @@ export function renderUserMenuPopoverDom({
   const role = store.getRoleState();
   const isAdmin = hasPermission(role, 'admin.roles');
   const sessUser = sessionStore.getUser();
-  const opName = state.settings.operatorName || 'همکار';
+  const opName = resolveUserDisplayName(state, sessUser);
   const matchedUser = (state.users || []).find(
     (u) => (u.name || '').trim().toLowerCase() === opName.trim().toLowerCase()
   );

@@ -208,6 +208,71 @@ object LiveHelpers {
         return toPersianDigits(grouped)
     }
 
+    /**
+     * نمایش خوانای شماره تلفن در اعلان با ارقام لاتین و نشانه‌ی ایزوله‌ی چپ‌به‌راست (LTR isolate)
+     * تا ترتیب ارقام داخل متن فارسی جابه‌جا نشود: مثال "0919 138 3227".
+     */
+    fun formatPhoneNotificationLtr(raw: String?): String {
+        val local = toLocalPhone(raw)
+        if (local.isEmpty()) return "—"
+        val grouped = when {
+            local.length == 11 && local.startsWith("09") ->
+                "${local.substring(0, 4)} ${local.substring(4, 7)} ${local.substring(7, 11)}"
+            local.length == 11 && local.startsWith("0") ->
+                "${local.substring(0, 3)} ${local.substring(3, 7)} ${local.substring(7, 11)}"
+            else -> local
+        }
+        return "\u2066$grouped\u2069"
+    }
+
+    /**
+     * نرمال‌سازی نام حساب برای مقایسه‌ی امن فرستنده و گیرنده:
+     * تبدیل ی و ک عربی به فارسی، حذف نیم‌فاصله و کاراکترهای جهت متن، یکسان‌سازی فاصله‌ها و حروف کوچک.
+     */
+    fun normalizeAccountName(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            when (ch) {
+                '\u064A', '\u0649' -> sb.append('ی')
+                '\u0643' -> sb.append('ک')
+                '\u200C', '\u200E', '\u200F', '\u2066', '\u2067', '\u2068', '\u2069' -> {}
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+            .trim()
+            .replace(Regex("\\s+"), " ")
+            .lowercase()
+    }
+
+    /**
+     * فیلتر دوم سمت اندروید برای پیام‌های چت:
+     * - اگر حساب فعال نامشخص باشد اعلانی نمایش داده نمی‌شود.
+     * - اگر فرستنده با حساب فعال برابر باشد هرگز اعلانی نمایش داده نمی‌شود.
+     * - برای پیام مستقیم (dmTo غیرخالی)، فقط وقتی گیرنده حساب فعال باشد اعلان می‌شود.
+     */
+    fun shouldNotifyChat(
+        chat: LiveChatEvent,
+        activeAccountName: String?,
+        activeEmail: String? = null,
+    ): Boolean {
+        val myName = normalizeAccountName(activeAccountName)
+        val myEmail = normalizeAccountName(activeEmail)
+        if (myName.isEmpty() && myEmail.isEmpty()) return false
+
+        val sender = normalizeAccountName(chat.from)
+        if (sender.isNotEmpty() && ((myName.isNotEmpty() && sender == myName) || (myEmail.isNotEmpty() && sender == myEmail))) {
+            return false
+        }
+
+        if (chat.dmTo.isNotBlank()) {
+            val target = normalizeAccountName(chat.dmTo)
+            return target.isNotEmpty() && ((myName.isNotEmpty() && target == myName) || (myEmail.isNotEmpty() && target == myEmail))
+        }
+        return true
+    }
+
     /** نمایش مبلغ با جداکننده هزارگان فارسی و پسوند «تومان». */
     fun formatTomanFa(amount: Long, includeUnit: Boolean = true): String {
         val safe = if (amount < 0L) 0L else amount

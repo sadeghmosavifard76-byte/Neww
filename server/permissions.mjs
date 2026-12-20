@@ -45,6 +45,8 @@ export const ROLE_PERMISSIONS = Object.freeze({
     settings: FULL_ACCESS,
     backups: FULL_ACCESS,
     teamChat: FULL_ACCESS,
+    payroll: FULL_ACCESS,
+    commitments: FULL_ACCESS,
   }),
   accountant: Object.freeze({
     orders: buildRule(true, false, false, false, false),
@@ -56,6 +58,8 @@ export const ROLE_PERMISSIONS = Object.freeze({
     settings: NO_ACCESS,
     backups: NO_ACCESS,
     teamChat: buildRule(true, true, false, false, false),
+    payroll: FULL_ACCESS,
+    commitments: FULL_ACCESS,
   }),
   staff: Object.freeze({
     orders: buildRule(true, true, true, false, false),
@@ -67,6 +71,8 @@ export const ROLE_PERMISSIONS = Object.freeze({
     settings: NO_ACCESS,
     backups: NO_ACCESS,
     teamChat: buildRule(true, true, false, false, false),
+    payroll: NO_ACCESS,
+    commitments: NO_ACCESS,
   }),
   viewer: Object.freeze({
     orders: buildRule(true, false, false, false, false, { maskPhone: true, maskAddress: true }),
@@ -78,6 +84,8 @@ export const ROLE_PERMISSIONS = Object.freeze({
     settings: NO_ACCESS,
     backups: NO_ACCESS,
     teamChat: NO_ACCESS,
+    payroll: NO_ACCESS,
+    commitments: NO_ACCESS,
   }),
 });
 
@@ -104,6 +112,8 @@ export function deriveCustomRules(perms) {
     settings: NO_ACCESS,
     backups: NO_ACCESS,
     teamChat: buildRule(has('chat.use'), has('chat.use'), false, false, false),
+    payroll: buildRule(has('payroll.view'), has('payroll.manage'), any('payroll.manage', 'payroll.pay'), has('payroll.manage'), has('payroll.view')),
+    commitments: buildRule(has('commitments.view'), has('commitments.manage'), any('commitments.manage', 'commitments.pay'), has('commitments.manage'), has('commitments.view')),
   });
 }
 
@@ -473,6 +483,16 @@ function filterPrivateSnapshotForRoleInner(privatePart = {}, roleOrUser, scopedP
       delete restCrm.promises;
       outC.crmData = restCrm;
     }
+    if (outC.accData && typeof outC.accData === 'object') {
+      const stripPayroll = !canRole(roleOrUser, 'payroll', 'view');
+      const stripCommit = !canRole(roleOrUser, 'commitments', 'view');
+      if (stripPayroll || stripCommit) {
+        const nextAcc = { ...outC.accData };
+        if (stripPayroll) delete nextAcc.payroll;
+        if (stripCommit) delete nextAcc.commitments;
+        outC.accData = nextAcc;
+      }
+    }
     if (scopedPriv && typeof scopedPriv === 'object' && scopedPriv.accData?.delegations?.length && !outC.accData) {
       outC.accData = scopedPriv.accData;
     }
@@ -570,17 +590,29 @@ function mergeArrayRowsAppendOnly(prevList = [], nextList = []) {
   return [...nextList, ...prevList.filter((r) => !seen.has(keyOf(r)))];
 }
 
-export function mergeChatObjectAppendOnly(prevChat = {}, nextChat = {}, { forceSender = '' } = {}) {
+export function mergeChatObjectAppendOnly(prevChat = {}, nextChat = {}, { forceSender = '', forceSenderId = '' } = {}) {
   const prev = prevChat && typeof prevChat === 'object' ? prevChat : {};
   let next = nextChat && typeof nextChat === 'object' ? nextChat : {};
-  // هویت فرستنده را سرور از حساب واردشده تعیین می‌کند؛ کلاینت نمی‌تواند به نام دیگری پیام بدهد
+  // هویت فرستنده و شناسه گفتگوی خصوصی را سرور از حساب واردشده تعیین می‌کند
   const fs = String(forceSender || '').trim().slice(0, 80);
-  if (fs) {
+  const fsid = String(forceSenderId || '').trim().slice(0, 64);
+  if (fs || fsid) {
     next = { ...next };
     for (const k of ['messages', 'dms']) {
       if (!Array.isArray(next[k])) continue;
       const known = new Set((Array.isArray(prev[k]) ? prev[k] : []).map((r) => r && r.id));
-      next[k] = next[k].map((r) => (r && typeof r === 'object' && !known.has(r.id) ? { ...r, sender: fs } : r));
+      next[k] = next[k].map((r) => {
+        if (!r || typeof r !== 'object' || known.has(r.id)) return r;
+        const patched = { ...r };
+        if (fs) patched.sender = fs;
+        if (fsid) patched.senderId = fsid;
+        if (k === 'dms' && patched.sender && patched.peer) {
+          const a = normOp(patched.sender);
+          const b = normOp(patched.peer);
+          if (a && b) patched.threadId = `dm:${[a, b].sort().join('::')}`;
+        }
+        return patched;
+      });
     }
   }
   const out = { ...prev };
@@ -592,6 +624,13 @@ export function mergeChatObjectAppendOnly(prevChat = {}, nextChat = {}, { forceS
       );
     }
   }
+  // حفظ فهرست سنجاق‌شده و خوانده‌شده کانال/گفتگو
+  if (next.pinned && typeof next.pinned === 'object') {
+    out.pinned = { ...(prev.pinned && typeof prev.pinned === 'object' ? prev.pinned : {}), ...next.pinned };
+  }
+  if (next.readReceipts && typeof next.readReceipts === 'object') {
+    out.readReceipts = { ...(prev.readReceipts && typeof prev.readReceipts === 'object' ? prev.readReceipts : {}), ...next.readReceipts };
+  }
   return out;
 }
 
@@ -602,6 +641,15 @@ export function getAllowedRouteRoles() {
     'GET:/api/v1/products/public': ['admin', 'accountant', 'staff', 'viewer'],
     'GET:/api/v1/team/directory': ['admin', 'accountant', 'staff', 'viewer'],
     'GET:/api/v1/products': ['admin', 'accountant'],
+    'GET:/api/v1/products/photos': ['admin', 'accountant', 'staff', 'viewer'],
+    'GET:/api/v1/products/photos/covers': ['admin', 'accountant', 'staff', 'viewer'],
+    'GET:/api/v1/products/photos/stats': ['admin'],
+    'GET:/api/v1/products/photos/zip': ['admin', 'accountant', 'staff', 'viewer'],
+    'POST:/api/v1/products/photos': ['admin', 'accountant', 'staff'],
+    'POST:/api/v1/products/photos/reorder': ['admin', 'accountant', 'staff'],
+    'PUT:/api/v1/products/photos/replace': ['admin', 'accountant', 'staff'],
+    'DELETE:/api/v1/products/photos': ['admin', 'accountant', 'staff'],
+    'GET:/api/v1/products/photos/file': ['admin', 'accountant', 'staff', 'viewer'],
     'GET:/api/v1/link-orders': ['admin', 'accountant', 'staff', 'viewer'],
     'GET:/api/v1/backups': ['admin'],
     'GET:/api/v1/backups/download': ['admin'],
@@ -624,6 +672,12 @@ export function getAllowedRouteRoles() {
     'POST:/api/v1/delegations/submit-result': ['admin', 'accountant', 'staff'],
     'POST:/api/v1/delegations/approve': ['admin', 'accountant'],
     'POST:/api/v1/delegations/revoke': ['admin', 'accountant'],
+    'GET:/api/v1/chat/dm': ['admin', 'accountant', 'staff'],
+    'POST:/api/v1/chat/typing': ['admin', 'accountant', 'staff'],
+    'GET:/api/v1/chat/typing': ['admin', 'accountant', 'staff'],
+    'POST:/api/v1/chat/attachments': ['admin', 'accountant', 'staff'],
+    'GET:/api/v1/chat/attachments': ['admin', 'accountant', 'staff'],
+    'GET:/api/v1/analytics/staff-report': ['admin', 'accountant', 'staff'],
   });
 }
 

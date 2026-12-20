@@ -1,7 +1,7 @@
 /** نقطه ورود اصلی سامانه «امپراطور چرم» */
 import { APP_CONFIG } from '../config/app.config.js';
 import { store } from './core/store.js';
-import { esc, hasPermission, can, sessionStore } from './core/security.js';
+import { esc, hasPermission, can, sessionStore, resolveUserDisplayName } from './core/security.js';
 import { faNumber, todayLongPersian, daysUntilJalaliBirthday, toJalaliISO } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
 import { showToast, closeDialog, pushOverlayHistory } from './ui/feedback.js';
@@ -101,19 +101,16 @@ let currentRoute = 'today';
 let urgentBannerDismissed = true;
 let renderSeq = 0;
 
-/** نام اپراتور همیشه همان نام حساب واردشده است (نه متن آزاد): ثبت سفارش، تماس و پیام تیمی با نام درست ذخیره می‌شود */
 function syncOperatorIdentity() {
   try {
     if (!sessionStore.isAuthenticated()) return;
-    const nm = String(sessionStore.getUser()?.name || '').trim().slice(0, 60);
-    if (nm && store.getState().settings.operatorName !== nm) {
+    const nm = resolveUserDisplayName(null, sessionStore.getUser());
+    if (nm && nm !== 'کاربر' && store.getState().settings.operatorName !== nm) {
       store.update((s) => {
         s.settings.operatorName = nm;
       }, 'همگام‌سازی نام اپراتور با حساب کاربری');
     }
-  } catch {
-    /* ignore */
-  }
+  } catch { /* ignore */ }
 }
 
 function handleStateChange() {
@@ -202,8 +199,7 @@ const ctx = {
       runLazyAction(loadPhoneLookupMod, (m) => m.openQuickPhoneLookupModal(ctx, q)),
     openReceiptImport: () =>
       runLazyAction(loadParcelsMod, (m) => m.openReceiptImportModal(ctx)),
-    openTeamChat: () =>
-      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'team', initialTeamTab: 'channels' })),
+    openTeamChat:(o)=>runLazyAction(loadChatHubMod,(m)=>m.openChatHubModal(ctx,{initialTab:'team',initialTeamTab:o?.tab||'channels',initialChannelId:o?.channelId||'',initialPeer:o?.peer||''})),
     openTeamTasks: () =>
       runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'team', initialTeamTab: 'tasks' })),
     openBulkMessaging: (seg) =>
@@ -271,7 +267,6 @@ function stopAndroidMonitorIfAccountChanged() {
     try {
       window.EmperorAndroid?.stopCallMonitor?.();
     } catch {
-      // ignore outside Android host
     }
   }
   lastAndroidMonitorUid = curUid;
@@ -283,7 +278,6 @@ function syncTypography() {
 }
 function applyTheme() {
   syncTypography();
-  // موتور تم (۱۵KB) تنبل بارگذاری می‌شود تا حجم شروع از سقف ۱۸۰KB بیرون نزند؛ ظاهر پیش‌فرض از CSS می‌آید.
   themeEnginePromise = themeEnginePromise || import('./core/themeEngine.js');
   themeEnginePromise
     .then(({ applyThemeAppearance, readSavedThemePrefs }) => {
@@ -444,11 +438,11 @@ function updateHeaderAndBadges() {
   const roleEl = document.getElementById('footer-role-pill');
   if (roleEl) roleEl.textContent = `نقش فعال: ${role.label}`;
 
-  const opName = (state.settings.operatorName || 'کاربر').trim();
+  const opName = resolveUserDisplayName(state);
   const avatarEl = document.getElementById('user-menu-avatar');
   if (avatarEl) avatarEl.textContent = opName.charAt(0) || 'ک';
   const nameEl = document.getElementById('user-menu-name');
-  if (nameEl) nameEl.textContent = opName.split(/\s+/)[0] || opName;
+  if (nameEl) nameEl.textContent = opName.includes('@') ? opName.split('@')[0] : (opName.split(/\s+/)[0] || opName);
 
   const { activeCount, unshipped: unshippedCount, queueCount, missed: missedCount, bdays: bdaysCount } =
     computeUrgentCountsFast(state);
@@ -501,7 +495,6 @@ function updateHeaderAndBadges() {
     chatHubBadge.hidden = totalChatUnread === 0;
   }
 
-  // اعمال نمایش دکمه‌های هدر و ناوبری بر اساس نقش کاربری و navMap.js
   const setHidden = (id, hide) => {
     const el = document.getElementById(id);
     if (el) el.hidden = Boolean(hide);
@@ -575,7 +568,6 @@ function renderLoadingPlaceholder(root, title, subtitle = 'لطفاً چند ل�
   `;
 }
 
-// جلوگیری از درخواست هم‌زمان و تکراری یک بخش هنگام ورود و جابه‌جایی بین صفحات
 const routeSyncInFlight = new Map();
 const routeSyncLastSuccess = new Map();
 
@@ -587,7 +579,6 @@ function syncRouteSectionInBackground(routeKey) {
 
   const syncKey = `${adapter.baseUrl || 'server'}:${routeKey || 'today'}`;
   if (routeSyncInFlight.has(syncKey)) return routeSyncInFlight.get(syncKey);
-  // جلوگیری از تکرار همان درخواست در فاصله کوتاه ورود و اولین رندر صفحه
   const lastSuccess = routeSyncLastSuccess.get(syncKey) || 0;
   if (Date.now() - lastSuccess < 5000) return;
 
@@ -598,7 +589,6 @@ function syncRouteSectionInBackground(routeKey) {
       return result;
     })
     .catch(() => {
-      // خطای شبکه در همگام‌سازی پس‌زمینه مانع نمایش داده محلی نمی‌شود
     })
     .finally(() => {
       if (routeSyncInFlight.get(syncKey) === task) routeSyncInFlight.delete(syncKey);
@@ -666,7 +656,6 @@ function navigate(rawRouteKey, { pushHistory = true } = {}) {
         window.history?.pushState({ __empRoute: routeKey }, '');
       }
     } catch {
-      // Ignore restricted history
     }
   }
   renderCurrentView();
@@ -757,7 +746,6 @@ function bindGlobalEvents() {
     });
   }
 
-  // دکمه بازگشت مرورگر/موبایل: ابتدا ویجت/پنجره/شیت/منو/پنل باز را می‌بندد، سپس به صفحه قبلی برمی‌گردد
   window.addEventListener('popstate', (e) => {
     if (document.querySelector('.hc-dial-ov.on, .hc-dsh.on')) {
       moduleCache.get('mod:floatingWidget')?.closeFloatingWidget?.();
@@ -822,7 +810,6 @@ function bindGlobalEvents() {
   try {
     window.history?.replaceState({ __empRoute: currentRoute }, '');
   } catch {
-    // ignore
   }
   document.getElementById('btn-global-search')?.addEventListener('click', () => {
     ctx.actions.openGlobalSearch();
@@ -898,7 +885,6 @@ function bindGlobalEvents() {
     });
   });
 
-  // Dialog close
   document.getElementById('dialog-close-btn')?.addEventListener('click', closeDialog);
   const dialog = document.getElementById('app-dialog');
   dialog?.addEventListener('click', (e) => {
@@ -908,7 +894,6 @@ function bindGlobalEvents() {
     document.getElementById('bnav-more-btn')?.setAttribute('aria-expanded', 'false');
   });
 
-  // Quick Dial FAB (منوی شناور «+» با بسته شدن خودکار با کلیک بیرون و Escape)
   const dialWrap = document.getElementById('quick-dial-wrap');
   const fab = document.getElementById('quick-dial-fab');
   const menu = document.getElementById('quick-dial-menu');
@@ -1025,13 +1010,10 @@ async function handleInviteRouteIfPresent() {
 }
 
 async function bootstrap() {
-  // اعمال سریع تم و رنگ ذخیره‌شده قبل از هیدراتاسیون کامل (برای هماهنگی صفحه ورود و نوار وضعیت اندروید)
   applyTheme();
 
-  // نمایش فوری و صریح هرگونه خطا در ذخیره‌سازی IndexedDB / مرورگر (هرگز بی‌صدا رد نشود)
   store.onPersistError?.((msg) => showToast(msg, 'bad'));
 
-  // بارگذاری موازی ماژول صفحه «امروز» و داده‌های محلی IndexedDB (بدون مسدود کردن با شبکه یا CRM)
   const todayPreload = ROUTES.today.load();
   await store.hydrateFromIndexedDb?.();
   applyTheme();
@@ -1040,6 +1022,8 @@ async function bootstrap() {
   window.__openLiveProfile=(raw)=>{
     if(!sessionStore.isAuthenticated())return;
     if(raw==='chat')return ctx.actions.openTeamChat?.();
+    if(raw?.startsWith?.('chat:dm:'))return ctx.actions.openTeamChat?.({tab:'dms',peer:raw.slice(8)});
+    if(raw?.startsWith?.('chat:ch:'))return ctx.actions.openTeamChat?.({tab:'channels',channelId:raw.slice(8)});
     if(raw==='unreported')return navigate('crm');
     const d=String(raw||'').replace(/\D+/g,'');
     if(d.length>=10)ctx.actions.openCustomerProfile(d);
@@ -1048,7 +1032,6 @@ async function bootstrap() {
     try {
       window.EmperorAndroid?.stopCallMonitor?.();
     } catch {
-      // ignore outside Android host
     }
     syncTypography();
     refreshConnectionBadge();
@@ -1071,6 +1054,7 @@ async function bootstrap() {
           reloginInProgress = false;
           refreshConnectionBadge();
           renderCurrentView();
+          import('./ui/androidSetupWizard.js').then((m) => m.syncAndroidAccountSession?.(ctx)).catch(() => {});
         });
     }
   });
@@ -1081,7 +1065,6 @@ async function bootstrap() {
   await todayPreload.catch(() => {});
   renderCurrentView();
 
-  // صفحه ورودی با نوار پیشرفت واقعی می‌ماند تا همه بخش‌ها و تغییرات سرور کامل بالا بیایند
   window.setTimeout(dismissBrandSplash, 35000);
   handleInviteRouteIfPresent()
     .then((activated) =>
@@ -1090,22 +1073,23 @@ async function bootstrap() {
           if (!activated && reachable && !sessionStore.isAuthenticated()) {
             dismissBrandSplash();
             await loginMod.requireLogin();
+            syncOperatorIdentity();
             syncTypography();
             refreshConnectionBadge();
             renderCurrentView();
-            scheduleIdle(() => {
-              import('./ui/androidSetupWizard.js').then((m) => m.maybeOpenAndroidSetupWizard(ctx)).catch(() => {});
-            }, 900);
+            import('./ui/androidSetupWizard.js').then((m) => m.maybeOpenAndroidSetupWizard(ctx)).catch(() => {});
             return;
           }
           const adapter = getActiveAdapter();
           const syncFn = reachable && adapter.pull ? () => adapter.pull() : null;
           const { runBootProgress } = await import('./ui/bootProgress.js');
           await runBootProgress({ store, syncFn });
+          syncOperatorIdentity();
           renderCurrentView();
           dismissBrandSplash();
           refreshConnectionBadge();
           autoDetectDockerServer();
+          import('./ui/androidSetupWizard.js').then((m) => m.maybeOpenAndroidSetupWizard(ctx)).catch(() => {});
         })
       )
     )
@@ -1114,13 +1098,13 @@ async function bootstrap() {
       refreshConnectionBadge();
     });
 
-  // بارگذاری تنبل شنونده‌های عمومی و ویجت شناور در زمان بی‌کاری پس از نمایش صفحه اول
   scheduleIdle(() => {
     import('./services/messaging.js').then((m) => m.installMessageLinkLogger()).catch(() => {});
     import('./core/swRegister.js').then((m) => m.registerAppServiceWorker()).catch(() => {});
     import('./ui/connStatus.js').then((m) => m.noteBootBuild()).catch(() => {});
     import('./services/liveSync.js').then((m) => m.startLiveSync()).catch(() => {});
-    import('./services/liveCalls.js').then((m) => m.startLiveCalls(ctx)).catch(() => {});
+    import('./services/liveCalls.js').then((m)=>m.startLiveCalls(ctx)).catch(()=>{});
+    import('./ui/chatAlerts.js').then((m)=>m.startChatAlerts(ctx)).catch(()=>{});
     import('./core/tiers.js').then((m) => m.bindGlobalTierBadgeHandler()).catch(() => {});
     loadFloatingWidgetMod()
       .then((m) => m.initFloatingWidget(ctx))
@@ -1131,12 +1115,8 @@ async function bootstrap() {
     ROUTES.today.load()
       .then((m) => m.syncTodayReminderBadgeAndNotify?.(ctx, { notifyOnce: true }))
       .catch(() => {});
-    import('./ui/androidSetupWizard.js')
-      .then((m) => m.maybeOpenAndroidSetupWizard(ctx))
-      .catch(() => {});
   }, 1500);
 
-  // ذخیره اسنپ‌شات روزانه (فقط اگر امروز ذخیره نشده باشد) و پاک‌سازی عکس‌های منقضی در زمان بی‌کاری
   window.setTimeout(() => {
     scheduleIdle(() => {
       store.saveSnapshot(undefined, null, { onlyIfMissing: true }).catch(() => {});

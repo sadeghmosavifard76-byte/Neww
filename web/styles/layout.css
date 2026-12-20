@@ -83,6 +83,10 @@
   letter-spacing: 0;
 }
 
+.brand-title-short {
+  display: none;
+}
+
 .brand-sub {
   font-size: 0.75rem;
   color: rgba(255, 252, 248, 0.78);
@@ -1301,9 +1305,17 @@ body.hc-edge-left .main-content {
     gap: 4px;
     font-size: clamp(10.5px, 0.72rem, 12.5px);
   }
+  .brand-title-full {
+    display: none;
+  }
+  .brand-title-short {
+    display: inline;
+  }
   .brand-copy h1 {
-    font-size: clamp(12.5px, 0.86rem, 15.5px);
+    font-size: clamp(13px, 0.9rem, 16px);
     white-space: nowrap;
+    overflow: visible;
+    text-overflow: clip;
   }
   .dialog-header {
     padding: 12px 14px;

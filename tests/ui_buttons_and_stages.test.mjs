@@ -193,7 +193,11 @@ test('Stage 3: Barcode Enter-key protection, 1001+ numbering, and unified Custom
 
 test('Stage 4: Accounting responsive wrappers, unified 5 tabs + 9 inner/legacy targets, single-source deposit/remaining math, and card/list views', () => {
   const accCode = fs.readFileSync('web/src/modules/accounting.js', 'utf8');
-  const accSubCode = fs.readFileSync('web/src/modules/accountingSubTabs.js', 'utf8');
+  const accSubDir = 'web/src/modules/accountingTabs';
+  const accSubFiles = fs
+    .readdirSync(accSubDir)
+    .filter((f) => f.endsWith('.js'))
+    .map((f) => [`accountingTabs/${f}`, fs.readFileSync(`${accSubDir}/${f}`, 'utf8')]);
 
   // Unified 5 main tabs exist and all 9 legacy/inner tabs resolve cleanly
   for (const tab of ['summary', 'sales', 'suppliers', 'money', 'more']) {
@@ -206,7 +210,7 @@ test('Stage 4: Accounting responsive wrappers, unified 5 tabs + 9 inner/legacy t
   assert.ok(accCode.includes("#acc-month-inp')?.addEventListener('change'"));
 
   // Every <table> in accounting modules is inside a scroll/wrap container
-  for (const [label, src] of [['accounting.js', accCode], ['accountingSubTabs.js', accSubCode]]) {
+  for (const [label, src] of [['accounting.js', accCode], ...accSubFiles]) {
     for (const m of src.matchAll(/<table\b[^>]*>/g)) {
       const ctxBefore = src.slice(Math.max(0, m.index - 200), m.index);
       assert.match(ctxBefore, /table-wrap|table-scroll|overflow-x/, `Unwrapped table in ${label}`);

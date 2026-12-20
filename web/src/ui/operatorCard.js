@@ -7,7 +7,7 @@
  * - دکمه‌های یکپارچه: تماس · واتساپ · پیامک · ارسال وضعیت سفارش · ثبت نتیجه (پاسخ داد / جواب نداد / بعداً / ناموفق) · ثبت وعده · پروفایل
  */
 
-import { esc, cleanText, uid, sessionStore } from '../core/security.js';
+import { esc, cleanText, uid, sessionStore, resolveUserDisplayName } from '../core/security.js';
 import {
   faNumber,
   formatCodeFa,
@@ -130,7 +130,7 @@ export function openPromiseModal(ctx, { phone, name = '', channel = 'phone', onS
     showToast('شماره تماس معتبر نیست.', 'warn');
     return;
   }
-  const actor = cleanText(sessionStore.getUser?.()?.name || '', 60) || ctx?.store?.getState?.()?.settings?.operatorName || 'اپراتور';
+  const actor = resolveUserDisplayName(ctx?.store?.getState?.(), sessionStore.getUser?.());
   openDialog({
     title: `🤝 ثبت وعده به مشتری · ${name || formatDisplayPhone(canon)}`,
     bottomSheet: true,
@@ -234,7 +234,7 @@ export function handleQuickCallOutcome(
   const today = toJalaliISO(now);
   const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const state = ctx?.store?.getState?.() || {};
-  const actor = cleanText(sessionStore.getUser?.()?.name || '', 60) || state.settings?.operatorName || 'اپراتور';
+  const actor = resolveUserDisplayName(state, sessionStore.getUser?.());
   const displayName = cleanText(name, 80) || 'مشتری';
 
   ctx?.store?.update?.((s) => {
@@ -355,6 +355,8 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
   const hideProfileBtn = Boolean(opts.hideProfileBtn);
   const compactMode = Boolean(opts.compactMode);
   const openDetails = Boolean(opts.openDetails);
+  const turnNumber = Number(opts.turnNumber) > 0 ? Number(opts.turnNumber) : 0;
+  const isNext = Boolean(opts.isNext || turnNumber === 1);
 
   const latestOrder = p?.orders?.[0] || null;
   const shipText = formatShipStatusLabel(latestOrder);
@@ -397,10 +399,12 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
   );
 
   return `
-    <article class="op-card ${cardTone}" data-op-phone="${esc(phone)}">
+    <article class="op-card ${cardTone}${isNext && turnNumber ? ' is-next-turn' : ''}" data-op-phone="${esc(phone)}">
       <div class="op-card-head">
         <div class="op-card-ident min-w-0">
           <div class="op-line-1">
+            ${turnNumber ? `<span class="op-turn-badge" aria-label="نوبت ${faNumber(turnNumber)}">${faNumber(turnNumber)}</span>` : ''}
+            ${isNext && turnNumber ? '<span class="op-next-tag">بعدی</span>' : ''}
             <strong class="op-card-name">${esc(name)}</strong>
             ${p ? renderTierBadgeButton(p.tierInfo || { orderCount: p.orderCount, totalAmount: p.netSales }, { compact: true, customerName: name }) : ''}
             ${primary ? `<span class="pill pill-${esc(primary.tone)}">${esc(primary.label)}</span>` : ''}
@@ -411,8 +415,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
           <summary class="btn btn-sm op-kebab-sum" aria-label="امکانات بیشتر ${esc(name)}">⋮</summary>
           <div class="op-kebab-panel">
             ${vias.length ? `<div class="toolbar gap-xs">${vias.map((v) => { const vm = VIA_BADGE_MAP[v]; return vm ? `<span class="${esc(vm.cls)}">${esc(vm.label)}</span>` : ''; }).join('')}</div>` : ''}
-            <button type="button" class="btn btn-sm" data-copy="${esc(displayPhone)}" data-copy-label="تلفن">📋 کپی شماره (${esc(displayPhone)})</button>
-            ${contactActionsHtml({ phone: displayPhone, name, canMessage, compact: false, primaryCall: false })}
+            ${contactActionsHtml({ phone: displayPhone, name, canMessage, compact: false })}
             ${canMessage ? `<button type="button" class="btn btn-sm" data-op-order-msg="${esc(phone)}" data-op-name="${esc(name)}">📦 وضعیت سفارش</button>` : ''}
             ${canCreateCall ? `<button type="button" class="btn btn-sm btn-gold" data-op-promise="${esc(phone)}" data-op-name="${esc(name)}">🤝 ثبت وعده</button>` : ''}
             ${
@@ -539,7 +542,7 @@ export function bindOperatorCardEvents(container, ctx, { profilesByPhone = new M
     if (donePrmBtn) {
       e.stopPropagation();
       const id = donePrmBtn.dataset.prmComplete;
-      const actor = cleanText(sessionStore.getUser?.()?.name || '', 60) || ctx?.store?.getState?.()?.settings?.operatorName || 'اپراتور';
+      const actor = resolveUserDisplayName(ctx?.store?.getState?.(), sessionStore.getUser?.());
       if (completeCustomerPromise(id, { byUser: actor })) {
         showToast('وعده انجام‌شده ثبت شد.', 'ok');
         if (typeof onChanged === 'function') onChanged();

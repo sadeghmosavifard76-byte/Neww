@@ -10,7 +10,7 @@ import {
 } from '../core/carriers.js';
 import { showToast } from './feedback.js';
 
-if (typeof document !== 'undefined' && !globalThis.__empTrackCopyBound) {
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && !globalThis.__empTrackCopyBound) {
   globalThis.__empTrackCopyBound = true;
   document.addEventListener('click', (ev) => {
     const el = ev.target?.closest?.('a[data-track-copy], button[data-track-only-copy]');

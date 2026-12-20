@@ -54,6 +54,11 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".live.ChatAlertActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <service
             android:name=".live.PortSipNotificationListener"
             android:enabled="true"

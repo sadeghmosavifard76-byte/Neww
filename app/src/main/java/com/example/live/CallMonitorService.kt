@@ -27,6 +27,8 @@ class CallMonitorService : Service() {
     private var apiClient: LiveApiClient? = null
     private var bubbleManager: FloatingBubbleManager? = null
     private var lastSeq: Long = 0L
+    private var activeSessionGen: Long = -1L
+    private var activeAccountKey: String = ""
     private val seenChatIds = LinkedHashSet<String>()
     private val notifiedUnreportedIds = LinkedHashSet<String>()
 
@@ -42,9 +44,41 @@ class CallMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            LiveNotifications.cancelUserAlerts(this)
             stopMonitoringInternal()
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        if (LivePrefsStore.needsRelogin(this)) {
+            LiveNotifications.cancelUserAlerts(this)
+            LiveNotifications.showNeedsReloginNotification(this)
+            stopMonitoringInternal()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val creds = LivePrefsStore.getCredentials(this)
+        if (creds == null || !LivePrefsStore.isMonitorEnabled(this) || !LivePrefsStore.isCrmEnabled(this)) {
+            LiveNotifications.cancelUserAlerts(this)
+            stopMonitoringInternal()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val (baseUrl, token) = creds
+        val currentGen = LivePrefsStore.getSessionGen(this)
+        val currentKey = "${LivePrefsStore.getAccountEmail(this)}|${token.hashCode()}"
+        val accountChanged = intent?.action == ACTION_ACCOUNT_CHANGED ||
+            activeSessionGen != currentGen ||
+            activeAccountKey != currentKey
+
+        if (accountChanged) {
+            resetSessionState(baseUrl, token)
+            activeSessionGen = currentGen
+            activeAccountKey = currentKey
+        } else if (apiClient == null) {
+            apiClient = LiveApiClient(baseUrl, token)
         }
 
         if (!startForegroundCompat()) {
@@ -53,17 +87,6 @@ class CallMonitorService : Service() {
             return START_NOT_STICKY
         }
 
-        val creds = LivePrefsStore.getCredentials(this)
-        if (creds == null || !LivePrefsStore.isMonitorEnabled(this)) {
-            stopMonitoringInternal()
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        val (baseUrl, token) = creds
-        if (apiClient == null) {
-            apiClient = LiveApiClient(baseUrl, token)
-        }
         running.set(true)
 
         if (intent?.action == ACTION_SHOW_PORT_SIP_CALL) {
@@ -73,13 +96,16 @@ class CallMonitorService : Service() {
             }
         }
 
-        startPollLoopIfNeeded(baseUrl, token)
+        startPollLoopIfNeeded(baseUrl, token, currentGen)
         return START_STICKY
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         // در اندروید ۱۵ پس از انقضای مهلت سرویس، باید متوقف و در صورت فعال بودن دوباره راه‌اندازی شود.
-        val shouldRestart = LivePrefsStore.isMonitorEnabled(this) && LivePrefsStore.hasCredentials(this)
+        val shouldRestart = LivePrefsStore.isMonitorEnabled(this) &&
+            LivePrefsStore.isCrmEnabled(this) &&
+            !LivePrefsStore.needsRelogin(this) &&
+            LivePrefsStore.hasCredentials(this)
         stopSelf(startId)
         if (shouldRestart) {
             start(applicationContext)
@@ -96,6 +122,19 @@ class CallMonitorService : Service() {
         bubbleManager = null
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun resetSessionState(baseUrl: String, token: String) {
+        pollJob?.cancel()
+        pollJob = null
+        unreportedJob?.cancel()
+        unreportedJob = null
+        lastSeq = 0L
+        seenChatIds.clear()
+        notifiedUnreportedIds.clear()
+        bubbleManager?.hideAll()
+        LiveNotifications.cancelUserAlerts(this)
+        apiClient = LiveApiClient(baseUrl, token)
     }
 
     private fun startForegroundCompat(): Boolean {
@@ -116,16 +155,23 @@ class CallMonitorService : Service() {
         }
     }
 
-    private fun startPollLoopIfNeeded(baseUrl: String, token: String) {
-        if (pollJob?.isActive == true) return
+    private fun startPollLoopIfNeeded(baseUrl: String, token: String, sessionGen: Long) {
+        if (pollJob?.isActive == true && activeSessionGen == sessionGen) return
         val client = LiveApiClient(baseUrl, token)
         apiClient = client
 
         pollJob = serviceScope.launch {
             var errorAttempt = 0
-            while (isActive && LivePrefsStore.isMonitorEnabled(this@CallMonitorService)) {
+            while (
+                isActive &&
+                sessionGen == activeSessionGen &&
+                LivePrefsStore.isMonitorEnabled(this@CallMonitorService) &&
+                LivePrefsStore.isCrmEnabled(this@CallMonitorService) &&
+                !LivePrefsStore.needsRelogin(this@CallMonitorService)
+            ) {
                 when (val res = client.fetchEvents(afterSeq = lastSeq, waitSec = 20)) {
                     is LiveApiResult.Success -> {
+                        if (sessionGen != activeSessionGen) return@launch
                         errorAttempt = 0
                         val data = res.data
                         val prevAfter = lastSeq
@@ -133,28 +179,26 @@ class CallMonitorService : Service() {
                         if (prevAfter == 0L && data.items.isEmpty()) {
                             // در شروع اتصال، اگر تماسی (ورودی یا خروجی) هم‌اکنون در حال زنگ‌خوردن/شماره‌گیری است نمایش بده
                             data.active.firstOrNull { it.isDisplayableCall && it.state == "ringing" }?.let { call ->
-                                showAndLookup(client, call)
+                                showAndLookup(client, call, sessionGen)
                             }
                         } else {
-                            handleEvents(client, data.items)
+                            handleEvents(client, data.items, sessionGen)
                             if (prevAfter > 0L && data.chatItems.isNotEmpty()) {
                                 handleChatEvents(data.chatItems)
                             }
                         }
                     }
                     is LiveApiResult.Unauthorized -> {
-                        val msg = "برای ادامه دوباره وارد برنامه شوید"
-                        LivePrefsStore.setLastError(this@CallMonitorService, msg)
-                        LivePrefsStore.clearCredentials(this@CallMonitorService)
-                        LiveNotifications.showStatusError(this@CallMonitorService, msg)
-                        stopMonitoringInternal()
-                        stopSelf()
+                        if (sessionGen != activeSessionGen) return@launch
+                        handleSessionExpired()
                         return@launch
                     }
                     is LiveApiResult.Forbidden -> {
+                        if (sessionGen != activeSessionGen) return@launch
                         val msg = "دسترسی تماس زنده برای حساب شما فعال نیست"
                         LivePrefsStore.setLastError(this@CallMonitorService, msg)
                         LivePrefsStore.setMonitorEnabled(this@CallMonitorService, false)
+                        LiveNotifications.cancelUserAlerts(this@CallMonitorService)
                         LiveNotifications.showStatusError(this@CallMonitorService, msg)
                         stopMonitoringInternal()
                         stopSelf()
@@ -168,16 +212,23 @@ class CallMonitorService : Service() {
                 }
             }
         }
-        startUnreportedLoopIfNeeded(client)
+        startUnreportedLoopIfNeeded(client, sessionGen)
     }
 
-    private fun startUnreportedLoopIfNeeded(client: LiveApiClient) {
-        if (unreportedJob?.isActive == true) return
+    private fun startUnreportedLoopIfNeeded(client: LiveApiClient, sessionGen: Long) {
+        if (unreportedJob?.isActive == true && activeSessionGen == sessionGen) return
         unreportedJob = serviceScope.launch {
             delay(30_000L)
-            while (isActive && LivePrefsStore.isMonitorEnabled(this@CallMonitorService)) {
+            while (
+                isActive &&
+                sessionGen == activeSessionGen &&
+                LivePrefsStore.isMonitorEnabled(this@CallMonitorService) &&
+                LivePrefsStore.isCrmEnabled(this@CallMonitorService) &&
+                !LivePrefsStore.needsRelogin(this@CallMonitorService)
+            ) {
                 when (val res = client.fetchUnreported()) {
                     is LiveApiResult.Success -> {
+                        if (sessionGen != activeSessionGen) return@launch
                         val nowMs = System.currentTimeMillis()
                         val pending = res.data.filter { call ->
                             LiveHelpers.shouldNotifyUnreported(call, nowMs, notifiedUnreportedIds)
@@ -192,12 +243,8 @@ class CallMonitorService : Service() {
                         return@launch
                     }
                     is LiveApiResult.Unauthorized -> {
-                        val msg = "برای ادامه دوباره وارد برنامه شوید"
-                        LivePrefsStore.setLastError(this@CallMonitorService, msg)
-                        LivePrefsStore.clearCredentials(this@CallMonitorService)
-                        LiveNotifications.showStatusError(this@CallMonitorService, msg)
-                        stopMonitoringInternal()
-                        stopSelf()
+                        if (sessionGen != activeSessionGen) return@launch
+                        handleSessionExpired()
                         return@launch
                     }
                     is LiveApiResult.HttpError, is LiveApiResult.NetworkError -> {
@@ -209,10 +256,23 @@ class CallMonitorService : Service() {
         }
     }
 
+    private fun handleSessionExpired() {
+        val msg = LiveNotifications.RELOGIN_MESSAGE
+        LivePrefsStore.setLastError(this@CallMonitorService, msg)
+        LivePrefsStore.markNeedsRelogin(this@CallMonitorService)
+        LiveNotifications.cancelUserAlerts(this@CallMonitorService)
+        LiveNotifications.showNeedsReloginNotification(this@CallMonitorService)
+        stopMonitoringInternal()
+        stopSelf()
+    }
+
     private fun handleChatEvents(chatItems: List<LiveChatEvent>) {
+        val activeName = LivePrefsStore.getAccountName(this@CallMonitorService)
+        val activeEmail = LivePrefsStore.getAccountEmail(this@CallMonitorService)
         for (chat in chatItems) {
             if (chat.id.isBlank() || seenChatIds.contains(chat.id)) continue
             rememberBoundedId(seenChatIds, chat.id)
+            if (!LiveHelpers.shouldNotifyChat(chat, activeName, activeEmail)) continue
             LiveNotifications.showChatNotification(this@CallMonitorService, chat)
         }
     }
@@ -228,13 +288,13 @@ class CallMonitorService : Service() {
         }
     }
 
-    private fun handleEvents(client: LiveApiClient, items: List<LiveEvent>) {
+    private fun handleEvents(client: LiveApiClient, items: List<LiveEvent>, sessionGen: Long) {
         for (ev in items) {
             if (ev.seq > lastSeq) lastSeq = ev.seq
             // سرور رویدادهای دیگران را نمی‌فرستد؛ اینجا روی operator فیلتر نمی‌کنیم و ورودی/خروجی را نمایش می‌دهیم
             if (!ev.call.isDisplayableCall) continue
             when (ev.type) {
-                "ringing" -> showAndLookup(client, ev.call)
+                "ringing" -> showAndLookup(client, ev.call, sessionGen)
                 "answered" -> bubbleManager?.markCallAnswered(ev.call)
                 "ended" -> bubbleManager?.markCallEnded(ev.call, missed = false)
                 "missed" -> bubbleManager?.markCallEnded(ev.call, missed = true)
@@ -242,15 +302,18 @@ class CallMonitorService : Service() {
         }
     }
 
-    private fun showAndLookup(client: LiveApiClient, call: LiveCall) {
+    private fun showAndLookup(client: LiveApiClient, call: LiveCall, sessionGen: Long = activeSessionGen) {
+        if (sessionGen != activeSessionGen || !LivePrefsStore.isCrmEnabled(this)) return
         val stateLabel = if (call.isOutbound) "در حال شماره‌گیری" else "در حال زنگ خوردن"
         bubbleManager?.showIncomingCall(call, null, stateLabel)
         serviceScope.launch {
             when (val res = client.lookupCustomer(call.displayPhone)) {
                 is LiveApiResult.Success -> {
+                    if (sessionGen != activeSessionGen) return@launch
                     bubbleManager?.updateLookup(call, res.data)
                 }
                 is LiveApiResult.Forbidden -> {
+                    if (sessionGen != activeSessionGen) return@launch
                     // اگر lookup کد ۴۰۳ برگرداند: فقط شماره + فرم گزارش ساده بدون اطلاعات خرید
                     bubbleManager?.updateLookup(
                         call,
@@ -264,14 +327,11 @@ class CallMonitorService : Service() {
                     )
                 }
                 is LiveApiResult.Unauthorized -> {
-                    val msg = "برای ادامه دوباره وارد برنامه شوید"
-                    LivePrefsStore.setLastError(this@CallMonitorService, msg)
-                    LivePrefsStore.clearCredentials(this@CallMonitorService)
-                    LiveNotifications.showStatusError(this@CallMonitorService, msg)
-                    stopMonitoringInternal()
-                    stopSelf()
+                    if (sessionGen != activeSessionGen) return@launch
+                    handleSessionExpired()
                 }
                 else -> {
+                    if (sessionGen != activeSessionGen) return@launch
                     bubbleManager?.updateLookup(
                         call,
                         LiveLookupResult(
@@ -338,6 +398,7 @@ class CallMonitorService : Service() {
 
     companion object {
         const val ACTION_START = "com.example.live.ACTION_START"
+        const val ACTION_ACCOUNT_CHANGED = "com.example.live.ACTION_ACCOUNT_CHANGED"
         const val ACTION_STOP = "com.example.live.ACTION_STOP"
         const val ACTION_SHOW_PORT_SIP_CALL = "com.example.live.ACTION_SHOW_PORT_SIP_CALL"
         const val EXTRA_PHONE = "extra_phone"
@@ -347,9 +408,9 @@ class CallMonitorService : Service() {
 
         fun isRunning(): Boolean = running.get()
 
-        fun start(context: Context) {
+        fun start(context: Context, actionName: String = ACTION_START) {
             val intent = Intent(context, CallMonitorService::class.java).apply {
-                action = ACTION_START
+                action = actionName
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -360,6 +421,10 @@ class CallMonitorService : Service() {
             } catch (_: Exception) {
                 // ForegroundServiceStartNotAllowedException در پس‌زمینه برخی دستگاه‌ها
             }
+        }
+
+        fun restartForAccountSwitch(context: Context) {
+            start(context, ACTION_ACCOUNT_CHANGED)
         }
 
         fun stop(context: Context) {

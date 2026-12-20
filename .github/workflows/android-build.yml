@@ -1,4 +1,4 @@
-name: Build Emperor Leather Android APK
+name: Build Emperor Panel Android APK
 
 on:
   push:
@@ -7,9 +7,12 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-android:
-    name: Build Emperor Leather APK
+    name: Build Emperor Panel APK
     runs-on: ubuntu-latest
 
     steps:
@@ -81,7 +84,7 @@ jobs:
         with:
           gradle-version: 9.3.1
 
-      - name: Build Emperor Leather Release APK
+      - name: Build Emperor Panel Release APK
         run: |
           for attempt in 1 2; do
             gradle :app:assembleRelease \

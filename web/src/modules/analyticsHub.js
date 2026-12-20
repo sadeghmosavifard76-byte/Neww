@@ -29,6 +29,7 @@ export const ANALYTICS_TABS = Object.freeze([
   { id: 'orders_sales', icon: '🛍️', label: 'فروش و سفارش' },
   { id: 'shipping', icon: '📦', label: 'ارسال' },
   { id: 'finance', icon: '🧮', label: 'مالی' },
+  { id: 'staff_mgr', icon: '🧠', label: 'گزارش پرسنل' },
 ]);
 
 let activeTab = '';
@@ -67,11 +68,11 @@ export function getAllowedAnalyticsTabs(roleState) {
   if (isViewer) {
     return ANALYTICS_TABS.filter((t) => t.id === 'orders_sales' || t.id === 'shipping').map((t) => ({ ...t }));
   }
-  // operator / staff / packer -> فقط عملکرد شخصی خودش
-  return ANALYTICS_TABS.filter((t) => t.id === 'team').map((t) => ({
-    ...t,
-    label: 'عملکرد من',
-  }));
+  // operator / staff / packer -> فقط عملکرد شخصی خودش (+ گزارش مدیریتی اگر مجوز صریح داده شده)
+  const canStaffMgr = perms.includes('analytics.staff');
+  return ANALYTICS_TABS.filter((t) => t.id === 'team' || (canStaffMgr && t.id === 'staff_mgr')).map((t) =>
+    t.id === 'team' ? { ...t, label: 'عملکرد من' } : { ...t }
+  );
 }
 
 function sameActor(a, b) {
@@ -577,6 +578,7 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
   else if (activeTab === 'team') tabBodyHtml = renderTeamTab();
   else if (activeTab === 'shipping') tabBodyHtml = renderShippingTab();
   else if (activeTab === 'finance') tabBodyHtml = renderFinanceTab();
+  else if (activeTab === 'staff_mgr') tabBodyHtml = '<div id="an-staff-mgr-host"></div>';
   else tabBodyHtml = renderOrdersSalesTab();
 
   root.innerHTML = `
@@ -621,6 +623,17 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
 
     <div id="an-tab-panel">${tabBodyHtml}</div>
   `;
+
+  if (activeTab === 'staff_mgr') {
+    const host = root.querySelector('#an-staff-mgr-host');
+    if (host) {
+      import('./staffReportPanel.js')
+        .then((m) => m.mountStaffReportPanel(host, ctx))
+        .catch(() => {
+          host.innerHTML = '<div class="panel pad-sm"><p class="small muted">خطا در بارگذاری گزارش پرسنل.</p></div>';
+        });
+    }
+  }
 
   root.querySelectorAll('[data-an-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {

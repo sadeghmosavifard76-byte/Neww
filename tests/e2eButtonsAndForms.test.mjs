@@ -535,9 +535,15 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
 
       await clearToasts(page);
       await page.fill('#uf-name', 'همکار آزمایشی');
+      await page.fill('#uf-email', `e2e-${Date.now()}@test.local`);
       await page.click('#usr-form button[type="submit"]');
+      await page.waitForSelector('[data-wiz-role="operator"]', { timeout: 5000 });
+      await page.click('[data-wiz-role="packer"]');
+      await page.click('#tm-wiz-next2');
+      await page.waitForSelector('#tm-wiz-submit', { timeout: 5000 });
+      await page.click('#tm-wiz-submit');
       const usrOk = await getLatestToastText(page);
-      assert.match(usrOk, /کاربر|عضو|اضافه/, 'Adding team member should succeed without errors');
+      assert.match(usrOk, /کاربر|عضو|همکار|اضافه/, 'Adding team member should succeed without errors');
       await closeAllDialogs(page);
 
       // Support chat new thread validation (opened directly via Stage 10 unified #btn-chat-hub)

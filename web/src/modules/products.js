@@ -39,6 +39,11 @@ import {
   matchesProductSearch,
 } from './productsVariants.js';
 import { openVariantsAndStockModal } from './productsVariantModal.js';
+import { openProductPhotosModal } from './productPhotosPanel.js';
+import { fetchProductCovers, fetchProductPhotoBlobUrl } from '../services/productPhotosApi.js';
+
+let productCoverMap = {};
+let productCoversFetched = false;
 
 const PAGE_SIZE = 30;
 const RANGE_OPTIONS = Object.freeze([
@@ -416,6 +421,7 @@ function openProductDrawer(ctx, prod, { canViewMoney, canEdit, onChanged }) {
           <div class="prod-sec-head">
             <h4>سفارش‌های اخیر</h4>
             <div class="prod-action-row">
+              <button type="button" class="btn btn-sm" id="dr-photos-prod">📷 عکس‌ها</button>
               ${canEdit ? '<button type="button" class="btn btn-sm" id="dr-variants-prod">🎨 تنوع و موجودی</button>' : ''}
               ${canEdit ? '<button type="button" class="btn btn-sm" id="dr-edit-prod">✏️ ویرایش کامل</button>' : ''}
               <button type="button" class="btn btn-sm btn-soft" id="dr-see-orders">دیدن سفارش‌ها</button>
@@ -438,6 +444,17 @@ function openProductDrawer(ctx, prod, { canViewMoney, canEdit, onChanged }) {
       </div>
     `,
     onMount(body, close) {
+      body.querySelector('#dr-photos-prod')?.addEventListener('click', () => {
+        openProductPhotosModal(ctx, {
+          productKey: catItem?.key || prod.key,
+          productName: catItem?.name || prod.name,
+          productCode: catItem?.code || prod.code,
+          onChanged: () => {
+            productCoversFetched = false;
+            onChanged?.();
+          },
+        });
+      });
       body.querySelector('#dr-variants-prod')?.addEventListener('click', () => {
         close();
         openVariantsAndStockModal(ctx, {
@@ -711,14 +728,19 @@ function renderListTab(stats, { canViewMoney, canEdit, catalog = [] }) {
         const lowCount = catItem && Array.isArray(catItem.variants)
           ? catItem.variants.filter((v) => v && v.active !== false && (Number(v.stock) || 0) <= (Number.isInteger(catItem.lowStockThreshold) ? catItem.lowStockThreshold : DEFAULT_LOW_STOCK_THRESHOLD)).length
           : 0;
+        const coverInfo = productCoverMap[p.key] || (catItem?.key ? productCoverMap[catItem.key] : null);
         return `
           <button type="button" class="prod-item-card" data-prod-open="${esc(p.key)}">
             <div class="prod-item-top">
-              <strong>${esc(p.name)}</strong>
+              <div class="prod-item-title-row">
+                ${coverInfo ? `<img class="prod-item-thumb" data-prod-thumb-url="${esc(coverInfo.thumbUrl)}" loading="lazy" alt="" />` : ''}
+                <strong>${esc(p.name)}</strong>
+              </div>
               <span class="pill ${p.kind === 'generic' ? 'pill-warn' : 'pill-info'}">${faNumber(p.qty)} فروش</span>
             </div>
             <div class="prod-item-meta small muted">
               <span>${esc(p.category)}</span>
+              ${coverInfo ? `<span>📷 ${faNumber(coverInfo.count)}</span>` : ''}
               ${totalStock !== null ? `<span class="${lowCount ? 'bad-text' : ''}">موجودی: ${faNumber(totalStock)}${lowCount ? ' ⚠️' : ''}</span>` : ''}
               ${canViewMoney ? `<span>آخرین قیمت: ${esc(fmtShortMoney(p.lastPrice))}</span>` : ''}
             </div>
@@ -937,6 +959,23 @@ export function renderProductsView(root, ctx) {
   `;
 
   const rerender = () => renderProductsView(root, ctx);
+
+  if (uiState.tab === 'list') {
+    if (!productCoversFetched) {
+      productCoversFetched = true;
+      fetchProductCovers(ctx.store).then((map) => {
+        productCoverMap = map || {};
+        if (Object.keys(productCoverMap).length && root.isConnected && uiState.tab === 'list') {
+          rerender();
+        }
+      }).catch(() => {});
+    } else {
+      root.querySelectorAll('img[data-prod-thumb-url]').forEach(async (img) => {
+        const u = await fetchProductPhotoBlobUrl(ctx.store, img.dataset.prodThumbUrl);
+        if (u && img.isConnected) img.src = u;
+      });
+    }
+  }
 
   root.querySelectorAll('[data-prod-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {

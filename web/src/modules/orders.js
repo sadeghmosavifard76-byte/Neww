@@ -821,22 +821,25 @@ export function renderOrdersView(root, ctx) {
     onAppendSlice: (slice) => {
       const area = root.querySelector('#ord-list-area');
       if (!area) return;
-      const cardsHtml = slice
-        .map((o) =>
-          renderOrderCard(o, {
-            canEdit,
-            canFlag,
-            canSms,
-            tierInfo: getTierForOrder(o),
-            payStatus: getPayForOrder(o),
-            carriersList: state.settings?.carriers || [],
-          })
-        )
-        .join('');
       if (viewMode === 'c') {
+        const cardsHtml = slice
+          .map((o) =>
+            renderOrderCard(o, {
+              canEdit,
+              canFlag,
+              canSms,
+              tierInfo: getTierForOrder(o),
+              payStatus: getPayForOrder(o),
+              carriersList: state.settings?.carriers || [],
+            })
+          )
+          .join('');
         area.querySelector('.u-card-grid')?.insertAdjacentHTML('beforeend', cardsHtml);
       } else {
-        area.querySelector('.u-list-mobile-cards')?.insertAdjacentHTML('beforeend', cardsHtml);
+        const compactRowsHtml = slice
+          .map((o) => renderOrderCompactRow(o, { getPayForOrder }))
+          .join('');
+        area.querySelector('.u-list-mobile-cards')?.insertAdjacentHTML('beforeend', compactRowsHtml);
         const rowsHtml = slice
           .map((o) => renderOrderTableRow(o, { canSms, getPayForOrder }))
           .join('');
@@ -1069,21 +1072,25 @@ function renderOrderTableRow(o, { canSms, getPayForOrder = null }) {
   </tr>`;
 }
 
-function renderOrdersCompactList(list, { canSms, getTierForOrder = null, getPayForOrder = null, carriersList = null }) {
-  const mobileCardsHtml = list
-    .map((o) =>
-      renderOrderCard(o, {
-        canSms,
-        tierInfo: getTierForOrder ? getTierForOrder(o) : null,
-        payStatus: getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o),
-        carriersList,
-      })
-    )
+export function renderOrderCompactRow(o, { getPayForOrder = null } = {}) {
+  const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
+  const pay = getPayForOrder ? getPayForOrder(o) : calculateOrderPaymentStatus(o);
+  return `<article class="ord-compact-row clickable-row${o.flagged ? ' is-flagged' : ''}" data-id="${esc(o.id)}">
+    <span class="ord-cr-code">#${formatCodeFa(o.oc || o.code)}</span>
+    <span class="ord-cr-name">${o.flagged ? '<span class="u-star-mark" aria-label="نشان‌شده">★</span> ' : ''}${esc(o.customerName || 'مشتری')}</span>
+    <span class="ord-cr-amount">${formatToman(pay.gross)}</span>
+    <span class="pill pill-${esc(shipMeta.tone)} ord-cr-status">${esc(shipMeta.label)}</span>
+  </article>`;
+}
+
+function renderOrdersCompactList(list, { canSms, getPayForOrder = null }) {
+  const mobileRowsHtml = list
+    .map((o) => renderOrderCompactRow(o, { getPayForOrder }))
     .join('');
 
   return `
-    <div class="u-list-mobile-cards u-card-grid">
-      ${mobileCardsHtml}
+    <div class="u-list-mobile-cards ord-compact-list">
+      ${mobileRowsHtml}
     </div>
     <div class="panel pad-xs u-list-desktop-table">
       <div class="table-wrap">

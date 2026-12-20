@@ -16,6 +16,7 @@ import {
   getLastBulkUpdateInfo,
   undoLastBulkUpdate,
 } from './productsCatalog.js';
+import { openProductPhotosModal } from './productPhotosPanel.js';
 
 function getActor(state) {
   return cleanText(state?.settings?.operatorName || 'کاربر', 60) || 'کاربر';
@@ -85,6 +86,7 @@ export function openFullProductEditModal(ctx, {
           <span>محصول فعال است (در غیرفعال‌سازی سابقه فروش و قیمت حفظ می‌شود)</span>
         </label>
         <div class="prod-modal-actions">
+          ${(item?.key || initialKey) ? '<button type="button" class="btn btn-soft" id="pe-photos-btn">📷 عکس‌های محصول</button>' : ''}
           <button type="submit" class="btn btn-primary prod-btn-lg">ذخیره تغییرات</button>
         </div>
       </form>
@@ -104,6 +106,15 @@ export function openFullProductEditModal(ctx, {
 
       codeInp?.addEventListener('input', checkCode);
       checkCode();
+
+      body.querySelector('#pe-photos-btn')?.addEventListener('click', () => {
+        openProductPhotosModal(ctx, {
+          productKey: item?.key || initialKey,
+          productName: body.querySelector('#pe-name')?.value || item?.name || initialName,
+          productCode: body.querySelector('#pe-code')?.value || item?.code || initialCode,
+          onChanged: onSaved,
+        });
+      });
 
       body.querySelector('#pe-form')?.addEventListener('submit', (ev) => {
         ev.preventDefault();

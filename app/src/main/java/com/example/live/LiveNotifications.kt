@@ -8,16 +8,18 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import com.example.MainActivity
 import com.example.R
 
 /**
- * مدیریت کانال‌ها و اعلان‌های پایش تماس زنده و حالت جایگزین heads-up (وقتی مجوز overlay وجود ندارد).
+ * مدیریت کانال‌ها و اعلان‌های پایش تماس زنده، پیام‌های تیم (MessagingStyle) و حالت جایگزین heads-up.
  */
 object LiveNotifications {
     const val CHANNEL_MONITOR = "live_monitor_status"
     const val CHANNEL_ALERTS = "live_call_alerts"
     const val CHANNEL_CHAT = "live_chat_messages"
+    const val CHANNEL_CHAT_DM = "live_chat_dm"
     const val CHANNEL_UNREPORTED = "live_unreported_calls"
 
     const val NOTIF_ID_MONITOR = 4101
@@ -29,8 +31,30 @@ object LiveNotifications {
     const val EXTRA_OPEN_PROFILE_PHONE = "open_profile_phone"
     const val EXTRA_OPEN_REPORT_PHONE = "open_report_phone"
     const val EXTRA_OPEN_ACTION = "open_live_action"
+    const val EXTRA_OPEN_CHAT_TARGET = "open_chat_target"
+    const val EXTRA_CHAT_SCOPE = "extra_chat_scope"
+    const val EXTRA_NOTIF_ID = "extra_notif_id"
     const val ACTION_OPEN_CHAT = "chat"
     const val ACTION_OPEN_UNREPORTED = "unreported"
+    const val ACTION_MARK_CHAT_READ = "com.example.live.ACTION_MARK_CHAT_READ"
+
+    private const val COLOR_GOLD = 0xFFD4AF37.toInt()
+    private const val MAX_MESSAGES_PER_CONVO = 8
+
+    private data class ChatEntry(
+        val sender: String,
+        val text: String,
+        val timestampMs: Long,
+    )
+
+    private val chatHistoryLock = Any()
+    private val chatHistory = HashMap<String, ArrayDeque<ChatEntry>>()
+
+    @Volatile
+    var isAppInForeground: Boolean = false
+
+    @Volatile
+    var activeChatScope: String = ""
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -58,11 +82,26 @@ object LiveNotifications {
 
         val chatChannel = NotificationChannel(
             CHANNEL_CHAT,
-            "پیام‌های چت تیمی",
+            "پیام‌های تیم",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "نمایش فوری پیام‌های جدید تیم و پیام‌های خصوصی"
+            description = "نمایش فوری پیام‌های جدید گروه‌ها و کانال‌های تیم"
             enableVibration(true)
+            setShowBadge(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
+        val dmChannel = NotificationChannel(
+            CHANNEL_CHAT_DM,
+            "پیام‌های خصوصی تیم",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "نمایش فوری پیام‌های خصوصی (DM) همکاران با نشان طلایی"
+            enableVibration(true)
+            enableLights(true)
+            lightColor = COLOR_GOLD
+            setShowBadge(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
         val unreportedChannel = NotificationChannel(
@@ -76,8 +115,11 @@ object LiveNotifications {
         nm.createNotificationChannel(monitorChannel)
         nm.createNotificationChannel(alertsChannel)
         nm.createNotificationChannel(chatChannel)
+        nm.createNotificationChannel(dmChannel)
         nm.createNotificationChannel(unreportedChannel)
     }
+
+    const val RELOGIN_MESSAGE = "برای ادامه‌ی اعلان‌ها یک‌بار وارد برنامه شوید"
 
     fun buildMonitorNotification(context: Context): Notification {
         ensureChannels(context)
@@ -89,10 +131,22 @@ object LiveNotifications {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val needsSync = LivePrefsStore.needsRelogin(context) || !LivePrefsStore.hasCredentials(context)
+        val accountLabel = LivePrefsStore.getActiveAccountLabel(context)
+        val title = if (needsSync || accountLabel.isBlank()) {
+            RELOGIN_MESSAGE
+        } else {
+            "فعال برای: $accountLabel"
+        }
+        val body = if (needsSync || accountLabel.isBlank()) {
+            "تا همگام‌سازی حساب، اعلان پیام و تماس نمایش داده نمی‌شود"
+        } else {
+            "اعلان پیام و تماس فقط برای همین حساب فعال است"
+        }
         return NotificationCompat.Builder(context, CHANNEL_MONITOR)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("پایش تماس فعال است")
-            .setContentText("تماس‌های ورودی فروشگاه در حال بررسی هستند")
+            .setContentTitle(title)
+            .setContentText(body)
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -109,19 +163,37 @@ object LiveNotifications {
         stateLabel: String,
         isOutbound: Boolean = false,
     ) {
+        if (LivePrefsStore.needsRelogin(context) ||
+            !LivePrefsStore.hasCredentials(context) ||
+            !LivePrefsStore.isCrmEnabled(context)
+        ) {
+            return
+        }
         ensureChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val localDigits = LiveHelpers.normalizePhoneDigits(LiveHelpers.toLocalPhone(phone))
-        val titleName = lookup?.name?.takeIf { it.isNotBlank() } ?: if (isOutbound) "تماس خروجی" else "تماس ورودی"
-        val formattedPhone = LiveHelpers.formatPhoneFa(phone)
-        val summaryParts = mutableListOf(formattedPhone)
+        val hasCustomerName = lookup != null && lookup.found && lookup.name.isNotBlank()
+        val titleName = if (hasCustomerName) {
+            lookup!!.name
+        } else if (isOutbound) {
+            "تماس خروجی"
+        } else {
+            "تماس ورودی"
+        }
+        val formattedPhone = LiveHelpers.formatPhoneNotificationLtr(phone)
+        val metaParts = mutableListOf<String>()
         if (lookup != null && !lookup.restricted && lookup.found) {
-            summaryParts.add(LiveHelpers.tierLabelFa(lookup.tier))
+            metaParts.add(LiveHelpers.tierLabelFa(lookup.tier))
             if (lookup.orderCount > 0) {
-                summaryParts.add("${LiveHelpers.formatCountFa(lookup.orderCount)} سفارش")
+                metaParts.add("${LiveHelpers.formatCountFa(lookup.orderCount)} سفارش")
             }
         }
-        summaryParts.add(stateLabel)
+        metaParts.add(stateLabel)
+        val bodyText = if (metaParts.isNotEmpty()) {
+            "$formattedPhone\n${metaParts.joinToString(" · ")}"
+        } else {
+            formattedPhone
+        }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -152,8 +224,8 @@ object LiveNotifications {
         val notif = NotificationCompat.Builder(context, CHANNEL_ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(titleName)
-            .setContentText(summaryParts.joinToString(" · "))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(summaryParts.joinToString(" · ")))
+            .setContentText(formattedPhone)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setAutoCancel(true)
@@ -166,6 +238,10 @@ object LiveNotifications {
         } catch (_: SecurityException) {
             // مجوز اعلان در اندروید ۱۳+ هنوز اعطا نشده است
         }
+    }
+
+    fun showNeedsReloginNotification(context: Context) {
+        showStatusError(context, RELOGIN_MESSAGE)
     }
 
     fun showStatusError(context: Context, message: String) {
@@ -195,41 +271,126 @@ object LiveNotifications {
         }
     }
 
+    private fun resolveChannelLabelFa(channelId: String): String = when (channelId.trim().lowercase()) {
+        "ch_general" -> "گفتگوی عمومی"
+        "ch_orders" -> "سفارش‌ها"
+        "ch_support" -> "پشتیبانی و تماس"
+        "ch_announce", "ch_announcements" -> "اعلان‌ها"
+        else -> "گروه تیم"
+    }
+
     fun showChatNotification(context: Context, chat: LiveChatEvent) {
+        if (LivePrefsStore.needsRelogin(context) || !LivePrefsStore.hasCredentials(context)) return
+        val activeName = LivePrefsStore.getAccountName(context)
+        val activeEmail = LivePrefsStore.getAccountEmail(context)
+        if (!LiveHelpers.shouldNotifyChat(chat, activeName, activeEmail)) return
+
+        val isDm = chat.dmTo.isNotBlank()
+        val sender = chat.from.ifBlank { "همکار" }
+        val channelId = chat.channelId.ifBlank { "ch_general" }
+        val scope = if (isDm) {
+            "dm:${LiveHelpers.normalizeAccountName(sender)}"
+        } else {
+            "ch:$channelId"
+        }
+        // اگر برنامه در پیش‌زمینه و دقیقاً همین گفتگو باز باشد، اعلان سیستمی ساخته نشود
+        if (isAppInForeground && activeChatScope.isNotBlank() && activeChatScope == scope) {
+            return
+        }
+
         ensureChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val sender = chat.from.ifBlank { "همکار" }
-        val title = if (chat.dmTo.isNotBlank()) "پیام خصوصی از $sender" else "پیام جدید از $sender"
+        val groupLabel = if (isDm) "پیام خصوصی" else resolveChannelLabelFa(channelId)
+        val title = "$sender · $groupLabel"
         val body = chat.preview.ifBlank { "یک پیام جدید ارسال شد" }
-        val notifId = NOTIF_ID_CHAT_BASE + ((chat.id.hashCode() and 0x7fffffff) % 50)
+        val nowMs = System.currentTimeMillis()
+        val entries = synchronized(chatHistoryLock) {
+            val dq = chatHistory.getOrPut(scope) { ArrayDeque() }
+            dq.addLast(ChatEntry(sender = sender, text = body, timestampMs = nowMs))
+            while (dq.size > MAX_MESSAGES_PER_CONVO) {
+                dq.removeFirst()
+            }
+            dq.toList()
+        }
+
+        val mePerson = Person.Builder()
+            .setName(activeName.ifBlank { "من" })
+            .build()
+        val style = NotificationCompat.MessagingStyle(mePerson)
+            .setGroupConversation(!isDm)
+            .setConversationTitle(if (isDm) "$sender · پیام خصوصی" else groupLabel)
+        for (item in entries) {
+            val p = Person.Builder().setName(item.sender).build()
+            style.addMessage(item.text, item.timestampMs, p)
+        }
+
+        val notifId = NOTIF_ID_CHAT_BASE + ((scope.hashCode() and 0x7fffffff) % 50)
+        val targetExtra = if (isDm) "chat:dm:$sender" else "chat:ch:$channelId"
         val openPending = PendingIntent.getActivity(
             context,
             notifId,
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(EXTRA_OPEN_ACTION, ACTION_OPEN_CHAT)
+                putExtra(EXTRA_OPEN_CHAT_TARGET, targetExtra)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notif = NotificationCompat.Builder(context, CHANNEL_CHAT)
+        val markReadPending = PendingIntent.getBroadcast(
+            context,
+            notifId + 1000,
+            Intent(context, ChatAlertActionReceiver::class.java).apply {
+                action = ACTION_MARK_CHAT_READ
+                putExtra(EXTRA_CHAT_SCOPE, scope)
+                putExtra(EXTRA_NOTIF_ID, notifId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val channelToUse = if (isDm) CHANNEL_CHAT_DM else CHANNEL_CHAT
+        val builder = NotificationCompat.Builder(context, channelToUse)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setStyle(style)
+            .setNumber(entries.size)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(openPending)
-            .build()
+            .addAction(0, "بازکردن", openPending)
+            .addAction(0, "علامت خوانده‌شد", markReadPending)
+        if (isDm) {
+            builder.setColor(COLOR_GOLD)
+        }
         try {
-            nm.notify(notifId, notif)
+            nm.notify(notifId, builder.build())
         } catch (_: SecurityException) {
             // مجوز اعلان در اندروید ۱۳+ هنوز اعطا نشده است
         }
     }
 
+    fun markConversationRead(context: Context, scope: String, notifId: Int) {
+        if (scope.isNotBlank()) {
+            synchronized(chatHistoryLock) {
+                chatHistory.remove(scope)
+            }
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (notifId >= 0) {
+            nm.cancel(notifId)
+        }
+    }
+
     fun showUnreportedSummaryNotification(context: Context, items: List<LiveUnreportedCall>) {
         if (items.isEmpty()) return
+        if (LivePrefsStore.needsRelogin(context) ||
+            !LivePrefsStore.hasCredentials(context) ||
+            !LivePrefsStore.isCrmEnabled(context)
+        ) {
+            return
+        }
         ensureChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val single = items.singleOrNull()
@@ -241,7 +402,7 @@ object LiveNotifications {
         if (single != null) {
             val dirLabel = if (single.isOutbound) "تماس خروجی" else "تماس ورودی"
             title = "گزارش تماس ثبت نشده"
-            body = "$dirLabel · ${LiveHelpers.formatPhoneFa(single.displayPhone)} — برای ثبت گزارش بزنید"
+            body = "$dirLabel · ${LiveHelpers.formatPhoneNotificationLtr(single.displayPhone)} — برای ثبت گزارش بزنید"
             val digits = LiveHelpers.normalizePhoneDigits(single.localPhone)
             if (digits.length >= 10) {
                 openIntent.putExtra(EXTRA_OPEN_PROFILE_PHONE, digits)
@@ -279,5 +440,19 @@ object LiveNotifications {
     fun cancelCallAlert(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         nm.cancel(NOTIF_ID_CALL)
+    }
+
+    /** پاک‌سازی اعلان‌های حساب قبلی هنگام تعویض حساب یا خروج از برنامه. */
+    fun cancelUserAlerts(context: Context) {
+        synchronized(chatHistoryLock) {
+            chatHistory.clear()
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        nm.cancel(NOTIF_ID_CALL)
+        nm.cancel(NOTIF_ID_UNREPORTED)
+        nm.cancel(NOTIF_ID_STATUS)
+        for (i in 0 until 50) {
+            nm.cancel(NOTIF_ID_CHAT_BASE + i)
+        }
     }
 }

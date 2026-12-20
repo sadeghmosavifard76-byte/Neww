@@ -26,7 +26,7 @@ import {
   filterPrivateSnapshotForRole,
 } from '../server/permissions.mjs';
 import { ROLE_PRESETS } from '../web/src/core/security.js';
-import { contactActionsHtml } from '../web/src/ui/contactActions.js';
+import { contactActionsHtml, buildContactMenuHtml } from '../web/src/ui/contactActions.js';
 import { renderCrmView } from '../web/src/modules/crm.js';
 
 function freePort() {
@@ -402,7 +402,16 @@ test('Stage 1.2-1.5: Live HTTP API enforces per-role read/write separation, mask
 test('Stage 1.6: Client handles missing server sections & masked contacts gracefully without throwing', () => {
   // Masked phone/address produces no broken tel:*** or copy buttons
   assert.equal(contactActionsHtml({ phone: '***', address: '***', name: 'مشتری' }), '');
-  assert.ok(contactActionsHtml({ phone: '09123334455', name: 'مشتری' }).includes('tel:09123334455'));
+  assert.equal(buildContactMenuHtml({ phone: '***', address: '***', name: 'مشتری' }), '');
+  const trigger = contactActionsHtml({ phone: '09123334455', name: 'مشتری' });
+  assert.ok(trigger.includes('data-contact-menu="1"'));
+  assert.equal(trigger.includes('wa.me'), false);
+  const menu = buildContactMenuHtml({ phone: '09123334455', name: 'مشتری' });
+  assert.ok(menu.includes('tel:09123334455'));
+  assert.ok(menu.includes('sms:'));
+  assert.ok(menu.includes('wa.me'));
+  assert.ok(menu.includes('web.bale.ai'));
+  assert.equal(menu.includes('btn-primary'), false);
 
   // Accountant lacks crm.view -> CRM screen shows clean lock state without errors
   const accRole = { role: 'accountant', isAdmin: false, ...ROLE_PRESETS.accountant };

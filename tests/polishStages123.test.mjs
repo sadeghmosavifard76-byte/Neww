@@ -13,6 +13,7 @@ if (!globalThis.localStorage) {
 }
 
 import { ROLE_PRESETS } from '../web/src/core/security.js';
+import { renderCrmCardsTab } from '../web/src/modules/crm.js';
 import { SETTINGS_CATEGORIES, getVisibleSettingsCategories } from '../web/src/modules/settingsHub.js';
 import { renderToolsView } from '../web/src/modules/tools.js';
 import { renderSectionAlertsHtml } from '../web/src/ui/sectionAlerts.js';
@@ -309,11 +310,35 @@ test('Stage 3: Sales Funnel computes stages, conversion rate, churn side bucket,
   assert.ok(cusHost.innerHTML.includes('id="cus-list-collapse-all"'));
   assert.ok(cusHost.innerHTML.includes('op-details-acc'));
 
-  // CRM cards tab also includes bulk expand/collapse bar
+  // CRM cards tab hides dead bulk expand/collapse bar when no visible card has expandable details (#9)
   const crmCardsHost = createHost();
   renderContactsView(crmCardsHost, withItemsCtx, { mode: 'crm', initialTab: 'cards' });
-  assert.ok(crmCardsHost.innerHTML.includes('id="crm-cards-expand-all"'));
-  assert.ok(crmCardsHost.innerHTML.includes('id="crm-cards-collapse-all"'));
+  assert.equal(crmCardsHost.innerHTML.includes('id="crm-cards-expand-all"'), false);
+
+  // When a visible CRM card has expandable details (e.g. feedback), bulk expand/collapse bar appears and works
+  const detRes = renderCrmCardsTab([
+    {
+      phone: '09123456789',
+      displayPhone: '09123456789',
+      code: 1001,
+      name: 'مشتری با جزئیات',
+      city: 'تهران',
+      taste: { favProduct: 'کیف', color: 'مشکی', budget: '۵ میلیون' },
+      feedback: 'بسته‌بندی عالی',
+      expertNotes: [{ text: 'مشتری ویژه' }],
+      note: '',
+      hasTaste: true,
+      hasNoAnswerNote: false,
+      totalRemaining: 0,
+      isBuyer: true,
+      nextCall: '',
+      openReminders: [],
+      birthday: { mmdd: '' },
+    },
+  ]);
+  assert.ok(detRes.html.includes('id="crm-cards-expand-all"'));
+  assert.ok(detRes.html.includes('id="crm-cards-collapse-all"'));
+  assert.ok(detRes.html.includes('crm-filter-panel'));
 });
 
 test('CSP hygiene: zero style="" or <style> in modified JS modules', () => {

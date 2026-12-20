@@ -27,6 +27,17 @@ object LivePrefsStore {
     private const val KEY_MONITOR_ENABLED = "monitor_enabled"
     private const val KEY_PORTSIP_FALLBACK = "portsip_fallback_enabled"
     private const val KEY_LAST_ERROR = "last_error"
+    private const val KEY_ACCOUNT_EMAIL = "account_email"
+    private const val KEY_ACCOUNT_NAME = "account_name"
+    private const val KEY_CRM_ENABLED = "crm_enabled"
+    private const val KEY_NEEDS_RELOGIN = "needs_relogin"
+    private const val KEY_SESSION_GEN = "session_gen"
+
+    data class SessionSaveResult(
+        val saved: Boolean,
+        val accountChanged: Boolean,
+        val sessionGen: Long,
+    )
 
     @Volatile
     private var memBaseUrl: String? = null
@@ -34,34 +45,93 @@ object LivePrefsStore {
     @Volatile
     private var memToken: String? = null
 
+    @Volatile
+    private var memAccountEmail: String? = null
+
+    @Volatile
+    private var memAccountName: String? = null
+
+    @Volatile
+    private var memCrmEnabled: Boolean? = null
+
+    @Volatile
+    private var memNeedsRelogin: Boolean? = null
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     @Synchronized
     fun saveCredentials(context: Context, baseUrl: String, token: String): Boolean {
+        val existingEmail = getAccountEmail(context)
+        val existingName = getAccountName(context)
+        return saveSession(
+            context = context,
+            baseUrl = baseUrl,
+            token = token,
+            email = existingEmail,
+            name = existingName,
+            crmEnabled = true,
+        ).saved
+    }
+
+    @Synchronized
+    fun saveSession(
+        context: Context,
+        baseUrl: String,
+        token: String,
+        email: String,
+        name: String,
+        crmEnabled: Boolean,
+    ): SessionSaveResult {
         val cleanUrl = LiveHelpers.normalizeBaseUrl(baseUrl)
         val cleanToken = token.trim()
+        val cleanEmail = email.trim().lowercase()
+        val cleanName = name.trim()
         if (!LiveHelpers.isValidBaseUrl(cleanUrl) || cleanToken.isEmpty()) {
-            return false
+            return SessionSaveResult(saved = false, accountChanged = false, sessionGen = getSessionGen(context))
         }
+
+        val p = prefs(context)
+        val prevCreds = getCredentials(context)
+        val prevEmail = p.getString(KEY_ACCOUNT_EMAIL, "").orEmpty().trim().lowercase()
+        val prevName = p.getString(KEY_ACCOUNT_NAME, "").orEmpty().trim()
+        val prevCrm = p.getBoolean(KEY_CRM_ENABLED, false)
+        val prevGen = p.getLong(KEY_SESSION_GEN, 0L)
+
+        val accountChanged = (prevCreds?.second != cleanToken) ||
+            (prevCreds?.first != cleanUrl) ||
+            (prevEmail != cleanEmail) ||
+            (prevName != cleanName) ||
+            (prevCrm != crmEnabled)
+        val nextGen = if (accountChanged) prevGen + 1L else prevGen
+
         return try {
             val encUrl = encrypt(cleanUrl)
             val encToken = encrypt(cleanToken)
-            prefs(context).edit()
+            p.edit()
                 .putString(KEY_URL_IV, encUrl.first)
                 .putString(KEY_URL_DATA, encUrl.second)
                 .putString(KEY_TOKEN_IV, encToken.first)
                 .putString(KEY_TOKEN_DATA, encToken.second)
-                .putBoolean(KEY_MONITOR_ENABLED, true)
+                .putString(KEY_ACCOUNT_EMAIL, cleanEmail)
+                .putString(KEY_ACCOUNT_NAME, cleanName)
+                .putBoolean(KEY_CRM_ENABLED, crmEnabled)
+                .putBoolean(KEY_NEEDS_RELOGIN, false)
+                .putLong(KEY_SESSION_GEN, nextGen)
+                .putBoolean(KEY_MONITOR_ENABLED, crmEnabled)
                 .putString(KEY_LAST_ERROR, "")
                 .apply()
             memBaseUrl = cleanUrl
             memToken = cleanToken
-            true
+            memAccountEmail = cleanEmail
+            memAccountName = cleanName
+            memCrmEnabled = crmEnabled
+            memNeedsRelogin = false
+            SessionSaveResult(saved = true, accountChanged = accountChanged, sessionGen = nextGen)
         } catch (_: Exception) {
             memBaseUrl = null
             memToken = null
-            false
+            SessionSaveResult(saved = false, accountChanged = false, sessionGen = prevGen)
         }
     }
 
@@ -101,16 +171,75 @@ object LivePrefsStore {
 
     @Synchronized
     fun clearCredentials(context: Context) {
+        val p = prefs(context)
+        val nextGen = p.getLong(KEY_SESSION_GEN, 0L) + 1L
         memBaseUrl = null
         memToken = null
-        prefs(context).edit()
+        memAccountEmail = ""
+        memAccountName = ""
+        memCrmEnabled = false
+        memNeedsRelogin = false
+        p.edit()
             .remove(KEY_URL_IV)
             .remove(KEY_URL_DATA)
             .remove(KEY_TOKEN_IV)
             .remove(KEY_TOKEN_DATA)
+            .remove(KEY_ACCOUNT_EMAIL)
+            .remove(KEY_ACCOUNT_NAME)
+            .putBoolean(KEY_CRM_ENABLED, false)
+            .putBoolean(KEY_NEEDS_RELOGIN, false)
+            .putLong(KEY_SESSION_GEN, nextGen)
             .putBoolean(KEY_MONITOR_ENABLED, false)
             .apply()
     }
+
+    @Synchronized
+    fun markNeedsRelogin(context: Context) {
+        val p = prefs(context)
+        val nextGen = p.getLong(KEY_SESSION_GEN, 0L) + 1L
+        memBaseUrl = null
+        memToken = null
+        memNeedsRelogin = true
+        p.edit()
+            .remove(KEY_URL_IV)
+            .remove(KEY_URL_DATA)
+            .remove(KEY_TOKEN_IV)
+            .remove(KEY_TOKEN_DATA)
+            .putBoolean(KEY_NEEDS_RELOGIN, true)
+            .putLong(KEY_SESSION_GEN, nextGen)
+            .putBoolean(KEY_MONITOR_ENABLED, false)
+            .apply()
+    }
+
+    fun getAccountEmail(context: Context): String {
+        val cached = memAccountEmail
+        if (cached != null) return cached
+        return prefs(context).getString(KEY_ACCOUNT_EMAIL, "").orEmpty().also { memAccountEmail = it }
+    }
+
+    fun getAccountName(context: Context): String {
+        val cached = memAccountName
+        if (cached != null) return cached
+        return prefs(context).getString(KEY_ACCOUNT_NAME, "").orEmpty().also { memAccountName = it }
+    }
+
+    fun getActiveAccountLabel(context: Context): String =
+        getAccountName(context).trim().ifBlank { getAccountEmail(context).trim() }
+
+    fun isCrmEnabled(context: Context): Boolean {
+        val cached = memCrmEnabled
+        if (cached != null) return cached
+        return prefs(context).getBoolean(KEY_CRM_ENABLED, false).also { memCrmEnabled = it }
+    }
+
+    fun needsRelogin(context: Context): Boolean {
+        val cached = memNeedsRelogin
+        if (cached != null) return cached
+        return prefs(context).getBoolean(KEY_NEEDS_RELOGIN, false).also { memNeedsRelogin = it }
+    }
+
+    fun getSessionGen(context: Context): Long =
+        prefs(context).getLong(KEY_SESSION_GEN, 0L)
 
     fun isMonitorEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_MONITOR_ENABLED, false)
