@@ -279,14 +279,14 @@ test('Bottom nav stays at max 5 items on 360px (max 6 wider), More menu has zero
 
   // Bottom nav visible routes are gated against duplication inside mobileMoreSheet.js
   const slots360 = getVisibleBottomNavSlots(adminRole, hasPermission, 360).map((s) => s.targetRoute);
-  assert.deepEqual(slots360, ['today', 'orders', 'crm', 'accounting']);
+  assert.deepEqual(slots360, ['today', 'orders', 'products', 'crm']);
   for (const r of slots360) {
-    if (r === 'packing' || r === 'parcels' || r === 'customers' || r === 'accounting' || r === 'analytics') {
+    if (r === 'products' || r === 'packing' || r === 'parcels' || r === 'customers' || r === 'accounting' || r === 'analytics') {
       assert.ok(mobileMoreJs.includes(`!bottomRoutes.has('${r}')`), `More sheet must exclude bottom-nav route "${r}"`);
     }
   }
   assert.ok(mobileMoreJs.includes('openMobileMoreSheetFromApp'));
-  for (const r of ['packing', 'parcels', 'customers', 'analytics', 'data', 'tools']) {
+  for (const r of ['products', 'packing', 'parcels', 'customers', 'accounting', 'analytics', 'data', 'tools']) {
     assert.ok(mobileMoreJs.includes(`data-more-go="${r}"`), `More menu should support "${r}"`);
   }
 

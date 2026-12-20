@@ -16,8 +16,8 @@ if (!globalThis.localStorage) globalThis.localStorage = createMemStorage();
 if (!globalThis.sessionStorage) globalThis.sessionStorage = createMemStorage();
 
 const BEFORE_ROUTES_BY_ROLE = {
-  admin: ['today', 'orders', 'packing', 'parcels', 'customers', 'crm', 'analytics', 'accounting', 'data', 'tools'],
-  accountant: ['today', 'orders', 'customers', 'analytics', 'accounting', 'data'],
+  admin: ['today', 'orders', 'products', 'packing', 'parcels', 'customers', 'crm', 'analytics', 'accounting', 'data', 'tools'],
+  accountant: ['today', 'orders', 'products', 'customers', 'analytics', 'accounting', 'data'],
   staff: ['today', 'orders', 'packing', 'parcels', 'customers', 'crm', 'analytics'],
   viewer: ['today', 'orders', 'parcels', 'analytics'],
   packer: ['today', 'orders', 'packing', 'parcels'],

@@ -44,6 +44,7 @@ import {
   renderLedgerTab,
   renderReportsAuditTab,
 } from './accountingSubTabs.js';
+import { renderAccountingAuditPanel } from './accountingAuditPanel.js';
 
 export const ACC_MAIN_TABS = Object.freeze([
   { id: 'summary', label: '📊 خلاصه', mobLabel: 'خلاصه', icon: '📊' },
@@ -65,6 +66,7 @@ export const ACC_INNER_TABS = Object.freeze({
   more: [
     { id: 'reports', label: '📈 گزارش‌ها' },
     { id: 'ledger', label: '📒 دفتر روزنامه' },
+    { id: 'audit', label: '🛡️ کنترل و نظارت' },
     { id: 'settings', label: '⚙️ تنظیمات مالی' },
   ],
 });
@@ -81,6 +83,7 @@ const LEGACY_TAB_MAP = Object.freeze({
   more: { subTab: 'more' },
   reports: { subTab: 'more', innerKey: 'moreTab', innerVal: 'reports' },
   ledger: { subTab: 'more', innerKey: 'moreTab', innerVal: 'ledger' },
+  audit: { subTab: 'more', innerKey: 'moreTab', innerVal: 'audit' },
   settings: { subTab: 'more', innerKey: 'moreTab', innerVal: 'settings' },
 });
 
@@ -323,6 +326,25 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
   const actor = state.settings.operatorName || 'کاربر';
   const expectedVersion = fin.version ?? null;
 
+  const rawExistingBuy = fin.buy ?? order.accounting?.buyCost ?? '';
+  const prefillBuy = rawExistingBuy;
+  const catalogCtx = { found: false, cost: null, from: '', itemName: '', warning: '', autoFilled: false };
+
+  const formatCostDiffText = (valRaw) => {
+    if (!catalogCtx.found || catalogCtx.cost === null) return catalogCtx.warning || '';
+    const parsed = Money.parseToman(valRaw, { allowNegative: false });
+    if (!parsed.ok || parsed.value <= 0) {
+      return `قیمت کاتالوگ (${toFaDigits(catalogCtx.from)}): ${fmt(catalogCtx.cost, false)}`;
+    }
+    const delta = parsed.value - catalogCtx.cost;
+    if (delta === 0) {
+      return `مطابق قیمت کاتالوگ (${toFaDigits(catalogCtx.from)}): ${fmt(catalogCtx.cost, false)}`;
+    }
+    const pct = catalogCtx.cost > 0 ? Math.round((delta / catalogCtx.cost) * 100) : 0;
+    const sign = delta > 0 ? '+' : '';
+    return `اختلاف با کاتالوگ (${fmt(catalogCtx.cost, false)} از ${toFaDigits(catalogCtx.from)}): ${sign}${fmt(delta, false)} (${sign}${faNumber(pct)}٪) — در لاگ ثبت می‌شود.`;
+  };
+
   openDialog({
     title: `اعداد حسابداری سفارش #${faOrderCode(order.code, order.id)} · ${order.customerName}`,
     bottomSheet: true,
@@ -331,8 +353,9 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
         <div class="small muted">محصول: <strong>${esc(order.product)}</strong> · تاریخ: ${esc(order.date)} · مبلغ فروش: <strong>${esc(fmt(order.amount, false))}</strong></div>
         <div class="form-grid-2">
           <div class="field">
-            <label for="of-buy">قیمت خرید کالا (تومان) *</label>
-            <input class="input ltr" id="of-buy" value="${esc(fin.buy ?? order.accounting?.buyCost ?? '')}" placeholder="اجباری (برای هدیه صفر و تیک زیر)" />
+            <label for="of-buy">قیمت خرید کالا (تومان) * <span class="pill pill-info" id="of-buy-cat-badge" hidden>از کاتالوگ</span></label>
+            <input class="input ltr" id="of-buy" value="${esc(prefillBuy)}" placeholder="اجباری (برای هدیه صفر و تیک زیر)" />
+            <div class="small muted prod-cost-hint" id="of-buy-cat-hint"></div>
           </div>
           <div class="field">
             <label for="of-sup">تأمین‌کننده</label>
@@ -369,9 +392,45 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
       </form>
     `,
     onMount(body, close) {
+      const buyInp = body.querySelector('#of-buy');
+      const badgeEl = body.querySelector('#of-buy-cat-badge');
+      const hintEl = body.querySelector('#of-buy-cat-hint');
+
+      const refreshHint = () => {
+        if (!hintEl) return;
+        const msg = formatCostDiffText(buyInp?.value || '');
+        hintEl.textContent = msg;
+        const parsed = Money.parseToman(buyInp?.value || '', { allowNegative: false });
+        const hasDiff = catalogCtx.found && parsed.ok && parsed.value > 0 && parsed.value !== catalogCtx.cost;
+        hintEl.classList.toggle('warn-text', Boolean(hasDiff || (!catalogCtx.found && catalogCtx.warning)));
+        if (badgeEl) {
+          badgeEl.hidden = !catalogCtx.found;
+          badgeEl.textContent = hasDiff ? 'متفاوت از کاتالوگ' : 'از کاتالوگ';
+        }
+      };
+
+      buyInp?.addEventListener('input', refreshHint);
+
+      import('./productsCatalog.js')
+        .then((pc) => {
+          const info = pc.resolveCatalogDefaultCostForOrder(order, accData);
+          catalogCtx.found = info.found;
+          catalogCtx.cost = info.cost;
+          catalogCtx.from = info.from;
+          catalogCtx.itemName = info.item?.name || '';
+          catalogCtx.warning = info.warning || '';
+          const shouldPrefill = (rawExistingBuy === '' || Number(rawExistingBuy) <= 0) && !fin.isGiftZero;
+          if (info.found && shouldPrefill && buyInp && (!buyInp.value || Number(buyInp.value) <= 0)) {
+            buyInp.value = String(info.cost);
+            catalogCtx.autoFilled = true;
+          }
+          refreshHint();
+        })
+        .catch(() => {});
+
       body.querySelector('#of-form')?.addEventListener('submit', (ev) => {
         ev.preventDefault();
-        const buy = Money.parseToman(body.querySelector('#of-buy').value);
+        const buy = Money.parseToman(buyInp.value);
         const ship = Money.parseToman(body.querySelector('#of-ship').value);
         const pack = Money.parseToman(body.querySelector('#of-pack').value);
         const other = Money.parseToman(body.querySelector('#of-other').value);
@@ -406,6 +465,23 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
             },
             { expectedVersion, actor }
           );
+          if (catalogCtx.found && !isGiftZero && buy.value !== catalogCtx.cost) {
+            import('./productsCatalog.js')
+              .then((pc) => {
+                pc.logCatalogCostOverride({
+                  orderId,
+                  orderCode: order.code || orderId,
+                  productName: order.product,
+                  orderDate: order.date,
+                  catalogCost: catalogCtx.cost,
+                  catalogFrom: catalogCtx.from,
+                  manualCost: buy.value,
+                  actor,
+                  accDataOverride: accRepo.getData(),
+                });
+              })
+              .catch(() => {});
+          }
           const payMethod = body.querySelector('#of-pay').value;
           crmRepo.mutate((d) => {
             d.om[orderId] = { ...(d.om[orderId] || {}), payment: payMethod };
@@ -421,7 +497,7 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
   });
 }
 
-/** دیالوگ تکمیل گروهی قیمت خرید سفارش‌های ناقص با دکمه «ذخیره و بعدی» */
+/** دیالوگ تکمیل گروهی قیمت خرید سفارش‌های ناقص با پرشدن خودکار از کاتالوگ و دکمه «ذخیره و بعدی» */
 function openBulkMissingBuyModal(ctx, missingRows, actor) {
   if (!missingRows.length) {
     showToast('همه‌ی سفارش‌های این دوره قیمت خرید دارند 🎉', 'ok');
@@ -437,6 +513,7 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
     }
     const accData = accRepo.getData();
     const suppliers = (accData.suppliers || []).filter((s) => !s.deletedAt);
+    const catalogCtx = { found: false, cost: null, from: '', warning: '' };
 
     openDialog({
       title: `تکمیل سریع قیمت خرید (${faNumber(idx + 1)} از ${faNumber(missingRows.length)})`,
@@ -449,7 +526,11 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
             <div class="small">مبلغ فروش: <strong>${esc(fmt(r.gross, false))}</strong></div>
           </div>
           <div class="form-grid-2">
-            <div class="field"><label for="bmb-buy">قیمت خرید (تومان) *</label><input class="input ltr" id="bmb-buy" autofocus required /></div>
+            <div class="field">
+              <label for="bmb-buy">قیمت خرید (تومان) *</label>
+              <input class="input ltr" id="bmb-buy" autofocus required />
+              <div class="small muted prod-cost-hint" id="bmb-cat-hint"></div>
+            </div>
             <div class="field"><label for="bmb-ship">ارسال + بسته‌بندی (تومان)</label><input class="input ltr" id="bmb-ship" value="${esc(accData.settings.eShip || 135000)}" /></div>
             <div class="field">
               <label for="bmb-sup">تأمین‌کننده</label>
@@ -466,6 +547,39 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
         </form>
       `,
       onMount(body, close) {
+        const buyInp = body.querySelector('#bmb-buy');
+        const hintEl = body.querySelector('#bmb-cat-hint');
+        const refreshHint = () => {
+          if (!hintEl) return;
+          if (!catalogCtx.found) {
+            hintEl.textContent = catalogCtx.warning;
+            hintEl.classList.toggle('warn-text', Boolean(catalogCtx.warning));
+            return;
+          }
+          const parsed = Money.parseToman(buyInp?.value || '', { allowNegative: false });
+          if (parsed.ok && parsed.value > 0 && parsed.value !== catalogCtx.cost) {
+            const delta = parsed.value - catalogCtx.cost;
+            hintEl.textContent = `اختلاف با کاتالوگ (${fmt(catalogCtx.cost, false)}): ${delta > 0 ? '+' : ''}${fmt(delta, false)}`;
+            hintEl.classList.add('warn-text');
+          } else {
+            hintEl.textContent = `پر شده از کاتالوگ (${toFaDigits(catalogCtx.from)})`;
+            hintEl.classList.remove('warn-text');
+          }
+        };
+        buyInp?.addEventListener('input', refreshHint);
+
+        import('./productsCatalog.js')
+          .then((pc) => {
+            const info = pc.resolveCatalogDefaultCostForOrder(r.order, accData);
+            catalogCtx.found = info.found;
+            catalogCtx.cost = info.cost;
+            catalogCtx.from = info.from;
+            catalogCtx.warning = info.warning || '';
+            if (info.found && buyInp && !buyInp.value) buyInp.value = String(info.cost);
+            refreshHint();
+          })
+          .catch(() => {});
+
         body.querySelector('#bmb-skip')?.addEventListener('click', () => {
           close();
           idx += 1;
@@ -473,7 +587,7 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
         });
         body.querySelector('#bmb-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
-          const buy = Money.parseToman(body.querySelector('#bmb-buy').value);
+          const buy = Money.parseToman(buyInp.value);
           const ship = Money.parseToman(body.querySelector('#bmb-ship').value);
           if (!buy.ok || !ship.ok) {
             showToast(buy.error || ship.error, 'bad');
@@ -492,6 +606,23 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
               },
               { actor }
             );
+            if (catalogCtx.found && buy.value > 0 && buy.value !== catalogCtx.cost) {
+              import('./productsCatalog.js')
+                .then((pc) => {
+                  pc.logCatalogCostOverride({
+                    orderId: r.orderId,
+                    orderCode: r.order.code || r.orderId,
+                    productName: r.order.product,
+                    orderDate: r.order.date,
+                    catalogCost: catalogCtx.cost,
+                    catalogFrom: catalogCtx.from,
+                    manualCost: buy.value,
+                    actor,
+                    accDataOverride: accRepo.getData(),
+                  });
+                })
+                .catch(() => {});
+            }
             close();
             idx += 1;
             if (idx < missingRows.length) showStep();
@@ -1064,6 +1195,7 @@ export function renderAccountingView(root, ctx) {
     else renderBankChequeTab(bodyEl, shared);
   } else if (uiState.subTab === 'more') {
     if (uiState.moreTab === 'ledger') renderLedgerTab(bodyEl, shared);
+    else if (uiState.moreTab === 'audit') renderAccountingAuditPanel(bodyEl, shared);
     else if (uiState.moreTab === 'settings') renderSettingsTab(bodyEl, shared);
     else renderReportsAuditTab(bodyEl, shared);
   }

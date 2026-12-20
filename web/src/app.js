@@ -34,6 +34,7 @@ const loadAnalyticsHubMod = () => loadModule('mod:analyticsHub', () => import('.
 const MODULE_LOADERS = {
   today: () => loadModule('mod:today', () => import('./modules/today.js')),
   orders: () => loadModule('mod:orders', () => import('./modules/orders.js')),
+  products: () => loadModule('mod:products', () => import('./modules/products.js')),
   packing: () => loadModule('mod:packing', () => import('./modules/packing.js')),
   parcels: () => loadModule('mod:parcels', () => import('./modules/parcels.js')),
   customers: () => loadModule('mod:customers:entry', async () => {

@@ -19,6 +19,8 @@ import { accRepo, getAccountingContextHelpers, getCachedAccountingBundle } from 
 import { buildDataVersionKey } from '../core/versionedCache.js';
 import { renderBarList, pushOverlayHistory } from '../ui/feedback.js';
 import { createDebouncer, SEARCH_DEBOUNCE_MS } from '../ui/lazyList.js';
+import { buildProductStats, fmtShortMoney } from './productsEngine.js';
+import { loadCatalog, getCatalogVersion } from './productsCatalog.js';
 
 export const ANALYTICS_TABS = Object.freeze([
   { id: 'overview', icon: '📊', label: 'نمای کلی' },
@@ -215,6 +217,37 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
           </button>
         </div>
       </section>
+
+      ${(() => {
+        if (!hasPermission(role, 'orders.view')) return '';
+        const pStats = buildProductStats(state.orders || [], {
+          range: rangeFrom || rangeTo ? 'custom' : 'all',
+          rangeFrom,
+          rangeTo,
+          catalog: loadCatalog(accRepo.getData()),
+          omMap: accCtxHelpers?.omMap || {},
+          accData: accRepo.getData(),
+          rev: state.rev || 0,
+          catalogVersion: getCatalogVersion(),
+        });
+        const top = pStats.topByQty.slice(0, 5);
+        return `
+          <section class="panel pad-sm mt-2">
+            <div class="panel-header">
+              <h3>🛍 محصولات برتر</h3>
+              <button type="button" class="btn btn-sm btn-soft" data-ws-nav="products">صفحه محصولات ←</button>
+            </div>
+            ${top.length
+              ? `<div class="stack gap-xs">${top.map((p) => `
+                  <div class="order-card">
+                    <div class="order-card-top">
+                      <strong>${esc(p.name)}</strong>
+                      <span class="small muted">${faNumber(p.qty)} عدد · ${esc(fmtShortMoney(p.revenue))}</span>
+                    </div>
+                  </div>`).join('')}</div>`
+              : '<p class="small muted">فروش ثبت‌شده‌ای در این بازه نیست.</p>'}
+          </section>`;
+      })()}
     `;
   };
 
@@ -551,6 +584,7 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
       <button type="button" class="ws-link-pill active" data-ws-nav="analytics">📊 تحلیل و گزارش‌ها</button>
       ${hasPermission(role, 'accounting.view') ? '<button type="button" class="ws-link-pill" data-ws-nav="accounting">🧮 حسابداری</button>' : ''}
       ${hasPermission(role, 'orders.view') ? '<button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>' : ''}
+      ${hasPermission(role, 'accounting.view') ? '<button type="button" class="ws-link-pill" data-ws-nav="products">🛍 محصولات</button>' : ''}
     </div>
 
     <section class="panel pad-sm">

@@ -162,7 +162,12 @@ function stripOrderFinancials(order) {
     !('buyCost' in order) &&
     !('buy' in order) &&
     !('profit' in order) &&
-    !('netProfit' in order)
+    !('netProfit' in order) &&
+    !('costOverride' in order) &&
+    !('costSource' in order) &&
+    !('costFromDate' in order) &&
+    !('grossProfit' in order) &&
+    !('marginBp' in order)
   ) {
     return order;
   }
@@ -172,7 +177,39 @@ function stripOrderFinancials(order) {
   delete copy.buy;
   delete copy.profit;
   delete copy.netProfit;
+  delete copy.costOverride;
+  delete copy.costSource;
+  delete copy.costFromDate;
+  delete copy.grossProfit;
+  delete copy.marginBp;
   return copy;
+}
+
+/** استخراج ایمن فقط اطلاعات عمومی محصول (نام، کد، دسته و قیمت فروش؛ بدون قیمت خرید/سود/تأمین‌کننده) */
+export function sanitizeCatalogItemPublic(item) {
+  if (!item || typeof item !== 'object') return null;
+  let salePrice = null;
+  if (Array.isArray(item.priceHistory) && item.priceHistory.length) {
+    const valid = item.priceHistory
+      .filter((r) => r && Number.isFinite(Number(r.price)) && Number(r.price) >= 0)
+      .sort((a, b) => String(a.from || '').localeCompare(String(b.from || '')));
+    if (valid.length) salePrice = Math.round(Number(valid[valid.length - 1].price));
+  }
+  return {
+    id: String(item.id || ''),
+    key: String(item.key || ''),
+    name: String(item.name || ''),
+    code: String(item.code || ''),
+    category: String(item.category || ''),
+    active: item.active !== false,
+    salePrice,
+  };
+}
+
+/** فیلتر فهرست محصولات برای نقش‌های غیرحسابدار/غیرمدیر */
+export function filterPublicProductCatalog(catalog) {
+  if (!Array.isArray(catalog)) return [];
+  return catalog.map(sanitizeCatalogItemPublic).filter(Boolean);
 }
 
 export function sanitizeOrderForRole(order, roleOrUser) {
@@ -551,6 +588,8 @@ export function getAllowedRouteRoles() {
   return Object.freeze({
     'GET:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff', 'viewer'],
     'PUT:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff'],
+    'GET:/api/v1/products/public': ['admin', 'accountant', 'staff', 'viewer'],
+    'GET:/api/v1/products': ['admin', 'accountant'],
     'GET:/api/v1/link-orders': ['admin', 'accountant', 'staff', 'viewer'],
     'GET:/api/v1/backups': ['admin'],
     'GET:/api/v1/backups/download': ['admin'],

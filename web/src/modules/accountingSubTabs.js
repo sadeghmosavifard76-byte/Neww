@@ -32,6 +32,8 @@ import {
   SupplierDelivery,
   SupplierDispatch,
 } from '../core/accountingEngine.js';
+import { buildProductStats, resolveCatalogCostAtDate, parseProduct } from './productsEngine.js';
+import { loadCatalog, getCatalogVersion } from './productsCatalog.js';
 import {
   openPlatformImportModal,
   openSettlementEntryModal,
@@ -1224,6 +1226,23 @@ export function renderSuppliersTab(container, shared) {
           ${canEdit ? '<button type="button" class="btn btn-primary btn-sm" id="sup-pay-btn">💳 تسویه با تأمین‌کننده</button>' : ''}
         </div>
       </div>
+      ${(() => {
+        const catalog = loadCatalog(accData);
+        if (!catalog.length) return '';
+        let catDebtEst = 0;
+        const ordersList = state.orders || [];
+        for (let i = 0; i < ordersList.length; i += 1) {
+          const o = ordersList[i];
+          if (!o || o.archived || o.status === 'cancelled' || !o.supplier) continue;
+          const p = parseProduct(o.product, { catalog });
+          const ci = catalog.find((x) => x && x.active !== false && x.key === p.key);
+          const cObj = ci ? resolveCatalogCostAtDate(ci, o.date) : null;
+          if (cObj) catDebtEst += cObj.cost;
+        }
+        return catDebtEst > 0
+          ? `<div class="small muted prod-sup-note">مقایسه فقط‌خواندنی: جمع بهای خرید سفارش‌ها بر اساس قیمت خرید کاتالوگ: <strong class="toman-amt">${esc(fmt(catDebtEst, masked))}</strong> (تغییر خودکار اعمال نمی‌شود)</div>`
+          : '';
+      })()}
       ${
         visibleSuppliers.length
           ? useCards
@@ -3198,6 +3217,65 @@ export function renderReportsAuditTab(container, shared) {
       ${renderGroupTable('🎨 سودآوری به تفکیک رنگ و سایز (۲۰ برتر)', byColorSize)}
     </div>
 
+    ${(() => {
+      const pStats = buildProductStats(state.orders || [], {
+        range: 'custom',
+        rangeFrom: summary.startIso || '',
+        rangeTo: summary.endIso || '',
+        catalog: loadCatalog(accData),
+        omMap,
+        accData,
+        rev: state.rev || 0,
+        catalogVersion: getCatalogVersion(),
+      });
+      const prodProfitRows = [...pStats.allProducts].sort((a, b) => {
+        if (repGrpSort === 'sales_desc') return b.revenue - a.revenue;
+        if (repGrpSort === 'orders_desc') return b.qty - a.qty;
+        if (repGrpSort === 'margin_desc') return (b.marginBp ?? -99999) - (a.marginBp ?? -99999);
+        return (b.grossProfitKnown ?? -999999999) - (a.grossProfitKnown ?? -999999999);
+      }).slice(0, 30);
+      return `<div class="panel" id="rep-prod-profit-panel">
+        <div class="panel-header">
+          <h3>🛍 سود به تفکیک محصول (کاتالوگ)</h3>
+          <div class="toolbar">
+            ${hasPermission(role, 'accounting.edit') ? '<button type="button" class="btn btn-primary btn-sm" id="rep-quick-prod-btn">＋ ثبت سریع قیمت محصول</button>' : ''}
+            ${canCsv ? '<button type="button" class="btn btn-sm" id="rep-prod-csv">⬇️ CSV محصول</button>' : ''}
+          </div>
+        </div>
+        <div class="acc-mob-cards">
+          ${prodProfitRows.length ? prodProfitRows.map((p) => `<details class="acc-mcard">
+            <summary class="acc-mcard-top">
+              <div class="acc-mcard-head">
+                <strong>${esc(p.name)}</strong>
+                <span class="small muted">${faNumber(p.qty)} عدد${p.marginBp !== null ? ` · حاشیه ${Money.formatPctFromBp(p.marginBp)}` : ''}</span>
+              </div>
+              <strong class="toman-amt ${p.grossProfitKnown === null ? 'muted' : p.grossProfitKnown >= 0 ? 'ok-text' : 'bad-text'}">${p.grossProfitKnown !== null ? esc(fmtShort(p.grossProfitKnown, masked)) : 'نامشخص'}</strong>
+            </summary>
+            <div class="acc-mcard-body">
+              <div><span>فروش</span><strong class="toman-amt">${esc(fmt(p.revenue, masked))}</strong></div>
+              <div><span>بهای خرید</span><strong class="toman-amt">${p.cogsKnown !== null ? esc(fmt(p.cogsKnown, masked)) : 'نامشخص'}</strong></div>
+              <div><span>سود ناخالص</span><strong class="toman-amt">${p.grossProfitKnown !== null ? esc(fmt(p.grossProfitKnown, masked)) : 'نامشخص'}</strong></div>
+            </div>
+          </details>`).join('') : '<div class="empty-state">داده‌ای در این بازه نیست.</div>'}
+        </div>
+        <div class="table-wrap acc-desk-table">
+          <table>
+            <thead><tr><th>محصول</th><th>تعداد</th><th>فروش</th><th>بهای خرید</th><th>سود ناخالص</th><th>درصد سود</th></tr></thead>
+            <tbody>
+              ${prodProfitRows.length ? prodProfitRows.map((p) => `<tr>
+                <td><strong>${esc(p.name)}</strong></td>
+                <td>${faNumber(p.qty)}</td>
+                <td class="toman-amt">${esc(fmt(p.revenue, masked))}</td>
+                <td class="toman-amt">${p.cogsKnown !== null ? esc(fmt(p.cogsKnown, masked)) : '<span class="muted">نامشخص</span>'}</td>
+                <td class="toman-amt ${p.grossProfitKnown === null ? 'muted' : p.grossProfitKnown >= 0 ? 'ok-text' : 'bad-text'}">${p.grossProfitKnown !== null ? esc(fmt(p.grossProfitKnown, masked)) : 'نامشخص'}</td>
+                <td>${p.marginBp !== null ? Money.formatPctFromBp(p.marginBp) : '<span class="muted">—</span>'}</td>
+              </tr>`).join('') : '<tr><td colspan="6" class="muted">داده‌ای در این بازه نیست.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+    })()}
+
     <div class="panel">
       <div class="panel-header">
         <h3>💎 ارزش طول عمر مشتری (LTV)</h3>
@@ -3377,6 +3455,30 @@ export function renderReportsAuditTab(container, shared) {
       c.seller, `${summary.startIso} تا ${summary.endIso}`, c.orders, c.sales, c.profit, Money.bpToPct(c.rateBp), c.commission,
     ]);
     downloadBlob(`emperor-commissions-${summary.month.replace('/', '-')}.csv`, buildSafeCsv(headers, rows), 'text/csv;charset=utf-8');
+  });
+
+  container.querySelector('#rep-quick-prod-btn')?.addEventListener('click', () => {
+    import('./products.js')
+      .then((m) => m.openQuickProductPriceModal(ctx, { onSaved: () => renderReportsAuditTab(container, shared) }))
+      .catch(() => showToast('خطا در باز کردن فرم محصول.', 'bad'));
+  });
+
+  container.querySelector('#rep-prod-csv')?.addEventListener('click', () => {
+    const pStats = buildProductStats(state.orders || [], {
+      range: 'custom',
+      rangeFrom: summary.startIso || '',
+      rangeTo: summary.endIso || '',
+      catalog: loadCatalog(accData),
+      omMap,
+      accData,
+      rev: state.rev || 0,
+      catalogVersion: getCatalogVersion(),
+    });
+    const headers = ['محصول', 'تعداد', 'فروش (تومان)', 'بهای خرید (تومان)', 'سود ناخالص (تومان)', 'حاشیه سود (٪)'];
+    const rows = pStats.allProducts.map((p) => [
+      p.name, p.qty, p.revenue, p.cogsKnown ?? '', p.grossProfitKnown ?? '', p.marginBp !== null ? Money.bpToPct(p.marginBp) : '',
+    ]);
+    downloadBlob(`emperor-product-profit-${(summary.month || 'all').replace('/', '-')}.csv`, buildSafeCsv(headers, rows), 'text/csv;charset=utf-8');
   });
 
   container.querySelectorAll('[data-revert-disc-batch]').forEach((btn) => {

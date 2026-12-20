@@ -36,6 +36,7 @@ import {
   sanitizeLinkOrderForRole,
   filterPublicSnapshotForRole,
   filterPrivateSnapshotForRole,
+  filterPublicProductCatalog,
   isSectionAllowedInGetSnapshot,
   mergeChatObjectAppendOnly,
   getAllowedRouteRoles,
@@ -966,6 +967,7 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
       'discountBatches',
       'reminders',
       'delegations',
+      'productCatalog',
     ];
     if (prevAcc && typeof prevAcc === 'object') {
       for (const k of accV6ArrayKeys) {
@@ -979,6 +981,20 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
       }
       if (safeAcc.schemaVersion === undefined && prevAcc.schemaVersion !== undefined) {
         safeAcc.schemaVersion = prevAcc.schemaVersion;
+      }
+      // فقط مدیر کل مجاز به تغییر آستانه‌ها و فعال/غیرفعال‌سازی قوانین نظارت حسابداری است
+      if (user.role !== 'admin') {
+        const prevAuditCfg = prevAcc.auditSettings && typeof prevAcc.auditSettings === 'object' ? prevAcc.auditSettings : null;
+        const nextAuditCfg = safeAcc.auditSettings && typeof safeAcc.auditSettings === 'object' ? safeAcc.auditSettings : null;
+        if (prevAuditCfg || nextAuditCfg) {
+          const safeDismissed = nextAuditCfg?.dismissed && typeof nextAuditCfg.dismissed === 'object' && !Array.isArray(nextAuditCfg.dismissed)
+            ? nextAuditCfg.dismissed
+            : (prevAuditCfg?.dismissed && typeof prevAuditCfg.dismissed === 'object' ? prevAuditCfg.dismissed : {});
+          const mergedCfg = { dismissed: safeDismissed };
+          if (prevAuditCfg?.thresholds !== undefined) mergedCfg.thresholds = prevAuditCfg.thresholds;
+          if (prevAuditCfg?.enabledRules !== undefined) mergedCfg.enabledRules = prevAuditCfg.enabledRules;
+          safeAcc.auditSettings = mergedCfg;
+        }
       }
     }
 
@@ -2782,6 +2798,44 @@ async function handleApi(req, res, pathname) {
     return sendJson(req, res, 200, {
       ok: true,
       linkOrders: safeLinks,
+    });
+  }
+
+  // فهرست عمومی محصولات (فقط نام، کد، دسته و قیمت فروش — بدون قیمت خرید، سود یا تأمین‌کننده)
+  if (pathname === '/api/v1/products/public' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    if (!hasRouteRole(user, 'GET:/api/v1/products/public')) {
+      return sendJson(req, res, 403, { error: 'نقش کاربری شما اجازه مشاهده محصولات را ندارد.' });
+    }
+    const db = readDb();
+    const catalog = Array.isArray(db.privatePart?.accData?.productCatalog)
+      ? db.privatePart.accData.productCatalog
+      : [];
+    return sendJson(req, res, 200, {
+      ok: true,
+      items: filterPublicProductCatalog(catalog),
+    });
+  }
+
+  // کاتالوگ کامل محصولات (شامل قیمت خرید و تاریخچه — صرفاً مدیر و حسابدار با مجوز accounting.view)
+  if (pathname === '/api/v1/products' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) {
+      return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    }
+    if (!canRole(user, 'accounting', 'view')) {
+      return sendJson(req, res, 403, { error: 'دسترسی به قیمت خرید و سود محصولات فقط برای مدیر و حسابدار مجاز است.' });
+    }
+    const db = readDb();
+    const catalog = Array.isArray(db.privatePart?.accData?.productCatalog)
+      ? db.privatePart.accData.productCatalog
+      : [];
+    return sendJson(req, res, 200, {
+      ok: true,
+      items: catalog,
     });
   }
 
