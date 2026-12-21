@@ -391,7 +391,10 @@ const PDFX_IMPL = (() => {
               i.y - y < 14,
           )
           .sort((a, b) => b.x - a.x);
-        raw.push({ ps: ps.map((p) => p.s.trim()), fa, page: pn, y, bx, dec, cols });
+        const rowExtras = it
+          .filter((i) => !/CODE128/i.test(i.fn) && i.s.trim() && Math.abs(i.y - y) < 12 && (i.x <= 455 || i.x >= bx + 60))
+          .sort((a, b) => b.x - a.x);
+        raw.push({ ps: ps.map((p) => p.s.trim()), fa, rowExtras, page: pn, y, bx, dec, cols });
       }
     }
     const rows = [];
@@ -438,6 +441,17 @@ const PDFX_IMPL = (() => {
         .replace(/[()]/g, (c) => (c === '(' ? ')' : '('))
         .replace(/\s+\)/g, ')')
         .replace(/آباد?\s*د\)/, 'آباد)');
+      // استخراج غیرحدسی هزینه ارسال از همان ردیف (فقط وقتی واحد ریال/تومان یا برچسب کرایه صریح باشد)
+      let postageRaw = '';
+      let postageUnit = '';
+      if (Array.isArray(r.rowExtras) && r.rowExtras.length) {
+        const extraTxt = latin(r.rowExtras.map((i) => r.dec(i, -1)).join(' '));
+        const mUnit = extraTxt.match(/(?:کرایه|هزینه\s*ارسال|هزینه\s*پست|مبلغ\s*پست|حق\s*پست)?\s*[:\-]?\s*(\d{1,3}(?:[,٬،\s]\d{3})+|\d{3,9})\s*(ریال|تومان|rial|toman)/i);
+        if (mUnit) {
+          postageRaw = mUnit[1].replace(/[,٬،\s]/g, '');
+          postageUnit = /ریال|rial/i.test(mUnit[2]) ? 'rial' : 'toman';
+        }
+      }
       const o = {
         name: nm2,
         cust,
@@ -448,6 +462,7 @@ const PDFX_IMPL = (() => {
         box: [455, r.y - 4, r.bx + 90 - 455, 22],
         nameX0: Math.max(14, Math.min(455, ...[...city, ...name].map((i) => i.x)) - 6),
         flags: [],
+        ...(postageRaw ? { postageRaw, postageUnit } : {}),
       };
       if (!d) o.flags.push('بارکد خوانده نشد');
       else {

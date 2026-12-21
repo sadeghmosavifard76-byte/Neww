@@ -24,8 +24,8 @@ function safeParseInWorker(raw) {
   });
 }
 
-self.addEventListener('message', (event) => {
-  const { id, type, raw } = event.data || {};
+self.addEventListener('message', async (event) => {
+  const { id, type, raw, payload } = event.data || {};
   if (!id) return;
   try {
     if (type === 'parseJson') {
@@ -55,6 +55,12 @@ self.addEventListener('message', (event) => {
           archivedCount: archivedOrders.length,
         },
       });
+      return;
+    }
+    if (type === 'runAccountingAudit') {
+      const mod = await import('../modules/accountingAudit.js');
+      const data = mod.runAccountingAudit(payload || {});
+      self.postMessage({ id, ok: true, data });
       return;
     }
     self.postMessage({ id, ok: false, error: 'Unknown worker message type' });

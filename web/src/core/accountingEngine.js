@@ -2675,6 +2675,25 @@ export const Ledger = Object.freeze({
       }
     }
 
+    // بدهی هزینه ارسال پستی مرسوله‌ها (`supplierPostagePayables`) — سند دوطرفه متوازن برای تساوی حساب 201
+    for (const pp of accData?.supplierPostagePayables || []) {
+      if (!pp || pp.deletedAt || !pp.supplierId || pp.supplierId === 'self') continue;
+      if (!Dates.isDateInRange(pp.date, summary.startIso, summary.endIso)) continue;
+      const amt = Math.max(0, Money.roundMoney(pp.amount || 0));
+      if (amt <= 0) continue;
+      entries.push({
+        id: `auto_sup_post_${pp.id}`,
+        date: pp.date,
+        desc: `هزینه ارسال پستی مرسوله (${pp.barcode || pp.parcelId || ''})${pp.note ? ` · ${pp.note}` : ''}`,
+        auto: true,
+        ref: { type: 'supplierPostagePayable', id: pp.id },
+        lines: [
+          { account: 'opex', debit: amt, credit: 0 },
+          { account: 'payable_supplier', debit: 0, credit: amt },
+        ],
+      });
+    }
+
     // گام ۵: هر تراکنش نقدی تأییدشده‌ی باقی‌مانده (واریز/برداشت دستی، چک وصول‌شده، خرید انبار نقدی، یا تراکنش سفارش)
     // که هنوز سندش ثبت نشده، یک سند دوطرفه‌ی تراز دریافت می‌کند تا جمع 101+102 دقیقاً با cashTxns برابر بماند.
     const seenExtraKeys = new Set();
@@ -4106,13 +4125,14 @@ export class AccountingRepository {
     let remAlloc = amt.value;
     for (const al of rawAllocs) {
       if (remAlloc <= 0) break;
-      if (!al || (!al.orderId && !al.deliveryId)) continue;
+      if (!al || (!al.orderId && !al.deliveryId && !al.postagePayableId)) continue;
       const rawVal = Math.max(0, Money.roundMoney(al.amount || 0));
       const take = rawVal > 0 ? Math.min(remAlloc, rawVal) : 0;
       if (take <= 0) continue;
       remAlloc -= take;
       safeAllocs.push({
         ...(al.deliveryId ? { deliveryId: cleanText(al.deliveryId, 80) } : {}),
+        ...(al.postagePayableId ? { postagePayableId: cleanText(al.postagePayableId, 80) } : {}),
         ...(al.orderId ? { orderId: cleanText(al.orderId, 80) } : {}),
         ...(al.lineId ? { lineId: cleanText(al.lineId, 80) } : {}),
         amount: take,
@@ -6001,6 +6021,257 @@ export class AccountingRepository {
     this.#persist(this.#data);
     this.#emit();
     return ch;
+  }
+
+  /* ---- بدهی هزینه ارسال پستی مرسوله‌ها (`supplierPostagePayables`) ---- */
+
+  #normalizePostageBarcode(raw) {
+    return cleanText(toLatinDigits(String(raw || '')).replace(/\s+/g, ''), 80);
+  }
+
+  getSupplierPostagePayableByBarcode(barcode) {
+    const cleanBc = this.#normalizePostageBarcode(barcode);
+    if (!cleanBc) return null;
+    const list = Array.isArray(this.#data.supplierPostagePayables) ? this.#data.supplierPostagePayables : [];
+    return list.find((pp) => pp && !pp.deletedAt && this.#normalizePostageBarcode(pp.barcode) === cleanBc) || null;
+  }
+
+  getPostagePayablePaidAmount(postagePayableId) {
+    const pid = cleanText(postagePayableId || '', 80);
+    if (!pid) return 0;
+    let total = 0;
+    for (const p of this.#data.payments || []) {
+      if (!p || p.deletedAt || p.kind !== 'supplier') continue;
+      for (const al of p.allocations || []) {
+        if (al?.postagePayableId === pid) {
+          total += Math.max(0, Money.roundMoney(al.amount || 0));
+        }
+      }
+    }
+    return total;
+  }
+
+  /**
+   * ثبت، به‌روزرسانی یا برگشت ایدمپوتنت بدهی هزینه ارسال پستی بر اساس بارکد نرمال‌شده.
+   * اگر `supplierId` خالی یا `'self'` باشد یا `postagePaidBySupplier === true` یا مبلغ صفر باشد،
+   * هیچ بدهی ساخته نمی‌شود (و اگر بدهی پرداخت‌نشده قبلی وجود داشت، برگشت/حذف نرم می‌شود).
+   */
+  upsertSupplierPostagePayable(
+    {
+      parcelId = '',
+      barcode = '',
+      supplierId = null,
+      amount = 0,
+      date = '',
+      postagePaidBySupplier = false,
+      orderId = '',
+      note = '',
+    } = {},
+    { expectedVersion = null, actor = 'کاربر' } = {}
+  ) {
+    const cleanBc = this.#normalizePostageBarcode(barcode);
+    if (!cleanBc) throw new Error('بارکد مرسوله برای ثبت بدهی هزینه ارسال الزامی است.');
+
+    if (!Array.isArray(this.#data.supplierPostagePayables)) {
+      this.#data.supplierPostagePayables = [];
+    }
+
+    const cleanSupId = supplierId === null || supplierId === undefined ? '' : cleanText(String(supplierId), 80);
+    const cleanParcelId = cleanText(parcelId || '', 80);
+    const cleanOrderId = cleanText(orderId || '', 80);
+    const cleanNote = cleanText(note || '', 200);
+    const parsedAmt = Money.parseToman(amount === '' || amount === null || amount === undefined ? 0 : amount);
+    if (!parsedAmt.ok || parsedAmt.value < 0) {
+      throw new Error(parsedAmt.error || 'مبلغ هزینه ارسال باید عدد صحیح نامنفی به تومان باشد.');
+    }
+    const amt = parsedAmt.value;
+    const paidBySup = Boolean(postagePaidBySupplier);
+    const shouldExist = Boolean(cleanSupId && cleanSupId !== 'self' && !paidBySup && amt > 0);
+
+    const prevIdx = this.#data.supplierPostagePayables.findIndex(
+      (pp) => pp && !pp.deletedAt && this.#normalizePostageBarcode(pp.barcode) === cleanBc
+    );
+    const prev = prevIdx >= 0 ? this.#data.supplierPostagePayables[prevIdx] : null;
+
+    if (!shouldExist) {
+      if (!prev) return { entry: null, action: 'none' };
+      if (expectedVersion !== null && prev.version !== expectedVersion) {
+        throw new ConflictError('این ردیف هزینه ارسال همزمان در جای دیگری ویرایش شده است.');
+      }
+      const paidAmt = this.getPostagePayablePaidAmount(prev.id);
+      if (paidAmt > 0) {
+        throw new Error('این هزینه ارسال پرداخت/تسویه شده است و بدون لغو پرداخت قابل تغییر یا حذف نیست.');
+      }
+      this.assertPeriodOpen(prev.date);
+      const before = JSON.parse(JSON.stringify(prev));
+      const now = Date.now();
+      prev.deletedAt = now;
+      prev.updatedAt = now;
+      prev.updatedBy = cleanText(actor, 60);
+      prev.version = (prev.version || 1) + 1;
+      const after = JSON.parse(JSON.stringify(prev));
+      this.#pushUndo('برگشت بدهی هزینه ارسال پستی', () => {
+        Object.assign(prev, before);
+      });
+      this.#appendAudit({
+        by: actor,
+        action: 'reverse',
+        entity: 'supplierPostagePayable',
+        entityId: prev.id,
+        before,
+        after,
+      });
+      this.#persist(this.#data);
+      this.#emit();
+      return { entry: prev, action: 'reversed' };
+    }
+
+    const parsedDate = Dates.parseJalali(date || toJalaliISO());
+    if (!parsedDate) throw new Error('تاریخ هزینه ارسال معتبر نیست.');
+    this.assertPeriodOpen(parsedDate.iso);
+
+    if (prev) {
+      if (expectedVersion !== null && prev.version !== expectedVersion) {
+        throw new ConflictError('این ردیف هزینه ارسال همزمان در جای دیگری ویرایش شده است.');
+      }
+      const nextDate = parsedDate.iso;
+      const nextParcelId = cleanParcelId || prev.parcelId || '';
+      const nextOrderId = cleanOrderId || prev.orderId || '';
+      const nextNote = cleanNote !== '' ? cleanNote : (prev.note || '');
+      const financialChanged =
+        prev.supplierId !== cleanSupId ||
+        Math.round(Number(prev.amount || 0)) !== amt ||
+        prev.date !== nextDate;
+
+      if (!financialChanged && prev.parcelId === nextParcelId && prev.orderId === nextOrderId && prev.note === nextNote) {
+        return { entry: prev, action: 'unchanged' };
+      }
+
+      if (financialChanged) {
+        const paidAmt = this.getPostagePayablePaidAmount(prev.id);
+        if (paidAmt > 0) {
+          throw new Error('این هزینه ارسال پرداخت/تسویه شده است و بدون لغو پرداخت قابل تغییر نیست.');
+        }
+        if (prev.date !== nextDate) this.assertPeriodOpen(prev.date);
+      }
+
+      const before = JSON.parse(JSON.stringify(prev));
+      const now = Date.now();
+      const updated = {
+        ...prev,
+        supplierId: cleanSupId,
+        parcelId: nextParcelId,
+        barcode: cleanBc,
+        amount: amt,
+        date: nextDate,
+        orderId: nextOrderId,
+        note: nextNote,
+        updatedAt: now,
+        updatedBy: cleanText(actor, 60),
+        version: (prev.version || 1) + 1,
+      };
+      this.#data.supplierPostagePayables[prevIdx] = updated;
+      this.#pushUndo('ویرایش بدهی هزینه ارسال پستی', () => {
+        const i = this.#data.supplierPostagePayables.findIndex((x) => x.id === updated.id);
+        if (i >= 0) this.#data.supplierPostagePayables[i] = before;
+      });
+      this.#appendAudit({
+        by: actor,
+        action: 'update',
+        entity: 'supplierPostagePayable',
+        entityId: updated.id,
+        before,
+        after: updated,
+      });
+      this.#persist(this.#data);
+      this.#emit();
+      return { entry: updated, action: 'updated' };
+    }
+
+    const now = Date.now();
+    const rec = {
+      id: newUuid(),
+      supplierId: cleanSupId,
+      parcelId: cleanParcelId,
+      barcode: cleanBc,
+      amount: amt,
+      date: parsedDate.iso,
+      orderId: cleanOrderId,
+      note: cleanNote,
+      deletedAt: null,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    this.#data.supplierPostagePayables.unshift(rec);
+    this.#pushUndo('ثبت بدهی هزینه ارسال پستی', () => {
+      const i = this.#data.supplierPostagePayables.findIndex((x) => x.id === rec.id);
+      if (i >= 0) this.#data.supplierPostagePayables.splice(i, 1);
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'create',
+      entity: 'supplierPostagePayable',
+      entityId: rec.id,
+      before: null,
+      after: rec,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return { entry: rec, action: 'created' };
+  }
+
+  /** برگشت/حذف نرم بدهی هزینه ارسال یک مرسوله (با بررسی قفل دوره و تسویه‌نشدن) */
+  reverseSupplierPostagePayable(
+    { parcelId = '', barcode = '', expectedVersion = null, reason = '' } = {},
+    { actor = 'کاربر' } = {}
+  ) {
+    if (!Array.isArray(this.#data.supplierPostagePayables)) {
+      return { reversed: false, entry: null };
+    }
+    const cleanBc = this.#normalizePostageBarcode(barcode);
+    const cleanParcelId = cleanText(parcelId || '', 80);
+    const entry = this.#data.supplierPostagePayables.find(
+      (pp) =>
+        pp &&
+        !pp.deletedAt &&
+        ((cleanBc && this.#normalizePostageBarcode(pp.barcode) === cleanBc) ||
+          (cleanParcelId && pp.parcelId === cleanParcelId))
+    );
+    if (!entry) return { reversed: false, entry: null };
+    if (expectedVersion !== null && entry.version !== expectedVersion) {
+      throw new ConflictError('این ردیف هزینه ارسال همزمان در جای دیگری ویرایش شده است.');
+    }
+    const paidAmt = this.getPostagePayablePaidAmount(entry.id);
+    if (paidAmt > 0) {
+      throw new Error('این هزینه ارسال پرداخت/تسویه شده است و بدون لغو پرداخت قابل حذف نیست.');
+    }
+    this.assertPeriodOpen(entry.date);
+
+    const before = JSON.parse(JSON.stringify(entry));
+    const now = Date.now();
+    entry.deletedAt = now;
+    entry.updatedAt = now;
+    entry.updatedBy = cleanText(actor, 60);
+    entry.version = (entry.version || 1) + 1;
+    if (reason) entry.note = cleanText(`${entry.note ? `${entry.note} · ` : ''}${reason}`, 200);
+    const after = JSON.parse(JSON.stringify(entry));
+
+    this.#pushUndo('حذف بدهی هزینه ارسال پستی', () => {
+      Object.assign(entry, before);
+    });
+    this.#appendAudit({
+      by: actor,
+      action: 'delete',
+      entity: 'supplierPostagePayable',
+      entityId: entry.id,
+      before,
+      after,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return { reversed: true, entry };
   }
 
   saveSupplierPurchase(input, { expectedVersion = null, actor = 'کاربر' } = {}) {

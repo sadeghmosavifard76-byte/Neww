@@ -1405,8 +1405,19 @@ export function mountTeamChatInto(
           if (lbl) lbl.textContent = `در حال ضبط صدا... ${faNumber(recSeconds)} ثانیه`;
         }, 500);
         renderInto(bodyEl, close);
-      } catch {
-        showToast('دسترسی به میکروفون داده نشد.', 'warn');
+      } catch (err) {
+        const name = String(err?.name || '');
+        const msg =
+          name === 'NotAllowedError' || name === 'PermissionDeniedError'
+            ? 'دسترسی میکروفون رد شد. از تنظیمات مرورگر یا گوشی مجوز میکروفون را فعال کنید.'
+            : name === 'NotFoundError' || name === 'DevicesNotFoundError'
+              ? 'میکروفونی روی این دستگاه پیدا نشد.'
+              : name === 'NotReadableError' || name === 'TrackStartError'
+                ? 'میکروفون توسط برنامه دیگری در حال استفاده است.'
+                : name === 'SecurityError'
+                  ? 'ضبط صدا فقط روی اتصال امن (HTTPS) فعال است.'
+                  : `ضبط صدا ممکن نشد: ${err?.message || 'خطای ناشناخته'}`;
+        showToast(msg, 'bad');
       }
     });
 

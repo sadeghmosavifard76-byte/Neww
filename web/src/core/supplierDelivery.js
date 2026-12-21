@@ -472,10 +472,12 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
       totalSupplierChargesShare: 0,
       totalSupplierChargesCost: 0,
       supplierChargesCount: 0,
+      totalPostagePayable: 0,
+      postageParcelsCount: 0,
       cancellationChargesCount: 0,
       cancelledOrdersCount: 0,
       dueBalance: openBal,
-      balance: openBal, // alias = مانده قابل تسویه (فقط تحویل‌شده − پرداختی)
+      balance: openBal, // alias = مانده قابل تسویه (فقط تحویل‌شده + هزینه ارسال − پرداختی)
       ordersCount: 0,
       deliveredLinesCount: 0,
       pendingLinesCount: 0,
@@ -487,6 +489,8 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
       deliveries: [],
       unpaidDeliveries: [],
       charges: [],
+      postageEntries: [],
+      unpaidPostageEntries: [],
     };
     map.set(sup.id, entry);
     nameToId.set(normalizePersian(sup.name), sup.id);
@@ -515,6 +519,8 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
         totalSupplierChargesShare: 0,
         totalSupplierChargesCost: 0,
         supplierChargesCount: 0,
+        totalPostagePayable: 0,
+        postageParcelsCount: 0,
         cancellationChargesCount: 0,
         cancelledOrdersCount: 0,
         dueBalance: 0,
@@ -530,6 +536,8 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
         deliveries: [],
         unpaidDeliveries: [],
         charges: [],
+        postageEntries: [],
+        unpaidPostageEntries: [],
       });
       nameToId.set(normalizePersian(normName), dynId);
     }
@@ -544,9 +552,10 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
   const activeOrders = (orders || []).filter((o) => o && !o.archived);
   const activeOrderById = new Map(activeOrders.map((o) => [o.id, o]));
 
-  // نگاشت پرداخت‌های تخصیص‌یافته به هر deliveryId و orderId (از جمله سفارش‌های داخل رسید تحویل)
+  // نگاشت پرداخت‌های تخصیص‌یافته به هر deliveryId، orderId و postagePayableId
   const paidByDeliveryId = new Map();
   const paidByOrderId = new Map();
+  const paidByPostageId = new Map();
   const paidOrderIdsFromPayments = new Set();
   for (const p of activePayments) {
     for (const al of p.allocations || []) {
@@ -560,6 +569,9 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
         for (const oid of deliv?.orderIds || []) {
           if (oid) paidOrderIdsFromPayments.add(oid);
         }
+      }
+      if (al?.postagePayableId && alAmt > 0) {
+        paidByPostageId.set(al.postagePayableId, (paidByPostageId.get(al.postagePayableId) || 0) + alAmt);
       }
       if (al?.orderId) {
         paidOrderIdsFromPayments.add(al.orderId);
@@ -787,19 +799,47 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
     }
   }
 
+  // ۳-ج) بدهی هزینه ارسال پستی مرسوله‌ها (`supplierPostagePayables` — نه خرید کالا است و نه کسر از تأمین‌کننده)
+  for (const pp of accData?.supplierPostagePayables || []) {
+    if (!pp || pp.deletedAt) continue;
+    if (!pp.supplierId || pp.supplierId === 'self') continue;
+    const amt = Math.max(0, roundInt(pp.amount));
+    if (amt <= 0) continue;
+    const sup = map.get(pp.supplierId) || ensureSupplier(pp.supplierId, '');
+    if (!sup) continue;
+    const paidAlloc = paidByPostageId.get(pp.id) || 0;
+    const remaining = Math.max(0, amt - paidAlloc);
+    const settlementStatus = remaining === 0 ? 'paid' : paidAlloc > 0 ? 'partial' : 'unpaid';
+    const entry = {
+      ...pp,
+      amount: amt,
+      paidAllocated: paidAlloc,
+      remainingAmount: remaining,
+      settlementStatus,
+      entryType: 'postage',
+    };
+    sup.postageEntries.push(entry);
+    sup.totalPostagePayable += amt;
+    sup.postageParcelsCount += 1;
+    if (remaining > 0) sup.unpaidPostageEntries.push(entry);
+  }
+
   // ۴) محاسبه مانده نهایی قابل تسویه برای هر تأمین‌کننده:
-  // مانده‌ی تأمین‌کننده = مانده‌ی اول + تحویل‌شده − برگشتی − پرداختی + دریافتی از او − سهم هزینه‌ها
+  // مانده‌ی تأمین‌کننده = مانده‌ی اول + تحویل‌شده − برگشتی + هزینه ارسال پستی − پرداختی + دریافتی از او − سهم هزینه‌ها
   const list = Array.from(map.values())
     .map((s) => {
       const dueBalance =
         s.openingBalance +
         s.totalDelivered -
-        s.totalReturnedAfterDelivery -
+        s.totalReturnedAfterDelivery +
+        s.totalPostagePayable -
         s.totalPaid +
         s.totalReceivedFromSupplier -
         s.totalSupplierChargesShare;
       s.deliveries.sort((a, b) => String(b.deliveredAt || '').localeCompare(String(a.deliveredAt || '')));
       s.unpaidDeliveries.sort((a, b) => String(a.deliveredAt || '').localeCompare(String(b.deliveredAt || '')));
+      s.postageEntries.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.createdAt || 0) - Number(a.createdAt || 0)));
+      s.unpaidPostageEntries.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (Number(a.createdAt || 0) - Number(b.createdAt || 0)));
       s.unpaidOrders.sort((a, b) => String(a.deliveredAt || a.date || '').localeCompare(String(b.deliveredAt || b.date || '')));
       s.charges.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.createdAt || 0) - Number(a.createdAt || 0)));
       return {
@@ -817,22 +857,41 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
 /**
  * تخصیص FIFO (یا دستی انتخابی) مبلغ پرداختی به رسیدهای تحویل تسویه‌نشده (پشتیبانی از پرداخت جزئی و پیش‌پرداخت)
  */
-export function allocateSupplierPaymentFIFO(paymentAmount, unpaidDeliveries = []) {
+export function allocateSupplierPaymentFIFO(paymentAmount, unpaidDeliveries = [], unpaidPostageEntries = []) {
   let rem = Math.max(0, roundInt(paymentAmount));
-  const sorted = [...(unpaidDeliveries || [])]
-    .filter((d) => d && d.settlementStatus !== 'returned' && d.settlementStatus !== 'cancelled')
-    .sort((a, b) => String(a.deliveredAt || '').localeCompare(String(b.deliveredAt || '')));
+  const combined = [
+    ...(unpaidDeliveries || [])
+      .filter((d) => d && d.settlementStatus !== 'returned' && d.settlementStatus !== 'cancelled')
+      .map((d) => ({
+        isPostage: d.entryType === 'postage' || Boolean(d.postagePayableId),
+        id: d.id || d.postagePayableId,
+        sortDate: String(d.deliveredAt || d.date || ''),
+        openAmt: Math.max(0, roundInt(d.remainingAmount ?? d.effectivePayable ?? d.payableTotal ?? d.amount ?? 0)),
+      })),
+    ...(unpaidPostageEntries || [])
+      .filter((pp) => pp && !pp.deletedAt)
+      .map((pp) => ({
+        isPostage: true,
+        id: pp.id,
+        sortDate: String(pp.date || ''),
+        openAmt: Math.max(0, roundInt(pp.remainingAmount ?? pp.amount ?? 0)),
+      })),
+  ].sort((a, b) => a.sortDate.localeCompare(b.sortDate));
+
+  const seenKeys = new Set();
   const allocations = [];
-  for (const d of sorted) {
+  for (const item of combined) {
     if (rem <= 0) break;
-    const openAmt = Math.max(0, roundInt(d.remainingAmount ?? d.effectivePayable ?? d.payableTotal ?? 0));
-    if (openAmt <= 0) continue;
-    const take = Math.min(rem, openAmt);
+    if (!item.id || item.openAmt <= 0) continue;
+    const dedupKey = `${item.isPostage ? 'p' : 'd'}:${item.id}`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+    const take = Math.min(rem, item.openAmt);
     allocations.push({
-      deliveryId: d.id,
+      ...(item.isPostage ? { postagePayableId: item.id } : { deliveryId: item.id }),
       amount: take,
-      expectedRemaining: openAmt,
-      fullySettled: take >= openAmt,
+      expectedRemaining: item.openAmt,
+      fullySettled: take >= item.openAmt,
     });
     rem -= take;
   }

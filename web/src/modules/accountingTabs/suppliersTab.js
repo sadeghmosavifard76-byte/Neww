@@ -177,6 +177,7 @@ export function renderSuppliersTab(container, shared) {
                           <span>تحویل‌گرفته / بارکددار: <strong class="toman-amt">${esc(fmt(delivered, masked))}</strong> (${faNumber(pct)}٪)</span>
                           <span>در انتظار تحویل: <span class="warn-text toman-amt">${esc(fmt(pending, masked))}</span></span>
                           <span>پرداخت‌شده: <strong class="ok-text toman-amt">${esc(fmt(s.totalPaid, masked))}</strong></span>
+                          ${(s.postageParcelsCount || 0) > 0 ? `<span>مرسوله با هزینه پست (${faNumber(s.postageParcelsCount)}): <strong class="toman-amt warn-text">${esc(fmt(s.totalPostagePayable || 0, masked))}</strong></span>` : ''}
                           ${(s.totalSupplierChargesShare || 0) > 0 ? `<span>کسر و جریمه (${faNumber(s.supplierChargesCount || 0)}): <strong class="toman-amt ok-text">${esc(fmt(s.totalSupplierChargesShare, masked))}</strong></span>` : ''}
                           <span>سود: <strong class="toman-amt ${s.profit >= 0 ? 'ok-text' : 'bad-text'}">${esc(fmt(s.profit, masked))}</strong></span>
                           <span>نرخ مرجوعی: <strong class="${s.returnRateBp >= warnRateBp ? 'bad-text' : 'ok-text'}">${Money.formatPctFromBp(s.returnRateBp)}</strong></span>
@@ -207,7 +208,7 @@ export function renderSuppliersTab(container, shared) {
       <td><strong>${esc(s.name)}</strong>${s.phone ? `<div class="small muted ltr">${esc(s.phone)}</div>` : ''}</td>
       <td>${faNumber(s.ordersCount)}${canEdit && (s.cancelledOrdersCount || 0) > 0 ? `<div class="small muted">کنسلی: ${faNumber(s.cancelledOrdersCount)}</div>` : ''}</td>
       <td class="toman-amt">${canEdit ? esc(fmt(ordered, masked)) : '—'}</td>
-      <td class="toman-amt">${canEdit ? esc(fmt(delivered, masked)) : '—'}</td>
+      <td class="toman-amt">${canEdit ? esc(fmt(delivered, masked)) : '—'}${canEdit && (s.postageParcelsCount || 0) > 0 ? `<div class="small muted">پست (${faNumber(s.postageParcelsCount)}): ${esc(fmt(s.totalPostagePayable || 0, masked))}</div>` : ''}</td>
       <td class="warn-text toman-amt">${canEdit ? esc(fmt(pending, masked)) : `${faNumber(s.pendingLinesCount || 0)} قلم`}</td>
       <td class="ok-text toman-amt">${canEdit ? esc(fmt(s.totalPaid, masked)) : '—'}${canEdit && (s.totalSupplierChargesShare || 0) > 0 ? `<div class="small muted">کسر: ${esc(fmt(s.totalSupplierChargesShare, masked))}</div>` : ''}</td>
       <td class="toman-amt ${due > 0 ? 'bad-text' : 'ok-text'}">

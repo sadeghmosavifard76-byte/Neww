@@ -1034,12 +1034,10 @@ async function bootstrap() {
     }
     syncTypography();
     refreshConnectionBadge();
-    showToast(
-      reason === 'unauthorized'
-        ? 'دسترسی نشست شما منقضی یا لغو شد؛ لطفاً دوباره وارد شوید.'
-        : 'مدت اعتبار نشست به پایان رسید؛ لطفاً دوباره وارد شوید.',
-      'warn'
-    );
+    const expMsg = reason === 'unauthorized'
+      ? 'از دستگاه دیگری وارد شده‌اید و این دستگاه خارج شد'
+      : 'مدت اعتبار نشست به پایان رسید؛ لطفاً دوباره وارد شوید.';
+    showToast(expMsg, 'warn');
     if (
       !reloginInProgress &&
       store.getState().settings.backendMode === 'rest' &&
@@ -1047,7 +1045,7 @@ async function bootstrap() {
     ) {
       reloginInProgress = true;
       loadLoginGateMod()
-        .then((m) => m.serverIsReachable().then((reachable) => (reachable ? m.requireLogin() : null)))
+        .then((m) => m.serverIsReachable().then((reachable) => (reachable ? m.requireLogin(expMsg) : null)))
         .catch(() => {})
         .finally(() => {
           reloginInProgress = false;
@@ -1102,6 +1100,7 @@ async function bootstrap() {
     import('./core/swRegister.js').then((m) => m.registerAppServiceWorker()).catch(() => {});
     import('./ui/connStatus.js').then((m) => m.noteBootBuild()).catch(() => {});
     import('./services/liveSync.js').then((m) => m.startLiveSync()).catch(() => {});
+    import('./ui/deviceApproval.js').then((m)=>m.startDeviceApprovalWatcher()).catch(()=>{});
     import('./services/liveCalls.js').then((m)=>m.startLiveCalls(ctx)).catch(()=>{});
     import('./ui/chatAlerts.js').then((m)=>m.startChatAlerts(ctx)).catch(()=>{});
     import('./core/tiers.js').then((m) => m.bindGlobalTierBadgeHandler()).catch(() => {});

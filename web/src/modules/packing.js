@@ -142,6 +142,7 @@ export function renderPackingView(root, ctx) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
   const canPack = can(role, 'w.pack') || can(role, 'packing.update');
+  const canPrintLabel = can(role, 'o.print');
   const { enriched } = ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev);
 
   const allUnshipped = [];
@@ -332,7 +333,7 @@ export function renderPackingView(root, ctx) {
                           actionsHtml: `
                             <div class="toolbar gap-xs">
                               <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 جزئیات / ثبت بارکد</button>
-                              <button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">🖨️ برچسب QR</button>
+                              ${canPrintLabel && !addrMasked ? `<button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">🖨️ برچسب QR</button>` : ''}
                             </div>
                           `,
                         });
@@ -373,7 +374,7 @@ export function renderPackingView(root, ctx) {
                               <td>
                                 <div class="toolbar gap-xs">
                                   <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 بارکد</button>
-                                  <button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">QR</button>
+                                  ${canPrintLabel && !isMaskedField(o.address) ? `<button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">QR</button>` : ''}
                                 </div>
                               </td>
                             </tr>`;

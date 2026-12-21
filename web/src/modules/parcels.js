@@ -9,8 +9,9 @@
  */
 
 import { esc, safeUrl, uid, can } from '../core/security.js';
-import { faNumber, formatCodeFa, normalizePersian, displayJalali, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, normalizePersian, displayJalali, toJalaliISO, toLatinDigits } from '../core/jalali.js';
 import { ordersMetaRepo, matchAll, applyMatch } from '../core/ordersEngine.js';
+import { accRepo, Money } from '../core/accountingEngine.js';
 import { parsePostalReceiptText } from '../services/importExport.js';
 import { extractReceiptFromFile, openPostalPrintModal } from '../services/pdfReceiptService.js';
 import { openDialog, showToast, renderBarList, pushOverlayHistory } from '../ui/feedback.js';
@@ -25,20 +26,94 @@ import { getCarrierById } from '../core/carriers.js';
 import { buildCarrierOptionsHtml, renderCarrierBadgeHtml, renderTrackingButtonHtml } from '../ui/carrierUi.js';
 import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
+export const PARCEL_SUPPLIER_SELF = 'self';
+
 const PARCELS_PAGE_SIZE = 50;
 let searchQuery = '';
 let matchFilter = 'all'; // 'all' | 'linked' | 'unlinked'
+let supplierFilter = 'all'; // 'all' | 'unknown' | 'self' | <supplierId>
 let parcelsLimit = PARCELS_PAGE_SIZE;
 let parcelsSearchTimer = null;
 
-let PARCELS_INDEX_CACHE = { ref: null, len: -1, rev: null, hays: null, linkedCount: 0, cityBars: [] };
+function getActiveSuppliers() {
+  try {
+    const list = accRepo.getData()?.suppliers;
+    return Array.isArray(list) ? list.filter((s) => s && !s.deletedAt) : [];
+  } catch {
+    return [];
+  }
+}
 
-export function getParcelsSearchData(parcels, rev = null) {
+export function resolveParcelSupplierLabel(parcel, suppliers = []) {
+  const sid = parcel?.supplierId;
+  if (sid === PARCEL_SUPPLIER_SELF) return 'ارسال خودمان';
+  if (sid === null || sid === undefined || sid === '') return 'نامشخص';
+  const hit = (suppliers || []).find((s) => s && s.id === sid);
+  return hit?.name || sid;
+}
+
+export function validatePostageInput(rawVal) {
+  if (rawVal === null || rawVal === undefined || String(rawVal).trim() === '') {
+    return { ok: false, missing: true, error: 'هزینه ارسال باید وارد شود (یا صراحتاً ۰ قرار گیرد).' };
+  }
+  const latin = toLatinDigits(String(rawVal)).replace(/[,٬،\s_]/g, '').trim();
+  if (!/^\d+$/.test(latin)) {
+    return { ok: false, missing: false, error: 'هزینه ارسال باید عدد صحیح نامنفی به تومان باشد.' };
+  }
+  const parsed = Money.parseToman(latin);
+  if (!parsed.ok || parsed.value < 0) {
+    return { ok: false, missing: false, error: parsed.error || 'هزینه ارسال نامعتبر است.' };
+  }
+  return { ok: true, value: parsed.value };
+}
+
+export function doesSupplierMatchOrder(chosenSupplierId, order, suppliers = []) {
+  if (!order || !chosenSupplierId || chosenSupplierId === PARCEL_SUPPLIER_SELF) return true;
+  const ordSupId = String(order.supplierId || '').trim();
+  const ordSupName = normalizePersian(order.supplier || '');
+  if (!ordSupId && !ordSupName) return true;
+  if (ordSupId && ordSupId === chosenSupplierId) return true;
+  const chosen = (suppliers || []).find((s) => s && s.id === chosenSupplierId);
+  const chosenName = normalizePersian(chosen?.name || '');
+  if (chosenName && ordSupName && chosenName === ordSupName) return true;
+  return false;
+}
+
+function renderSupplierBadgeHtml(parcel, suppliers) {
+  const sid = parcel?.supplierId;
+  const label = resolveParcelSupplierLabel(parcel, suppliers);
+  const cls = sid === PARCEL_SUPPLIER_SELF ? 'pill-info' : sid ? 'pill-gold' : 'pill-muted';
+  return `<span class="pill ${cls}">🏭 ${esc(label)}</span>`;
+}
+
+function renderPostageBadgeHtml(parcel) {
+  const sid = parcel?.supplierId;
+  if (sid === null || sid === undefined || sid === '') return '';
+  if (sid === PARCEL_SUPPLIER_SELF) {
+    return Number(parcel?.postageCost) > 0
+      ? `<span class="small muted">پست: ${esc(formatToman(parcel.postageCost))} (ارسال خودمان)</span>`
+      : '';
+  }
+  if (parcel?.postagePaidBySupplier) {
+    return `<span class="pill pill-ok">ارسال با تأمین‌کننده</span>`;
+  }
+  const cost = Math.round(Number(parcel?.postageCost || 0));
+  if (cost > 0) {
+    return `<span class="pill pill-warn">بدهی پست: ${esc(formatToman(cost))}</span>`;
+  }
+  return `<span class="small muted">پست: ۰ تومان</span>`;
+}
+
+let PARCELS_INDEX_CACHE = { ref: null, len: -1, rev: null, supLen: -1, hays: null, linkedCount: 0, cityBars: [] };
+
+export function getParcelsSearchData(parcels, rev = null, suppliers = []) {
   const list = Array.isArray(parcels) ? parcels : [];
+  const supList = Array.isArray(suppliers) ? suppliers : [];
   if (
     PARCELS_INDEX_CACHE.ref === list &&
     PARCELS_INDEX_CACHE.len === list.length &&
     PARCELS_INDEX_CACHE.rev === rev &&
+    PARCELS_INDEX_CACHE.supLen === supList.length &&
     PARCELS_INDEX_CACHE.hays
   ) {
     return PARCELS_INDEX_CACHE;
@@ -48,7 +123,8 @@ export function getParcelsSearchData(parcels, rev = null) {
   const cityCounts = new Map();
   for (let i = 0; i < list.length; i += 1) {
     const p = list[i];
-    hays[i] = normalizePersian(`${p.name || ''} ${p.city || ''} ${p.barcode || ''}`);
+    const supLabel = resolveParcelSupplierLabel(p, supList);
+    hays[i] = normalizePersian(`${p.name || ''} ${p.city || ''} ${p.barcode || ''} ${supLabel}`);
     if (p.orderId) linkedCount += 1;
     const city = p.city || 'نامشخص';
     cityCounts.set(city, (cityCounts.get(city) || 0) + 1);
@@ -58,7 +134,7 @@ export function getParcelsSearchData(parcels, rev = null) {
     .slice(0, 6)
     .map(([label, value]) => ({ label, value, display: `${faNumber(value)} مرسوله` }));
 
-  PARCELS_INDEX_CACHE = { ref: list, len: list.length, rev, hays, linkedCount, cityBars };
+  PARCELS_INDEX_CACHE = { ref: list, len: list.length, rev, supLen: supList.length, hays, linkedCount, cityBars };
   return PARCELS_INDEX_CACHE;
 }
 
@@ -70,14 +146,19 @@ export function renderParcelsView(root, ctx) {
   const canBarcodeQueue = can(role, 'orders.message') || can(role, 'o.sms');
   const canPrint = can(role, 'o.print') || can(role, 'p.confirm');
   const canPacking = can(role, 'packing.view');
+  const canEditParcel = Boolean(role?.isAdmin) || can(role, 'p.confirm') || can(role, 'parcels.import') || can(role, 'acc.supplier');
 
-  const { hays, linkedCount, cityBars } = getParcelsSearchData(state.parcels, state.rev);
+  const suppliers = getActiveSuppliers();
+  const { hays, linkedCount, cityBars } = getParcelsSearchData(state.parcels, state.rev, suppliers);
   const q = normalizePersian(searchQuery);
   const parcels = [];
   for (let i = 0; i < state.parcels.length; i += 1) {
     const p = state.parcels[i];
     if (matchFilter === 'linked' && !p.orderId) continue;
     if (matchFilter === 'unlinked' && p.orderId) continue;
+    if (supplierFilter === 'unknown' && p.supplierId !== null && p.supplierId !== undefined && p.supplierId !== '') continue;
+    if (supplierFilter === 'self' && p.supplierId !== PARCEL_SUPPLIER_SELF) continue;
+    if (supplierFilter !== 'all' && supplierFilter !== 'unknown' && supplierFilter !== 'self' && p.supplierId !== supplierFilter) continue;
     if (q && !hays[i].includes(q)) continue;
     parcels.push(p);
   }
@@ -155,6 +236,12 @@ export function renderParcelsView(root, ctx) {
           <button type="button" class="chip ${matchFilter === 'linked' ? 'active' : ''}" data-pm="linked">متصل</button>
           <button type="button" class="chip ${matchFilter === 'unlinked' ? 'active' : ''}" data-pm="unlinked">آزاد</button>
         </div>
+        <select class="select" id="prc-sup-filter" aria-label="فیلتر تأمین‌کننده مرسوله‌ها">
+          <option value="all" ${supplierFilter === 'all' ? 'selected' : ''}>همه تأمین‌کننده‌ها</option>
+          <option value="unknown" ${supplierFilter === 'unknown' ? 'selected' : ''}>نامشخص (قدیمی)</option>
+          <option value="self" ${supplierFilter === 'self' ? 'selected' : ''}>ارسال خودمان</option>
+          ${suppliers.map((s) => `<option value="${esc(s.id)}" ${supplierFilter === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+        </select>
       </div>
 
       ${
@@ -165,19 +252,22 @@ export function renderParcelsView(root, ctx) {
                     ${visibleParcels
                       .map((p) => {
                         const cId = p.carrierId || 'post';
+                        const postageHtml = renderPostageBadgeHtml(p);
                         return renderEntityCard({
                           tone: p.orderId ? 'ok' : 'warn',
                           titleHtml: esc(p.name),
-                          statusHtml: `<div class="toolbar gap-xs">${renderCarrierBadgeHtml(cId, state.settings?.carriers)}<span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل به سفارش' : 'آزاد'}</span></div>`,
+                          statusHtml: `<div class="toolbar gap-xs">${renderCarrierBadgeHtml(cId, state.settings?.carriers)}${renderSupplierBadgeHtml(p, suppliers)}<span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل به سفارش' : 'آزاد'}</span></div>`,
                           metaItems: [
                             `<span>📍 ${esc(p.city || 'نامشخص')}</span>`,
                             `<span>📅 ${displayJalali(p.date)}</span>`,
-                          ],
+                            postageHtml,
+                          ].filter(Boolean),
                           highlightHtml: `<span class="mono ltr fw-bold">📦 ${esc(p.barcode)}</span>`,
                           actionsHtml: `
                             <div class="toolbar gap-xs">
                               ${renderTrackingButtonHtml(cId, p.barcode, state.settings?.carriers, { cls: 'btn btn-sm btn-primary' })}
                               ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">مشاهده سفارش</button>` : ''}
+                              ${canEditParcel ? `<button type="button" class="btn btn-sm" data-prc-edit="${esc(p.id)}">ویرایش</button><button type="button" class="btn btn-sm btn-danger" data-prc-del="${esc(p.id)}">حذف</button>` : ''}
                             </div>
                           `,
                         });
@@ -190,6 +280,7 @@ export function renderParcelsView(root, ctx) {
                         <tr>
                           <th>گیرنده</th>
                           <th class="col-hide-sm">شهر و تاریخ</th>
+                          <th>تأمین‌کننده و پست</th>
                           <th>کد رهگیری</th>
                           <th>وضعیت</th>
                           <th>عملیات</th>
@@ -205,12 +296,19 @@ export function renderParcelsView(root, ctx) {
                                 <div class="small muted show-sm-only">${esc(p.city || '—')} · ${displayJalali(p.date)}</div>
                               </td>
                               <td class="col-hide-sm small muted">${esc(p.city || '—')} · ${displayJalali(p.date)}</td>
+                              <td>
+                                <div class="stack gap-xs">
+                                  ${renderSupplierBadgeHtml(p, suppliers)}
+                                  ${renderPostageBadgeHtml(p)}
+                                </div>
+                              </td>
                               <td class="mono ltr small">${esc(p.barcode)} <span class="small muted">(${esc(getCarrierById(cId, state.settings?.carriers).shortLabel)})</span></td>
                               <td><span class="pill ${p.orderId ? 'pill-ok' : 'pill-warn'}">${p.orderId ? 'متصل' : 'آزاد'}</span></td>
                               <td>
                                 <div class="toolbar gap-xs">
                                   ${renderTrackingButtonHtml(cId, p.barcode, state.settings?.carriers, { cls: 'btn btn-sm btn-primary', compact: true })}
                                   ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">سفارش</button>` : ''}
+                                  ${canEditParcel ? `<button type="button" class="btn btn-sm" data-prc-edit="${esc(p.id)}">ویرایش</button><button type="button" class="btn btn-sm btn-danger" data-prc-del="${esc(p.id)}">حذف</button>` : ''}
                                 </div>
                               </td>
                             </tr>`;
@@ -259,10 +357,12 @@ export function renderParcelsView(root, ctx) {
     });
   });
 
-  // تطبیق مجدد سفارش‌های ارسال‌نشده قدیمی با کل مرسوله‌های ثبت‌شده
+  // تطبیق مجدد سفارش‌های ارسال‌نشده قدیمی با کل مرسوله‌های ثبت‌شده (بدون ایجاد بدهی تکراری)
   root.querySelector('#prc-rematch-btn')?.addEventListener('click', () => {
     const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
+    const actorName = ctx.store.getState().settings?.operatorName || 'کاربر';
     let applied = 0;
+    const matchedPairs = [];
     ctx.store.update((s) => {
       const matches = matchAll(s.orders, s.parcels, { eligibleSuppliers });
       applied = applyMatch(s.orders, matches);
@@ -270,15 +370,55 @@ export function renderParcelsView(root, ctx) {
         const prc = s.parcels.find((p) => p.barcode === m.barcode);
         if (prc) prc.orderId = m.orderId;
         const ord = s.orders.find((o) => o.id === m.orderId);
-        if (ord) syncLinkOrderBack(s, ord);
+        if (ord) {
+          syncLinkOrderBack(s, ord);
+          matchedPairs.push({ ord, prc });
+        }
       }
     }, 'اجرای تطبیق هوشمند مجدد مرسولات با سفارش‌های ارسال‌نشده');
-    showToast(
-      applied > 0
-        ? `${faNumber(applied)} سفارش با الگوریتم هوشمند تطبیق یافت.`
-        : 'تطبیق جدیدی برای تأمین‌کننده‌های مشمول یافت نشد.',
-      applied > 0 ? 'ok' : 'warn'
-    );
+
+    const accErrors = [];
+    for (const { ord, prc } of matchedPairs) {
+      try {
+        accRepo.registerOrderBarcodeDelivery(ord.id, {
+          barcode: ord.parcel?.barcode || ord.barcode,
+          shippedDate: ord.parcel?.date || toJalaliISO(),
+          order: ord,
+          actor: actorName,
+        });
+      } catch (err) {
+        accErrors.push(`سفارش #${ord.code || ord.id}: ${err?.message || 'خطای حسابداری'}`);
+      }
+      if (prc && prc.supplierId && prc.supplierId !== PARCEL_SUPPLIER_SELF && !prc.postagePaidBySupplier && Number(prc.postageCost) > 0) {
+        try {
+          accRepo.upsertSupplierPostagePayable(
+            {
+              parcelId: prc.id,
+              barcode: prc.barcode,
+              supplierId: prc.supplierId,
+              amount: prc.postageCost,
+              date: prc.date || toJalaliISO(),
+              postagePaidBySupplier: false,
+              orderId: ord.id,
+            },
+            { actor: actorName }
+          );
+        } catch (err) {
+          accErrors.push(`بارکد ${prc.barcode}: ${err?.message || 'خطای ثبت هزینه ارسال'}`);
+        }
+      }
+    }
+
+    if (accErrors.length) {
+      showToast(`تطبیق انجام شد، اما خطای حسابداری رخ داد: ${accErrors.join(' | ')}`, 'bad');
+    } else {
+      showToast(
+        applied > 0
+          ? `${faNumber(applied)} سفارش با الگوریتم هوشمند تطبیق یافت.`
+          : 'تطبیق جدیدی برای تأمین‌کننده‌های مشمول یافت نشد.',
+        applied > 0 ? 'ok' : 'warn'
+      );
+    }
   });
 
   const prcKebabBtn = root.querySelector('#prc-kebab-btn');
@@ -326,20 +466,224 @@ export function renderParcelsView(root, ctx) {
       renderParcelsView(root, ctx);
     });
   });
+  root.querySelector('#prc-sup-filter')?.addEventListener('change', (e) => {
+    supplierFilter = e.target.value || 'all';
+    parcelsLimit = PARCELS_PAGE_SIZE;
+    renderParcelsView(root, ctx);
+  });
   bindViewToggleEvents(root, 'parcels', () => renderParcelsView(root, ctx));
   root.querySelectorAll('[data-prc-ord]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.actions.openOrderDetail(btn.dataset.prcOrd));
+  });
+  root.querySelectorAll('[data-prc-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => openParcelEditModal(ctx, btn.dataset.prcEdit, () => renderParcelsView(root, ctx)));
+  });
+  root.querySelectorAll('[data-prc-del]').forEach((btn) => {
+    btn.addEventListener('click', () => openParcelDeleteModal(ctx, btn.dataset.prcDel, () => renderParcelsView(root, ctx)));
+  });
+}
+
+function openParcelEditModal(ctx, parcelId, onDone) {
+  const parcel = (ctx.store.getState().parcels || []).find((p) => p && p.id === parcelId);
+  if (!parcel) {
+    showToast('مرسوله یافت نشد.', 'warn');
+    return;
+  }
+  const suppliers = getActiveSuppliers();
+  const curSup = parcel.supplierId ?? '';
+  const curCost = parcel.postageCost !== undefined && parcel.postageCost !== null ? String(parcel.postageCost) : '';
+  const curPaidBySup = Boolean(parcel.postagePaidBySupplier);
+
+  openDialog({
+    title: '✏️ ویرایش مرسوله و هزینه ارسال',
+    html: `
+      <form id="prc-edit-form" class="stack gap-sm">
+        <div class="small muted mono ltr">📦 ${esc(parcel.barcode)}</div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="pe-name">نام گیرنده</label>
+            <input class="input" id="pe-name" value="${esc(parcel.name || '')}" required />
+          </div>
+          <div class="field">
+            <label for="pe-city">شهر</label>
+            <input class="input" id="pe-city" value="${esc(parcel.city || '')}" />
+          </div>
+          <div class="field">
+            <label for="pe-date">تاریخ ارسال (شمسی)</label>
+            <input class="input ltr" id="pe-date" value="${esc(parcel.date || toJalaliISO())}" required />
+          </div>
+          <div class="field">
+            <label for="pe-sup">تأمین‌کننده مرسوله</label>
+            <select class="select" id="pe-sup">
+              <option value="" ${curSup === '' ? 'selected' : ''}>نامشخص</option>
+              <option value="${PARCEL_SUPPLIER_SELF}" ${curSup === PARCEL_SUPPLIER_SELF ? 'selected' : ''}>ارسال خودمان</option>
+              ${suppliers.map((s) => `<option value="${esc(s.id)}" ${curSup === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="pe-cost">هزینه ارسال (تومان)</label>
+            <input class="input ltr" id="pe-cost" inputmode="numeric" value="${esc(curCost)}" placeholder="مثلاً 65000 یا 0" />
+          </div>
+          <div class="field">
+            <label class="db-check-row mt-2">
+              <input type="checkbox" id="pe-paid-by-sup" ${curPaidBySup ? 'checked' : ''} />
+              <span>هزینه ارسال با خود تأمین‌کننده</span>
+            </label>
+          </div>
+        </div>
+        <div id="pe-err" class="small bad-text" hidden></div>
+        <div class="toolbar justify-end gap-xs">
+          <button type="submit" class="btn btn-primary">💾 ذخیره تغییرات</button>
+        </div>
+      </form>
+    `,
+    onMount(body, close) {
+      const form = body.querySelector('#prc-edit-form');
+      const errEl = body.querySelector('#pe-err');
+      const showErr = (msg) => {
+        if (errEl) {
+          errEl.textContent = msg;
+          errEl.hidden = false;
+        }
+        showToast(msg, 'bad');
+      };
+      form?.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        if (errEl) errEl.hidden = true;
+        const nextSupRaw = body.querySelector('#pe-sup')?.value || '';
+        const nextSupplierId = nextSupRaw === '' ? null : nextSupRaw;
+        const nextPaidBySup = Boolean(body.querySelector('#pe-paid-by-sup')?.checked);
+        const rawCost = body.querySelector('#pe-cost')?.value ?? '';
+        let nextCost = 0;
+
+        if (nextSupplierId && nextSupplierId !== PARCEL_SUPPLIER_SELF && !nextPaidBySup) {
+          const check = validatePostageInput(rawCost);
+          if (!check.ok) {
+            showErr(check.error);
+            return;
+          }
+          nextCost = check.value;
+        } else if (String(rawCost).trim() !== '') {
+          const check = validatePostageInput(rawCost);
+          if (!check.ok) {
+            showErr(check.error);
+            return;
+          }
+          nextCost = check.value;
+        }
+
+        const nextName = String(body.querySelector('#pe-name')?.value || '').trim();
+        const nextCity = String(body.querySelector('#pe-city')?.value || '').trim();
+        const nextDate = String(body.querySelector('#pe-date')?.value || '').trim();
+        const actorName = ctx.store.getState().settings?.operatorName || 'کاربر';
+
+        try {
+          accRepo.upsertSupplierPostagePayable(
+            {
+              parcelId: parcel.id,
+              barcode: parcel.barcode,
+              supplierId: nextSupplierId,
+              amount: nextCost,
+              date: nextDate,
+              postagePaidBySupplier: nextPaidBySup,
+              orderId: parcel.orderId || '',
+            },
+            { actor: actorName }
+          );
+        } catch (err) {
+          showErr(err?.message || 'خطا در به‌روزرسانی بدهی هزینه ارسال');
+          return;
+        }
+
+        ctx.store.update((s) => {
+          const target = s.parcels.find((p) => p && p.id === parcel.id);
+          if (!target) return;
+          target.name = nextName || target.name;
+          target.city = nextCity;
+          target.date = nextDate || target.date;
+          target.supplierId = nextSupplierId;
+          target.postageCost = nextCost;
+          target.postagePaidBySupplier = nextPaidBySup;
+        }, `ویرایش مرسوله ${parcel.barcode}`);
+
+        showToast('مرسوله و سند هزینه ارسال به‌روزرسانی شد.', 'ok');
+        close();
+        if (typeof onDone === 'function') onDone();
+      });
+    },
+  });
+}
+
+function openParcelDeleteModal(ctx, parcelId, onDone) {
+  const parcel = (ctx.store.getState().parcels || []).find((p) => p && p.id === parcelId);
+  if (!parcel) {
+    showToast('مرسوله یافت نشد.', 'warn');
+    return;
+  }
+  const suppliers = getActiveSuppliers();
+  const existingPayable = accRepo.getSupplierPostagePayableByBarcode(parcel.barcode);
+  openDialog({
+    title: '🗑️ حذف مرسوله',
+    html: `
+      <div class="stack gap-sm">
+        <p>آیا از حذف مرسوله زیر مطمئن هستید؟</p>
+        <div class="panel small">
+          <div><strong>${esc(parcel.name)}</strong> · ${esc(parcel.city || '—')}</div>
+          <div class="mono ltr">${esc(parcel.barcode)}</div>
+          <div>تأمین‌کننده: <strong>${esc(resolveParcelSupplierLabel(parcel, suppliers))}</strong></div>
+          ${existingPayable ? `<div class="warn-text">بدهی هزینه ارسال ثبت‌شده (${esc(formatToman(existingPayable.amount))}) همزمان برگشت داده می‌شود.</div>` : ''}
+        </div>
+        <div id="pd-err" class="small bad-text" hidden></div>
+        <div class="toolbar justify-end gap-xs">
+          <button type="button" class="btn btn-sm" id="pd-cancel">انصراف</button>
+          <button type="button" class="btn btn-sm btn-danger" id="pd-confirm">حذف قطعی</button>
+        </div>
+      </div>
+    `,
+    onMount(body, close) {
+      const errEl = body.querySelector('#pd-err');
+      body.querySelector('#pd-cancel')?.addEventListener('click', close);
+      body.querySelector('#pd-confirm')?.addEventListener('click', () => {
+        if (errEl) errEl.hidden = true;
+        const actorName = ctx.store.getState().settings?.operatorName || 'کاربر';
+        try {
+          accRepo.reverseSupplierPostagePayable(
+            { parcelId: parcel.id, barcode: parcel.barcode, reason: 'حذف مرسوله' },
+            { actor: actorName }
+          );
+        } catch (err) {
+          const msg = err?.message || 'خطا در برگشت بدهی هزینه ارسال';
+          if (errEl) {
+            errEl.textContent = msg;
+            errEl.hidden = false;
+          }
+          showToast(msg, 'bad');
+          return;
+        }
+        ctx.store.update((s) => {
+          s.parcels = s.parcels.filter((p) => p && p.id !== parcel.id);
+        }, `حذف مرسوله ${parcel.barcode}`);
+        showToast('مرسوله حذف و بدهی مرتبط (در صورت وجود) برگشت داده شد.', 'ok');
+        close();
+        if (typeof onDone === 'function') onDone();
+      });
+    },
   });
 }
 
 export function openReceiptImportModal(ctx) {
   const orders = ctx.store.getState().orders.filter((o) => !o.archived);
   const eligibleSuppliers = ordersMetaRepo.getMatchEligibleSuppliers();
+  const suppliers = getActiveSuppliers();
+  const ordersById = new Map(orders.map((o) => [o.id, o]));
   let stagedRows = [];
   let reviewMode = 'all'; // 'all' | 'one' | 'sus'
   let oneIdx = 0;
   let snapFn = null;
   let susList = [];
+  let batchSupplierId = '';
+  let batchPaidBySupplier = false;
+  let loadedFileName = '';
   const viewIdxs = () => (reviewMode === 'sus' ? susList : stagedRows.map((_, i) => i));
   const curRi = () => viewIdxs()[oneIdx] ?? 0;
 
@@ -357,9 +701,17 @@ export function openReceiptImportModal(ctx) {
     return rows.map((r) => {
       const isSuspiciousRead = r.readStatus === 'مشکوک';
       const m = byBarcode.get(r.barcode);
+      const base = {
+        ...r,
+        postageRaw: r.postageRaw ?? '',
+        postageUnit: r.postageUnit ?? '',
+        postageCost: r.postageCost ?? '',
+        postagePaidBySupplier: r.postagePaidBySupplier !== undefined ? Boolean(r.postagePaidBySupplier) : batchPaidBySupplier,
+        postageOverride: Boolean(r.postageOverride),
+      };
       if (m) {
         return {
-          ...r,
+          ...base,
           matchedOrderId: m.orderId,
           confidence: m.score,
           matchStatus: m.status,
@@ -369,12 +721,51 @@ export function openReceiptImportModal(ctx) {
         };
       }
       return {
-        ...r,
+        ...base,
         matchStatus: r.matchedOrderId ? 'suspicious' : '',
         matchReason: r.matchedOrderId ? 'تطبیق عمومی نام' : '',
         approved: isSuspiciousRead ? false : r.approved,
       };
     });
+  };
+
+  const renderSupplierMismatchHtml = (r) => {
+    if (!batchSupplierId || batchSupplierId === PARCEL_SUPPLIER_SELF || !r.matchedOrderId) return '';
+    const ord = ordersById.get(r.matchedOrderId);
+    if (!ord || doesSupplierMatchOrder(batchSupplierId, ord, suppliers)) return '';
+    const ordSup = ord.supplier || ord.supplierId || 'نامشخص';
+    return `<div class="small warn-text">⚠️ تأمین‌کننده انتخاب‌شده با تأمین‌کننده سفارش (${esc(ordSup)}) متفاوت است.</div>`;
+  };
+
+  const renderPostageRowControlsHtml = (r, idx, isOne = false) => {
+    const idPrefix = isOne ? 'rcp-one' : `rcp-row-${idx}`;
+    const needsUnitConfirm = Boolean(r.postageRaw) && !r.postageUnit;
+    const isRialExtracted = Boolean(r.postageRaw) && r.postageUnit === 'rial';
+    const needsFill = Boolean(batchSupplierId && batchSupplierId !== PARCEL_SUPPLIER_SELF && !r.postagePaidBySupplier && String(r.postageCost ?? '').trim() === '');
+    return `
+      <div class="form-grid-2 mt-1">
+        <div class="field">
+          <label for="${idPrefix}-postage">هزینه ارسال (تومان)${needsFill ? ' *' : ''}</label>
+          <input class="input ltr ${needsFill ? 'input-warn' : ''}" id="${idPrefix}-postage" data-rcp-postage="${idx}" inputmode="numeric" placeholder="خالی = باید پر شود یا ۰" value="${esc(r.postageCost ?? '')}" />
+          ${isRialExtracted ? `<div class="small muted">استخراج‌شده از رسید: ${esc(r.postageRaw)} ریال (تبدیل به تومان ÷ ۱۰)</div>` : ''}
+          ${
+            needsUnitConfirm
+              ? `<div class="toolbar gap-xs mt-1">
+                   <span class="small warn-text">عدد استخراج‌شده بدون واحد: ${esc(r.postageRaw)}</span>
+                   <button type="button" class="btn btn-xs" data-rcp-unit-toman="${idx}">تومان است</button>
+                   <button type="button" class="btn btn-xs" data-rcp-unit-rial="${idx}">ریال ÷ ۱۰</button>
+                 </div>`
+              : ''
+          }
+        </div>
+        <div class="field">
+          <label class="db-check-row mt-2">
+            <input type="checkbox" data-rcp-suppaid="${idx}" ${r.postagePaidBySupplier ? 'checked' : ''} />
+            <span>هزینه ارسال با خود تأمین‌کننده</span>
+          </label>
+        </div>
+      </div>
+    `;
   };
 
   openDialog({
@@ -385,11 +776,11 @@ export function openReceiptImportModal(ctx) {
           <label class="rcp-drop" id="rcp-drop">
             <span class="rcp-drop-ic">📄</span>
             <strong>PDF رسید پستی را اینجا بگذار یا انتخاب کن</strong>
-            <span class="small muted">چند فایل را می‌شود یک‌جا انتخاب کرد · بدون اینترنت خوانده می‌شود</span>
-            <input type="file" id="rcp-file" accept=".pdf,.csv,.txt" multiple hidden />
+            <span class="small muted">هر فایل رسید متعلق به یک تأمین‌کننده است؛ فایل هر تأمین‌کننده را جداگانه وارد کنید · بدون اینترنت خوانده می‌شود</span>
+            <input type="file" id="rcp-file" accept=".pdf,.csv,.txt" hidden />
             <span class="btn btn-gold btn-sm">📂 انتخاب فایل</span>
           </label>
-          <div class="rcp-steps small muted">فایل را بده ← ردیف‌ها را با عکس ببین ← تأیید و ثبت</div>
+          <div class="rcp-steps small muted">یک فایل را انتخاب کن ← تأمین‌کننده را یک‌بار مشخص کن ← هزینه ارسال را بررسی و ثبت کن</div>
           <div id="rcp-summary" class="rcp-summary"></div>
         </div>
         <details class="rcp-text-opt">
@@ -399,49 +790,173 @@ export function openReceiptImportModal(ctx) {
           </div>
           <button type="button" class="btn btn-primary btn-sm" id="rcp-parse-btn">🔍 تحلیل و تطبیق متن</button>
         </details>
-        <div class="field">
-          <label for="rcp-carrier">شرکت ارسال این رسید</label>
-          <select class="select" id="rcp-carrier">
-            ${buildCarrierOptionsHtml('post', ctx.store.getState()?.settings?.carriers)}
-          </select>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="rcp-supplier">تأمین‌کننده این رسید (الزامی) *</label>
+            <select class="select" id="rcp-supplier" required>
+              <option value="">انتخاب کنید (الزامی)...</option>
+              <option value="${PARCEL_SUPPLIER_SELF}">ارسال خودمان</option>
+              ${suppliers.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="rcp-carrier">شرکت ارسال این رسید</label>
+            <select class="select" id="rcp-carrier">
+              ${buildCarrierOptionsHtml('post', ctx.store.getState()?.settings?.carriers)}
+            </select>
+          </div>
         </div>
-        <p class="small muted">تطبیق دقیق روی تأمین‌کننده‌های مشمول (${esc(eligibleSuppliers.join('، '))}) انجام می‌شود.</p>
+        <label class="db-check-row small">
+          <input type="checkbox" id="rcp-paid-by-sup" />
+          <span>هزینه ارسال با خود تأمین‌کننده (پیش‌فرض کل رسید — قابل تغییر برای هر ردیف)</span>
+        </label>
+        <div id="rcp-err" class="small bad-text" hidden></div>
+        <p class="small muted">تطبیق دقیق روی تأمین‌کننده‌های مشمول (${esc(eligibleSuppliers.join('، '))}) انجام می‌شود. هزینه ارسال از روی حدس پر نمی‌شود و برای مرسوله‌های دارای بدهی، باید مبلغ یا ۰ وارد شود.</p>
         <div id="rcp-preview"></div>
       </div>
     `,
     onMount(body, close) {
       const previewEl = body.querySelector('#rcp-preview');
       const rcpCarrierEl = body.querySelector('#rcp-carrier');
+      const rcpSupplierEl = body.querySelector('#rcp-supplier');
+      const rcpPaidBySupEl = body.querySelector('#rcp-paid-by-sup');
+      const rcpErrEl = body.querySelector('#rcp-err');
+
+      const showErr = (msg) => {
+        if (rcpErrEl) {
+          rcpErrEl.textContent = msg;
+          rcpErrEl.hidden = false;
+        }
+        showToast(msg, 'bad');
+      };
+
+      rcpSupplierEl?.addEventListener('change', () => {
+        batchSupplierId = rcpSupplierEl.value || '';
+        if (rcpErrEl) rcpErrEl.hidden = true;
+        renderPreview();
+      });
+
+      rcpPaidBySupEl?.addEventListener('change', () => {
+        batchPaidBySupplier = Boolean(rcpPaidBySupEl.checked);
+        stagedRows.forEach((r) => {
+          if (!r.postageOverride) r.postagePaidBySupplier = batchPaidBySupplier;
+        });
+        renderPreview();
+      });
 
       const commitApproved = () => {
+        if (rcpErrEl) rcpErrEl.hidden = true;
         const chosenCarrierId = rcpCarrierEl?.value || 'post';
-        const approved = stagedRows.filter((r) => r.approved);
-        const rest = stagedRows.filter((r) => !r.approved);
+        const chosenSupplierId = rcpSupplierEl?.value || '';
+        if (!chosenSupplierId) {
+          showErr('ابتدا تأمین‌کننده این رسید یا گزینه «ارسال خودمان» را انتخاب کنید.');
+          rcpSupplierEl?.focus();
+          return;
+        }
         if (!stagedRows.length) {
           showToast('ردیفی برای ثبت نیست.', 'warn');
           return;
         }
+
+        // اعتبارسنجی هزینه ارسال برای همه ردیف‌ها (مطمئن، متصل و بدون سفارش) قبل از ثبت
+        const parsedPostages = new Map();
+        for (const row of stagedRows) {
+          const isPaidBySup = Boolean(row.postagePaidBySupplier);
+          const mustFill = chosenSupplierId !== PARCEL_SUPPLIER_SELF && !isPaidBySup;
+          if (mustFill) {
+            const check = validatePostageInput(row.postageCost);
+            if (!check.ok) {
+              showErr(`بارکد ${row.barcode}: ${check.error}`);
+              return;
+            }
+            parsedPostages.set(row.barcode, check.value);
+          } else if (String(row.postageCost ?? '').trim() !== '') {
+            const check = validatePostageInput(row.postageCost);
+            if (!check.ok) {
+              showErr(`بارکد ${row.barcode}: ${check.error}`);
+              return;
+            }
+            parsedPostages.set(row.barcode, check.value);
+          } else {
+            parsedPostages.set(row.barcode, 0);
+          }
+        }
+
+        // پیش‌بررسی قفل دوره و تسویه‌نشدن بدهی قبلی قبل از ذخیره در store
+        const actorName = ctx.store.getState().settings?.operatorName || 'کاربر';
+        for (const row of stagedRows) {
+          const amt = parsedPostages.get(row.barcode) || 0;
+          const rowDate = row.date || toJalaliISO();
+          const existing = accRepo.getSupplierPostagePayableByBarcode(row.barcode);
+          const willCreateOrUpdate = chosenSupplierId !== PARCEL_SUPPLIER_SELF && !row.postagePaidBySupplier && amt > 0;
+          const willReverse = Boolean(existing) && !willCreateOrUpdate;
+          if (willCreateOrUpdate || willReverse) {
+            try {
+              if (willCreateOrUpdate) accRepo.assertPeriodOpen(rowDate);
+              if (existing) {
+                accRepo.assertPeriodOpen(existing.date);
+                const changed =
+                  willReverse ||
+                  existing.supplierId !== chosenSupplierId ||
+                  Math.round(Number(existing.amount || 0)) !== amt ||
+                  existing.date !== rowDate;
+                if (changed && accRepo.getPostagePayablePaidAmount(existing.id) > 0) {
+                  throw new Error('این ردیف هزینه ارسال قبلاً تسویه شده است.');
+                }
+              }
+            } catch (err) {
+              showErr(`خطای حسابداری برای بارکد ${row.barcode}: ${err?.message || 'دوره بسته یا قفل است'}`);
+              return;
+            }
+          }
+        }
+
+        const approved = stagedRows.filter((r) => r.approved);
+        const rest = stagedRows.filter((r) => !r.approved);
+        const savedParcelsByBarcode = new Map();
+
         ctx.store.update((s) => {
           const usedBarcodes = new Set(s.orders.map((o) => o.parcel?.barcode || o.barcode).filter(Boolean));
-          for (const row of approved) {
-            if (!s.parcels.some((p) => p.barcode === row.barcode)) {
-              s.parcels.unshift({
-                id: uid('prc'),
-                date: row.date || toJalaliISO(),
-                name: row.cleanName || row.name,
-                originalName: row.originalName || row.name,
-                cleanName: row.cleanName || row.name,
-                readStatus: row.readStatus || 'مطمئن',
-                city: row.city,
-                barcode: row.barcode,
-                carrierId: chosenCarrierId,
-                orderId: row.matchedOrderId || '',
-                source: 'receipt-import',
-                ...(row.snapUrl ? { snap: row.snapUrl } : {}),
-                ...(row.phone ? { phone: row.phone } : {}),
-                ...(row.cust ? { cust: row.cust } : {}),
-              });
+          const upsertParcelObj = (row, isRest) => {
+            const pCost = parsedPostages.get(row.barcode) || 0;
+            const pPaidBySup = Boolean(row.postagePaidBySupplier);
+            const existing = s.parcels.find((p) => p.barcode === row.barcode);
+            if (existing) {
+              existing.supplierId = chosenSupplierId;
+              existing.postageCost = pCost;
+              existing.postagePaidBySupplier = pPaidBySup;
+              existing.carrierId = chosenCarrierId;
+              if (!isRest && row.matchedOrderId && !existing.orderId) existing.orderId = row.matchedOrderId;
+              savedParcelsByBarcode.set(row.barcode, existing);
+              return;
             }
+            const nextParcel = {
+              id: uid('prc'),
+              date: row.date || toJalaliISO(),
+              name: row.cleanName || row.name,
+              originalName: row.originalName || row.name,
+              cleanName: row.cleanName || row.name,
+              readStatus: row.readStatus || 'مطمئن',
+              city: row.city,
+              barcode: row.barcode,
+              carrierId: chosenCarrierId,
+              supplierId: chosenSupplierId,
+              postageCost: pCost,
+              postagePaidBySupplier: pPaidBySup,
+              orderId: isRest ? '' : (row.matchedOrderId || ''),
+              ...(isRest ? { unclaimed: true } : {}),
+              source: 'receipt-import',
+              ...(loadedFileName ? { sourceFile: loadedFileName } : {}),
+              ...(row.snapUrl ? { snap: row.snapUrl } : {}),
+              ...(row.phone ? { phone: row.phone } : {}),
+              ...(row.cust ? { cust: row.cust } : {}),
+            };
+            s.parcels.unshift(nextParcel);
+            savedParcelsByBarcode.set(row.barcode, nextParcel);
+          };
+
+          for (const row of approved) {
+            upsertParcelObj(row, false);
             if (row.matchedOrderId && !usedBarcodes.has(row.barcode)) {
               const ord = s.orders.find((o) => o.id === row.matchedOrderId);
               if (ord) {
@@ -466,25 +981,10 @@ export function openReceiptImportModal(ctx) {
               }
             }
           }
-          // بقیه‌ی بارکدها (تأییدنشده / «مال من نیست») هم برای تطبیق بعدی ذخیره می‌شوند
+          // بقیه‌ی بارکدها (تأییدنشده / بدون تطبیق) هم با تأمین‌کننده و هزینه ارسال ذخیره می‌شوند
           for (const row of rest) {
-            if (!row.barcode || s.parcels.some((p) => p.barcode === row.barcode)) continue;
-            s.parcels.unshift({
-              id: uid('prc'),
-              date: row.date || toJalaliISO(),
-              name: row.cleanName || row.name,
-              originalName: row.originalName || row.name,
-              cleanName: row.cleanName || row.name,
-              readStatus: row.readStatus || 'مطمئن',
-              city: row.city,
-              barcode: row.barcode,
-              orderId: '',
-              unclaimed: true,
-              source: 'receipt-import',
-              ...(row.snapUrl ? { snap: row.snapUrl } : {}),
-                ...(row.phone ? { phone: row.phone } : {}),
-                ...(row.cust ? { cust: row.cust } : {}),
-            });
+            if (!row.barcode) continue;
+            upsertParcelObj(row, true);
           }
           // بازبررسی سفارش‌های قدیمی ارسال‌نشده با رسیدهای تازه ثبت‌شده
           const extraMatches = matchAll(s.orders, s.parcels, { eligibleSuppliers });
@@ -494,32 +994,54 @@ export function openReceiptImportModal(ctx) {
             if (prc) prc.orderId = m.orderId;
           }
         }, `ثبت ${approved.length} بارکد از رسید پستی با تطبیق هوشمند (+${rest.length} ذخیره برای بعد)`);
-        // گام ۶: ثبت بارکد روی سفارش‌ها، بدهی خط تأمین‌کننده را به‌صورت خودکار و یک‌باره قابل تسویه (due) می‌کند
+
+        // ثبت ایدمپوتنت بدهی هزینه ارسال برای همه ردیف‌ها (متصل و بدون سفارش)
+        const accErrors = [];
+        for (const row of stagedRows) {
+          const savedPrc = savedParcelsByBarcode.get(row.barcode);
+          const amt = parsedPostages.get(row.barcode) || 0;
+          try {
+            accRepo.upsertSupplierPostagePayable(
+              {
+                parcelId: savedPrc?.id || row.id,
+                barcode: row.barcode,
+                supplierId: chosenSupplierId,
+                amount: amt,
+                date: row.date || toJalaliISO(),
+                postagePaidBySupplier: Boolean(row.postagePaidBySupplier),
+                orderId: savedPrc?.orderId || row.matchedOrderId || '',
+              },
+              { actor: actorName }
+            );
+          } catch (err) {
+            accErrors.push(`بارکد ${row.barcode}: ${err?.message || 'خطای ثبت بدهی هزینه ارسال'}`);
+          }
+        }
+
+        // ثبت بارکد روی سفارش‌ها -> بدهی کالای تأمین‌کننده (بدون دوباره‌شماری)
         const latestOrders = ctx.store.getState().orders || [];
-        const actorName = ctx.store.getState().settings?.operatorName || 'کاربر';
         const shippedMatched = latestOrders.filter(
           (o) => o && (o.parcel?.barcode || o.barcode) && (approved.some((r) => r.matchedOrderId === o.id) || o.shipStatus === 'shipped')
         );
-        if (shippedMatched.length) {
-          import('../core/accountingEngine.js')
-            .then(({ accRepo }) => {
-              for (const ord of shippedMatched) {
-                try {
-                  accRepo.registerOrderBarcodeDelivery(ord.id, {
-                    barcode: ord.parcel?.barcode || ord.barcode,
-                    shippedDate: ord.parcel?.date || toJalaliISO(),
-                    order: ord,
-                    actor: actorName,
-                  });
-                } catch {
-                  // خطای قفل دوره یا سفارش غیرتأمین‌کننده‌ای نباید ثبت بارکد را متوقف کند
-                }
-              }
-            })
-            .catch(() => {});
+        for (const ord of shippedMatched) {
+          try {
+            accRepo.registerOrderBarcodeDelivery(ord.id, {
+              barcode: ord.parcel?.barcode || ord.barcode,
+              shippedDate: ord.parcel?.date || toJalaliISO(),
+              order: ord,
+              actor: actorName,
+            });
+          } catch (err) {
+            accErrors.push(`سفارش #${ord.code || ord.id}: ${err?.message || 'خطای ثبت تحویل بارکد'}`);
+          }
+        }
+
+        if (accErrors.length) {
+          showErr(`خطا در ثبت اسناد حسابداری:\n${accErrors.join(' | ')}`);
+          return;
         }
         close();
-        showToast(`${faNumber(approved.length)} بارکد ثبت و تطبیق شد${rest.length ? ` و ${faNumber(rest.length)} بارکد دیگر برای تطبیق بعدی ذخیره شد` : ''}.`, 'ok');
+        showToast(`${faNumber(approved.length)} بارکد ثبت و تطبیق شد${rest.length ? ` و ${faNumber(rest.length)} بارکد دیگر با تأمین‌کننده و هزینه ارسال ذخیره شد` : ''}.`, 'ok');
       };
 
       const renderPreview = () => {
@@ -530,7 +1052,16 @@ export function openReceiptImportModal(ctx) {
         const approvedCount = stagedRows.filter((r) => r.approved).length;
         const matchedCount = stagedRows.filter((r) => Boolean(r.matchedOrderId)).length;
 
+        const chosenSupLabel = batchSupplierId
+          ? resolveParcelSupplierLabel({ supplierId: batchSupplierId }, suppliers)
+          : '';
         const headerBar = `
+          <div class="card mb-2">
+            <div class="toolbar justify-between">
+              <span class="small">${loadedFileName ? `فایل: <strong>${esc(loadedFileName)}</strong> · ` : ''}تأمین‌کننده این فایل: ${chosenSupLabel ? `<span class="pill pill-gold">${esc(chosenSupLabel)}</span>` : '<span class="pill pill-bad">انتخاب نشده (الزامی)</span>'}</span>
+              <span class="small muted">همه ردیف‌های این فایل برای همین یک تأمین‌کننده ثبت می‌شوند.</span>
+            </div>
+          </div>
           <div class="toolbar justify-between mb-2">
             <div class="chip-bar">
               <button type="button" class="chip ${reviewMode === 'all' ? 'active' : ''}" id="rcp-mode-all">همه کنار هم (${faNumber(stagedRows.length)})</button>
@@ -553,7 +1084,8 @@ export function openReceiptImportModal(ctx) {
             return;
           }
           oneIdx = Math.max(0, Math.min(oneIdx, idxs.length - 1));
-          const r = stagedRows[idxs[oneIdx]];
+          const rIdx = idxs[oneIdx];
+          const r = stagedRows[rIdx];
           const pct = Math.round(((oneIdx + 1) / idxs.length) * 100);
           previewEl.innerHTML = `
             ${headerBar}
@@ -578,6 +1110,7 @@ export function openReceiptImportModal(ctx) {
                 ${r.originalName && r.originalName !== (r.cleanName || r.name) ? `<div class="small muted">نام اصلی: ${esc(r.originalName)}</div>` : ''}
                 ${r.readStatus === 'مشکوک' && r.readReasons?.length ? `<div class="small muted">⚠️ ${esc(r.readReasons.join(' · '))}</div>` : ''}
                 <div class="mono ltr small">${esc(r.barcode)}</div>
+                ${renderSupplierMismatchHtml(r)}
               </div>
               <div class="field mt-2">
                 <label>اتصال به سفارش</label>
@@ -592,6 +1125,7 @@ export function openReceiptImportModal(ctx) {
                     .join('')}
                 </select>
               </div>
+              ${renderPostageRowControlsHtml(r, rIdx, true)}
               <div class="toolbar justify-between mt-2">
                 <div class="toolbar">
                   <button type="button" class="btn btn-sm btn-gold" id="rcp-one-save">💾 ذخیره اصلاح</button>
@@ -629,6 +1163,7 @@ export function openReceiptImportModal(ctx) {
                           : '';
                       })()}
                       ${r.matchReason ? `<div class="small muted">${esc(r.matchReason)}</div>` : ''}
+                      ${renderSupplierMismatchHtml(r)}
                       ${snapFn && r.matchedOrderId ? `<div class="rcp-snap-box mt-1"><img class="rcp-snap" data-snap-bc="${esc(r.barcode)}" alt="عکس ردیف از PDF" hidden /></div>` : ''}
                     </div>
                     <label class="small"><input type="checkbox" data-rcp-chk="${idx}" ${r.approved ? 'checked' : ''} /> تأیید</label>
@@ -646,6 +1181,7 @@ export function openReceiptImportModal(ctx) {
                         .join('')}
                     </select>
                   </div>
+                  ${renderPostageRowControlsHtml(r, idx, false)}
                 </div>`
                 )
                 .join('')}
@@ -695,7 +1231,6 @@ export function openReceiptImportModal(ctx) {
           oneIdx = 0;
           renderPreview();
         });
-        // عکس ردیف از PDF (فقط برای ردیف در حال بررسی)
         if ((reviewMode === 'one' || reviewMode === 'sus') && snapFn) {
           const cur = stagedRows[curRi()];
           const imgEl = previewEl.querySelector('#rcp-snap-img');
@@ -742,6 +1277,7 @@ export function openReceiptImportModal(ctx) {
         previewEl.querySelector('#rcp-commit-btn')?.addEventListener('click', commitApproved);
         previewEl.querySelector('#rcp-one-ord')?.addEventListener('change', (e) => {
           stagedRows[curRi()].matchedOrderId = e.target.value;
+          renderPreview();
         });
         previewEl.querySelector('#rcp-one-mine')?.addEventListener('click', () => {
           stagedRows[curRi()].approved = true;
@@ -770,35 +1306,74 @@ export function openReceiptImportModal(ctx) {
         previewEl.querySelectorAll('[data-rcp-ord]').forEach((sel) => {
           sel.addEventListener('change', () => {
             stagedRows[Number(sel.dataset.rcpOrd)].matchedOrderId = sel.value;
+            renderPreview();
+          });
+        });
+        previewEl.querySelectorAll('[data-rcp-postage]').forEach((inp) => {
+          inp.addEventListener('input', () => {
+            stagedRows[Number(inp.dataset.rcpPostage)].postageCost = inp.value;
+            if (rcpErrEl) rcpErrEl.hidden = true;
+          });
+        });
+        previewEl.querySelectorAll('[data-rcp-suppaid]').forEach((chk) => {
+          chk.addEventListener('change', () => {
+            const row = stagedRows[Number(chk.dataset.rcpSuppaid)];
+            if (row) {
+              row.postagePaidBySupplier = chk.checked;
+              row.postageOverride = true;
+            }
+            renderPreview();
+          });
+        });
+        previewEl.querySelectorAll('[data-rcp-unit-toman]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const row = stagedRows[Number(btn.dataset.rcpUnitToman)];
+            if (!row || !row.postageRaw) return;
+            row.postageUnit = 'toman';
+            row.postageCost = String(Math.round(Number(row.postageRaw)));
+            renderPreview();
+          });
+        });
+        previewEl.querySelectorAll('[data-rcp-unit-rial]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const row = stagedRows[Number(btn.dataset.rcpUnitRial)];
+            if (!row || !row.postageRaw) return;
+            row.postageUnit = 'rial';
+            row.postageCost = String(Math.round(Number(row.postageRaw) / 10));
+            renderPreview();
           });
         });
       };
 
       const readFiles = async (files) => {
         if (!files.length) return;
+        const extraSkipped = files.length > 1;
+        const targetFile = files[0];
+        loadedFileName = targetFile?.name || '';
+        const sumEl = body.querySelector('#rcp-summary');
+        if (extraSkipped) {
+          showToast('هر فایل رسید متعلق به یک تأمین‌کننده است؛ فقط اولین فایل بارگذاری شد. فایل‌های بعدی را جداگانه وارد کنید.', 'warn');
+        }
         const texts = [];
         const snaps = [];
         const extrasAll = {};
         let unknownSum = 0;
         let lostSum = 0;
         const failed = [];
-        const sumEl = body.querySelector('#rcp-summary');
-        for (let i = 0; i < files.length; i += 1) {
-          if (sumEl) sumEl.innerHTML = `<span class="pill pill-gold">در حال خواندن فایل ${faNumber(i + 1)} از ${faNumber(files.length)}…</span>`;
-          try {
-            const r = await extractReceiptFromFile(files[i]);
-            if (!r.rawText) {
-              failed.push(files[i].name);
-              continue;
-            }
+        if (sumEl) sumEl.innerHTML = `<span class="pill pill-gold">در حال خواندن فایل ${esc(loadedFileName)}…</span>`;
+        try {
+          const r = await extractReceiptFromFile(targetFile);
+          if (!r.rawText) {
+            failed.push(targetFile.name);
+          } else {
             texts.push(r.rawText);
             if (r.snap) snaps.push(r.snap);
             Object.assign(extrasAll, r.extras || {});
             unknownSum += r.unknown || 0;
             lostSum += r.lost || 0;
-          } catch (err) {
-            failed.push(files[i].name);
           }
+        } catch (err) {
+          failed.push(targetFile.name);
         }
         snapFn = snaps.length
           ? async (bc) => {
@@ -812,11 +1387,17 @@ export function openReceiptImportModal(ctx) {
         const rawText = texts.join('\n');
         const inputEl = body.querySelector('#rcp-input');
         if (inputEl) inputEl.value = rawText.slice(0, 8000);
-        stagedRows = enrichStagedWithSmartMatch(parsePostalReceiptText(rawText, orders)).map((r) => ({
-          ...r,
-          cust: extrasAll[r.barcode]?.cust || '',
-          phone: extrasAll[r.barcode]?.phone || '',
-        }));
+        stagedRows = enrichStagedWithSmartMatch(parsePostalReceiptText(rawText, orders)).map((r) => {
+          const ex = extrasAll[r.barcode] || {};
+          return {
+            ...r,
+            cust: ex.cust || '',
+            phone: ex.phone || '',
+            postageRaw: ex.postageRaw ?? r.postageRaw ?? '',
+            postageUnit: ex.postageUnit ?? r.postageUnit ?? '',
+            postageCost: ex.postageCost ?? r.postageCost ?? '',
+          };
+        });
         oneIdx = 0;
         const sure = stagedRows.filter((r) => r.readStatus !== 'مشکوک').length;
         const sus = stagedRows.length - sure;

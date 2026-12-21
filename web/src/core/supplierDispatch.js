@@ -31,11 +31,22 @@ export const DISPATCH_DELIVERY_MODE_LABELS = Object.freeze({
   to_us: 'ارسال به ما (انبار / فروشگاه)',
 });
 
-export const DISPATCH_TO_US_SUBMODES = Object.freeze(['warehouse_dropoff', 'post_to_us']);
+export const DISPATCH_TO_US_SUBMODES = Object.freeze(['warehouse_dropoff', 'post_to_us', 'freight_to_us']);
 export const DISPATCH_TO_US_SUBMODE_LABELS = Object.freeze({
   warehouse_dropoff: 'تحویل حضوری به انبار ما',
   post_to_us: 'ارسال پستی به ما',
+  freight_to_us: 'باربری کارتنی (ورودی از تأمین‌کننده به ما)',
 });
+
+/** تشخیص محموله ورودی از تأمین‌کننده به ما (هرگز نباید در مرسوله‌های مشتری ثبت شود) */
+export function isInboundSupplierFreight(record) {
+  if (!record || typeof record !== 'object') return false;
+  return Boolean(
+    record.direction === 'inbound' ||
+      (record.deliveryMode === 'to_us' && record.toUsSubMode === 'freight_to_us') ||
+      record.mode === 'freight'
+  );
+}
 
 export const DISPATCH_STATUSES = Object.freeze([
   'draft',
@@ -457,6 +468,22 @@ export function buildSupplierStatementData(supplierLedger, accData = {}) {
     note: c.note || '',
   }));
 
+  const postageEntries = (
+    Array.isArray(supplierLedger.postageEntries) && supplierLedger.postageEntries.length
+      ? supplierLedger.postageEntries
+      : (accData?.supplierPostagePayables || []).filter((p) => p && !p.deletedAt && p.supplierId === supplierLedger.id)
+  ).map((p) => ({
+    id: p.id,
+    date: p.date || '',
+    barcode: p.barcode || '',
+    parcelId: p.parcelId || '',
+    amount: Math.max(0, Math.round(Number(p.amount || 0))),
+    paidAllocated: Math.max(0, Math.round(Number(p.paidAllocated || 0))),
+    remainingAmount: Math.max(0, Math.round(Number(p.remainingAmount ?? p.amount ?? 0))),
+    settlementStatus: p.settlementStatus || 'unpaid',
+    note: p.note || '',
+  }));
+
   return {
     supplierId: supplierLedger.id,
     supplierName: supplierLedger.name || 'تأمین‌کننده',
@@ -464,6 +491,8 @@ export function buildSupplierStatementData(supplierLedger, accData = {}) {
     totalOrdered: Number(supplierLedger.totalOrdered ?? supplierLedger.totalPurchases ?? 0),
     totalDelivered: Number(supplierLedger.totalDelivered ?? 0),
     pendingDelivery: Number(supplierLedger.pendingDelivery ?? 0),
+    totalPostagePayable: Number(supplierLedger.totalPostagePayable ?? postageEntries.reduce((a, x) => a + x.amount, 0)),
+    postageParcelsCount: Number(supplierLedger.postageParcelsCount ?? postageEntries.length),
     totalPaid: Number(supplierLedger.totalPaid ?? 0),
     totalReceivedFromSupplier: Number(supplierLedger.totalReceivedFromSupplier ?? 0),
     totalReturnedAfterDelivery: Number(supplierLedger.totalReturnedAfterDelivery ?? 0),
@@ -475,6 +504,7 @@ export function buildSupplierStatementData(supplierLedger, accData = {}) {
     deliveries,
     deliveredLines: Array.isArray(supplierLedger.deliveredLines) ? supplierLedger.deliveredLines : [],
     charges,
+    postageEntries,
     generatedAt: toJalaliISO(),
   };
 }
@@ -497,7 +527,7 @@ export function buildSupplierStatementCsv(statement, { canSeePrices = true } = {
       statement.totalDelivered,
       statement.totalPaid,
       statement.dueBalance,
-      `تعهد کلی: ${statement.totalOrdered} · در انتظار تحویل: ${statement.pendingDelivery} · دریافتی از تأمین‌کننده: ${statement.totalReceivedFromSupplier || 0} · جمع کسر و جریمه: ${statement.totalSupplierChargesShare || 0} · تعداد کنسلی: ${statement.cancelledOrdersCount || 0}`,
+      `تعهد کلی: ${statement.totalOrdered} · در انتظار تحویل: ${statement.pendingDelivery} · مرسوله‌های با بدهی پست: ${statement.postageParcelsCount || 0} (${statement.totalPostagePayable || 0}) · دریافتی از تأمین‌کننده: ${statement.totalReceivedFromSupplier || 0} · جمع کسر و جریمه: ${statement.totalSupplierChargesShare || 0} · تعداد کنسلی: ${statement.cancelledOrdersCount || 0}`,
     ]);
     for (const d of statement.deliveries || []) {
       const stLbl = d.settlementStatus === 'paid'
@@ -517,6 +547,18 @@ export function buildSupplierStatementCsv(statement, { canSeePrices = true } = {
         d.paidAmount,
         d.remainingAmount,
         `${stLbl}${d.note ? ` · ${d.note}` : ''}`,
+      ]);
+    }
+    for (const p of statement.postageEntries || []) {
+      const pLbl = p.settlementStatus === 'paid' ? 'تسویه‌شده' : p.settlementStatus === 'partial' ? 'تسویه جزئی' : 'تسویه‌نشده';
+      rows.push([
+        'هزینه ارسال پستی',
+        p.date,
+        `بارکد ${p.barcode}`,
+        p.amount,
+        p.paidAllocated,
+        p.remainingAmount,
+        `${pLbl}${p.note ? ` · ${p.note}` : ''}`,
       ]);
     }
     for (const c of statement.charges || []) {

@@ -1120,13 +1120,96 @@ export function openOrderDetailModal(ctx, orderId) {
 }
 
 /**
+ * محاسبه قیمت پیش‌فرض خرید و فروش یک محصول:
+ * - خرید پیش‌فرض: آخرین قیمت کاتالوگ محصول یا آخرین قیمت خرید ثبت‌شده همان محصول
+ * - فروش پیش‌فرض: آخرین قیمت فروش همان محصول (یا قیمت فروش کاتالوگ در صورت نبود سفارش قبلی)
+ */
+export function resolveDefaultProductPrices(productName, { catalog = [], orders = [], orderFinMap = {} } = {}) {
+  const target = normalizePersian(String(productName || '').trim());
+  if (!target) return { buyPrice: null, salePrice: null, buySource: '', saleSource: '' };
+
+  let buyPrice = null;
+  let buySource = '';
+  let salePrice = null;
+  let saleSource = '';
+
+  const catHit = (catalog || []).find((it) => {
+    if (!it || it.active === false) return false;
+    return normalizePersian(it.name || '') === target || normalizePersian(it.key || '') === target;
+  });
+  if (catHit) {
+    if (Array.isArray(catHit.priceHistory) && catHit.priceHistory.length) {
+      const valid = catHit.priceHistory
+        .filter((r) => r && Number.isFinite(Number(r.price)) && Number(r.price) >= 0)
+        .sort((a, b) => String(a.from || '').localeCompare(String(b.from || '')));
+      if (valid.length) {
+        const lastP = Math.round(Number(valid[valid.length - 1].price));
+        if (lastP > 0) {
+          buyPrice = lastP;
+          buySource = 'catalog';
+        }
+      }
+    }
+    const directBuy = Math.round(Number(catHit.buyPrice ?? catHit.purchasePrice ?? 0));
+    if (buyPrice === null && Number.isFinite(directBuy) && directBuy > 0) {
+      buyPrice = directBuy;
+      buySource = 'catalog';
+    }
+    const catSale = Math.round(Number(catHit.salePrice ?? 0));
+    if (Number.isFinite(catSale) && catSale > 0) {
+      salePrice = catSale;
+      saleSource = 'catalog';
+    }
+  }
+
+  const matchingOrders = (orders || [])
+    .filter((ord) => ord && !ord.archived && normalizePersian(ord.product || '') === target)
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.createdAt || 0) - Number(a.createdAt || 0)));
+
+  for (const ord of matchingOrders) {
+    if (saleSource !== 'last_order') {
+      const sVal = Math.round(Number(ord.amountToman ?? ord.amount ?? 0));
+      if (Number.isFinite(sVal) && sVal > 0) {
+        salePrice = sVal;
+        saleSource = 'last_order';
+      }
+    }
+    if (buyPrice === null) {
+      const fin = orderFinMap?.[ord.id];
+      const bVal = Math.round(Number(fin?.buy ?? ord.accounting?.buyCost ?? ord.buy ?? 0));
+      if (Number.isFinite(bVal) && bVal > 0) {
+        buyPrice = bVal;
+        buySource = 'last_order';
+      }
+    }
+    if (saleSource === 'last_order' && buyPrice !== null) break;
+  }
+
+  return { buyPrice, salePrice, buySource, saleSource };
+}
+
+/**
  * فرم ثبت دستی و ویرایش کامل سفارش (مرحله ۴ + پیش‌پر شدن از سفارش لینکی در مرحله ۷)
  */
 export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefill = null } = {}) {
   const state = ctx.store.getState();
   const existingRaw = editId ? state.orders.find((o) => o.id === editId) : null;
   const existing = existingRaw ? ordersMetaRepo.enrichOrder(existingRaw) : null;
-  const accFin = existing ? accRepo.getData()?.orderFin?.[existing.id] : null;
+  const accSnapForm = accRepo.getData() || {};
+  const accFin = existing ? accSnapForm.orderFin?.[existing.id] : null;
+  const catalogList = Array.isArray(accSnapForm.productCatalog) ? accSnapForm.productCatalog : [];
+  const productSuggestions = Array.from(
+    new Set([
+      ...catalogList.filter((it) => it && it.active !== false && it.name).map((it) => String(it.name).trim()),
+      ...state.orders.filter((ord) => ord && !ord.archived && ord.product).map((ord) => String(ord.product).trim()),
+    ])
+  ).slice(0, 120);
+  const allSupplierOptions = Array.from(
+    new Set([
+      ...(state.lists?.suppliers || []),
+      ...((accSnapForm.suppliers || []).filter((s) => s && !s.deletedAt && s.name).map((s) => s.name)),
+    ].map((x) => String(x || '').trim()).filter(Boolean))
+  );
   const allProfiles = buildAllCustomerProfiles(state);
 
   const initialPhone = existing?.displayPhone || existing?.phone || linkOrder?.phone || prefill?.phone || '';
@@ -1213,7 +1296,10 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           </div>
           <div class="field">
             <label for="of-product">نام محصول *</label>
-            <input class="input" id="of-product" required value="${esc(o.product)}" />
+            <input class="input" id="of-product" list="of-prod-list" required value="${esc(o.product)}" />
+            <datalist id="of-prod-list">
+              ${productSuggestions.map((pn) => `<option value="${esc(pn)}"></option>`).join('')}
+            </datalist>
           </div>
           <div class="field">
             <label for="of-carrier">شرکت ارسال</label>
@@ -1272,11 +1358,17 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             </select>
           </div>
           <div class="field">
-            <label for="of-suppliers">تأمین‌کننده (چندتایی با + یا ویرگول)</label>
-            <input class="input" id="of-suppliers" list="of-sup-list" value="${esc((o.sups || [o.supplier]).filter(Boolean).join(' + '))}" />
-            <datalist id="of-sup-list">
-              ${state.lists.suppliers.map((s) => `<option value="${esc(s)}"></option>`).join('')}
-            </datalist>
+            <label for="of-suppliers">تأمین‌کننده</label>
+            ${(() => {
+              const curSupVal = (o.sups || [o.supplier]).filter(Boolean).join(' + ');
+              const supOpts = curSupVal && !allSupplierOptions.includes(curSupVal)
+                ? [curSupVal, ...allSupplierOptions]
+                : allSupplierOptions;
+              return `<select class="select" id="of-suppliers">
+                <option value="">انتخاب تأمین‌کننده...</option>
+                ${supOpts.map((s) => `<option value="${esc(s)}" ${curSupVal === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+              </select>`;
+            })()}
           </div>
           <div class="field">
             <label for="of-color">رنگ</label>
@@ -1410,6 +1502,37 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         nameInp?.focus();
       });
       phoneInp?.addEventListener('input', () => phoneDebouncer.run(lookupByPhone));
+
+      // پیش‌پر کردن هوشمند قیمت خرید (کاتالوگ یا آخرین خرید) و فروش (آخرین فروش همان محصول) در سفارش جدید — کاملاً قابل ویرایش
+      const prodInp = body.querySelector('#of-product');
+      const amtInp = body.querySelector('#of-amount');
+      const buyInp = body.querySelector('#of-buycost');
+      let amtTouched = Boolean(existing || (amtInp?.value && Number(toLatinDigits(amtInp.value).replace(/\D/g, '')) > 0));
+      let buyTouched = Boolean(existing || (buyInp?.value && Number(toLatinDigits(buyInp.value).replace(/\D/g, '')) > 0));
+      amtInp?.addEventListener('input', () => { amtTouched = true; });
+      buyInp?.addEventListener('input', () => { buyTouched = true; });
+      const applyDefaultPrices = () => {
+        if (existing) return;
+        const pName = String(prodInp?.value || '').trim();
+        if (!pName) return;
+        const defaults = resolveDefaultProductPrices(pName, {
+          catalog: catalogList,
+          orders: state.orders,
+          orderFinMap: accSnapForm.orderFin || {},
+        });
+        if (!buyTouched && defaults.buyPrice !== null && buyInp) {
+          buyInp.value = String(defaults.buyPrice);
+          buyInp.dispatchEvent(new Event('input', { bubbles: true }));
+          buyTouched = false;
+        }
+        if (!amtTouched && defaults.salePrice !== null && amtInp) {
+          amtInp.value = String(defaults.salePrice);
+          amtInp.dispatchEvent(new Event('input', { bubbles: true }));
+          amtTouched = false;
+        }
+      };
+      prodInp?.addEventListener('change', applyDefaultPrices);
+      prodInp?.addEventListener('blur', applyDefaultPrices);
 
       // رندر اولیه کارت پروفایل و نشان سطح داخل فرم سفارش
       if (matchedProfile) renderLiveProfileForMatch(matchedProfile, matchedProfile.code);

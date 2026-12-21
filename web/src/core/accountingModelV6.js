@@ -62,6 +62,7 @@ export const V6_ARRAY_ENTITY_KEYS = Object.freeze([
   'supplierPurchases',
   'supplierDispatches',
   'supplierCharges',
+  'supplierPostagePayables',
   'discountBatches',
   'reminders',
   'delegations',
@@ -1003,6 +1004,16 @@ export function migrateAccData(raw, { orders = null, omMap = null, defaultSettin
     voidedAt: ch.voidedAt ?? null,
     voidedBy: cleanText(ch.voidedBy || '', 60),
   }));
+  const supplierPostagePayables = ensureEntityList(src.supplierPostagePayables).map((pp) => ({
+    ...pp,
+    supplierId: cleanText(pp.supplierId || '', 80),
+    parcelId: cleanText(pp.parcelId || '', 80),
+    barcode: cleanText(toLatinDigits(String(pp.barcode || '')).replace(/\s+/g, ''), 80),
+    amount: Math.max(0, Math.round(Number(pp.amount || 0))),
+    date: cleanText(pp.date || toJalaliISO(), 20),
+    note: cleanText(pp.note || '', 200),
+    orderId: cleanText(pp.orderId || '', 80),
+  }));
   const discountBatches = ensureEntityList(src.discountBatches);
   const reminders = ensureEntityList(src.reminders);
   const delegations = ensureEntityList(src.delegations).map((d) => ({
@@ -1339,6 +1350,7 @@ export function migrateAccData(raw, { orders = null, omMap = null, defaultSettin
     supplierPurchases,
     supplierDispatches,
     supplierCharges,
+    supplierPostagePayables,
     discountBatches,
     reminders,
     delegations,

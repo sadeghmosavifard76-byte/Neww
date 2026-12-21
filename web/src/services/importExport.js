@@ -159,6 +159,64 @@ export function parseBackupJson(rawText) {
 }
 
 /**
+ * استخراج غیرحدسی هزینه ارسال از متن یک سطر رسید.
+ * فقط در صورت وجود برچسب یا واحد پول صریح («تومان» / «ریال») عدد استخراج می‌شود؛
+ * در غیر این صورت مقدار خالی برگردانده می‌شود و کاربر باید آن را دستی وارد یا ۰ ثبت کند.
+ */
+export function extractPostageFromText(rawLine) {
+  const s = toLatinDigits(String(rawLine || ''))
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/\u200c/g, ' ')
+    .replace(/\b\d{24}\b/g, ' ');
+
+  // ۱) عدد همراه با واحد صریح پول (ریال / تومان) و کلیدواژه هزینه/کرایه/پستی
+  const kwWithUnit = s.match(/(?:کرایه|هزینه\s*ارسال|هزینه\s*پست|مبلغ\s*پست|حق\s*پست|پست(?:ی)?|ارسال)\s*[:\-]?\s*(\d{1,3}(?:[,\u066C،\s]\d{3})+|\d{3,9})\s*(ریال|تومان|rial|toman)/i);
+  if (kwWithUnit) {
+    const rawVal = Number(kwWithUnit[1].replace(/[,\u066C،\s]/g, ''));
+    const unitRaw = kwWithUnit[2].toLowerCase();
+    const isRial = unitRaw === 'ریال' || unitRaw === 'rial';
+    if (Number.isSafeInteger(rawVal) && rawVal >= 0) {
+      return {
+        postageRaw: String(rawVal),
+        postageUnit: isRial ? 'rial' : 'toman',
+        postageCost: isRial ? String(Math.round(rawVal / 10)) : String(rawVal),
+      };
+    }
+  }
+
+  // ۲) کلیدواژه هزینه ارسال همراه با عدد بدون واحد — واحد حدس زده نمی‌شود
+  const kwNoUnit = s.match(/(?:کرایه|هزینه\s*ارسال|هزینه\s*پست|مبلغ\s*پست|حق\s*پست)\s*[:\-]?\s*(\d{1,3}(?:[,\u066C،\s]\d{3})+|\d{3,9})(?!\d)/i);
+  if (kwNoUnit) {
+    const rawVal = Number(kwNoUnit[1].replace(/[,\u066C،\s]/g, ''));
+    if (Number.isSafeInteger(rawVal) && rawVal >= 0) {
+      return {
+        postageRaw: String(rawVal),
+        postageUnit: '',
+        postageCost: '',
+      };
+    }
+  }
+
+  // ۳) فقط واحد صریح پول بدون کلیدواژه (در سطرهای ساخت‌یافته با |)
+  const unitOnly = s.match(/(?:^|[|،,;])\s*(\d{1,3}(?:[,\u066C،\s]\d{3})+|\d{3,9})\s*(ریال|تومان|rial|toman)\s*(?:$|[|،,;])/i);
+  if (unitOnly) {
+    const rawVal = Number(unitOnly[1].replace(/[,\u066C،\s]/g, ''));
+    const unitRaw = unitOnly[2].toLowerCase();
+    const isRial = unitRaw === 'ریال' || unitRaw === 'rial';
+    if (Number.isSafeInteger(rawVal) && rawVal >= 0) {
+      return {
+        postageRaw: String(rawVal),
+        postageUnit: isRial ? 'rial' : 'toman',
+        postageCost: isRial ? String(Math.round(rawVal / 10)) : String(rawVal),
+      };
+    }
+  }
+
+  return { postageRaw: '', postageUnit: '', postageCost: '' };
+}
+
+/**
  * استخراج هوشمند ردیف‌های رسید پست (از متن کپی‌شده رسید یا فایل CSV/TXT)
  * هر خط شامل کد رهگیری ۲۴ رقمی و نام/شهر را تشخیص داده و با سفارش‌های ارسال‌نشده تطبیق می‌دهد.
  */
@@ -178,7 +236,8 @@ export function parsePostalReceiptText(rawText, orders = []) {
     seenBarcodes.add(barcode);
 
     const cols = line.split('|').map((x) => x.trim());
-    const structured = cols.length === 3 && toLatinDigits(cols[2]) === barcode;
+    const structured = cols.length >= 3 && toLatinDigits(cols[2]) === barcode;
+    const postageInfo = extractPostageFromText(structured && cols.length >= 4 ? cols.slice(3).join(' | ') : line);
     const lineWithoutBarcode = line.replace(/[0-9\u06F0-\u06F9\u0660-\u0669]{24}/, '');
     const rest = cleanText(lineWithoutBarcode.replace(/[|,;\t]+/g, ' ').replace(/^\s*\d{1,4}[.)\-]?\s+/, ''), 120);
     const tokens = rest.split(' ').filter(Boolean);
@@ -227,6 +286,9 @@ export function parsePostalReceiptText(rawText, orders = []) {
       matchedOrderId: bestScore >= 35 ? bestOrder?.id || '' : '',
       confidence: bestScore,
       approved: quality.status === 'مطمئن' && bestScore >= 60,
+      postageRaw: postageInfo.postageRaw,
+      postageUnit: postageInfo.postageUnit,
+      postageCost: postageInfo.postageCost,
     });
   }
 

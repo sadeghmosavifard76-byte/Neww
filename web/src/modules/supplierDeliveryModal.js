@@ -842,6 +842,7 @@ export function openSupplierStatementModal({
                    <div class="kpi-card info-bar">
                      <span class="kpi-label">تحویل‌گرفته / بارکددار</span>
                      <strong class="kpi-value toman-amt">${esc(fmtToman(st.totalDelivered, masked))}</strong>
+                     ${st.totalPostagePayable > 0 ? `<span class="kpi-sub">هزینه ارسال (${faNumber(st.postageParcelsCount || 0)} مرسوله): ${esc(fmtToman(st.totalPostagePayable, masked))}</span>` : ''}
                      ${st.totalReturnedAfterDelivery > 0 ? `<span class="kpi-sub">مرجوعی بعد تحویل: ${esc(fmtToman(st.totalReturnedAfterDelivery, masked))}</span>` : ''}
                    </div>
                    <div class="kpi-card ok-bar">
@@ -882,6 +883,32 @@ export function openSupplierStatementModal({
                 : '<div class="empty-state">رسید تحویلی برای این تأمین‌کننده ثبت نشده است.</div>'
             }
           </div>
+          ${
+            canSeePrices
+              ? `<div class="stack gap-xs">
+                   <strong class="small">📮 هزینه ارسال پستی مرسوله‌ها (${faNumber((st.postageEntries || []).length)} مرسوله · جمع: ${esc(fmtToman(st.totalPostagePayable || 0, masked))})</strong>
+                   ${
+                     (st.postageEntries || []).length
+                       ? st.postageEntries
+                           .map((pp) => {
+                             const pLbl = pp.settlementStatus === 'paid' ? 'تسویه‌شده' : pp.settlementStatus === 'partial' ? 'تسویه جزئی' : 'تسویه‌نشده';
+                             return `<div class="panel small toolbar justify-between">
+                               <div>
+                                 <strong>${esc(pp.date)}</strong> · <span class="mono ltr">${esc(pp.barcode)}</span> (${esc(pLbl)})
+                                 ${pp.note ? `<div class="muted">${esc(pp.note)}</div>` : ''}
+                               </div>
+                               <div class="toman-amt">
+                                 <strong>${esc(fmtToman(pp.amount, masked))}</strong>
+                                 <div class="small muted">مانده: ${esc(fmtToman(pp.remainingAmount, masked))}</div>
+                               </div>
+                             </div>`;
+                           })
+                           .join('')
+                       : '<div class="small muted">بدهی هزینه ارسال پستی برای این تأمین‌کننده ثبت نشده است.</div>'
+                   }
+                 </div>`
+              : ''
+          }
           ${
             canSeePrices
               ? `<div class="stack gap-xs">
@@ -1032,6 +1059,7 @@ export function openSupplierStatementModal({
             rows.push(
               { text: `تعهد کلی (سفارش‌ها): ${fmtToman(st.totalOrdered, masked)}` },
               { text: `تحویل‌گرفته / بارکددار: ${fmtToman(st.totalDelivered, masked)}` },
+              { text: `هزینه ارسال پستی (${faNumber(st.postageParcelsCount || 0)} مرسوله): ${fmtToman(st.totalPostagePayable || 0, masked)}` },
               { text: `مرجوعی پس از تحویل: ${fmtToman(st.totalReturnedAfterDelivery, masked)}` },
               { text: `در انتظار تحویل: ${fmtToman(st.pendingDelivery, masked)}` },
               { text: `جمع پرداختی: ${fmtToman(st.totalPaid, masked)}` },
@@ -1048,6 +1076,15 @@ export function openSupplierStatementModal({
                 ? `${d.deliveredAt} · ${SupplierDelivery.DELIVERY_MODE_LABELS[d.mode] || d.mode} (${dLbl}) · مبلغ ${fmtToman(d.payableTotal, masked)} · مانده ${fmtToman(d.remainingAmount, masked)}`
                 : `${d.deliveredAt} · ${SupplierDelivery.DELIVERY_MODE_LABELS[d.mode] || d.mode} (${faNumber(d.linesCount)} خط)`,
             });
+          }
+          if (canSeePrices && Array.isArray(st.postageEntries) && st.postageEntries.length) {
+            rows.push({ text: `هزینه ارسال پستی مرسوله‌ها (${faNumber(st.postageEntries.length)})`, heading: true, divider: true });
+            for (const pp of st.postageEntries) {
+              const pLbl = pp.settlementStatus === 'paid' ? 'تسویه‌شده' : pp.settlementStatus === 'partial' ? 'تسویه جزئی' : 'تسویه‌نشده';
+              rows.push({
+                text: `${pp.date} · بارکد ${pp.barcode} (${pLbl}) · مبلغ ${fmtToman(pp.amount, masked)} · مانده ${fmtToman(pp.remainingAmount, masked)}`,
+              });
+            }
           }
           if (canSeePrices && Array.isArray(st.charges) && st.charges.length) {
             rows.push({ text: `کسرها و جریمه‌های تأمین‌کننده (${faNumber(st.charges.length)})`, heading: true, divider: true });

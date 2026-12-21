@@ -240,7 +240,24 @@ async function readPostReceiptPdf(buffer) {
       for (const x of r.rows) {
         if (!x.barcode) continue;
         lines.push(`${x.name || x.phone || ''} | ${x.city} | ${x.barcode}`);
-        if (x.cust || x.phone) extras[x.barcode] = { cust: x.cust || '', phone: x.phone || '' };
+        if (x.cust || x.phone || x.postageRaw) {
+          extras[x.barcode] = {
+            cust: x.cust || '',
+            phone: x.phone || '',
+            ...(x.postageRaw
+              ? {
+                  postageRaw: x.postageRaw,
+                  postageUnit: x.postageUnit || '',
+                  postageCost:
+                    x.postageUnit === 'rial'
+                      ? String(Math.round(Number(x.postageRaw) / 10))
+                      : x.postageUnit === 'toman'
+                        ? String(Number(x.postageRaw))
+                        : '',
+                }
+              : {}),
+          };
+        }
       }
       const boxes = new Map(r.rows.filter((x) => x.barcode && x.box).map((x) => [x.barcode, { page: x.page, box: x.box, x0: x.nameX0 }]));
       const snapCache = new Map();

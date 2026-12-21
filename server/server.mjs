@@ -45,6 +45,7 @@ import {
   canRole,
   deriveCustomRules,
   normalizeRoleName,
+  getMaskOptionsForRole,
   sanitizeLinkOrderForRole,
   filterPublicSnapshotForRole,
   filterPrivateSnapshotForRole,
@@ -924,6 +925,7 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
       'supplierPurchases',
       'supplierDispatches',
       'supplierCharges',
+      'supplierPostagePayables',
       'discountBatches',
       'reminders',
       'delegations',
@@ -1457,7 +1459,7 @@ function setCommonHeaders(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), payment=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Resource-Policy', isAllowedCrossOrigin ? 'cross-origin' : 'same-origin');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
@@ -2846,6 +2848,7 @@ async function handleApi(req, res, pathname) {
       const { record, filePath } = found;
       const disp = record.kind === 'image' || record.kind === 'audio' ? 'inline' : 'attachment';
       const safeEncodedName = encodeURIComponent(record.fileName || 'file');
+      const maskOpts = getMaskOptionsForRole(user);
       res.writeHead(200, {
         'Content-Type': record.mime,
         'Content-Length': record.size,
@@ -2853,6 +2856,9 @@ async function handleApi(req, res, pathname) {
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'none'",
         'Cache-Control': 'private, no-store',
+        ...(maskOpts.maskPhone || maskOpts.maskAddress
+          ? { 'X-Privacy-Warning': 'contains-customer-details-check-required' }
+          : {}),
       });
       fs.createReadStream(filePath).pipe(res);
       return;
@@ -3037,7 +3043,8 @@ async function handleApi(req, res, pathname) {
     }
     const db = readDb();
     const rawLinks = Array.isArray(db.publicPart?.linkOrders) ? db.publicPart.linkOrders : [];
-    const safeLinks = normalizeRoleName(user) === 'viewer'
+    const maskOpts = getMaskOptionsForRole(user);
+    const safeLinks = maskOpts.maskPhone || maskOpts.maskAddress
       ? rawLinks.map((item) => sanitizeLinkOrderForRole(item, user))
       : rawLinks;
     return sendJson(req, res, 200, {

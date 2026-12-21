@@ -398,9 +398,10 @@ export function openSupplierSettlementModal({
         `;
 
         const delivs = s.unpaidDeliveries || [];
+        const postages = s.unpaidPostageEntries || [];
         const ordUnpaid = s.unpaidOrders || [];
-        if (delivs.length) {
-          listEl.innerHTML = delivs
+        if (delivs.length || postages.length) {
+          const delivHtml = delivs
             .map(
               (d) => `<label class="item-check-row toolbar justify-between">
                 <span>
@@ -411,6 +412,18 @@ export function openSupplierSettlementModal({
               </label>`
             )
             .join('');
+          const postageHtml = postages
+            .map(
+              (pp) => `<label class="item-check-row toolbar justify-between">
+                <span>
+                  <input type="checkbox" class="sv6-postage-chk" value="${esc(pp.id)}" data-rem="${esc(pp.remainingAmount)}" />
+                  📮 هزینه ارسال پستی ${esc(pp.date)} · <span class="mono ltr">${esc(pp.barcode)}</span> (${pp.settlementStatus === 'partial' ? 'تسویه جزئی' : 'تسویه‌نشده'})
+                </span>
+                <strong class="toman-amt">${esc(fmtToman(pp.remainingAmount, masked))}</strong>
+              </label>`
+            )
+            .join('');
+          listEl.innerHTML = delivHtml + postageHtml;
           if (preselectedDeliveryId && amtEl && !amtEl.value) {
             const matchDeliv = delivs.find((d) => d.id === preselectedDeliveryId);
             if (matchDeliv && matchDeliv.remainingAmount > 0) {
@@ -433,7 +446,7 @@ export function openSupplierSettlementModal({
             })
             .join('');
         } else {
-          listEl.innerHTML = '<div class="small muted">رسید تحویل یا خط تحویل‌شده‌ی تسویه‌نشده‌ای برای این تأمین‌کننده وجود ندارد (می‌توانید علی‌الحساب ثبت کنید).</div>';
+          listEl.innerHTML = '<div class="small muted">رسید تحویل یا هزینه ارسال تسویه‌نشده‌ای برای این تأمین‌کننده وجود ندارد (می‌توانید علی‌الحساب ثبت کنید).</div>';
         }
       };
 
@@ -449,16 +462,20 @@ export function openSupplierSettlementModal({
           return;
         }
         amtEl.value = String(amt);
-        if ((s?.unpaidDeliveries || []).length) {
-          const fifo = SupplierDelivery.allocateSupplierPaymentFIFO(amt, s.unpaidDeliveries);
-          const pickedIds = new Set(fifo.allocations.map((a) => a.deliveryId));
+        if ((s?.unpaidDeliveries || []).length || (s?.unpaidPostageEntries || []).length) {
+          const fifo = SupplierDelivery.allocateSupplierPaymentFIFO(amt, s.unpaidDeliveries || [], s.unpaidPostageEntries || []);
+          const pickedDelivIds = new Set(fifo.allocations.filter((a) => a.deliveryId).map((a) => a.deliveryId));
+          const pickedPostIds = new Set(fifo.allocations.filter((a) => a.postagePayableId).map((a) => a.postagePayableId));
           body.querySelectorAll('.sv6-deliv-chk').forEach((chk) => {
-            chk.checked = pickedIds.has(chk.value);
+            chk.checked = pickedDelivIds.has(chk.value);
+          });
+          body.querySelectorAll('.sv6-postage-chk').forEach((chk) => {
+            chk.checked = pickedPostIds.has(chk.value);
           });
           showToast(
             fifo.allocations.length
-              ? `${faNumber(fifo.allocations.length)} رسید تحویل به‌صورت FIFO انتخاب شد.`
-              : 'رسید تحویل بازی برای تخصیص FIFO وجود نداشت.',
+              ? `${faNumber(fifo.allocations.length)} ردیف (تحویل / هزینه ارسال) به‌صورت FIFO انتخاب شد.`
+              : 'ردیف بازی برای تخصیص FIFO وجود نداشت.',
             'ok'
           );
         } else if ((s?.unpaidOrders || []).length) {
@@ -474,7 +491,7 @@ export function openSupplierSettlementModal({
             'ok'
           );
         } else {
-          showToast('رسید تحویل یا سفارش بازی برای تخصیص FIFO وجود نداشت.', 'warn');
+          showToast('ردیف بازی برای تخصیص FIFO وجود نداشت.', 'warn');
         }
       });
 
@@ -506,10 +523,11 @@ export function openSupplierSettlementModal({
         }
         const s = getCurrentSup();
         const checkedDelivs = Array.from(body.querySelectorAll('.sv6-deliv-chk:checked'));
+        const checkedPostages = Array.from(body.querySelectorAll('.sv6-postage-chk:checked'));
         const checkedOrds = Array.from(body.querySelectorAll('.sv6-ord-chk:checked'));
 
         let allocations = [];
-        if (checkedDelivs.length) {
+        if (checkedDelivs.length || checkedPostages.length) {
           let rem = parsed.value;
           for (const c of checkedDelivs) {
             if (rem <= 0) break;
@@ -517,6 +535,15 @@ export function openSupplierSettlementModal({
             const take = Math.min(rem, openAmt);
             if (take > 0) {
               allocations.push({ deliveryId: c.value, amount: take });
+              rem -= take;
+            }
+          }
+          for (const c of checkedPostages) {
+            if (rem <= 0) break;
+            const openAmt = Number(c.dataset.rem) || 0;
+            const take = Math.min(rem, openAmt);
+            if (take > 0) {
+              allocations.push({ postagePayableId: c.value, amount: take });
               rem -= take;
             }
           }
@@ -535,8 +562,8 @@ export function openSupplierSettlementModal({
               rem -= take;
             }
           }
-        } else if ((s?.unpaidDeliveries || []).length) {
-          allocations = SupplierDelivery.allocateSupplierPaymentFIFO(parsed.value, s.unpaidDeliveries).allocations;
+        } else if ((s?.unpaidDeliveries || []).length || (s?.unpaidPostageEntries || []).length) {
+          allocations = SupplierDelivery.allocateSupplierPaymentFIFO(parsed.value, s.unpaidDeliveries || [], s.unpaidPostageEntries || []).allocations;
         } else if ((s?.unpaidOrders || []).length) {
           allocations = SupplierDelivery.allocateSupplierOrdersFIFO(parsed.value, s.unpaidOrders).allocations;
         }

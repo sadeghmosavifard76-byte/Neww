@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -9,9 +10,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -505,6 +508,9 @@ fun EmperorWebView(
 ) {
     val context = LocalContext.current
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pendingPermissionRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingFileChooserParams by remember { mutableStateOf<WebChromeClient.FileChooserParams?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var bridgeRef by remember { mutableStateOf<EmperorJsBridge?>(null) }
     var lastLoadedUrl by remember { mutableStateOf("") }
@@ -515,6 +521,136 @@ fun EmperorWebView(
     ) { uris ->
         pendingFileCallback?.onReceiveValue(uris.toTypedArray())
         pendingFileCallback = null
+    }
+
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val callback = pendingFileCallback
+        pendingFileCallback = null
+        val camUri = pendingCameraUri
+        pendingCameraUri = null
+        if (callback == null) return@rememberLauncherForActivityResult
+        if (result.resultCode != Activity.RESULT_OK) {
+            callback.onReceiveValue(emptyArray())
+            return@rememberLauncherForActivityResult
+        }
+        val data = result.data
+        val uris = mutableListOf<Uri>()
+        val clip = data?.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        } else if (data?.data != null) {
+            uris.add(data.data!!)
+        } else if (camUri != null) {
+            uris.add(camUri)
+        }
+        callback.onReceiveValue(uris.toTypedArray())
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { ok ->
+        val callback = pendingFileCallback
+        pendingFileCallback = null
+        val camUri = pendingCameraUri
+        pendingCameraUri = null
+        if (callback != null) {
+            callback.onReceiveValue(if (ok && camUri != null) arrayOf(camUri) else emptyArray())
+        }
+    }
+
+    fun launchChooserForParams(fileChooserParams: WebChromeClient.FileChooserParams?, allowCamera: Boolean) {
+        val rawTypes = fileChooserParams?.acceptTypes
+            ?.filter { it.isNotBlank() && it.contains("/") }
+            ?: emptyList()
+        val wantsImage = rawTypes.isEmpty() || rawTypes.any { it.startsWith("image/") }
+        val mimeTypes = rawTypes.toTypedArray().takeIf { it.isNotEmpty() } ?: arrayOf("*/*")
+        val cameraCaptureRequested = fileChooserParams?.isCaptureEnabled == true && wantsImage
+
+        var cameraIntent: Intent? = null
+        var createdUri: Uri? = null
+        if (allowCamera && wantsImage && ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            try {
+                val imgFile = File.createTempFile("emperor_cam_", ".jpg", context.cacheDir)
+                createdUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", imgFile)
+                cameraIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                    putExtra(MediaStore.EXTRA_OUTPUT, createdUri)
+                    addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } catch (_: Exception) {
+                cameraIntent = null
+                createdUri = null
+            }
+        }
+
+        if (cameraCaptureRequested && createdUri != null) {
+            pendingCameraUri = createdUri
+            try {
+                cameraLauncher.launch(createdUri)
+                return
+            } catch (_: Exception) {
+                pendingCameraUri = null
+            }
+        }
+
+        try {
+            if (cameraIntent != null && createdUri != null) {
+                pendingCameraUri = createdUri
+                val galleryIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
+                    if (mimeTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                val chooser = Intent.createChooser(galleryIntent, "انتخاب عکس یا فایل").apply {
+                    putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(cameraIntent))
+                }
+                fileChooserLauncher.launch(chooser)
+            } else {
+                filePickerLauncher.launch(mimeTypes)
+            }
+        } catch (_: Exception) {
+            pendingCameraUri = null
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = null
+            Toast.makeText(context, "باز کردن دوربین یا گالری ناموفق بود.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val runtimePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val req = pendingPermissionRequest
+        pendingPermissionRequest = null
+        if (req != null) {
+            val grantedResources = req.resources.filter { res ->
+                when (res) {
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                        results[Manifest.permission.RECORD_AUDIO] == true ||
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                        results[Manifest.permission.CAMERA] == true ||
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    else -> false
+                }
+            }.toTypedArray()
+            if (grantedResources.isNotEmpty()) {
+                req.grant(grantedResources)
+            } else {
+                req.deny()
+                Toast.makeText(context, "مجوز میکروفون یا دوربین داده نشد.", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val params = pendingFileChooserParams
+        pendingFileChooserParams = null
+        if (params != null && pendingFileCallback != null) {
+            val camOk = results[Manifest.permission.CAMERA] == true ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            launchChooserForParams(params, allowCamera = camOk)
+        }
     }
 
     val assetLoader = remember(context) {
@@ -687,6 +823,53 @@ fun EmperorWebView(
                         onProgressChanged(newProgress)
                     }
 
+                    override fun onPermissionRequest(request: PermissionRequest?) {
+                        if (request == null) return
+                        val originHost = try {
+                            request.origin?.host?.lowercase().orEmpty()
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        val allowedHost = bridgeRef?.trustedHost.orEmpty()
+                        val isTrustedOrigin = (allowedHost.isNotBlank() && originHost == allowedHost) ||
+                            originHost == "appassets.androidplatform.net"
+                        if (!isTrustedOrigin) {
+                            request.deny()
+                            return
+                        }
+                        val neededPerms = mutableListOf<String>()
+                        val immediateResources = mutableListOf<String>()
+                        for (res in request.resources) {
+                            when (res) {
+                                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                        immediateResources.add(res)
+                                    } else {
+                                        neededPerms.add(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                        immediateResources.add(res)
+                                    } else {
+                                        neededPerms.add(Manifest.permission.CAMERA)
+                                    }
+                                }
+                            }
+                        }
+                        if (neededPerms.isEmpty()) {
+                            if (immediateResources.isNotEmpty()) {
+                                request.grant(immediateResources.toTypedArray())
+                            } else {
+                                request.deny()
+                            }
+                        } else {
+                            pendingPermissionRequest?.deny()
+                            pendingPermissionRequest = request
+                            runtimePermissionLauncher.launch(neededPerms.toTypedArray())
+                        }
+                    }
+
                     override fun onShowFileChooser(
                         webView: WebView?,
                         filePathCallback: ValueCallback<Array<Uri>>?,
@@ -694,18 +877,15 @@ fun EmperorWebView(
                     ): Boolean {
                         pendingFileCallback?.onReceiveValue(null)
                         pendingFileCallback = filePathCallback
-                        val mimeTypes = fileChooserParams?.acceptTypes
-                            ?.filter { it.isNotBlank() && it.contains("/") }
-                            ?.toTypedArray()
-                            ?.takeIf { it.isNotEmpty() }
-                            ?: arrayOf("*/*")
-                        return try {
-                            filePickerLauncher.launch(mimeTypes)
-                            true
-                        } catch (_: Exception) {
-                            pendingFileCallback = null
-                            false
+                        val wantsCamera = fileChooserParams?.isCaptureEnabled == true
+                        val hasCamPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                        if (wantsCamera && !hasCamPerm) {
+                            pendingFileChooserParams = fileChooserParams
+                            runtimePermissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                            return true
                         }
+                        launchChooserForParams(fileChooserParams, allowCamera = hasCamPerm)
+                        return true
                     }
                 }
 

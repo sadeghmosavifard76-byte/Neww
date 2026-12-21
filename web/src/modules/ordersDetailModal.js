@@ -98,7 +98,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
   const canSms = can(role, 'o.sms') || can(role, 'orders.message');
   const canAcc = can(role, 'accounting.view');
   const canCustomerProfile = can(role, 'customers.view');
-  const canPrintQr = can(role, 'o.print') || can(role, 'w.pack');
+  const canPrintQr = can(role, 'o.print') && String(o.address || '').trim() !== '***';
   const canViewSupDocs = can(role, 'acc.supplier') || can(role, 'w.pack') || can(role, 'packing.update');
 
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
@@ -284,7 +284,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                 <div class="toolbar">
                   <button type="button" class="btn btn-sm btn-primary" data-cp="${esc(barcodeVal)}" data-cp-lbl="بارکد">📋 کپی کد رهگیری</button>
                   ${renderTrackingButtonHtml(orderCarrierId, barcodeVal, customCarriers)}
-                  ${canSms ? '<button type="button" class="btn btn-sm btn-gold" id="od-send-barcode">💬 ارسال بارکد</button>' : ''}
+                  ${canSms && String(o.displayPhone || o.phone || '').trim() !== '***' ? '<button type="button" class="btn btn-sm btn-gold" id="od-send-barcode">💬 ارسال بارکد</button>' : ''}
                   ${canClearBarcode ? '<button type="button" class="btn btn-sm btn-danger" id="od-clear-barcode">حذف بارکد</button>' : ''}
                 </div>
               </div>`;
@@ -294,6 +294,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           const rawPhone = String(o.displayPhone || o.phone || '').trim();
           const phoneMasked = rawPhone === '***';
           const addrMasked = String(o.address || '').trim() === '***';
+          const postalMasked = String(o.postal_code || '').trim() === '***' || addrMasked;
           return `
         <div class="order-meta">
           ${phoneMasked ? '' : `<span><strong>موبایل:</strong> <span class="ltr mono">${esc(rawPhone || '—')}</span></span>`}
@@ -301,7 +302,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           <span><strong>محصول:</strong> ${esc(o.product)}</span>
           <span><strong>رنگ / سایز:</strong> ${esc(o.color || '—')} / ${esc(o.size || '—')}</span>
           <span><strong>تأمین‌کننده:</strong> ${esc(o.sups.join(' + ') || o.supplier)}</span>
-          <span><strong>کدپستی:</strong> <span class="ltr mono">${esc(o.postal_code || 'ثبت نشده')}</span></span>
+          ${postalMasked ? '' : `<span><strong>کدپستی:</strong> <span class="ltr mono">${esc(o.postal_code || 'ثبت نشده')}</span></span>`}
         </div>
 
         ${
@@ -365,10 +366,10 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             : ''
         }
 
-        <div class="toolbar">
-          ${String(o.displayPhone || o.phone || '').trim() === '***' ? '' : contactActionsHtml({ phone: o.displayPhone || o.phone, name: o.customerName, canMessage: canSms, address: String(o.address || '').trim() === '***' ? '' : o.address, primaryCall: true })}
+        ${String(o.displayPhone || o.phone || '').trim() === '***' ? '' : `<div class="toolbar">
+          ${contactActionsHtml({ phone: o.displayPhone || o.phone, name: o.customerName, canMessage: canSms, address: String(o.address || '').trim() === '***' ? '' : o.address, primaryCall: true })}
           ${canSms ? '<button type="button" class="btn btn-sm" id="od-msg-center">💬 پیام با قالب</button>' : ''}
-        </div>
+        </div>`}
 
         <!-- بخش‌های فرعی تاشو (به‌طور پیش‌فرض بسته) -->
         <details class="panel pad-sm stack od-acc">
@@ -965,7 +966,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           photosArea.innerHTML = '<p class="muted small">هنوز عکسی برای این سفارش ثبت نشده است (فشرده‌سازی خودکار ۱۲۸۰px روی دستگاه).</p>';
           return;
         }
-        photosArea.innerHTML = `<div class="photo-grid">
+        const hasPrivacyMask = String(o.displayPhone || o.phone || '').trim() === '***' || String(o.address || '').trim() === '***';
+        photosArea.innerHTML = `${hasPrivacyMask ? '<div class="small warn-text mb-1">⚠️ ممکن است تصویر رسید/پیوست حاوی شماره تماس یا آدرس مشتری باشد.</div>' : ''}<div class="photo-grid">
           ${photos
             .map((p) => {
               const safeSrc = safeImageDataUrl(p.dataUrl);

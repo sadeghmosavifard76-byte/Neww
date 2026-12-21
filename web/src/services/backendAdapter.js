@@ -455,6 +455,16 @@ export class DockerRestAdapter {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
+    if (data?.pending && data?.requestId && data?.secret) {
+      return {
+        ok: false,
+        pending: true,
+        requestId: data.requestId,
+        secret: data.secret,
+        expiresInSec: Number(data.expiresInSec || 600),
+        message: data.message || '',
+      };
+    }
     sessionStore.set({
       accessToken: data.accessToken,
       user: data.user,

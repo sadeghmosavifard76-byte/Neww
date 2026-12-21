@@ -7,8 +7,8 @@ import { cleanText } from '../core/security.js';
 import { toJalaliISO, toLatinDigits } from '../core/jalali.js';
 import { Money } from '../core/accountingEngine.js';
 import {
+  buildCatalogIndex,
   normalizeJalaliDate,
-  normalizeProductText,
   resolveCatalogCostAtDate,
   resolveCatalogPriceAtDate,
   parseProduct,
@@ -164,45 +164,222 @@ function normPhone(raw) {
 
 let cachedAuditKey = '';
 let cachedAuditResult = null;
+let cachedAuditRefs = null;
+let auditWorker = null;
+let auditWorkerIdleTimer = null;
+let auditWorkerSeq = 1;
+const auditWorkerPending = new Map();
 
 export function clearAccountingAuditCache() {
   cachedAuditKey = '';
   cachedAuditResult = null;
+  cachedAuditRefs = null;
 }
 
 function isRuleEnabled(settings, ruleId) {
   return settings.enabledRules[ruleId] !== false;
 }
 
-/**
- * اجرای ۱۲ قانون مستقل کنترل و نظارت حسابداری با کش تنبل
- */
-export function runAccountingAudit({
-  orders = [],
-  accData = {},
-  omMap = {},
+const EMPTY_OBJ = Object.freeze({});
+const EMPTY_ARR = Object.freeze([]);
+
+function normalizeObjRef(v) {
+  if (!v || typeof v !== 'object') return EMPTY_OBJ;
+  for (const k in v) {
+    if (Object.prototype.hasOwnProperty.call(v, k)) return v;
+  }
+  return EMPTY_OBJ;
+}
+
+function buildCacheSignature({ orders, catalog, orderFin, omMap, today, rev, catalogVersion, settings }) {
+  const ordersArr = Array.isArray(orders) ? orders : EMPTY_ARR;
+  const catArr = Array.isArray(catalog) ? catalog : EMPTY_ARR;
+  const finObj = normalizeObjRef(orderFin);
+  const omObj = normalizeObjRef(omMap);
+  const finLen = finObj === EMPTY_OBJ ? 0 : Object.keys(finObj).length;
+  return {
+    key: JSON.stringify({
+      today,
+      rev,
+      catalogVersion,
+      ordersLen: ordersArr.length,
+      catLen: catArr.length,
+      finLen,
+      settings,
+    }),
+    refs: {
+      orders: ordersArr,
+      catalog: catArr,
+      orderFin: finObj,
+      omMap: omObj,
+    },
+  };
+}
+
+function isCacheHit(sig) {
+  if (!cachedAuditResult || !cachedAuditRefs || cachedAuditKey !== sig.key) return false;
+  return (
+    cachedAuditRefs.orders === sig.refs.orders
+    && cachedAuditRefs.catalog === sig.refs.catalog
+    && cachedAuditRefs.orderFin === sig.refs.orderFin
+    && cachedAuditRefs.omMap === sig.refs.omMap
+  );
+}
+
+function setAuditCache(sig, result) {
+  cachedAuditKey = sig.key;
+  cachedAuditRefs = sig.refs;
+  cachedAuditResult = result;
+}
+
+/** بازگرداندن نتیجه کش‌شده بدون اجرای مجدد ۱۲ قانون (در صورت نبودن، null) */
+export function getCachedAccountingAudit({
+  orders = EMPTY_ARR,
+  accData = EMPTY_OBJ,
+  omMap = EMPTY_OBJ,
   todayIso = '',
   rev = 0,
   catalogVersion = 0,
 } = {}) {
   const today = normalizeJalaliDate(todayIso) || normalizeJalaliDate(toJalaliISO()) || toJalaliISO();
-  const todayDays = jalaliApproxDays(today);
   const settings = normalizeAuditSettings(accData?.auditSettings);
-  const t = settings.thresholds;
-  const catalog = Array.isArray(accData?.productCatalog) ? accData.productCatalog : [];
-  const orderFin = accData?.orderFin && typeof accData.orderFin === 'object' ? accData.orderFin : {};
+  const catalog = Array.isArray(accData?.productCatalog) ? accData.productCatalog : EMPTY_ARR;
+  const orderFin = accData?.orderFin && typeof accData.orderFin === 'object' ? accData.orderFin : EMPTY_OBJ;
+  const sig = buildCacheSignature({ orders, catalog, orderFin, omMap, today, rev, catalogVersion, settings });
+  return isCacheHit(sig) ? cachedAuditResult : null;
+}
 
-  const cacheKey = JSON.stringify({
-    today,
-    rev,
-    catalogVersion,
-    ordersLen: Array.isArray(orders) ? orders.length : 0,
-    catLen: catalog.length,
-    settings,
-  });
-  if (cachedAuditKey === cacheKey && cachedAuditResult) {
-    return cachedAuditResult;
+/** بازمحاسبه سریع وضعیت بررسی‌شده‌ها و شمارنده‌ها روی گزارش موجود بدون اجرای مجدد موتور */
+export function syncReportDismissState(report, rawAuditSettings) {
+  if (!report || !Array.isArray(report.findings)) return report;
+  const settings = normalizeAuditSettings(rawAuditSettings ?? report.settings);
+  const activeFindings = [];
+  const dismissedFindings = [];
+  const bySeverity = { critical: 0, high: 0, medium: 0, low: 0 };
+  const byRule = {};
+  for (let i = 0; i < AUDIT_RULES.length; i += 1) byRule[AUDIT_RULES[i].id] = 0;
+
+  for (let i = 0; i < report.findings.length; i += 1) {
+    const f = report.findings[i];
+    const dis = settings.dismissed[f.id] || null;
+    const isDismissed = Boolean(dis && dis.fingerprint === f.fingerprint);
+    const reappearedAfterChange = Boolean(dis && dis.fingerprint !== f.fingerprint);
+    f.isDismissed = isDismissed;
+    f.reappearedAfterChange = reappearedAfterChange;
+    f.dismissedBy = dis?.by || '';
+    f.dismissedAt = dis?.at || 0;
+    f.dismissedNote = dis?.note || '';
+    if (isDismissed) {
+      dismissedFindings.push(f);
+    } else {
+      activeFindings.push(f);
+      bySeverity[f.severity] = (bySeverity[f.severity] || 0) + 1;
+      byRule[f.ruleId] = (byRule[f.ruleId] || 0) + 1;
+    }
   }
+
+  report.activeFindings = activeFindings;
+  report.dismissedFindings = dismissedFindings;
+  report.bySeverity = bySeverity;
+  report.byRule = byRule;
+  report.totalActive = activeFindings.length;
+  report.totalDismissed = dismissedFindings.length;
+  report.settings = settings;
+  return report;
+}
+
+function prepareAuditInputs({ orders, accData, omMap, todayIso, rev, catalogVersion }) {
+  const today = normalizeJalaliDate(todayIso) || normalizeJalaliDate(toJalaliISO()) || toJalaliISO();
+  const settings = normalizeAuditSettings(accData?.auditSettings);
+  const catalog = Array.isArray(accData?.productCatalog) ? accData.productCatalog : EMPTY_ARR;
+  const orderFin = accData?.orderFin && typeof accData.orderFin === 'object' ? accData.orderFin : EMPTY_OBJ;
+  const normOmMap = normalizeObjRef(omMap);
+  const sig = buildCacheSignature({ orders, catalog, orderFin, omMap: normOmMap, today, rev, catalogVersion, settings });
+  return {
+    today,
+    settings,
+    orders: Array.isArray(orders) ? orders : EMPTY_ARR,
+    catalog,
+    orderFin,
+    omMap: normOmMap,
+    sig,
+  };
+}
+
+function createAuditContext(prepared) {
+  const { today, settings, orders, catalog, orderFin, omMap, sig } = prepared;
+  const todayDays = jalaliApproxDays(today);
+  const t = settings.thresholds;
+
+  const catalogIndex = buildCatalogIndex(catalog);
+  const parseMemo = new Map();
+  const catItemMemo = new Map();
+  const normDateMemo = new Map();
+  const approxDaysMemo = new Map();
+  const catCostMemo = new Map();
+
+  const getNormDate = (raw) => {
+    const k = raw || '';
+    let v = normDateMemo.get(k);
+    if (v === undefined) {
+      v = normalizeJalaliDate(k) || '';
+      normDateMemo.set(k, v);
+    }
+    return v;
+  };
+  const getApproxDays = (normDate) => {
+    if (!normDate) return null;
+    let v = approxDaysMemo.get(normDate);
+    if (v === undefined) {
+      v = jalaliApproxDays(normDate);
+      approxDaysMemo.set(normDate, v);
+    }
+    return v;
+  };
+  const getParsedAndCatalogItem = (rawProduct) => {
+    if (!rawProduct) return { parsedProd: null, catItem: null };
+    let parsedProd = parseMemo.get(rawProduct);
+    if (parsedProd === undefined) {
+      parsedProd = parseProduct(rawProduct, { catalog, catalogIndex });
+      parseMemo.set(rawProduct, parsedProd);
+    }
+    const catKey = parsedProd ? (parsedProd.key || parsedProd.displayName || '') : '';
+    let catItem = null;
+    if (parsedProd) {
+      const lookupKey = `${catKey}\u0001${parsedProd.displayName || ''}\u0001${parsedProd.modelName || ''}\u0001${parsedProd.code || ''}`;
+      if (catItemMemo.has(lookupKey)) {
+        catItem = catItemMemo.get(lookupKey);
+      } else {
+        catItem = resolveCatalogItem(parsedProd, catalog, catalogIndex);
+        catItemMemo.set(lookupKey, catItem);
+      }
+    }
+    return { parsedProd, catItem };
+  };
+  const getCatCost = (catItem, dateStr) => {
+    if (!catItem) return null;
+    const itemId = catItem.id || catItem.key || catItem.name || '';
+    const ck = `${itemId}\u0001${dateStr}`;
+    if (itemId && catCostMemo.has(ck)) return catCostMemo.get(ck);
+    const val = resolveCatalogCostAtDate(catItem, dateStr, catalogIndex);
+    if (itemId) catCostMemo.set(ck, val);
+    return val;
+  };
+
+  const ruleEnabled = {
+    missing_buy_cost: isRuleEnabled(settings, 'missing_buy_cost'),
+    negative_profit: isRuleEnabled(settings, 'negative_profit'),
+    low_margin: isRuleEnabled(settings, 'low_margin'),
+    suspicious_amount: isRuleEnabled(settings, 'suspicious_amount'),
+    catalog_cost_override: isRuleEnabled(settings, 'catalog_cost_override'),
+    duplicate_orders: isRuleEnabled(settings, 'duplicate_orders'),
+    missing_cost_catalog: isRuleEnabled(settings, 'missing_cost_catalog'),
+    missing_price_catalog: isRuleEnabled(settings, 'missing_price_catalog'),
+    low_stock_variant: isRuleEnabled(settings, 'low_stock_variant'),
+    negative_stock_variant: isRuleEnabled(settings, 'negative_stock_variant'),
+    stale_catalog_cost: isRuleEnabled(settings, 'stale_catalog_cost'),
+    unsettled_old_orders: isRuleEnabled(settings, 'unsettled_old_orders'),
+  };
 
   const rawFindings = [];
   const pushFinding = (f) => {
@@ -220,145 +397,172 @@ export function runAccountingAudit({
     });
   };
 
-  // --- قوانین مبتنی بر سفارش‌ها ---
-  const dupBuckets = new Map();
-  for (const order of orders || []) {
-    const om = order?.id ? (omMap?.[order.id] || {}) : {};
-    if (isOrderExcluded(order, om)) continue;
+  return {
+    today,
+    todayDays,
+    settings,
+    t,
+    orders: Array.isArray(orders) ? orders : [],
+    catalog,
+    catalogIndex,
+    orderFin,
+    omMap,
+    sig,
+    ruleEnabled,
+    rawFindings,
+    dupBuckets: new Map(),
+    pushFinding,
+    getNormDate,
+    getApproxDays,
+    getParsedAndCatalogItem,
+    getCatCost,
+  };
+}
 
-    const oid = String(order.id || order.code || '');
-    const amt = getOrderAmount(order);
-    const fin = oid ? orderFin[oid] : null;
-    const manualBuy = getManualOrderBuy(order, fin);
-    const oDate = normalizeJalaliDate(order.date) || '';
-    const parsedProd = order.product ? parseProduct(order.product, { catalog }) : null;
-    const catItem = parsedProd ? resolveCatalogItem(parsedProd, catalog) : null;
-    const catCostObj = catItem ? resolveCatalogCostAtDate(catItem, oDate || today) : null;
-    const effectiveBuy = manualBuy !== null ? manualBuy : (catCostObj ? Money.roundMoney(catCostObj.cost) : null);
-    const lbl = orderLabel(order);
+function processAuditOrder(ctx, order) {
+  const { omMap, orderFin, t, today, todayDays, ruleEnabled, dupBuckets, pushFinding, getNormDate, getApproxDays, getParsedAndCatalogItem, getCatCost } = ctx;
+  const om = order?.id ? (omMap?.[order.id] || {}) : {};
+  if (isOrderExcluded(order, om)) return;
 
-    // 1. سفارش بدون قیمت خرید
-    if (isRuleEnabled(settings, 'missing_buy_cost') && isOrderClosedOrShipped(order) && effectiveBuy === null) {
+  const oid = String(order.id || order.code || '');
+  const amt = getOrderAmount(order);
+  const fin = oid ? orderFin[oid] : null;
+  const manualBuy = getManualOrderBuy(order, fin);
+  const oDate = getNormDate(order.date);
+  const { catItem } = getParsedAndCatalogItem(order.product);
+  const catCostObj = catItem ? getCatCost(catItem, oDate || today) : null;
+  const effectiveBuy = manualBuy !== null ? manualBuy : (catCostObj ? Money.roundMoney(catCostObj.cost) : null);
+  const lbl = orderLabel(order);
+
+  // 1. سفارش بدون قیمت خرید
+  if (ruleEnabled.missing_buy_cost && isOrderClosedOrShipped(order) && effectiveBuy === null) {
+    pushFinding({
+      id: `missing_buy_cost:${oid}`,
+      ruleId: 'missing_buy_cost',
+      severity: 'high',
+      title: `${lbl} بدون قیمت خرید`,
+      detail: `محصول: ${cleanText(order.product || 'نامشخص', 80)} · فروش: ${Money.format(amt)}`,
+      entityType: 'order',
+      entityId: oid,
+      amount: amt,
+      fingerprint: makeFingerprint([oid, amt, order.status, order.product || '']),
+      actionHint: 'قیمت خرید سفارش یا کاتالوگ محصول را ثبت کنید.',
+    });
+  }
+
+  // 2. سود ناخالص منفی & 3. حاشیه سود پایین
+  if (effectiveBuy !== null && amt > 0) {
+    const profit = amt - effectiveBuy;
+    const marginPct = Math.round((profit / amt) * 100);
+    if (ruleEnabled.negative_profit && profit < 0) {
       pushFinding({
-        id: `missing_buy_cost:${oid}`,
-        ruleId: 'missing_buy_cost',
-        severity: 'high',
-        title: `${lbl} بدون قیمت خرید`,
-        detail: `محصول: ${cleanText(order.product || 'نامشخص', 80)} · فروش: ${Money.format(amt)}`,
+        id: `negative_profit:${oid}`,
+        ruleId: 'negative_profit',
+        severity: 'critical',
+        title: `سود منفی در ${lbl}`,
+        detail: `فروش: ${Money.format(amt)} · خرید: ${Money.format(effectiveBuy)} · زیان: ${Money.format(Math.abs(profit))}`,
         entityType: 'order',
         entityId: oid,
-        amount: amt,
-        fingerprint: makeFingerprint([oid, amt, order.status, order.product || '']),
-        actionHint: 'قیمت خرید سفارش یا کاتالوگ محصول را ثبت کنید.',
+        amount: profit,
+        fingerprint: makeFingerprint([oid, amt, effectiveBuy]),
+        actionHint: 'مبلغ فروش و خرید سفارش را بازبینی کنید.',
       });
-    }
-
-    // 2. سود ناخالص منفی & 3. حاشیه سود پایین
-    if (effectiveBuy !== null && amt > 0) {
-      const profit = amt - effectiveBuy;
-      const marginPct = Math.round((profit / amt) * 100);
-      if (isRuleEnabled(settings, 'negative_profit') && profit < 0) {
-        pushFinding({
-          id: `negative_profit:${oid}`,
-          ruleId: 'negative_profit',
-          severity: 'critical',
-          title: `سود منفی در ${lbl}`,
-          detail: `فروش: ${Money.format(amt)} · خرید: ${Money.format(effectiveBuy)} · زیان: ${Money.format(Math.abs(profit))}`,
-          entityType: 'order',
-          entityId: oid,
-          amount: profit,
-          fingerprint: makeFingerprint([oid, amt, effectiveBuy]),
-          actionHint: 'مبلغ فروش و خرید سفارش را بازبینی کنید.',
-        });
-      } else if (isRuleEnabled(settings, 'low_margin') && marginPct < t.lowMarginPct) {
-        pushFinding({
-          id: `low_margin:${oid}`,
-          ruleId: 'low_margin',
-          severity: 'medium',
-          title: `حاشیه سود پایین (${marginPct}٪) در ${lbl}`,
-          detail: `آستانه: ${t.lowMarginPct}٪ · سود: ${Money.format(profit)}`,
-          entityType: 'order',
-          entityId: oid,
-          amount: profit,
-          fingerprint: makeFingerprint([oid, amt, effectiveBuy, t.lowMarginPct]),
-          actionHint: 'قیمت فروش یا تخفیف اعمال‌شده را بررسی کنید.',
-        });
-      }
-    }
-
-    // 4. مبلغ فروش غیرمعمول
-    if (isRuleEnabled(settings, 'suspicious_amount') && (amt < t.minOrderAmount || amt > t.maxOrderAmount)) {
-      const reason = amt < t.minOrderAmount ? 'کمتر از حداقل' : 'بیشتر از سقف';
+    } else if (ruleEnabled.low_margin && marginPct < t.lowMarginPct) {
       pushFinding({
-        id: `suspicious_amount:${oid}`,
-        ruleId: 'suspicious_amount',
+        id: `low_margin:${oid}`,
+        ruleId: 'low_margin',
         severity: 'medium',
-        title: `مبلغ غیرمعمول (${reason}) در ${lbl}`,
-        detail: `مبلغ: ${Money.format(amt)} (محدوده مجاز: ${Money.format(t.minOrderAmount)} تا ${Money.format(t.maxOrderAmount)})`,
+        title: `حاشیه سود پایین (${marginPct}٪) در ${lbl}`,
+        detail: `آستانه: ${t.lowMarginPct}٪ · سود: ${Money.format(profit)}`,
         entityType: 'order',
         entityId: oid,
-        amount: amt,
-        fingerprint: makeFingerprint([oid, amt, t.minOrderAmount, t.maxOrderAmount]),
-        actionHint: 'از درست بودن صفرهای مبلغ سفارش مطمئن شوید.',
+        amount: profit,
+        fingerprint: makeFingerprint([oid, amt, effectiveBuy, t.lowMarginPct]),
+        actionHint: 'قیمت فروش یا تخفیف اعمال‌شده را بررسی کنید.',
       });
-    }
-
-    // 5. اختلاف قیمت خرید دستی با کاتالوگ
-    if (isRuleEnabled(settings, 'catalog_cost_override') && manualBuy !== null && catCostObj && catCostObj.cost > 0) {
-      const diffPct = Math.round((Math.abs(manualBuy - catCostObj.cost) / catCostObj.cost) * 100);
-      if (diffPct > t.costOverrideDiffPct) {
-        pushFinding({
-          id: `catalog_cost_override:${oid}`,
-          ruleId: 'catalog_cost_override',
-          severity: 'medium',
-          title: `اختلاف ${diffPct}٪ قیمت خرید در ${lbl}`,
-          detail: `دستی: ${Money.format(manualBuy)} · کاتالوگ: ${Money.format(catCostObj.cost)}`,
-          entityType: 'order',
-          entityId: oid,
-          amount: manualBuy - catCostObj.cost,
-          fingerprint: makeFingerprint([oid, manualBuy, catCostObj.cost, t.costOverrideDiffPct]),
-          actionHint: 'اگر قیمت خرید محصول تغییر کرده، کاتالوگ را به‌روز کنید.',
-        });
-      }
-    }
-
-    // 6. جمع‌آوری سطل سفارش‌های تکراری
-    if (isRuleEnabled(settings, 'duplicate_orders') && oDate && amt > 0) {
-      const ph = normPhone(order.phone || order.customerPhone || '');
-      if (ph.length >= 7) {
-        const key = `${ph}|${amt}|${oDate}`;
-        if (!dupBuckets.has(key)) dupBuckets.set(key, []);
-        dupBuckets.get(key).push(order);
-      }
-    }
-
-    // 12. سفارش قدیمی تسویه‌نشده
-    if (isRuleEnabled(settings, 'unsettled_old_orders') && isOrderClosedOrShipped(order) && todayDays !== null && oDate) {
-      const oDays = jalaliApproxDays(oDate);
-      const dep = getOrderDeposit(order);
-      const remaining = dep > 0 ? Math.max(0, amt - dep) : 0;
-      const isMarkedUnpaid = String(order.paymentStatus || '').toLowerCase() === 'unpaid'
-        || String(order.paymentMethod || '').toLowerCase() === 'deposit';
-      if (oDays !== null && (todayDays - oDays) >= t.unsettledDays && (remaining > 0 || isMarkedUnpaid)) {
-        const owed = remaining > 0 ? remaining : amt;
-        pushFinding({
-          id: `unsettled_old_orders:${oid}`,
-          ruleId: 'unsettled_old_orders',
-          severity: 'high',
-          title: `تسویه‌نشده قدیمی: ${lbl}`,
-          detail: `${todayDays - oDays} روز از تاریخ ${oDate} گذشته · مانده: ${Money.format(owed)}`,
-          entityType: 'order',
-          entityId: oid,
-          amount: owed,
-          fingerprint: makeFingerprint([oid, amt, dep, order.paymentStatus || '', oDate]),
-          actionHint: 'وضعیت تسویه یا واریز مانده را در بخش مطالبات ثبت کنید.',
-        });
-      }
     }
   }
 
+  // 4. مبلغ فروش غیرمعمول
+  if (ruleEnabled.suspicious_amount && (amt < t.minOrderAmount || amt > t.maxOrderAmount)) {
+    const reason = amt < t.minOrderAmount ? 'کمتر از حداقل' : 'بیشتر از سقف';
+    pushFinding({
+      id: `suspicious_amount:${oid}`,
+      ruleId: 'suspicious_amount',
+      severity: 'medium',
+      title: `مبلغ غیرمعمول (${reason}) در ${lbl}`,
+      detail: `مبلغ: ${Money.format(amt)} (محدوده مجاز: ${Money.format(t.minOrderAmount)} تا ${Money.format(t.maxOrderAmount)})`,
+      entityType: 'order',
+      entityId: oid,
+      amount: amt,
+      fingerprint: makeFingerprint([oid, amt, t.minOrderAmount, t.maxOrderAmount]),
+      actionHint: 'از درست بودن صفرهای مبلغ سفارش مطمئن شوید.',
+    });
+  }
+
+  // 5. اختلاف قیمت خرید دستی با کاتالوگ
+  if (ruleEnabled.catalog_cost_override && manualBuy !== null && catCostObj && catCostObj.cost > 0) {
+    const diffPct = Math.round((Math.abs(manualBuy - catCostObj.cost) / catCostObj.cost) * 100);
+    if (diffPct > t.costOverrideDiffPct) {
+      pushFinding({
+        id: `catalog_cost_override:${oid}`,
+        ruleId: 'catalog_cost_override',
+        severity: 'medium',
+        title: `اختلاف ${diffPct}٪ قیمت خرید در ${lbl}`,
+        detail: `دستی: ${Money.format(manualBuy)} · کاتالوگ: ${Money.format(catCostObj.cost)}`,
+        entityType: 'order',
+        entityId: oid,
+        amount: manualBuy - catCostObj.cost,
+        fingerprint: makeFingerprint([oid, manualBuy, catCostObj.cost, t.costOverrideDiffPct]),
+        actionHint: 'اگر قیمت خرید محصول تغییر کرده، کاتالوگ را به‌روز کنید.',
+      });
+    }
+  }
+
+  // 6. جمع‌آوری سطل سفارش‌های تکراری
+  if (ruleEnabled.duplicate_orders && oDate && amt > 0) {
+    const ph = normPhone(order.phone || order.customerPhone || '');
+    if (ph.length >= 7) {
+      const key = `${ph}|${amt}|${oDate}`;
+      let list = dupBuckets.get(key);
+      if (!list) {
+        list = [];
+        dupBuckets.set(key, list);
+      }
+      list.push(order);
+    }
+  }
+
+  // 12. سفارش قدیمی تسویه‌نشده
+  if (ruleEnabled.unsettled_old_orders && isOrderClosedOrShipped(order) && todayDays !== null && oDate) {
+    const oDays = getApproxDays(oDate);
+    const dep = getOrderDeposit(order);
+    const remaining = dep > 0 ? Math.max(0, amt - dep) : 0;
+    const isMarkedUnpaid = String(order.paymentStatus || '').toLowerCase() === 'unpaid'
+      || String(order.paymentMethod || '').toLowerCase() === 'deposit';
+    if (oDays !== null && (todayDays - oDays) >= t.unsettledDays && (remaining > 0 || isMarkedUnpaid)) {
+      const owed = remaining > 0 ? remaining : amt;
+      pushFinding({
+        id: `unsettled_old_orders:${oid}`,
+        ruleId: 'unsettled_old_orders',
+        severity: 'high',
+        title: `تسویه‌نشده قدیمی: ${lbl}`,
+        detail: `${todayDays - oDays} روز از تاریخ ${oDate} گذشته · مانده: ${Money.format(owed)}`,
+        entityType: 'order',
+        entityId: oid,
+        amount: owed,
+        fingerprint: makeFingerprint([oid, amt, dep, order.paymentStatus || '', oDate]),
+        actionHint: 'وضعیت تسویه یا واریز مانده را در بخش مطالبات ثبت کنید.',
+      });
+    }
+  }
+}
+
+function finalizeAuditContext(ctx) {
+  const { catalog, catalogIndex, today, todayDays, t, settings, ruleEnabled, dupBuckets, rawFindings, pushFinding, getApproxDays } = ctx;
+
   // ثبت یافته‌های سفارش تکراری
-  if (isRuleEnabled(settings, 'duplicate_orders')) {
+  if (ruleEnabled.duplicate_orders) {
     for (const [key, list] of dupBuckets.entries()) {
       if (list.length < 2) continue;
       const ids = list.map((o) => String(o.id || o.code || '')).sort();
@@ -379,15 +583,16 @@ export function runAccountingAudit({
   }
 
   // --- قوانین مبتنی بر کاتالوگ محصولات و تنوع‌ها ---
-  for (const item of catalog) {
+  for (let i = 0; i < catalog.length; i += 1) {
+    const item = catalog[i];
     if (!item || item.active === false) continue;
     ensureProductVariantDefaults(item);
     const pName = cleanText(item.name || item.key || 'محصول', 80);
-    const latestCost = resolveCatalogCostAtDate(item, today);
-    const latestPrice = resolveCatalogPriceAtDate(item, today);
+    const latestCost = resolveCatalogCostAtDate(item, today, catalogIndex);
+    const latestPrice = resolveCatalogPriceAtDate(item, today, catalogIndex);
 
     // 7. محصول فعال بدون قیمت خرید
-    if (isRuleEnabled(settings, 'missing_cost_catalog') && !latestCost) {
+    if (ruleEnabled.missing_cost_catalog && !latestCost) {
       pushFinding({
         id: `missing_cost_catalog:${item.id}`,
         ruleId: 'missing_cost_catalog',
@@ -403,7 +608,7 @@ export function runAccountingAudit({
     }
 
     // 8. محصول فعال بدون قیمت فروش
-    if (isRuleEnabled(settings, 'missing_price_catalog') && !latestPrice) {
+    if (ruleEnabled.missing_price_catalog && !latestPrice) {
       pushFinding({
         id: `missing_price_catalog:${item.id}`,
         ruleId: 'missing_price_catalog',
@@ -419,8 +624,8 @@ export function runAccountingAudit({
     }
 
     // 11. قیمت خرید قدیمی
-    if (isRuleEnabled(settings, 'stale_catalog_cost') && latestCost && todayDays !== null) {
-      const cDays = jalaliApproxDays(latestCost.from);
+    if (ruleEnabled.stale_catalog_cost && latestCost && todayDays !== null) {
+      const cDays = getApproxDays(latestCost.from);
       if (cDays !== null && (todayDays - cDays) >= t.staleCostDays) {
         pushFinding({
           id: `stale_catalog_cost:${item.id}`,
@@ -439,11 +644,13 @@ export function runAccountingAudit({
 
     // 9. کمبود موجودی & 10. موجودی منفی
     const thr = Number.isInteger(item.lowStockThreshold) ? item.lowStockThreshold : DEFAULT_LOW_STOCK_THRESHOLD;
-    for (const v of item.variants || []) {
+    const variants = item.variants || [];
+    for (let j = 0; j < variants.length; j += 1) {
+      const v = variants[j];
       if (!v || v.active === false) continue;
       const stock = Number.isInteger(v.stock) ? v.stock : 0;
       const vLabel = cleanText(v.label || 'پیش‌فرض', 60);
-      if (isRuleEnabled(settings, 'negative_stock_variant') && stock < 0) {
+      if (ruleEnabled.negative_stock_variant && stock < 0) {
         pushFinding({
           id: `negative_stock_variant:${item.id}:${v.id}`,
           ruleId: 'negative_stock_variant',
@@ -456,7 +663,7 @@ export function runAccountingAudit({
           fingerprint: makeFingerprint([item.id, v.id, stock]),
           actionHint: 'موجودی واقعی انبار را شمارش و اصلاح کنید.',
         });
-      } else if (isRuleEnabled(settings, 'low_stock_variant') && stock <= thr) {
+      } else if (ruleEnabled.low_stock_variant && stock <= thr) {
         pushFinding({
           id: `low_stock_variant:${item.id}:${v.id}`,
           ruleId: 'low_stock_variant',
@@ -490,18 +697,28 @@ export function runAccountingAudit({
 
   findings.sort((a, b) => (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0));
 
-  const activeFindings = findings.filter((f) => !f.isDismissed);
-  const dismissedFindings = findings.filter((f) => f.isDismissed);
+  const activeFindings = [];
+  const dismissedFindings = [];
   const bySeverity = { critical: 0, high: 0, medium: 0, low: 0 };
   const byRule = {};
-  for (const r of AUDIT_RULES) byRule[r.id] = 0;
-  for (const f of activeFindings) {
-    bySeverity[f.severity] = (bySeverity[f.severity] || 0) + 1;
-    byRule[f.ruleId] = (byRule[f.ruleId] || 0) + 1;
+  for (let i = 0; i < AUDIT_RULES.length; i += 1) byRule[AUDIT_RULES[i].id] = 0;
+  for (let i = 0; i < findings.length; i += 1) {
+    const f = findings[i];
+    if (f.isDismissed) {
+      dismissedFindings.push(f);
+    } else {
+      activeFindings.push(f);
+      bySeverity[f.severity] = (bySeverity[f.severity] || 0) + 1;
+      byRule[f.ruleId] = (byRule[f.ruleId] || 0) + 1;
+    }
   }
 
-  const enabledCount = AUDIT_RULES.filter((r) => isRuleEnabled(settings, r.id)).length;
-  const result = {
+  let enabledCount = 0;
+  for (let i = 0; i < AUDIT_RULES.length; i += 1) {
+    if (ruleEnabled[AUDIT_RULES[i].id]) enabledCount += 1;
+  }
+
+  return {
     findings,
     activeFindings,
     dismissedFindings,
@@ -515,9 +732,149 @@ export function runAccountingAudit({
     computedAt: Date.now(),
     today,
   };
+}
 
-  cachedAuditKey = cacheKey;
-  cachedAuditResult = result;
+/**
+ * اجرای ۱۲ قانون مستقل کنترل و نظارت حسابداری با کش تنبل و ایندکس کاتالوگ
+ */
+export function runAccountingAudit({
+  orders = EMPTY_ARR,
+  accData = EMPTY_OBJ,
+  omMap = EMPTY_OBJ,
+  todayIso = '',
+  rev = 0,
+  catalogVersion = 0,
+} = {}) {
+  const prepared = prepareAuditInputs({ orders, accData, omMap, todayIso, rev, catalogVersion });
+  if (isCacheHit(prepared.sig)) return cachedAuditResult;
+
+  const ctx = createAuditContext(prepared);
+  for (let i = 0; i < ctx.orders.length; i += 1) {
+    processAuditOrder(ctx, ctx.orders[i]);
+  }
+  const result = finalizeAuditContext(ctx);
+  setAuditCache(ctx.sig, result);
+  return result;
+}
+
+function scheduleAuditWorkerShutdown() {
+  if (auditWorkerIdleTimer) clearTimeout(auditWorkerIdleTimer);
+  auditWorkerIdleTimer = setTimeout(() => {
+    if (auditWorkerPending.size === 0 && auditWorker) {
+      try { auditWorker.terminate(); } catch { /* ignore */ }
+      auditWorker = null;
+    }
+  }, 15000);
+}
+
+function getAuditWorker() {
+  if (typeof Worker !== 'function') return null;
+  if (auditWorker) return auditWorker;
+  try {
+    const workerUrl = new URL('../workers/dataWorker.js', import.meta.url);
+    const w = new Worker(workerUrl, { type: 'module' });
+    w.addEventListener('message', (ev) => {
+      const { id, ok, data, error } = ev.data || {};
+      const entry = auditWorkerPending.get(id);
+      if (!entry) return;
+      auditWorkerPending.delete(id);
+      if (ok) entry.resolve(data);
+      else entry.reject(new Error(error || 'Audit worker error'));
+      scheduleAuditWorkerShutdown();
+    });
+    w.addEventListener('error', (err) => {
+      for (const entry of auditWorkerPending.values()) entry.reject(err);
+      auditWorkerPending.clear();
+      try { w.terminate(); } catch { /* ignore */ }
+      auditWorker = null;
+    });
+    auditWorker = w;
+    return w;
+  } catch {
+    return null;
+  }
+}
+
+function yieldToMainThread() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * اجرای غیرمسدودکننده کنترل و نظارت حسابداری:
+ * ۱) در صورت موجود بودن کش، فوری برمی‌گرداند.
+ * ۲) در مرورگر/Android WebView در Web Worker (خارج از نخ اصلی) اجرا می‌شود.
+ * ۳) در صورت نبودن Worker یا خطای آن، در تکه‌های غیرمسدودکننده روی نخ اصلی اجرا می‌شود.
+ */
+export async function runAccountingAuditAsync({
+  orders = EMPTY_ARR,
+  accData = EMPTY_OBJ,
+  omMap = EMPTY_OBJ,
+  todayIso = '',
+  rev = 0,
+  catalogVersion = 0,
+} = {}, {
+  preferWorker = true,
+  chunkSize = 150,
+  signal = null,
+} = {}) {
+  const prepared = prepareAuditInputs({ orders, accData, omMap, todayIso, rev, catalogVersion });
+  if (isCacheHit(prepared.sig)) return cachedAuditResult;
+
+  if (preferWorker && prepared.orders.length >= 200 && typeof Worker === 'function') {
+    const worker = getAuditWorker();
+    if (worker) {
+      const id = `aud_${auditWorkerSeq++}`;
+      try {
+        const result = await new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            auditWorkerPending.delete(id);
+            reject(new Error('Audit worker timeout'));
+          }, 25000);
+          auditWorkerPending.set(id, {
+            resolve: (val) => { clearTimeout(timeout); resolve(val); },
+            reject: (err) => { clearTimeout(timeout); reject(err); },
+          });
+          worker.postMessage({
+            id,
+            type: 'runAccountingAudit',
+            payload: {
+              orders: prepared.orders,
+              accData: {
+                productCatalog: prepared.catalog,
+                orderFin: prepared.orderFin,
+                auditSettings: prepared.settings,
+              },
+              omMap: prepared.omMap,
+              todayIso: prepared.today,
+              rev,
+              catalogVersion,
+            },
+          });
+        });
+        if (signal?.aborted) return null;
+        if (result && Array.isArray(result.findings)) {
+          setAuditCache(prepared.sig, result);
+          return result;
+        }
+      } catch {
+        // fallback cleanly to chunked main-thread execution
+      }
+    }
+  }
+
+  const ctx = createAuditContext(prepared);
+
+  const safeChunk = Math.max(25, Math.floor(Number(chunkSize) || 150));
+  for (let i = 0; i < ctx.orders.length; i += 1) {
+    processAuditOrder(ctx, ctx.orders[i]);
+    if ((i + 1) % safeChunk === 0 && i + 1 < ctx.orders.length) {
+      await yieldToMainThread();
+      if (signal?.aborted) return null;
+    }
+  }
+  if (signal?.aborted) return null;
+  const result = finalizeAuditContext(ctx);
+  setAuditCache(ctx.sig, result);
   return result;
 }
 

@@ -138,7 +138,7 @@ test('Stage 2 (#7): sticky calls summary and configurable today call reasons upd
 test('Stage 2 (#11): unified global search covers sections, customers, orders, calls, and notes with RBAC', () => {
   assert.deepEqual(
     UNIFIED_SEARCH_FILTERS.map((f) => f.key),
-    ['all', 'customer', 'order', 'call', 'note', 'section']
+    ['all', 'customer', 'order', 'parcel', 'call', 'note', 'section']
   );
 
   const sampleState = {

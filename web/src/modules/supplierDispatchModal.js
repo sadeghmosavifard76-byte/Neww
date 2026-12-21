@@ -48,7 +48,10 @@ export function openSupplierDispatchModal({
     piiFields: { name: true, city: true, address: false, postalCode: false, phone: false },
     includeBuyPrice: false,
     deliveryMode: 'supplier_ships', // supplier_ships | to_us
-    toUsSubMode: 'warehouse_dropoff', // warehouse_dropoff | post_to_us
+    toUsSubMode: 'warehouse_dropoff', // warehouse_dropoff | post_to_us | freight_to_us
+    cartonCount: '',
+    freightName: '',
+    waybillNumber: '',
     overrideReason: '',
     note: '',
     submitting: false,
@@ -130,12 +133,34 @@ export function openSupplierDispatchModal({
 
           ${
             formState.deliveryMode === 'to_us'
-              ? `<div class="field">
-                   <label for="sdm-tous-sub">روش دریافت در مسیر «ارسال به ما»</label>
-                   <select class="select" id="sdm-tous-sub">
-                     <option value="warehouse_dropoff" ${formState.toUsSubMode === 'warehouse_dropoff' ? 'selected' : ''}>تحویل حضوری به انبار ما</option>
-                     <option value="post_to_us" ${formState.toUsSubMode === 'post_to_us' ? 'selected' : ''}>ارسال پستی به ما</option>
-                   </select>
+              ? `<div class="stack gap-xs">
+                   <div class="field">
+                     <label for="sdm-tous-sub">روش دریافت در مسیر «ارسال به ما»</label>
+                     <select class="select" id="sdm-tous-sub">
+                       <option value="warehouse_dropoff" ${formState.toUsSubMode === 'warehouse_dropoff' ? 'selected' : ''}>تحویل حضوری به انبار ما</option>
+                       <option value="post_to_us" ${formState.toUsSubMode === 'post_to_us' ? 'selected' : ''}>ارسال پستی به ما</option>
+                       <option value="freight_to_us" ${formState.toUsSubMode === 'freight_to_us' ? 'selected' : ''}>باربری کارتنی (ورودی از تأمین‌کننده به ما)</option>
+                     </select>
+                   </div>
+                   ${
+                     formState.toUsSubMode === 'freight_to_us'
+                       ? `<div class="form-grid-3">
+                            <div class="field">
+                              <label for="sdm-cartons">تعداد کارتن *</label>
+                              <input class="input ltr" id="sdm-cartons" inputmode="numeric" value="${esc(formState.cartonCount)}" placeholder="مثلاً 3" />
+                            </div>
+                            <div class="field">
+                              <label for="sdm-freight-name">نام باربری</label>
+                              <input class="input" id="sdm-freight-name" value="${esc(formState.freightName)}" placeholder="مثلاً باربری وطن" />
+                            </div>
+                            <div class="field">
+                              <label for="sdm-waybill">شماره بارنامه</label>
+                              <input class="input ltr" id="sdm-waybill" value="${esc(formState.waybillNumber)}" placeholder="در صورت وجود" />
+                            </div>
+                          </div>
+                          <div class="small muted">این محموله فقط به‌عنوان <strong>ورودی از تأمین‌کننده به ما</strong> ثبت می‌شود و در مرسوله‌های مشتری قرار نمی‌گیرد.</div>`
+                       : ''
+                   }
                  </div>`
               : ''
           }
@@ -259,6 +284,15 @@ export function openSupplierDispatchModal({
           formState.toUsSubMode = ev.target.value;
           render();
         });
+        root.querySelector('#sdm-cartons')?.addEventListener('input', (ev) => {
+          formState.cartonCount = ev.target.value;
+        });
+        root.querySelector('#sdm-freight-name')?.addEventListener('input', (ev) => {
+          formState.freightName = ev.target.value;
+        });
+        root.querySelector('#sdm-waybill')?.addEventListener('input', (ev) => {
+          formState.waybillNumber = ev.target.value;
+        });
         root.querySelector('#sdm-show-dup')?.addEventListener('change', (ev) => {
           formState.includeAlreadyDispatched = ev.target.checked;
           render();
@@ -347,6 +381,13 @@ export function openSupplierDispatchModal({
             root.querySelector('#sdm-dup-reason')?.focus();
             return;
           }
+          const isInboundFreight = formState.deliveryMode === 'to_us' && formState.toUsSubMode === 'freight_to_us';
+          const parsedCartons = Math.max(0, Math.trunc(Number(String(formState.cartonCount || '').trim()) || 0));
+          if (isInboundFreight && parsedCartons <= 0) {
+            showToast('برای باربری کارتنی، تعداد کارتن را وارد کنید.', 'bad');
+            root.querySelector('#sdm-cartons')?.focus();
+            return;
+          }
           formState.submitting = true;
           try {
             const rec = accRepo.saveSupplierDispatch(
@@ -360,6 +401,17 @@ export function openSupplierDispatchModal({
                 includeBuyPrice: formState.includeBuyPrice && canSeeBuyPrice,
                 deliveryMode: formState.deliveryMode,
                 toUsSubMode: formState.toUsSubMode,
+                direction: formState.deliveryMode === 'to_us' ? 'inbound' : 'outbound',
+                ...(isInboundFreight
+                  ? {
+                      freightMeta: {
+                        direction: 'inbound',
+                        cartonCount: parsedCartons,
+                        freightName: cleanText(formState.freightName || '', 80),
+                        waybillNumber: cleanText(formState.waybillNumber || '', 80),
+                      },
+                    }
+                  : {}),
                 status: 'sent',
                 note: formState.note,
               },
@@ -488,9 +540,18 @@ export function openDispatchReceiveCheckModal({
                 ? {
                     supplierId: dispatch.supplierId,
                     deliveredAt: body.querySelector('#drc-date')?.value || toJalaliISO(),
-                    mode: dispatch.toUsSubMode === 'post_to_us' ? 'post' : 'warehouse',
+                    mode:
+                      dispatch.toUsSubMode === 'freight_to_us'
+                        ? 'freight'
+                        : dispatch.toUsSubMode === 'post_to_us'
+                          ? 'post'
+                          : 'warehouse',
+                    direction: 'inbound',
+                    ...(dispatch.freightMeta
+                      ? { freightMeta: dispatch.freightMeta, trackingCode: dispatch.freightMeta.waybillNumber || '' }
+                      : {}),
                     lines: pendingToReceive,
-                    note: `دریافت و کنترل از لیست ارسال ${dispatch.sentAt || ''}${note ? ` — ${note}` : ''}`,
+                    note: `دریافت ورودی از تأمین‌کننده (${dispatch.toUsSubMode === 'freight_to_us' ? 'باربری کارتنی' : dispatch.sentAt || ''})${note ? ` — ${note}` : ''}`,
                   }
                 : null,
             },

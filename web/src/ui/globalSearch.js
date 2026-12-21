@@ -20,6 +20,7 @@ export const UNIFIED_SEARCH_FILTERS = Object.freeze([
   { key: 'all', label: 'همه' },
   { key: 'customer', label: 'مشتری' },
   { key: 'order', label: 'سفارش' },
+  { key: 'parcel', label: 'مرسوله' },
   { key: 'call', label: 'تماس' },
   { key: 'note', label: 'یادداشت' },
   { key: 'section', label: 'بخش‌ها' },
@@ -29,6 +30,7 @@ const TYPE_META = Object.freeze({
   section: { label: 'بخش', tone: 'muted' },
   customer: { label: 'مشتری', tone: 'info' },
   order: { label: 'سفارش', tone: 'gold' },
+  parcel: { label: 'مرسوله', tone: 'info' },
   call: { label: 'تماس', tone: 'ok' },
   note: { label: 'یادداشت', tone: 'warn' },
 });
@@ -68,6 +70,7 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
 
   const canCus = Boolean(role?.isAdmin) || can(role, 'customers.view');
   const canOrd = Boolean(role?.isAdmin) || can(role, 'orders.view');
+  const canPrc = Boolean(role?.isAdmin) || can(role, 'parcels.view');
   const canCrm = Boolean(role?.isAdmin) || can(role, 'crm.view');
   const want = (k) => filter === 'all' || filter === k;
   const maxPerType = filter === 'all' ? Math.max(6, Math.ceil(limit / 3)) : limit;
@@ -178,6 +181,60 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
         reason,
         score,
         payload: { orderId: o.id },
+      });
+      added += 1;
+    }
+  }
+
+  // ۳-ب) مرسوله‌ها (جستجو با بارکد، نام گیرنده، شهر یا نام مالک/تأمین‌کننده)
+  if (want('parcel') && canPrc) {
+    let added = 0;
+    const parcels = Array.isArray(state.parcels) ? state.parcels : [];
+    const suppliers = Array.isArray(ctxOrState?.suppliers)
+      ? ctxOrState.suppliers
+      : Array.isArray(state.suppliers)
+        ? state.suppliers
+        : [];
+    const supNameById = new Map(suppliers.filter((s) => s && s.id).map((s) => [s.id, s.name || s.id]));
+    const ownerLabel = (p) => {
+      if (p?.supplierId === 'self') return 'ارسال خودمان';
+      if (!p?.supplierId) return 'نامشخص';
+      return supNameById.get(p.supplierId) || p.supplierName || p.supplierId;
+    };
+    for (let i = 0; i < parcels.length && added < maxPerType; i += 1) {
+      const p = parcels[i];
+      if (!p) continue;
+      const bcD = digitsOnly(p.barcode || '');
+      const owner = ownerLabel(p);
+      const ownerNorm = normalizePersian(owner);
+      const nm = normalizePersian(p.name || '');
+      const ct = normalizePersian(p.city || '');
+      let reason = '';
+      let score = 0;
+      if (qDigits && qDigits.length >= 4 && bcD.includes(qDigits)) {
+        reason = 'بارکد';
+        score = bcD === qDigits ? 118 : 112;
+      } else if (qNorm && ownerNorm.includes(qNorm)) {
+        reason = 'تأمین‌کننده / مالک';
+        score = ownerNorm === qNorm ? 104 : 88;
+      } else if (qNorm && nm.includes(qNorm)) {
+        reason = 'گیرنده';
+        score = 80;
+      } else if (qNorm && ct.includes(qNorm)) {
+        reason = 'شهر';
+        score = 62;
+      }
+      if (!reason) continue;
+      out.push({
+        type: 'parcel',
+        id: `prc_${p.id || p.barcode}`,
+        icon: '📮',
+        title: `${p.name || 'مرسوله'} · ${p.barcode || ''}`,
+        subtitle: [p.city || '', p.date || '', Number(p.postageCost) > 0 ? `پست: ${formatToman(p.postageCost)}` : ''].filter(Boolean).join(' · '),
+        parentTitle: `مالک: ${owner}`,
+        reason,
+        score,
+        payload: { orderId: p.orderId || '', barcode: p.barcode || '' },
       });
       added += 1;
     }
@@ -370,6 +427,12 @@ export async function openUnifiedSearchResult(ctx, btn) {
     else ctx.navigate('orders');
     return;
   }
+  if (type === 'parcel') {
+    const orderId = btn.getAttribute('data-gs-order') || '';
+    if (orderId && ctx.actions?.openOrderDetail) ctx.actions.openOrderDetail(orderId);
+    else ctx.navigate('parcels');
+    return;
+  }
   const id = btn.getAttribute('data-gs-id') || '';
   const item = getSearchItemById(id);
   const role = ctx.store.getRoleState?.();
@@ -429,6 +492,7 @@ async function go(ctx, item) {
 export function openGlobalSearchSheet(ctx, { initialQuery = '', initialFilter = 'all' } = {}) {
   const role = ctx.store.getRoleState();
   let curFilter = initialFilter || 'all';
+  let loadedSuppliers = [];
 
   openDialog({
     title: '🔍 جستجوی مادر (کل برنامه)',
@@ -484,7 +548,10 @@ export function openGlobalSearchSheet(ctx, { initialQuery = '', initialFilter = 
               : '';
           out.innerHTML = sec('آخرین جستجوها', recent) + sec('پرکاربردها', popular);
         } else {
-          const res = runUnifiedSearch(q, ctx, { filter: curFilter, limit: 35 });
+          const searchInput = loadedSuppliers.length
+            ? { state: ctx.store.getState(), role, suppliers: loadedSuppliers }
+            : ctx;
+          const res = runUnifiedSearch(q, searchInput, { filter: curFilter, limit: 35 });
           if (res.length) {
             out.innerHTML = renderUnifiedSearchResultsHtml(res);
           } else {
@@ -525,7 +592,18 @@ export function openGlobalSearchSheet(ctx, { initialQuery = '', initialFilter = 
           (rows[active] || rows[0])?.click();
         }
       });
-      ctx.store.ensureSectionsLoaded?.(['orders', 'customers', 'calls']).then(() => {
+      if (Boolean(role?.isAdmin) || can(role, 'parcels.view')) {
+        import('../core/accountingEngine.js')
+          .then((m) => {
+            const list = m.accRepo?.getData?.()?.suppliers;
+            if (Array.isArray(list) && list.length) {
+              loadedSuppliers = list;
+              if (input.isConnected && input.value.trim()) render();
+            }
+          })
+          .catch(() => {});
+      }
+      ctx.store.ensureSectionsLoaded?.(['orders', 'customers', 'calls', 'parcels']).then(() => {
         if (input.isConnected && input.value.trim()) render();
       }).catch(() => {});
       render();

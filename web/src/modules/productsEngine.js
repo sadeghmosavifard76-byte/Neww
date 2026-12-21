@@ -150,7 +150,20 @@ export function extractSize(normText) {
   return { size: '', rest: normText };
 }
 
-function buildColorList(extraColors = []) {
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function canonicalizeColorName(canonical) {
+  return canonical === 'قهوه ای' ? 'قهوه‌ای'
+    : canonical === 'سرمه ای' || canonical === 'سورمه ای' || canonical === 'سورمه‌ای' ? 'سرمه‌ای'
+    : canonical === 'نسکافه ای' ? 'نسکافه‌ای'
+    : canonical === 'نقره ای' ? 'نقره‌ای'
+    : canonical === 'زغالی' ? 'ذغالی'
+    : canonical;
+}
+
+function buildColorEntries(extraColors = []) {
   const seen = new Set();
   const list = [];
   for (const raw of [...DEFAULT_COLORS, ...(Array.isArray(extraColors) ? extraColors : [])]) {
@@ -160,64 +173,123 @@ function buildColorList(extraColors = []) {
     list.push(n);
   }
   // رنگ‌های طولانی‌تر اول بررسی شوند («آبی کاربنی» قبل از «آبی»)
-  return list.sort((a, b) => b.length - a.length);
+  return list
+    .sort((a, b) => b.length - a.length)
+    .map((c) => ({
+      canonical: canonicalizeColorName(c.replace(/\s+/g, ' ').trim()),
+      rx: new RegExp(`(?:^|\\s)(${escapeRegex(c)})(?=\\s|$)`),
+    }));
+}
+
+const DEFAULT_COLOR_ENTRIES = buildColorEntries([]);
+const extraColorEntriesCache = new Map();
+
+function getColorEntries(extraColors = []) {
+  if (!Array.isArray(extraColors) || extraColors.length === 0) return DEFAULT_COLOR_ENTRIES;
+  const cacheKey = extraColors.join('\u0001');
+  let entries = extraColorEntriesCache.get(cacheKey);
+  if (!entries) {
+    entries = buildColorEntries(extraColors);
+    if (extraColorEntriesCache.size > 24) extraColorEntriesCache.clear();
+    extraColorEntriesCache.set(cacheKey, entries);
+  }
+  return entries;
 }
 
 export function extractColor(normText, extraColors = []) {
   if (!normText) return { color: '', rest: '' };
-  const colors = buildColorList(extraColors);
-  for (const c of colors) {
-    const escaped = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const rx = new RegExp(`(?:^|\\s)(${escaped})(?=\\s|$)`);
-    const m = normText.match(rx);
-    if (m) {
-      const canonical = c.replace(/\s+/g, ' ').trim();
-      const rest = normText.replace(rx, ' ').replace(/\s+/g, ' ').trim();
-      const canonicalColor =
-        canonical === 'قهوه ای' ? 'قهوه‌ای'
-        : canonical === 'سرمه ای' || canonical === 'سورمه ای' || canonical === 'سورمه‌ای' ? 'سرمه‌ای'
-        : canonical === 'نسکافه ای' ? 'نسکافه‌ای'
-        : canonical === 'نقره ای' ? 'نقره‌ای'
-        : canonical === 'زغالی' ? 'ذغالی'
-        : canonical;
-      return { color: canonicalColor, rest };
+  const entries = getColorEntries(extraColors);
+  for (let i = 0; i < entries.length; i += 1) {
+    const e = entries[i];
+    if (e.rx.test(normText)) {
+      const rest = normText.replace(e.rx, ' ').replace(/\s+/g, ' ').trim();
+      return { color: e.canonical, rest };
     }
   }
   return { color: '', rest: normText };
 }
 
+const ATTR_ENTRIES = [...ATTR_WORDS]
+  .sort((a, b) => b.length - a.length)
+  .map((attr) => {
+    const escAttr = escapeRegex(attr);
+    return {
+      attr,
+      testRx: new RegExp(`(?:^|\\s)(${escAttr})(?=\\s|$)`),
+      replaceRx: new RegExp(`(?:^|\\s)(${escAttr})(?=\\s|$)`, 'g'),
+    };
+  });
+
 function extractAttrs(normText) {
   let rest = normText;
   const attrs = [];
-  const sorted = [...ATTR_WORDS].sort((a, b) => b.length - a.length);
-  for (const attr of sorted) {
-    const escaped = attr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const rx = new RegExp(`(?:^|\\s)(${escaped})(?=\\s|$)`, 'g');
-    if (rx.test(rest)) {
-      attrs.push(attr);
-      rest = rest.replace(rx, ' ').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < ATTR_ENTRIES.length; i += 1) {
+    const e = ATTR_ENTRIES[i];
+    if (e.testRx.test(rest)) {
+      attrs.push(e.attr);
+      rest = rest.replace(e.replaceRx, ' ').replace(/\s+/g, ' ').trim();
     }
   }
   return { attrs, rest };
 }
 
+const TYPE_ENTRIES = [...TYPE_WORDS]
+  .sort((a, b) => b.length - a.length)
+  .map((tw) => {
+    const mapped =
+      (tw === 'نیم‌بوت' || tw === 'نیم بوت' || tw === 'پوتین' || tw === 'چکمه') ? 'بوت'
+        : (tw === 'کتانی' || tw === 'اسنیکر' || tw === 'ورزشی') ? 'کتونی'
+        : (tw === 'کوله' || tw === 'دوشی') ? 'کیف'
+        : tw === 'جاکارتی' ? 'کیف پول'
+        : tw;
+    return { mapped, rx: new RegExp(`(?:^|\\s)${escapeRegex(tw)}(?=\\s|$)`) };
+  });
+
+const BAG_WORD_RX_LIST = BAG_WORDS.map((bw) => new RegExp(`(?:^|\\s)${escapeRegex(bw)}(?=\\s|$)`));
+
 function detectTypeWord(normText) {
-  const sorted = [...TYPE_WORDS].sort((a, b) => b.length - a.length);
-  for (const tw of sorted) {
-    const escaped = tw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`(?:^|\\s)${escaped}(?=\\s|$)`).test(normText)) {
-      if (tw === 'نیم‌بوت' || tw === 'نیم بوت' || tw === 'پوتین' || tw === 'چکمه') return 'بوت';
-      if (tw === 'کتانی' || tw === 'اسنیکر' || tw === 'ورزشی') return 'کتونی';
-      if (tw === 'کوله' || tw === 'دوشی') return 'کیف';
-      if (tw === 'جاکارتی') return 'کیف پول';
-      return tw;
-    }
+  for (let i = 0; i < TYPE_ENTRIES.length; i += 1) {
+    if (TYPE_ENTRIES[i].rx.test(normText)) return TYPE_ENTRIES[i].mapped;
   }
   return '';
 }
 
 function normalizeCompoundKey(s) {
   return normalizeProductText(s).replace(/\s+/g, '');
+}
+
+function buildSortedModelEntries(extraModels = []) {
+  const seen = new Set();
+  const list = [];
+  for (const raw of [...KNOWN_MODELS, ...(Array.isArray(extraModels) ? extraModels : [])]) {
+    const m = normalizeProductText(raw);
+    if (!m || TYPE_WORD_SET.has(m) || ATTR_WORD_SET.has(m) || seen.has(m)) continue;
+    seen.add(m);
+    list.push(m);
+  }
+  return list
+    .sort((a, b) => b.length - a.length)
+    .map((m) => ({
+      m,
+      canonical: m === 'هزار بند' ? 'هزاربند' : m,
+      rx: new RegExp(`(?:^|\\s)${escapeRegex(m)}(?=\\s|$)`),
+      compact: normalizeCompoundKey(m),
+    }));
+}
+
+const DEFAULT_MODEL_ENTRIES = buildSortedModelEntries([]);
+const extraModelEntriesCache = new Map();
+
+function getModelEntries(extraModels = []) {
+  if (!Array.isArray(extraModels) || extraModels.length === 0) return DEFAULT_MODEL_ENTRIES;
+  const cacheKey = extraModels.join('\u0001');
+  let entries = extraModelEntriesCache.get(cacheKey);
+  if (!entries) {
+    entries = buildSortedModelEntries(extraModels);
+    if (extraModelEntriesCache.size > 24) extraModelEntriesCache.clear();
+    extraModelEntriesCache.set(cacheKey, entries);
+  }
+  return entries;
 }
 
 export function extractCode(normText) {
@@ -267,7 +339,94 @@ function cleanRemainingTokens(normText) {
     .filter((t) => t && !STOP_WORDS.has(t) && !/^\d+$/.test(t));
 }
 
-function findCatalogByAliasOrKey(normRaw, normCandidate, catalog = []) {
+function setFirstIndex(map, key, idx) {
+  if (key && !map.has(key)) map.set(key, idx);
+}
+
+/**
+ * ساخت ایندکس O(1) از کاتالوگ برای جستجوی دقیقاً هم‌ارز با پیمایش خطی
+ * (با حفظ اولویت اولین آیتم فعال مطابق) + مرتب‌سازی یک‌باره تاریخچه قیمت خرید/فروش
+ */
+export function buildCatalogIndex(catalog = []) {
+  const items = Array.isArray(catalog) ? catalog : [];
+  const byName = new Map();
+  const byKeyPart = new Map();
+  const byAliasNorm = new Map();
+  const byExactKey = new Map();
+  const byAliasExact = new Map();
+  const sortedCostHistoryByItem = new WeakMap();
+  const sortedPriceHistoryByItem = new WeakMap();
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (!item || item.active === false) continue;
+    const itemName = normalizeProductText(item.name);
+    const itemKeyPart = normalizeProductText(String(item.key || '').replace(/^(model|code|generic|bag):/, ''));
+    setFirstIndex(byName, itemName, i);
+    setFirstIndex(byKeyPart, itemKeyPart, i);
+    setFirstIndex(byExactKey, item.key || '', i);
+    if (Array.isArray(item.aliases)) {
+      for (let j = 0; j < item.aliases.length; j += 1) {
+        const rawAlias = item.aliases[j];
+        setFirstIndex(byAliasNorm, normalizeProductText(rawAlias), i);
+        setFirstIndex(byAliasExact, rawAlias, i);
+      }
+    }
+    if (Array.isArray(item.costHistory) && item.costHistory.length) {
+      const sortedCost = item.costHistory
+        .filter((r) => r && Number.isFinite(Number(r.cost)) && Number(r.cost) >= 0)
+        .map((r) => ({
+          ...r,
+          fromNorm: normalizeJalaliDate(r.from) || '0000/00/00',
+          cost: Money.roundMoney(r.cost),
+        }))
+        .sort((a, b) => a.fromNorm.localeCompare(b.fromNorm));
+      sortedCostHistoryByItem.set(item, sortedCost);
+    }
+    if (Array.isArray(item.priceHistory) && item.priceHistory.length) {
+      const sortedPrice = item.priceHistory
+        .filter((r) => r && Number.isFinite(Number(r.price)) && Number(r.price) >= 0)
+        .map((r) => ({
+          ...r,
+          fromNorm: normalizeJalaliDate(r.from) || '0000/00/00',
+          price: Money.roundMoney(r.price),
+        }))
+        .sort((a, b) => a.fromNorm.localeCompare(b.fromNorm));
+      sortedPriceHistoryByItem.set(item, sortedPrice);
+    }
+  }
+
+  return {
+    items,
+    byName,
+    byKeyPart,
+    byAliasNorm,
+    byExactKey,
+    byAliasExact,
+    sortedCostHistoryByItem,
+    sortedPriceHistoryByItem,
+  };
+}
+
+function findCatalogByAliasOrKey(normRaw, normCandidate, catalog = [], catalogIndex = null) {
+  if (catalogIndex && catalogIndex.items.length) {
+    let bestIdx = Infinity;
+    const check = (map, k) => {
+      if (!k) return;
+      const idx = map.get(k);
+      if (idx !== undefined && idx < bestIdx) bestIdx = idx;
+    };
+    if (normCandidate) {
+      check(catalogIndex.byName, normCandidate);
+      check(catalogIndex.byKeyPart, normCandidate);
+      check(catalogIndex.byAliasNorm, normCandidate);
+    }
+    if (normRaw) {
+      check(catalogIndex.byName, normRaw);
+      check(catalogIndex.byAliasNorm, normRaw);
+    }
+    return bestIdx === Infinity ? null : catalogIndex.items[bestIdx];
+  }
   if (!Array.isArray(catalog) || !catalog.length) return null;
   for (const item of catalog) {
     if (!item || item.active === false) continue;
@@ -288,7 +447,7 @@ function findCatalogByAliasOrKey(normRaw, normCandidate, catalog = []) {
  * تشخیص ساختاریافته‌ی یک محصول از متن آزاد سفارش
  * @returns {{ kind: 'model'|'code'|'generic'|'bag'|'unknown', modelName: string, code: string, color: string, size: string, category: string, key: string, displayName: string, raw: string }}
  */
-export function parseProduct(rawText, { colorsList = [], knownModels = [], catalog = [] } = {}) {
+export function parseProduct(rawText, { colorsList = [], knownModels = [], catalog = [], catalogIndex = null } = {}) {
   const raw = String(rawText ?? '').trim();
   if (!raw) {
     return {
@@ -308,21 +467,17 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
   const { code, sellerMark, rest: afterCode } = extractCode(norm);
   const { size, rest: afterSize } = extractSize(afterCode);
 
-  const isBag = BAG_WORDS.some((bw) => new RegExp(`(?:^|\\s)${bw}(?=\\s|$)`).test(afterSize));
+  const isBag = BAG_WORD_RX_LIST.some((rx) => rx.test(afterSize));
   const { color, rest: afterColor } = extractColor(afterSize, colorsList);
   const { attrs, rest: afterAttrs } = extractAttrs(afterColor);
   const detectedType = detectTypeWord(afterSize);
 
-  const allModels = [...KNOWN_MODELS, ...(Array.isArray(knownModels) ? knownModels : [])]
-    .map((m) => normalizeProductText(m))
-    .filter((m) => m && !TYPE_WORD_SET.has(m) && !ATTR_WORD_SET.has(m));
-  // مدل‌های چندکلمه‌ای طولانی‌تر اول بررسی شوند
-  const sortedModels = [...new Set(allModels)].sort((a, b) => b.length - a.length);
+  const modelEntries = getModelEntries(knownModels);
 
   // ۱) بررسی تطابق مستقیم با کاتالوگ (برای aliasهای ادغام‌شده)
   const remainingTokens = cleanRemainingTokens(afterAttrs);
   const remainingPhrase = remainingTokens.join(' ').trim();
-  const catDirect = findCatalogByAliasOrKey(norm, code ? `code:${code}` : remainingPhrase, catalog);
+  const catDirect = findCatalogByAliasOrKey(norm, code ? `code:${code}` : remainingPhrase, catalog, catalogIndex);
   if (catDirect) {
     const catKey = catDirect.key || `model:${normalizeProductText(catDirect.name)}`;
     const kind = catKey.startsWith('code:') ? 'code' : catKey.startsWith('bag:') ? 'bag' : catKey.startsWith('generic:') ? 'generic' : 'model';
@@ -343,7 +498,7 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
 
   // ۲) کد کارخانه‌ای → محصول مستقل (کلید بدون نشانه‌ی فروشنده f/b/k)
   if (code) {
-    const catCode = findCatalogByAliasOrKey(norm, code, catalog);
+    const catCode = findCatalogByAliasOrKey(norm, code, catalog, catalogIndex);
     const label = catCode?.name || `کد ${code}`;
     return {
       kind: 'code',
@@ -370,7 +525,7 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
     );
     if (bagModelTokens.length > 0) {
       const mName = `${base} ${bagModelTokens.join(' ')}`.trim();
-      const catBag = findCatalogByAliasOrKey(norm, mName, catalog);
+      const catBag = findCatalogByAliasOrKey(norm, mName, catalog, catalogIndex);
       return {
         kind: 'model',
         modelName: catBag?.name || mName,
@@ -405,18 +560,16 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
   const searchPool = remainingPhrase || afterAttrs;
   const searchCompact = normalizeCompoundKey(searchPool);
   let matchedModel = '';
-  for (const m of sortedModels) {
-    if (!m) continue;
-    const escaped = m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const mCompact = normalizeCompoundKey(m);
-    if (new RegExp(`(?:^|\\s)${escaped}(?=\\s|$)`).test(searchPool) || (mCompact.length >= 5 && searchCompact.includes(mCompact))) {
-      matchedModel = m === 'هزار بند' ? 'هزاربند' : m;
+  for (let i = 0; i < modelEntries.length; i += 1) {
+    const e = modelEntries[i];
+    if (e.rx.test(searchPool) || (e.compact.length >= 5 && searchCompact.includes(e.compact))) {
+      matchedModel = e.canonical;
       break;
     }
   }
 
   if (matchedModel) {
-    const catModel = findCatalogByAliasOrKey(norm, matchedModel, catalog);
+    const catModel = findCatalogByAliasOrKey(norm, matchedModel, catalog, catalogIndex);
     return {
       kind: 'model',
       modelName: catModel?.name || matchedModel,
@@ -490,7 +643,7 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
   // ۶) اگر واژه‌ی باقی‌مانده‌ی معنادار غیراز نوع/ویژگی/بررسی هست → مدل پیشنهادی
   if (nonTypeTokens.length > 0) {
     const cand = nonTypeTokens.join(' ');
-    const catCand = findCatalogByAliasOrKey(norm, cand, catalog);
+    const catCand = findCatalogByAliasOrKey(norm, cand, catalog, catalogIndex);
     if (catCand) {
       return {
         kind: 'model',
@@ -629,7 +782,30 @@ export function suggestFuzzyMerges(items = []) {
   return pairs.sort((a, b) => a.distance - b.distance || (b.targetQty + b.sourceQty) - (a.targetQty + a.sourceQty));
 }
 
-export function resolveCatalogItem(parsedOrKey, catalog = []) {
+export function resolveCatalogItem(parsedOrKey, catalog = [], catalogIndex = null) {
+  if (catalogIndex && catalogIndex.items.length) {
+    const key = typeof parsedOrKey === 'string' ? parsedOrKey : parsedOrKey?.key || '';
+    const nameNorm = typeof parsedOrKey === 'string'
+      ? normalizeProductText(parsedOrKey.replace(/^(model|code|generic|bag):/, ''))
+      : normalizeProductText(parsedOrKey?.displayName || parsedOrKey?.modelName || parsedOrKey?.code || '');
+    if (!key && !nameNorm) return null;
+
+    let bestIdx = Infinity;
+    const check = (map, k) => {
+      if (!k) return;
+      const idx = map.get(k);
+      if (idx !== undefined && idx < bestIdx) bestIdx = idx;
+    };
+    if (key) {
+      check(catalogIndex.byExactKey, key);
+      check(catalogIndex.byAliasExact, key);
+    }
+    if (nameNorm) {
+      check(catalogIndex.byName, nameNorm);
+      check(catalogIndex.byAliasNorm, nameNorm);
+    }
+    return bestIdx === Infinity ? null : catalogIndex.items[bestIdx];
+  }
   if (!Array.isArray(catalog) || !catalog.length) return null;
   const key = typeof parsedOrKey === 'string' ? parsedOrKey : parsedOrKey?.key || '';
   const nameNorm = typeof parsedOrKey === 'string'
@@ -654,22 +830,24 @@ export function resolveCatalogItem(parsedOrKey, catalog = []) {
  * قیمت خرید carry-forward در تاریخ سفارش:
  * آخرین ردیف costHistory که `from <= orderDate` باشد.
  */
-export function resolveCatalogCostAtDate(catalogItem, jalaliDate) {
+export function resolveCatalogCostAtDate(catalogItem, jalaliDate, catalogIndex = null) {
   if (!catalogItem || !Array.isArray(catalogItem.costHistory) || !catalogItem.costHistory.length) {
     return null;
   }
   const target = normalizeJalaliDate(jalaliDate) || '9999/99/99';
-  const sorted = catalogItem.costHistory
-    .filter((r) => r && Number.isFinite(Number(r.cost)) && Number(r.cost) >= 0)
-    .map((r) => ({
-      ...r,
-      fromNorm: normalizeJalaliDate(r.from) || '0000/00/00',
-      cost: Money.roundMoney(r.cost),
-    }))
-    .sort((a, b) => a.fromNorm.localeCompare(b.fromNorm));
+  const sorted = catalogIndex?.sortedCostHistoryByItem?.get(catalogItem)
+    || catalogItem.costHistory
+      .filter((r) => r && Number.isFinite(Number(r.cost)) && Number(r.cost) >= 0)
+      .map((r) => ({
+        ...r,
+        fromNorm: normalizeJalaliDate(r.from) || '0000/00/00',
+        cost: Money.roundMoney(r.cost),
+      }))
+      .sort((a, b) => a.fromNorm.localeCompare(b.fromNorm));
 
   let match = null;
-  for (const row of sorted) {
+  for (let i = 0; i < sorted.length; i += 1) {
+    const row = sorted[i];
     if (row.fromNorm <= target) match = row;
     else break;
   }
@@ -678,22 +856,24 @@ export function resolveCatalogCostAtDate(catalogItem, jalaliDate) {
 }
 
 /** قیمت فروش carry-forward در تاریخ سفارش */
-export function resolveCatalogPriceAtDate(catalogItem, jalaliDate) {
+export function resolveCatalogPriceAtDate(catalogItem, jalaliDate, catalogIndex = null) {
   if (!catalogItem || !Array.isArray(catalogItem.priceHistory) || !catalogItem.priceHistory.length) {
     return null;
   }
   const target = normalizeJalaliDate(jalaliDate) || '9999/99/99';
-  const sorted = catalogItem.priceHistory
-    .filter((r) => r && Number.isFinite(Number(r.price)) && Number(r.price) >= 0)
-    .map((r) => ({
-      ...r,
-      fromNorm: normalizeJalaliDate(r.from) || '0000/00/00',
-      price: Money.roundMoney(r.price),
-    }))
-    .sort((a, b) => a.fromNorm.localeCompare(b.fromNorm));
+  const sorted = catalogIndex?.sortedPriceHistoryByItem?.get(catalogItem)
+    || catalogItem.priceHistory
+      .filter((r) => r && Number.isFinite(Number(r.price)) && Number(r.price) >= 0)
+      .map((r) => ({
+        ...r,
+        fromNorm: normalizeJalaliDate(r.from) || '0000/00/00',
+        price: Money.roundMoney(r.price),
+      }))
+      .sort((a, b) => a.fromNorm.localeCompare(b.fromNorm));
 
   let match = null;
-  for (const row of sorted) {
+  for (let i = 0; i < sorted.length; i += 1) {
+    const row = sorted[i];
     if (row.fromNorm <= target) match = row;
     else break;
   }

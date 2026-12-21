@@ -99,7 +99,7 @@ export function deriveCustomRules(perms) {
   const keys = new Set(perms.keys);
   const has = (k) => keys.has(k);
   const any = (...ks) => ks.some((k) => keys.has(k));
-  const contact = any('orders.contact', 'customers.view', 'orders.edit', 'orders.create', 'crm.view', 'accounting.view');
+  const contact = has('orders.contact') || any('customers.view', 'crm.view');
   return Object.freeze({
     orders: buildRule(any('orders.view', 'packing.view'), has('orders.create'), any('orders.edit', 'packing.update', 'w.pack'), has('o.listdel'), has('o.export'),
       contact ? {} : { maskPhone: true, maskAddress: true }),
@@ -144,10 +144,12 @@ export function canRole(roleOrUser, domain, action = 'view') {
 }
 
 export function getMaskOptionsForRole(roleOrUser) {
-  const ordRule = ruleTableFor(roleOrUser)?.orders;
+  const table = ruleTableFor(roleOrUser);
+  const ordRule = table?.orders;
+  const prcRule = table?.parcels;
   return {
-    maskPhone: Boolean(ordRule?.maskPhone),
-    maskAddress: Boolean(ordRule?.maskAddress),
+    maskPhone: Boolean(ordRule?.maskPhone || prcRule?.maskPhone),
+    maskAddress: Boolean(ordRule?.maskAddress || prcRule?.maskAddress),
   };
 }
 
@@ -222,6 +224,47 @@ export function filterPublicProductCatalog(catalog) {
   return catalog.map(sanitizeCatalogItemPublic).filter(Boolean);
 }
 
+const PHONE_MASK_KEYS = ['phone', 'displayPhone', 'mobile', 'tel', 'customerPhone', 'rawPhone', 'custPhone', 'receiverPhone', 'whatsapp', 'canonicalPhone'];
+const ADDRESS_MASK_KEYS = ['address', 'fullAddress', 'receiverAddress', 'deliveryAddress', 'shipAddress', 'postalCode', 'postal_code', 'zip', 'zipCode'];
+const RECEIPT_IMAGE_KEYS = ['receipt', 'receiptUrl', 'receiptImg', 'receiptImage', 'paymentReceipt', 'snap', 'snapUrl', 'photo', 'image', 'img', 'attachment', 'attachments', 'photos'];
+
+function maskContactKeysInObject(target, maskPhone, maskAddress) {
+  if (!target || typeof target !== 'object') return target;
+  const copy = { ...target };
+  if (maskPhone) {
+    for (const k of PHONE_MASK_KEYS) {
+      if (k in copy) copy[k] = maskPhoneValue(copy[k]);
+    }
+  }
+  if (maskAddress) {
+    for (const k of ADDRESS_MASK_KEYS) {
+      if (k in copy) copy[k] = maskAddressValue(copy[k]);
+    }
+  }
+  return copy;
+}
+
+function hasCustomerDetailImage(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  for (const k of RECEIPT_IMAGE_KEYS) {
+    const v = obj[k];
+    if (Array.isArray(v) && v.length > 0) return true;
+    if (typeof v === 'string' && v.trim()) return true;
+    if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0) return true;
+  }
+  return false;
+}
+
+export function flagAttachmentPrivacy(record) {
+  if (!record || typeof record !== 'object') return record;
+  if (!hasCustomerDetailImage(record)) return record;
+  return {
+    ...record,
+    containsCustomerDetails: true,
+    privacyWarning: 'احتمال وجود شماره تماس یا آدرس مشتری در تصویر/پیوست وجود دارد.',
+  };
+}
+
 export function sanitizeOrderForRole(order, roleOrUser) {
   if (!order || typeof order !== 'object') return order;
   const role = normalizeRoleName(roleOrUser);
@@ -233,19 +276,15 @@ export function sanitizeOrderForRole(order, roleOrUser) {
 
   let copy = hideFin ? stripOrderFinancials(order) : order;
   if (maskPhone || maskAddress) {
-    if (copy === order) copy = { ...order };
-    if (maskPhone) {
-      if ('phone' in copy) copy.phone = maskPhoneValue(copy.phone);
-      if ('displayPhone' in copy) copy.displayPhone = maskPhoneValue(copy.displayPhone);
-      if ('mobile' in copy) copy.mobile = maskPhoneValue(copy.mobile);
-      if ('tel' in copy) copy.tel = maskPhoneValue(copy.tel);
-      if ('customerPhone' in copy) copy.customerPhone = maskPhoneValue(copy.customerPhone);
+    copy = maskContactKeysInObject(copy === order ? order : copy, maskPhone, maskAddress);
+    for (const nestedKey of ['parcel', 'customer', 'shipping', 'billing', 'meta']) {
+      if (copy[nestedKey] && typeof copy[nestedKey] === 'object' && !Array.isArray(copy[nestedKey])) {
+        copy[nestedKey] = maskContactKeysInObject(copy[nestedKey], maskPhone, maskAddress);
+      }
     }
-    if (maskAddress) {
-      if ('address' in copy) copy.address = maskAddressValue(copy.address);
-      if ('fullAddress' in copy) copy.fullAddress = maskAddressValue(copy.fullAddress);
-      if ('postalCode' in copy) copy.postalCode = maskAddressValue(copy.postalCode);
-      if ('postal_code' in copy) copy.postal_code = maskAddressValue(copy.postal_code);
+    if (hasCustomerDetailImage(copy)) {
+      copy.containsCustomerDetails = true;
+      copy.privacyWarning = 'احتمال وجود شماره تماس یا آدرس مشتری در تصویر/رسید وجود دارد.';
     }
   }
   return copy;
@@ -255,16 +294,10 @@ export function sanitizeParcelForRole(parcel, roleOrUser) {
   if (!parcel || typeof parcel !== 'object') return parcel;
   const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
   if (!maskPhone && !maskAddress) return parcel;
-  const copy = { ...parcel };
-  if (maskPhone) {
-    if ('phone' in copy) copy.phone = maskPhoneValue(copy.phone);
-    if ('mobile' in copy) copy.mobile = maskPhoneValue(copy.mobile);
-    if ('tel' in copy) copy.tel = maskPhoneValue(copy.tel);
-  }
-  if (maskAddress) {
-    if ('address' in copy) copy.address = maskAddressValue(copy.address);
-    if ('postalCode' in copy) copy.postalCode = maskAddressValue(copy.postalCode);
-    if ('postal_code' in copy) copy.postal_code = maskAddressValue(copy.postal_code);
+  const copy = maskContactKeysInObject(parcel, maskPhone, maskAddress);
+  if (hasCustomerDetailImage(copy)) {
+    copy.containsCustomerDetails = true;
+    copy.privacyWarning = 'احتمال وجود شماره تماس یا آدرس مشتری در تصویر رسید پستی وجود دارد.';
   }
   return copy;
 }
@@ -273,18 +306,18 @@ export function sanitizeLinkOrderForRole(linkOrder, roleOrUser) {
   if (!linkOrder || typeof linkOrder !== 'object') return linkOrder;
   const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
   if (!maskPhone && !maskAddress) return linkOrder;
-  const copy = { ...linkOrder };
-  if (maskPhone && 'phone' in copy) copy.phone = maskPhoneValue(copy.phone);
-  if (maskAddress) {
-    if ('address' in copy) copy.address = maskAddressValue(copy.address);
-    if ('postal_code' in copy) copy.postal_code = maskAddressValue(copy.postal_code);
-    if ('postalCode' in copy) copy.postalCode = maskAddressValue(copy.postalCode);
+  const copy = maskContactKeysInObject(linkOrder, maskPhone, maskAddress);
+  if (hasCustomerDetailImage(copy)) {
+    copy.containsCustomerDetails = true;
+    copy.privacyWarning = 'احتمال وجود شماره تماس یا آدرس مشتری در تصویر پیوست وجود دارد.';
   }
   return copy;
 }
 
-function sanitizeOrdersMetaForViewer(meta) {
+export function sanitizeOrdersMetaForRole(meta, roleOrUser) {
   if (!meta || typeof meta !== 'object') return meta;
+  const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
+  if (!maskPhone && !maskAddress) return meta;
   if (!meta.edits || typeof meta.edits !== 'object') return meta;
   const nextEdits = {};
   for (const [k, v] of Object.entries(meta.edits)) {
@@ -292,14 +325,13 @@ function sanitizeOrdersMetaForViewer(meta) {
       nextEdits[k] = v;
       continue;
     }
-    const copy = { ...v };
-    if ('phone' in copy) copy.phone = maskPhoneValue(copy.phone);
-    if ('address' in copy) copy.address = maskAddressValue(copy.address);
-    if ('postal_code' in copy) copy.postal_code = maskAddressValue(copy.postal_code);
-    if ('postalCode' in copy) copy.postalCode = maskAddressValue(copy.postalCode);
-    nextEdits[k] = copy;
+    nextEdits[k] = maskContactKeysInObject(v, maskPhone, maskAddress);
   }
   return { ...meta, edits: nextEdits };
+}
+
+function sanitizeOrdersMetaForViewer(meta) {
+  return sanitizeOrdersMetaForRole(meta, 'viewer');
 }
 
 export function filterPublicSnapshotForRole(publicPart = {}, roleOrUser) {
@@ -358,7 +390,8 @@ export function filterPublicSnapshotForRole(publicPart = {}, roleOrUser) {
   if ('lists' in publicPart) out.lists = publicPart.lists;
   if (role !== 'viewer' && 'templates' in publicPart) out.templates = publicPart.templates;
   if ('ordersMeta' in publicPart) {
-    out.ordersMeta = role === 'viewer' ? sanitizeOrdersMetaForViewer(publicPart.ordersMeta) : publicPart.ordersMeta;
+    const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
+    out.ordersMeta = (maskPhone || maskAddress) ? sanitizeOrdersMetaForRole(publicPart.ordersMeta, roleOrUser) : publicPart.ordersMeta;
   }
 
   // تنظیمات و لیست کاربران/نقش‌ها هرگز برای غیرمدیر ارسال نمی‌شود

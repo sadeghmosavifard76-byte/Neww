@@ -5918,6 +5918,24 @@ button.kpi-card:hover {
 .login-gate-err{color:#e5484d;opacity:1!important}
 body.gate-locked .main-content,body.gate-locked header,body.gate-locked nav{visibility:hidden}
 .login-gate [hidden]{display:none!important}
+.gate-pending-timer{font-size:1.85rem;font-weight:900;letter-spacing:0.08em;color:var(--gold,#c5a15b);font-variant-numeric:tabular-nums;padding:6px 0}
+.gate-pending-lbl{font-size:0.86rem;font-weight:700;opacity:.9}
+.gate-pending-code{text-align:center;font-size:1.55rem;font-weight:900;letter-spacing:0.35em;min-height:50px}
+
+.dev-appr-overlay{position:fixed;inset:0;z-index:100000;background:rgba(12,8,10,0.78);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px}
+.dev-appr-card{width:100%;max-width:440px;background:var(--surface,#fff);color:var(--ink,#231712);border:1.5px solid color-mix(in srgb,var(--gold,#c5a15b) 65%,transparent);border-radius:20px;padding:22px 20px;box-shadow:0 24px 64px rgba(0,0,0,0.45);display:flex;flex-direction:column;gap:16px;text-align:center}
+.dev-appr-head{display:flex;flex-direction:column;align-items:center;gap:8px}
+.dev-appr-icon{font-size:2.2rem;line-height:1}
+.dev-appr-head h2{margin:0;font-size:1.22rem;font-weight:900}
+.dev-appr-meta{background:var(--surface-tint,rgba(197,161,91,0.08));border:1px solid var(--border,rgba(0,0,0,0.12));border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;text-align:start}
+.dev-appr-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:0.88rem}
+.dev-appr-row>span:first-child{opacity:.72;flex:0 0 auto}
+.dev-appr-ua{font-size:0.72rem;opacity:.68;word-break:break-word;border-top:1px dashed var(--border,rgba(0,0,0,0.14));padding-top:6px;text-align:left}
+.dev-appr-code-box{display:flex;flex-direction:column;gap:4px;padding:12px;border-radius:14px;border:1.5px dashed color-mix(in srgb,var(--gold,#c5a15b) 70%,transparent);background:color-mix(in srgb,var(--gold,#c5a15b) 10%,transparent)}
+.dev-appr-code{font-size:2.2rem;font-weight:900;letter-spacing:0.28em;font-variant-numeric:tabular-nums;color:var(--ink,#231712)}
+.dev-appr-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dev-appr-btn{min-height:48px;font-size:0.96rem;font-weight:800}
+.dev-appr-deny{background:color-mix(in srgb,var(--bad,#c92a2a) 12%,transparent);color:var(--bad,#c92a2a);border-color:color-mix(in srgb,var(--bad,#c92a2a) 40%,transparent)}
 
 .boot-bar { width: min(260px, 70vw); height: 8px; margin-top: 14px; border-radius: 99px; background: rgba(245, 230, 204, 0.18); overflow: hidden; direction: rtl; }
 .boot-bar > i { display: block; height: 100%; width: 5%; border-radius: 99px; background: linear-gradient(90deg, var(--gold), var(--gold-bright)); transition: transform 0.35s ease, width 0.35s ease; }
@@ -6097,6 +6115,7 @@ body.gate-locked .main-content,body.gate-locked header,body.gate-locked nav{visi
 .rcp-snap-box { direction: rtl; overflow-x: auto; max-width: 100%; border: 1px solid rgba(120, 80, 60, 0.25); border-radius: 8px; background: #fff; padding: 4px; }
 .rcp-snap { display: block; max-width: 100%; height: auto; cursor: zoom-in; }
 .rcp-snap.zoom { max-width: none; cursor: zoom-out; }
+.input-warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
 
 /* ============================================================================
  * Mobile-First Accounting, CRM, Orders & Customers Ergonomics (360px - 430px+)
@@ -12439,10 +12458,25 @@ html[dir="rtl"] .op-kebab-panel {
   flex: 1 1 150px;
   min-width: 130px;
 }
-.audit-list {
+.audit-list,
+.audit-cards-wrap {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.audit-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 16px;
+  text-align: center;
+}
+.audit-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0;
 }
 .audit-card {
   display: flex;

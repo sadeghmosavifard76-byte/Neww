@@ -117,7 +117,7 @@ async function ensureLoggedIn(page, baseUrl, roleKey, { goto = true } = {}) {
       { timeout: 15000 }
     );
   } else {
-    await page.waitForSelector('#view-root > *', { timeout: 15000 });
+    await page.waitForSelector('#view-root > *:not(svg)', { timeout: 15000 });
   }
 }
 
