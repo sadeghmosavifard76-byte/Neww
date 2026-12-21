@@ -58,7 +58,7 @@ const RANGE_OPTIONS = Object.freeze([
 const uiState = {
   tab: 'stats',
   range: 'this_month',
-  includePending: false,
+  includePending: true,
   paymentMethod: 'all',
   search: '',
   category: 'all',
@@ -71,7 +71,7 @@ const uiState = {
 export function resetProductsUiState() {
   uiState.tab = 'stats';
   uiState.range = 'this_month';
-  uiState.includePending = false;
+  uiState.includePending = true;
   uiState.paymentMethod = 'all';
   uiState.search = '';
   uiState.category = 'all';
@@ -574,7 +574,7 @@ function renderStatsTab(stats, { canViewMoney }) {
         </select>
         <label class="prod-toggle-lbl">
           <input type="checkbox" id="prod-inc-pending" ${uiState.includePending ? 'checked' : ''} />
-          <span>با در انتظار (${faNumber(stats.pendingOrdersCount)})</span>
+          <span>شامل سفارش‌های در انتظار ارسال (${faNumber(stats.pendingOrdersCount)})</span>
         </label>
       </div>
     </section>
