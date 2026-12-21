@@ -37,7 +37,7 @@ import {
 import { attachJalaliPickers } from '../ui/jalaliPicker.js';
 import { renderTierBadgeButton } from '../core/tiers.js';
 import { formatCustomerRemainingBadge } from '../core/paymentStatus.js';
-import { openDialog, showToast, renderBarList, pushOverlayHistory } from '../ui/feedback.js';
+import { openDialog, showToast, renderBarList, pushOverlayHistory, showBusy, hideBusy } from '../ui/feedback.js';
 import {
   getSavedViewMode,
   renderViewToggleHtml,
@@ -1027,32 +1027,39 @@ export function openNewContactModal(ctx) {
           return;
         }
         submitting = true;
+        let saved = false;
         const submitBtn = body.querySelector('#nc-form button[type="submit"]');
-        if (submitBtn) submitBtn.disabled = true;
-        const city = cleanText(body.querySelector('#nc-city').value, 50);
-        const instagram = cleanText(body.querySelector('#nc-ig').value, 50).replace(/^@+/, '');
-        const note = cleanText(body.querySelector('#nc-note').value, 500);
-        const bp = parseBirthdayInput(body.querySelector('#nc-bday').value);
+        showBusy('در حال ذخیره مشتری…', submitBtn);
+        try {
+          const city = cleanText(body.querySelector('#nc-city').value, 50);
+          const instagram = cleanText(body.querySelector('#nc-ig').value, 50).replace(/^@+/, '');
+          const note = cleanText(body.querySelector('#nc-note').value, 500);
+          const bp = parseBirthdayInput(body.querySelector('#nc-bday').value);
 
-        crmRepo.mutate((d) => {
-          crmRepo.ensureCustomerCode(phone);
-          d.cx[phone] = {
-            ...(d.cx[phone] || { expenses: [] }),
-            name,
-            city,
-            instagram,
-            note,
-            del: false,
-          };
-          if (bp.mmdd) d.crm[phone] = { mmdd: bp.mmdd, full: bp.full };
-          d.cd[phone] = {
-            ...(d.cd[phone] || { taste: {}, notes: [] }),
-            sourceMask: (d.cd[phone]?.sourceMask || 0) | 1 | (bp.mmdd ? 2 : 0),
-          };
-        });
-        close();
-        showToast('مخاطب جدید ثبت شد.', 'ok');
-        ctx.actions.openCustomerProfile?.(phone);
+          crmRepo.mutate((d) => {
+            crmRepo.ensureCustomerCode(phone);
+            d.cx[phone] = {
+              ...(d.cx[phone] || { expenses: [] }),
+              name,
+              city,
+              instagram,
+              note,
+              del: false,
+            };
+            if (bp.mmdd) d.crm[phone] = { mmdd: bp.mmdd, full: bp.full };
+            d.cd[phone] = {
+              ...(d.cd[phone] || { taste: {}, notes: [] }),
+              sourceMask: (d.cd[phone]?.sourceMask || 0) | 1 | (bp.mmdd ? 2 : 0),
+            };
+          });
+          close();
+          showToast('مخاطب جدید ثبت شد.', 'ok');
+          saved = true;
+          ctx.actions.openCustomerProfile?.(phone);
+        } finally {
+          hideBusy(submitBtn);
+          if (!saved) submitting = false;
+        }
       });
     },
   });

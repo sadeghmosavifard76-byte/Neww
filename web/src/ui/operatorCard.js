@@ -223,9 +223,53 @@ export function openPromiseModal(ctx, { phone, name = '', channel = 'phone', onS
   });
 }
 
+export function showUndoOutcomeToast(message, onUndo, onExpire, durationMs = 8000) {
+  if (typeof document === 'undefined') {
+    onExpire?.();
+    return null;
+  }
+  const stack = document.getElementById('toast-stack');
+  if (!stack) {
+    onExpire?.();
+    return null;
+  }
+  const el = document.createElement('div');
+  el.className = 'toast ok toast-undo';
+  el.setAttribute('role', 'status');
+  const txt = document.createElement('span');
+  txt.textContent = String(message || '');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-xs toast-undo-btn';
+  btn.textContent = 'برگردان';
+  el.appendChild(txt);
+  el.appendChild(btn);
+  stack.appendChild(el);
+  let settled = false;
+  const timer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    el.remove();
+    onExpire?.();
+  }, durationMs);
+  btn.addEventListener('click', () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    el.remove();
+    onUndo?.();
+  });
+  return () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    el.remove();
+  };
+}
+
 export function handleQuickCallOutcome(
   ctx,
-  { phone, name = '', outcome = 'answered', topic = 'پیگیری سفارش و ارسال', onDone } = {}
+  { phone, name = '', outcome = 'answered', topic = 'پیگیری سفارش و ارسال', onDone, onUndo, deferFinalize = false } = {}
 ) {
   const canon = toCanonicalPhone(phone);
   if (!canon) return false;
@@ -236,10 +280,18 @@ export function handleQuickCallOutcome(
   const state = ctx?.store?.getState?.() || {};
   const actor = resolveUserDisplayName(state, sessionStore.getUser?.());
   const displayName = cleanText(name, 80) || 'مشتری';
+  const callId = uid('call');
+
+  const prevCrm = crmRepo.getData?.() || {};
+  const prevHandled = prevCrm.dailyHandled?.[today]?.[canon]
+    ? { ...prevCrm.dailyHandled[today][canon] }
+    : null;
+  const remSnap = [];
+  const prmSnap = [];
 
   ctx?.store?.update?.((s) => {
     s.calls.unshift({
-      id: uid('call'),
+      id: callId,
       date: today,
       time: timeStr,
       ts: now.getTime(),
@@ -263,8 +315,10 @@ export function handleQuickCallOutcome(
       if (r && !r.done && toCanonicalPhone(r.phone) === canon) {
         const diff = daysBetweenJalali(r.date, today);
         if (meta.key === 'later') {
+          remSnap.push({ ref: r, id: r.id, date: r.date, done: r.done });
           r.date = addDaysToJalali(today, 1);
         } else if (diff !== null && diff >= 0) {
+          remSnap.push({ ref: r, id: r.id, date: r.date, done: r.done });
           r.done = true;
         }
       }
@@ -274,18 +328,68 @@ export function handleQuickCallOutcome(
       if (!pr || pr.doneAt) continue;
       if (toCanonicalPhone(pr.customerId) !== canon) continue;
       if (meta.key === 'later') {
+        prmSnap.push({ id: pr.id, dueAt: pr.dueAt, doneAt: pr.doneAt, completedBy: pr.completedBy });
         const base = Math.max(nowMs, Number(pr.dueAt) || nowMs);
         pr.dueAt = base + DEFAULT_PROMISE_HOURS * 3600 * 1000;
       } else if (meta.key === 'answered' || meta.key === 'failed') {
+        prmSnap.push({ id: pr.id, dueAt: pr.dueAt, doneAt: pr.doneAt, completedBy: pr.completedBy });
         pr.doneAt = nowMs;
         pr.completedBy = actor;
       }
     }
   });
 
-  markQueueCustomerHandled(canon, { outcome: meta.key, byUser: actor, todayIso: today });
-  showToast(`نتیجه «${meta.result}» ثبت و مورد از صف امروز برداشته شد.`, 'ok');
-  if (typeof onDone === 'function') onDone({ phone: canon, outcome: meta.key });
+  if (!deferFinalize) {
+    markQueueCustomerHandled(canon, { outcome: meta.key, byUser: actor, todayIso: today });
+  }
+
+  const undoChanges = () => {
+    ctx?.store?.update?.((s) => {
+      if (Array.isArray(s.calls)) {
+        const idx = s.calls.findIndex((c) => c?.id === callId);
+        if (idx >= 0) s.calls.splice(idx, 1);
+      }
+    }, `لغو ثبت سریع تماس برای ${displayName}`);
+    crmRepo.mutate((d) => {
+      for (const snap of remSnap) {
+        const target = (d.rem || []).find((r) => (snap.id ? r?.id === snap.id : r === snap.ref));
+        if (target) {
+          target.date = snap.date;
+          target.done = snap.done;
+        }
+      }
+      for (const snap of prmSnap) {
+        const target = (d.promises || []).find((pr) => pr?.id === snap.id);
+        if (target) {
+          target.dueAt = snap.dueAt;
+          target.doneAt = snap.doneAt;
+          target.completedBy = snap.completedBy;
+        }
+      }
+      if (!deferFinalize && d.dailyHandled?.[today]) {
+        const dayMap = { ...d.dailyHandled[today] };
+        if (prevHandled) dayMap[canon] = prevHandled;
+        else delete dayMap[canon];
+        d.dailyHandled = { ...d.dailyHandled, [today]: dayMap };
+      }
+    });
+    showToast('ثبت نتیجه لغو شد و کارت برگشت.', 'info');
+    if (typeof onUndo === 'function') onUndo({ phone: canon, outcome: meta.key });
+  };
+
+  showUndoOutcomeToast(
+    deferFinalize
+      ? `نتیجه «${meta.result}» ثبت شد. پس از ۸ ثانیه از صف برداشته می‌شود.`
+      : `نتیجه «${meta.result}» ثبت شد.`,
+    undoChanges,
+    () => {
+      if (deferFinalize) {
+        markQueueCustomerHandled(canon, { outcome: meta.key, byUser: actor, todayIso: today });
+      }
+      if (typeof onDone === 'function') onDone({ phone: canon, outcome: meta.key });
+    },
+    8000
+  );
   return true;
 }
 
@@ -496,13 +600,22 @@ export function bindOperatorCardEvents(container, ctx, { profilesByPhone = new M
       const outcome = outBtn.dataset.opOutcome;
       const name = outBtn.dataset.opName || '';
       const topic = outBtn.dataset.opTopic || 'پیگیری سفارش و ارسال';
+      const card = outBtn.closest('[data-op-phone], tr[data-op-row]');
+      if (card?.classList.contains('is-undo-pending')) return;
+      card?.classList.add('is-undo-pending');
+      const cardBtns = card ? Array.from(card.querySelectorAll('.op-outcome-btn')) : [outBtn];
+      cardBtns.forEach((b) => { b.disabled = true; });
       handleQuickCallOutcome(ctx, {
         phone,
         name,
         outcome,
         topic,
+        deferFinalize: true,
+        onUndo: () => {
+          card?.classList.remove('is-undo-pending');
+          cardBtns.forEach((b) => { b.disabled = false; });
+        },
         onDone: () => {
-          const card = outBtn.closest('[data-op-phone], tr[data-op-row]');
           card?.remove();
           if (typeof onRowRemoved === 'function') onRowRemoved(phone, outcome);
           else if (typeof onChanged === 'function') onChanged();

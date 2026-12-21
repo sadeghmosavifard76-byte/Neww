@@ -33,14 +33,13 @@ test('Stage 2 & 3: tools.js & serverUsersPanel.js have bulk all/none, active cou
   assert.ok(/\[\\p\{L\}\]\/u\.test\((name|rawName)\)/.test(srvPanel), 'letter requirement missing in serverUsersPanel.js');
 });
 
-test('Stage 4: teamChat displays authenticated sender identity bar and role chips', () => {
+test('Stage 4: teamChat uses authenticated sender name, role chips, and minimal layout without identity bar', () => {
   const chat = read('web/src/modules/teamChat.js');
   assert.ok(
     chat.includes('resolveUserDisplayName(state, sessionStore.getUser())') || chat.includes('sessionStore.getUser()?.name'),
     'sender must prefer authenticated user name'
   );
-  assert.ok(chat.includes('شما با نام'), 'identity bar missing');
-  assert.ok(chat.includes('وارد شده‌اید'), 'identity bar text missing');
+  assert.ok(!chat.includes('شما با نام'), 'cluttered identity bar removed per minimal chat redesign');
   assert.ok(chat.includes('tc-role-chip'), 'role chip missing');
   const css = read('web/styles/components.css');
   assert.match(css, /\.fs-bubble\.is-self\s*\{[^}]*align-self:\s*flex-start/);

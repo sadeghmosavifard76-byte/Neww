@@ -44,21 +44,23 @@ const rc = (x, y, h) => `<rect x="${x}" y="${y}" width="4" height="${h}" rx="1.4
 export const BOTTOM_NAV_SLOTS = Object.freeze([
   { id: 'today', route: 'today', label: 'امروز', perm: 'today.view', svg: ico('<circle cx="12" cy="12" r="4.2" fill="currentColor" stroke="none"/><path d="M12 2.4v2.1M12 19.5v2.1M4.9 4.9l1.5 1.5M17.6 17.6l1.5 1.5M2.4 12h2.1M19.5 12h2.1M4.9 19.1l1.5-1.5M17.6 6.4l1.5-1.5"/>') },
   { id: 'orders', route: 'orders', label: 'سفارش‌ها', perm: 'orders.view', svg: icoF('<path fill="currentColor" d="M6.2 7.5A1.8 1.8 0 0 1 8 5.8h8a1.8 1.8 0 0 1 1.8 1.7l.9 11.1A2.1 2.1 0 0 1 16.6 21H7.4a2.1 2.1 0 0 1-2.1-2.4l.9-11.1Z"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M9 6.5V5.2a3 3 0 0 1 6 0v1.3"/>') },
-  { id: 'products', route: 'products', label: 'محصولات', perm: 'accounting.view', svg: ico('<path d="M4 9l8-5 8 5-8 5-8-5Z"/><path d="M4 9v6l8 5 8-5V9M12 14v6"/>', 'stroke-linejoin="round"') },
   { id: 'crm', route: 'crm', fallbackRoute: 'customers', label: 'CRM', anyPerms: ['crm.view', 'customers.view'], badgeId: 'bnav-badge-crm', badgeCls: 'bnav-badge-bad', svg: ico('<path d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19"/><circle cx="10" cy="7.5" r="3.2"/><path d="M20 8v4M22 10h-4"/>') },
+  { id: 'support', action: 'support-chat', label: 'پشتیبانی', perm: 'chat.use', badgeId: 'bnav-badge-support', badgeCls: 'bnav-badge-bad', svg: ico('<path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/>') },
+  { id: 'products', route: 'products', label: 'محصولات', perm: 'accounting.view', svg: ico('<path d="M4 9l8-5 8 5-8 5-8-5Z"/><path d="M4 9v6l8 5 8-5V9M12 14v6"/>', 'stroke-linejoin="round"') },
   { id: 'accounting', route: 'accounting', label: 'حسابداری', perm: 'accounting.view', svg: ico('<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 7.5h8M8 12h2M14 12h2M8 16h2M14 16h2"/>') },
   { id: 'analytics', route: 'analytics', label: 'تحلیل', perm: 'analytics.view', svg: icoF(rc(4, 13, 7) + rc(10, 9, 11) + rc(16, 4.5, 15.5)) },
 ]);
 
-export function getVisibleBottomNavSlots(role, canFn, vw = 1024) {
+export function getVisibleBottomNavSlots(role, canFn) {
   const out = [];
   for (const s of BOTTOM_NAV_SLOTS) {
+    if (s.action) { if (canFn(role, s.perm)) out.push({ ...s, targetRoute: '' }); continue; }
     let t = '';
     if (s.anyPerms) t = canFn(role, NAV_ROUTES[s.route].permission) ? s.route : (s.fallbackRoute && canFn(role, NAV_ROUTES[s.fallbackRoute].permission) ? s.fallbackRoute : '');
     else if (canFn(role, s.perm)) t = s.route;
     if (t) out.push({ ...s, targetRoute: t });
   }
-  return out.slice(0, vw <= 360 ? 4 : 5);
+  return out.slice(0, 4);
 }
 
 export function buildPrimaryNavHtml() {
@@ -74,10 +76,11 @@ export function buildPrimaryNavHtml() {
 
 export function buildBottomNavHtml(role, canFn, vw, cur) {
   const slots = getVisibleBottomNavSlots(role, canFn, vw);
-  const vis = new Set(slots.map((s) => s.targetRoute));
+  const vis = new Set(slots.map((s) => s.targetRoute).filter(Boolean));
   const btns = slots.map((s) => {
     const b = s.badgeId ? `<span class="bnav-badge ${s.badgeCls || ''}" id="${s.badgeId}" hidden>۰</span>` : '';
-    return `<button type="button" class="bnav-item${cur === s.targetRoute ? ' active' : ''}" data-route="${s.targetRoute}"><span class="bnav-ic" aria-hidden="true">${s.svg}</span><small>${s.label}</small>${b}</button>`;
+    const attr = s.action ? `data-bnav-action="${s.action}" aria-label="${s.label}"` : `data-route="${s.targetRoute}"`;
+    return `<button type="button" class="bnav-item${s.targetRoute && cur === s.targetRoute ? ' active' : ''}" ${attr}><span class="bnav-ic" aria-hidden="true">${s.svg}</span><small>${s.label}</small>${b}</button>`;
   }).join('');
   const more = `<button type="button" class="bnav-item bnav-menu-plus${vis.has(cur) ? '' : ' active'}" id="bnav-more-btn" aria-expanded="false" aria-label="بیشتر و همه بخش‌ها"><span class="bnav-plus-dot" aria-hidden="true"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13"/></svg></span><small>بیشتر</small></button>`;
   return { html: btns + more, cols: slots.length + 1, visibleRoutes: vis };

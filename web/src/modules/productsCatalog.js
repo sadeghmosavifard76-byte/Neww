@@ -16,7 +16,7 @@ import {
   clearProductStatsCache,
   parseProduct,
 } from './productsEngine.js';
-import { ensureProductVariantDefaults } from './productsVariants.js';
+import { ensureProductVariantDefaults, syncProductVariants } from './productsVariants.js';
 
 const ACC_STORAGE_KEY = 'emperor_acc_v6';
 
@@ -700,3 +700,78 @@ export function buildInitialCatalogSuggestions(orders, { colorsList = [], existi
   }
   return Array.from(counts.values()).sort((a, b) => b.count - a.count);
 }
+
+/**
+ * ورود کاتالوگ اولیه از فایل JSON (مثل Emperor_productCatalog_seed.json):
+ * - با key موجود تکراری ایجاد نمی‌کند
+ * - costHistory عمداً خالی می‌ماند تا قیمت خرید نامشخص حدس زده نشود
+ * - از syncProductVariants برای تولید خودکار بارکد تنوع‌ها استفاده می‌کند
+ * - در audit ثبت می‌شود
+ */
+export function importCatalogSeed(seedItems, { actor = 'کاربر', accDataOverride = null } = {}) {
+  if (!Array.isArray(seedItems)) {
+    throw new Error('فرمت فایل کاتالوگ نامعتبر است (باید آرایه‌ی JSON باشد).');
+  }
+  const accData = accDataOverride || accRepo.getData();
+  const catalog = Array.isArray(accData.productCatalog) ? [...accData.productCatalog] : [];
+  const existingKeys = new Set(catalog.map((x) => x?.key).filter(Boolean));
+  let added = 0;
+  let skipped = 0;
+  const now = Date.now();
+
+  for (const raw of seedItems) {
+    if (!raw || typeof raw !== 'object') {
+      skipped += 1;
+      continue;
+    }
+    const key = cleanText(raw.key || '', 120);
+    const name = cleanText(raw.name || '', 120);
+    if (!key || !name || existingKeys.has(key)) {
+      skipped += 1;
+      continue;
+    }
+    existingKeys.add(key);
+    const item = {
+      id: cleanText(raw.id || '', 80) || `cat_${now.toString(36)}_${added}_${Math.random().toString(36).slice(2, 6)}`,
+      key,
+      name,
+      aliases: Array.isArray(raw.aliases) ? raw.aliases.map((a) => cleanText(a, 100)).filter(Boolean) : [],
+      category: cleanText(raw.category || 'کفش', 60),
+      code: cleanText(raw.code || '', 40),
+      supplier: cleanText(raw.supplier || '', 100),
+      note: cleanText(raw.note || '', 300),
+      active: raw.active !== false,
+      costHistory: [], // عمداً خالی — قیمت خرید حدس زده نمی‌شود
+      priceHistory: Array.isArray(raw.priceHistory)
+        ? raw.priceHistory.filter((p) => p && Number.isFinite(Number(p.price)) && Number(p.price) >= 0)
+        : [],
+      variantConfig: raw.variantConfig && typeof raw.variantConfig === 'object' ? raw.variantConfig : undefined,
+      variants: [],
+      createdAt: now,
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+    };
+    ensureProductVariantDefaults(item);
+    if (item.variantConfig) {
+      try {
+        syncProductVariants(catalog, item, item.variantConfig);
+      } catch {
+        // در صورت ناقص بودن variantConfig، آیتم بدون تنوع ذخیره می‌شود
+      }
+    }
+    catalog.push(item);
+    added += 1;
+  }
+
+  accData.productCatalog = catalog;
+  persistAccData(accData, {
+    by: actor,
+    action: 'import_seed',
+    entity: 'productCatalog',
+    entityId: 'seed',
+    before: { count: catalog.length - added },
+    after: { added, skipped, total: catalog.length },
+  });
+  return { added, skipped, total: catalog.length };
+}
+

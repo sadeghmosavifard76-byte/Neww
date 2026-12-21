@@ -277,10 +277,13 @@ test('Bottom nav stays at max 5 items on 360px (max 6 wider), More menu has zero
   const nav412 = buildBottomNavHtml(adminRole, hasPermission, 412, 'today');
   assert.ok(nav412.cols <= 6, `Bottom nav at >360px must have at most 6 items (got ${nav412.cols})`);
 
-  // Bottom nav visible routes are gated against duplication inside mobileMoreSheet.js
-  const slots360 = getVisibleBottomNavSlots(adminRole, hasPermission, 360).map((s) => s.targetRoute);
-  assert.deepEqual(slots360, ['today', 'orders', 'products', 'crm']);
-  for (const r of slots360) {
+  const rawSlots360 = getVisibleBottomNavSlots(adminRole, hasPermission, 360);
+  const slots360 = rawSlots360.map((s) => s.id);
+  assert.deepEqual(slots360, ['today', 'orders', 'crm', 'support']);
+  assert.ok(nav360.html.includes('id="bnav-badge-support"'), 'Bottom nav must include support unread badge');
+  assert.ok(nav360.html.includes('data-bnav-action="support-chat"'), 'Bottom nav support button must trigger support-chat');
+  assert.ok(nav412.cols <= 5, `Bottom nav must stay at max 5 items even on wider phones (got ${nav412.cols})`);
+  for (const r of rawSlots360.map((s) => s.targetRoute).filter(Boolean)) {
     if (r === 'products' || r === 'packing' || r === 'parcels' || r === 'customers' || r === 'accounting' || r === 'analytics') {
       assert.ok(mobileMoreJs.includes(`!bottomRoutes.has('${r}')`), `More sheet must exclude bottom-nav route "${r}"`);
     }

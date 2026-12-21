@@ -8,7 +8,7 @@ import { normalizeSupplierName } from '../core/crmEngine.js';
 
 export const DEFAULT_COLORS = Object.freeze([
   'مشکی', 'طوسی', 'عسلی', 'قهوه‌ای', 'قهوه ای', 'شکلاتی', 'کرم', 'سفید',
-  'قرمز', 'سرمه‌ای', 'سرمه ای', 'بژ', 'زرشکی', 'خاکی', 'مسی', 'سماقی',
+  'قرمز', 'سرمه‌ای', 'سرمه ای', 'سورمه‌ای', 'سورمه ای', 'بژ', 'زرشکی', 'خاکی', 'مسی', 'سماقی',
   'سبز', 'آبی', 'مدادی', 'نقره‌ای', 'نقره ای', 'طلایی', 'صورتی', 'بنفش',
   'یاسی', 'شتری', 'نسکافه‌ای', 'نسکافه ای', 'ذغالی', 'زغالی', 'زیتونی',
   'یشمی', 'کالباسی', 'گلبهی', 'خردلی', 'نارنجی', 'زرد', 'دودی', 'آلبالویی',
@@ -16,19 +16,45 @@ export const DEFAULT_COLORS = Object.freeze([
   'فیلی', 'نباتی', 'استخوانی', 'شیری', 'صدفی', 'آجری', 'چرم طبیعی',
 ]);
 
+export const TYPE_WORDS = Object.freeze([
+  'نیم بوت', 'نیم‌بوت', 'کیف پول', 'جاکارتی',
+  'بوت', 'کتونی', 'کتانی', 'اسنیکر', 'صندل', 'کالج', 'لوفر', 'دربی',
+  'آکسفورد', 'مجلسی', 'راحتی', 'طبی', 'کلاسیک', 'ورزشی', 'مکاسین',
+  'پوتین', 'چکمه', 'کفش', 'کیف', 'کوله', 'دوشی', 'کمربند', 'اکسسوری',
+]);
+
+export const ATTR_WORDS = Object.freeze([
+  'زیره سفید', 'کفی اضافه', 'کفی اضاف',
+  'زیپی', 'زیپ', 'ویزون', 'لیزار', 'لزار', 'کرو', 'فلوتر', 'ساعتی',
+  'بندی', 'کشی', 'چوب', 'سنگی', 'پیازی', 'زیره', 'کفی', 'اضافه', 'اضاف',
+  'استاندارد', 'ساده',
+]);
+
+export const SELLER_MARK_NAMES = Object.freeze({
+  f: 'فرشته',
+  b: 'بهار',
+  k: 'بنفشه',
+});
+
+export const REVIEW_TOKENS = Object.freeze([
+  'همین', 'تیم', 'هر دو', 'هردو', 'تمام', 'کفی', 'اضافه', 'اضاف', 'زیره', 'ساده', 'کالج',
+]);
+
 export const KNOWN_MODELS = Object.freeze([
-  'پاراد زیپی', 'بوت اکو', 'نیم بوت', 'نیم‌بوت',
+  'هزاربند', 'هزار بند',
   'اکو', 'بوفالو', 'نسیم', 'نهال', 'پانیذ', 'الیسا', 'رونیا', 'الیزابت',
   'شهرزاد', 'هانا', 'دلتا', 'گیلانه', 'روژان', 'سارا', 'اکیپ', 'رستا',
-  'ویولت', 'ستی', 'سایه', 'لادن', 'واران', 'دلسا', 'رز', 'صبا', 'بوت',
+  'ویولت', 'ستی', 'سایه', 'لادن', 'واران', 'دلسا', 'رز', 'صبا',
   'پاراد', 'ونوس', 'دیانا', 'مهرسا', 'آوا', 'نگین', 'تیام', 'باران',
   'بهار', 'ترمه', 'پرنیا', 'مهسا', 'آدرینا', 'آروشا', 'درسا', 'سوگند',
   'نادیا', 'کیمیا', 'یلدا', 'ملیکا', 'آیلین', 'آنا', 'النا', 'هلیا',
   'فلورا', 'لورا', 'کارن', 'تارا', 'رویا', 'مینا', 'نسترن', 'آیدا',
   'آرتا', 'آریا', 'ماکان', 'آرش', 'رادین', 'دانیال', 'پدرام', 'فرهاد',
-  'کالج', 'لوفر', 'دربی', 'آکسفورد', 'کتونی', 'اسنیکر', 'صندل', 'مجلسی',
-  'راحتی', 'طبی', 'کلاسیک', 'ورزشی', 'کتانی', 'مکاسین', 'پوتین', 'چکمه',
 ]);
+
+const TYPE_WORD_SET = new Set(TYPE_WORDS);
+const ATTR_WORD_SET = new Set(ATTR_WORDS);
+const REVIEW_TOKEN_SET = new Set(REVIEW_TOKENS);
 
 const STOP_WORDS = new Set([
   'سایز', 'کد', 'محصول', 'رنگ', 'چرم', 'چرمی', 'طبیعی', 'مدل', 'جفت', 'عدد',
@@ -41,6 +67,7 @@ const BAG_WORDS = ['کیف پول', 'جاکارتی', 'کیف', 'کوله', 'د�
 const GENERIC_NON_MODEL = new Set(['کفش', 'محصول چرمی', 'محصول', 'چرم', 'چرمی', 'کفش چرمی', 'کفش زنانه', 'کفش مردانه']);
 
 const SUSPICIOUS_MIN_TOMAN = 50_000;
+const UNIT_PRICE_MIN_TOMAN = 500_000;
 const HIGH_VALUE_TOMAN = 5_000_000;
 const MIN_MARGIN_WARN_BP = 1500; // 15%
 
@@ -146,37 +173,88 @@ export function extractColor(normText, extraColors = []) {
     if (m) {
       const canonical = c.replace(/\s+/g, ' ').trim();
       const rest = normText.replace(rx, ' ').replace(/\s+/g, ' ').trim();
-      return { color: canonical === 'قهوه ای' ? 'قهوه‌ای' : canonical === 'سرمه ای' ? 'سرمه‌ای' : canonical === 'نسکافه ای' ? 'نسکافه‌ای' : canonical === 'نقره ای' ? 'نقره‌ای' : canonical === 'زغالی' ? 'ذغالی' : canonical, rest };
+      const canonicalColor =
+        canonical === 'قهوه ای' ? 'قهوه‌ای'
+        : canonical === 'سرمه ای' || canonical === 'سورمه ای' || canonical === 'سورمه‌ای' ? 'سرمه‌ای'
+        : canonical === 'نسکافه ای' ? 'نسکافه‌ای'
+        : canonical === 'نقره ای' ? 'نقره‌ای'
+        : canonical === 'زغالی' ? 'ذغالی'
+        : canonical;
+      return { color: canonicalColor, rest };
     }
   }
   return { color: '', rest: normText };
 }
 
-export function extractCode(normText) {
-  if (!normText) return { code: '', rest: '' };
-  // الگوی کارخانه‌ای مثل 151 f / 151f / 151 F
-  let m = normText.match(/(?:^|\s)(\d{2,4})\s*f(?=\s|$)/i);
-  if (m) {
-    const code = `${m[1]}f`;
-    const rest = normText.replace(m[0], ' ').replace(/\s+/g, ' ').trim();
-    return { code, rest };
+function extractAttrs(normText) {
+  let rest = normText;
+  const attrs = [];
+  const sorted = [...ATTR_WORDS].sort((a, b) => b.length - a.length);
+  for (const attr of sorted) {
+    const escaped = attr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const rx = new RegExp(`(?:^|\\s)(${escaped})(?=\\s|$)`, 'g');
+    if (rx.test(rest)) {
+      attrs.push(attr);
+      rest = rest.replace(rx, ' ').replace(/\s+/g, ' ').trim();
+    }
   }
-  // الگوی «کد 800»
-  m = normText.match(/(?:^|\s)کد\s*[:.]?\s*(\d{2,5}[a-z]?)(?=\s|$)/i);
-  if (m) {
-    const code = m[1].toLowerCase();
-    const rest = normText.replace(m[0], ' ').replace(/\s+/g, ' ').trim();
-    return { code, rest };
-  }
-  return { code: '', rest: normText };
+  return { attrs, rest };
 }
 
-/** تقسیم سفارش‌های چندمحصولی (+، خط جدید، یا « و ») */
+function detectTypeWord(normText) {
+  const sorted = [...TYPE_WORDS].sort((a, b) => b.length - a.length);
+  for (const tw of sorted) {
+    const escaped = tw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:^|\\s)${escaped}(?=\\s|$)`).test(normText)) {
+      if (tw === 'نیم‌بوت' || tw === 'نیم بوت' || tw === 'پوتین' || tw === 'چکمه') return 'بوت';
+      if (tw === 'کتانی' || tw === 'اسنیکر' || tw === 'ورزشی') return 'کتونی';
+      if (tw === 'کوله' || tw === 'دوشی') return 'کیف';
+      if (tw === 'جاکارتی') return 'کیف پول';
+      return tw;
+    }
+  }
+  return '';
+}
+
+function normalizeCompoundKey(s) {
+  return normalizeProductText(s).replace(/\s+/g, '');
+}
+
+export function extractCode(normText) {
+  if (!normText) return { code: '', sellerMark: '', rest: '' };
+  // ۱) الگوی صریح «کد 35» یا «کد 800 f» — عدد بعد از «کد» هرگز سایز حساب نمی‌شود
+  let m = normText.match(/(?:^|\s)کد\s*[:.]?\s*(\d{2,5})\s*([fbk])?(?=\s|$)/i);
+  if (m) {
+    const code = m[1];
+    const sellerMark = (m[2] || '').toLowerCase();
+    const rest = normText.replace(m[0], ' ').replace(/\s+/g, ' ').trim();
+    return { code, sellerMark, rest };
+  }
+  // ۲) نوع چسبیده به کد مثل «بوت1010» یا «کفش1020»
+  m = normText.match(/(?:^|\s)(بوت|کفش|کتونی|کتانی|صندل|کالج|کیف)(\d{3,5})\s*([fbk])?(?=\s|$)/i);
+  if (m) {
+    const code = m[2];
+    const sellerMark = (m[3] || '').toLowerCase();
+    const rest = normText.replace(m[0], ` ${m[1]} `).replace(/\s+/g, ' ').trim();
+    return { code, sellerMark, rest };
+  }
+  // ۳) الگوی کارخانه‌ای مثل 151 f / 151f / 151 b / 151 k
+  m = normText.match(/(?:^|\s)(\d{2,5})\s*([fbk])(?=\s|$)/i);
+  if (m) {
+    const code = m[1];
+    const sellerMark = m[2].toLowerCase();
+    const rest = normText.replace(m[0], ' ').replace(/\s+/g, ' ').trim();
+    return { code, sellerMark, rest };
+  }
+  return { code: '', sellerMark: '', rest: normText };
+}
+
+/** تقسیم سفارش‌های چندمحصولی (/، +، ،، ;، خط جدید، و « و » قبل از واژه‌ی نوع) */
 export function splitMultiProductText(rawText) {
   const s = String(rawText ?? '').trim();
   if (!s) return [];
   const parts = s
-    .split(/\s*\+\s*|\r?\n+|\s+و\s+/)
+    .split(/\s*(?:\/|\+|؛|;|،|\r?\n)+\s*|\s+و\s+(?=(?:کفش|بوت|نیم[\s‌]?بوت|کتونی|کتانی|صندل|کالج|لوفر|کیف|کمربند|اکسسوری|کد|\d{2,4}\s*[fbk]\b))|\s+و\s+/i)
     .map((x) => x.trim())
     .filter(Boolean);
   return parts.length > 1 ? parts : [s];
@@ -227,20 +305,22 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
   }
 
   let norm = normalizeProductText(raw);
-  const { code, rest: afterCode } = extractCode(norm);
+  const { code, sellerMark, rest: afterCode } = extractCode(norm);
   const { size, rest: afterSize } = extractSize(afterCode);
 
   const isBag = BAG_WORDS.some((bw) => new RegExp(`(?:^|\\s)${bw}(?=\\s|$)`).test(afterSize));
   const { color, rest: afterColor } = extractColor(afterSize, colorsList);
+  const { attrs, rest: afterAttrs } = extractAttrs(afterColor);
+  const detectedType = detectTypeWord(afterSize);
 
   const allModels = [...KNOWN_MODELS, ...(Array.isArray(knownModels) ? knownModels : [])]
     .map((m) => normalizeProductText(m))
-    .filter(Boolean);
+    .filter((m) => m && !TYPE_WORD_SET.has(m) && !ATTR_WORD_SET.has(m));
   // مدل‌های چندکلمه‌ای طولانی‌تر اول بررسی شوند
   const sortedModels = [...new Set(allModels)].sort((a, b) => b.length - a.length);
 
   // ۱) بررسی تطابق مستقیم با کاتالوگ (برای aliasهای ادغام‌شده)
-  const remainingTokens = cleanRemainingTokens(afterColor);
+  const remainingTokens = cleanRemainingTokens(afterAttrs);
   const remainingPhrase = remainingTokens.join(' ').trim();
   const catDirect = findCatalogByAliasOrKey(norm, code ? `code:${code}` : remainingPhrase, catalog);
   if (catDirect) {
@@ -250,8 +330,10 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
       kind,
       modelName: kind === 'model' ? catDirect.name : '',
       code: catDirect.code || code || '',
+      sellerMark,
       color,
       size,
+      attrs,
       category: catDirect.category || detectProductCategory(catDirect.name || raw),
       key: catKey,
       displayName: catDirect.name,
@@ -259,54 +341,78 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
     };
   }
 
-  // ۲) کد کارخانه‌ای → محصول مستقل
+  // ۲) کد کارخانه‌ای → محصول مستقل (کلید بدون نشانه‌ی فروشنده f/b/k)
   if (code) {
     const catCode = findCatalogByAliasOrKey(norm, code, catalog);
-    const label = catCode?.name || (code.endsWith('f') ? `${code.slice(0, -1)} f` : `کد ${code}`);
+    const label = catCode?.name || `کد ${code}`;
     return {
       kind: 'code',
       modelName: '',
       code,
+      sellerMark,
+      sellerMarkName: sellerMark ? SELLER_MARK_NAMES[sellerMark] || '' : '',
       color,
       size,
-      category: catCode?.category || (isBag ? 'کیف' : detectProductCategory(raw) || 'کفش'),
+      attrs,
+      category: catCode?.category || (isBag ? 'کیف' : detectedType || detectProductCategory(raw) || 'کفش'),
       key: catCode?.key || `code:${code}`,
       displayName: label,
       raw,
     };
   }
 
-  // ۳) کیف
-  if (isBag && !remainingTokens.some((t) => sortedModels.includes(t))) {
+  // ۳) کیف: اگر بعد از «کیف» نام مدل فارسی غیررنگ و غیرویژگی باشد → model:کیف <نام>
+  if (isBag) {
     const isWallet = /کیف\s*پول|جاکارتی/.test(afterSize);
     const base = isWallet ? 'کیف پول' : 'کیف';
+    const bagModelTokens = remainingTokens.filter(
+      (t) => t.length >= 2 && !TYPE_WORD_SET.has(t) && !ATTR_WORD_SET.has(t) && !REVIEW_TOKEN_SET.has(t) && !GENERIC_NON_MODEL.has(t)
+    );
+    if (bagModelTokens.length > 0) {
+      const mName = `${base} ${bagModelTokens.join(' ')}`.trim();
+      const catBag = findCatalogByAliasOrKey(norm, mName, catalog);
+      return {
+        kind: 'model',
+        modelName: catBag?.name || mName,
+        code: '',
+        sellerMark,
+        color,
+        size,
+        attrs,
+        category: catBag?.category || base,
+        key: catBag?.key || `model:${normalizeProductText(mName)}`,
+        displayName: catBag?.name || mName,
+        raw,
+      };
+    }
     const parts = [base, color].filter(Boolean);
     return {
       kind: 'bag',
       modelName: '',
       code: '',
+      sellerMark,
       color,
       size,
-      category: isWallet ? 'کیف پول' : 'کیف',
+      attrs,
+      category: base,
       key: `bag:${base}`,
       displayName: parts.join(' '),
       raw,
     };
   }
 
-  // ۴) تطابق با نام مدل شناخته‌شده (ابتدا درون عبارت باقی‌مانده، سپس در کل متن بعد از سایز)
-  const searchPool = remainingPhrase || afterColor;
+  // ۴) تطابق با نام مدل شناخته‌شده (با یکسان‌سازی فاصله/نیم‌فاصله مثل «هزار بند» = «هزاربند»)
+  const searchPool = remainingPhrase || afterAttrs;
+  const searchCompact = normalizeCompoundKey(searchPool);
   let matchedModel = '';
   for (const m of sortedModels) {
     if (!m) continue;
     const escaped = m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`(?:^|\\s)${escaped}(?=\\s|$)`).test(searchPool)) {
-      matchedModel = m;
+    const mCompact = normalizeCompoundKey(m);
+    if (new RegExp(`(?:^|\\s)${escaped}(?=\\s|$)`).test(searchPool) || (mCompact.length >= 5 && searchCompact.includes(mCompact))) {
+      matchedModel = m === 'هزار بند' ? 'هزاربند' : m;
       break;
     }
-  }
-  if (!matchedModel && afterColor && color === 'سماقی') {
-    // «سماقی» وقتی کنار یک نام مدل باشد رنگ حساب می‌شود؛ اگر مدلی نبود باز هم رنگ است
   }
 
   if (matchedModel) {
@@ -315,28 +421,86 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
       kind: 'model',
       modelName: catModel?.name || matchedModel,
       code: '',
+      sellerMark,
       color,
       size,
-      category: catModel?.category || detectProductCategory(matchedModel) || 'کفش',
-      key: catModel?.key || `model:${matchedModel}`,
+      attrs,
+      category: catModel?.category || detectedType || detectProductCategory(matchedModel) || 'کفش',
+      key: catModel?.key || `model:${normalizeProductText(matchedModel)}`,
       displayName: catModel?.name || matchedModel,
       raw,
     };
   }
 
-  // ۵) اگر واژه‌ی باقی‌مانده‌ی معنادار هست (نه فقط «کفش»/«محصول چرمی») → مدل پیشنهادی
-  const meaningful = remainingTokens.filter((t) => t.length >= 2 && !GENERIC_NON_MODEL.has(t));
-  if (meaningful.length > 0) {
-    const cand = meaningful.join(' ');
+  // ۵) بررسی توکن‌های مشکوک (قاعده‌ی ۵: «همین، تیم، هر دو، تمام، کفی، اضافه، زیره، ساده، کالج»)
+  const rawAfterAll = cleanRemainingTokens(afterColor).filter((t) => !TYPE_WORD_SET.has(t) && !GENERIC_NON_MODEL.has(t));
+  const hasHarDo = /(?:^|\s)هر\s*دو(?=\s|$)/.test(rawAfterAll.join(' '));
+  const explicitBadSet = new Set(['همین', 'تیم', 'هردو']);
+  const explicitBadReview = rawAfterAll.filter((t, idx, arr) =>
+    explicitBadSet.has(t) ||
+    (hasHarDo && ((t === 'هر' && arr[idx + 1] === 'دو') || (t === 'دو' && arr[idx - 1] === 'هر')))
+  );
+  const reviewHits = rawAfterAll.filter((t) => REVIEW_TOKEN_SET.has(t) || explicitBadReview.includes(t));
+  const nonTypeTokens = remainingTokens.filter(
+    (t, idx, arr) =>
+      t.length >= 2 &&
+      !TYPE_WORD_SET.has(t) &&
+      !ATTR_WORD_SET.has(t) &&
+      !GENERIC_NON_MODEL.has(t) &&
+      !REVIEW_TOKEN_SET.has(t) &&
+      !explicitBadSet.has(t) &&
+      !(hasHarDo && ((t === 'هر' && arr[idx + 1] === 'دو') || (t === 'دو' && arr[idx - 1] === 'هر')))
+  );
+  // «ساده» و ویژگی‌های تنها بدون نوع/سایز/مدل → نیاز به بررسی، اما همراه رنگ مثل «عسلی ساده» → generic
+  if (nonTypeTokens.length === 0 && explicitBadReview.length > 0) {
+    const label = explicitBadReview.join(' ');
+    return {
+      kind: 'review',
+      reviewReason: `عبارت نامشخص («${label}») مدل معتبر نیست`,
+      modelName: '',
+      code: '',
+      sellerMark,
+      color,
+      size,
+      attrs,
+      category: detectedType || 'کفش',
+      key: `review:${normalizeProductText(label)}`,
+      displayName: label,
+      raw,
+    };
+  }
+  if (nonTypeTokens.length === 0 && !color && !size && reviewHits.length > 0) {
+    const label = reviewHits.join(' ');
+    return {
+      kind: 'review',
+      reviewReason: `ویژگی یا عبارت بدون نام محصول («${label}»)`,
+      modelName: '',
+      code: '',
+      sellerMark,
+      color,
+      size,
+      attrs,
+      category: detectedType || 'کفش',
+      key: `review:${normalizeProductText(label)}`,
+      displayName: label,
+      raw,
+    };
+  }
+
+  // ۶) اگر واژه‌ی باقی‌مانده‌ی معنادار غیراز نوع/ویژگی/بررسی هست → مدل پیشنهادی
+  if (nonTypeTokens.length > 0) {
+    const cand = nonTypeTokens.join(' ');
     const catCand = findCatalogByAliasOrKey(norm, cand, catalog);
     if (catCand) {
       return {
         kind: 'model',
         modelName: catCand.name,
         code: '',
+        sellerMark,
         color,
         size,
-        category: catCand.category || detectProductCategory(catCand.name),
+        attrs,
+        category: catCand.category || detectedType || detectProductCategory(catCand.name),
         key: catCand.key || `model:${normalizeProductText(catCand.name)}`,
         displayName: catCand.name,
         raw,
@@ -346,44 +510,55 @@ export function parseProduct(rawText, { colorsList = [], knownModels = [], catal
       kind: 'model',
       modelName: cand,
       code: '',
+      sellerMark,
       color,
       size,
-      category: isBag ? 'کیف' : detectProductCategory(cand) === 'سایر محصولات' ? 'کفش' : detectProductCategory(cand),
+      attrs,
+      category: detectedType || (detectProductCategory(cand) === 'سایر محصولات' ? 'کفش' : detectProductCategory(cand)),
       key: `model:${cand}`,
       displayName: cand,
       raw,
     };
   }
 
-  // ۶) عمومی / گنگ
+  // ۷) عمومی / بدون مدل (کلید generic:<نوع>)
+  const genericType = detectedType || 'کفش';
   const sizeFa = size ? toFaDigits(size) : '';
-  const gParts = ['کفش'];
+  const gParts = [genericType];
   if (color) gParts.push(color);
   if (sizeFa) gParts.push(sizeFa === 'تک‌سایز' ? 'تک‌سایز' : `سایز ${sizeFa}`);
-  const displayName = gParts.length > 1 ? gParts.join(' ') : 'کفش بدون مدل';
+  const displayName = gParts.length > 1 ? gParts.join(' ') : `${genericType} (بدون مدل)`;
   return {
     kind: 'generic',
     modelName: '',
     code: '',
+    sellerMark,
     color,
     size,
-    category: 'کفش',
-    key: 'generic:کفش',
+    attrs,
+    category: genericType,
+    key: `generic:${genericType}`,
     displayName,
     raw,
   };
 }
 
+const SUGGESTION_STOPWORDS = new Set([
+  'هر دو', 'هردو', 'هر', 'دو', 'همین', 'این', 'آن', 'اون', 'یکی', 'دوتا', 'دو تا',
+  'سه تا', 'سه', 'همه', 'تمام', 'چیز', 'مورد', 'فقط', 'همون', 'کفی', 'اضافه', 'اضاف', 'زیره', 'ساده', 'اچ',
+]);
+
 /** کشف خودکار نام‌های جدید پیشنهادی مدل از سفارش‌ها (تکرار >= minCount) */
-export function suggestModelNames(orders, { minCount = 5, colorsList = [], knownModels = [] } = {}) {
+export function suggestModelNames(orders, { minCount = 5, colorsList = [], knownModels = [], ignoredNames = [] } = {}) {
   const knownSet = new Set([...KNOWN_MODELS, ...(knownModels || [])].map((m) => normalizeProductText(m)));
+  const ignoredSet = new Set((ignoredNames || []).map((m) => normalizeProductText(m)).filter(Boolean));
   const counts = new Map();
   for (const o of orders || []) {
     if (!o || o.archived || !o.product) continue;
     const p = parseProduct(o.product, { colorsList, knownModels });
     if (p.kind !== 'model' || !p.modelName) continue;
     const nm = normalizeProductText(p.modelName);
-    if (!nm || knownSet.has(nm)) continue;
+    if (!nm || nm.length < 3 || knownSet.has(nm) || ignoredSet.has(nm) || SUGGESTION_STOPWORDS.has(nm)) continue;
     counts.set(nm, (counts.get(nm) || 0) + 1);
   }
   return Array.from(counts.entries())
@@ -861,9 +1036,10 @@ export function buildProductStats(orders, {
       entry = {
         key: groupKey,
         kind: p.kind,
-        name: catItem?.name || (p.kind === 'generic' ? 'کفش بدون مدل (گنگ)' : p.kind === 'bag' ? p.key.replace(/^bag:/, '') : p.displayName),
+        name: catItem?.name || (p.kind === 'generic' ? `${p.category || 'کفش'} (بدون مدل)` : p.kind === 'bag' ? p.key.replace(/^bag:/, '') : p.displayName),
         code: catItem?.code || p.code || '',
         category: catItem?.category || p.category || 'سایر محصولات',
+        reviewReason: p.reviewReason || '',
         catalogId: catItem?.id || null,
         hasCatalogItem: Boolean(catItem),
         currentCost: latestCostObj ? latestCostObj.cost : null,
@@ -888,6 +1064,8 @@ export function buildProductStats(orders, {
         pendingCount: 0,
         byColor: {},
         bySize: {},
+        byVariant: {},
+        unitPricesRaw: [],
         bySeller: {},
         bySupplier: {},
         byCity: {},
@@ -923,8 +1101,14 @@ export function buildProductStats(orders, {
     else if (o.status === 'shipped' || o.shipStatus === 'shipped') entry.shippedCount += 1;
     else if (isPending) entry.pendingCount += 1;
 
-    bumpMap(entry.byColor, p.color || o.color || 'نامشخص');
-    bumpMap(entry.bySize, p.size || o.size || 'نامشخص');
+    const vColor = p.color || o.color || 'نامشخص';
+    const vSize = p.size || o.size || 'نامشخص';
+    bumpMap(entry.byColor, vColor);
+    bumpMap(entry.bySize, vSize);
+    bumpMap(entry.byVariant, `${vColor}|${vSize}`);
+    if (res.effectiveSale >= UNIT_PRICE_MIN_TOMAN && splitMultiProductText(o.product).length === 1) {
+      entry.unitPricesRaw.push(res.effectiveSale);
+    }
     bumpMap(entry.bySeller, o.seller || 'نامشخص');
     bumpMap(entry.bySupplier, normalizeSupplierName(o.supplier || res.catalogItem?.supplier || '') || 'نامشخص');
     bumpMap(entry.byCity, o.city || 'نامشخص');
@@ -954,11 +1138,34 @@ export function buildProductStats(orders, {
     const marginBp = hasCost && e.salesWithCost > 0
       ? Math.round((e.grossProfit / e.salesWithCost) * 10000)
       : null;
+    // محاسبه‌ی قیمت واحد تمیز (سفارش تک‌قلمی >= 500k و بدون پرت >3x یا <1/3 میانه)
+    const rawPrices = (e.unitPricesRaw || []).slice().sort((a, b) => a - b);
+    let cleanPrices = [];
+    let medianPrice = 0;
+    if (rawPrices.length > 0) {
+      const mid = Math.floor(rawPrices.length / 2);
+      medianPrice = rawPrices.length % 2 === 1 ? rawPrices[mid] : Money.roundMoney((rawPrices[mid - 1] + rawPrices[mid]) / 2);
+      cleanPrices = rawPrices.filter((pr) => pr >= medianPrice / 3 && pr <= medianPrice * 3);
+    }
+    const cleanMedian = cleanPrices.length > 0
+      ? cleanPrices[Math.floor(cleanPrices.length / 2)]
+      : 0;
+    const variantSales = Object.entries(e.byVariant || {})
+      .map(([k, qty]) => {
+        const [color, size] = k.split('|');
+        return { color, size, qty };
+      })
+      .sort((a, b) => b.qty - a.qty);
     return {
       ...e,
       minPrice: e.minPrice === Infinity ? 0 : e.minPrice,
       maxPrice: e.maxPrice === -Infinity ? 0 : e.maxPrice,
       avgPrice: e.qty > 0 ? Money.roundMoney(e.revenue / e.qty) : 0,
+      cleanUnitPriceMedian: cleanMedian,
+      cleanUnitPriceCount: cleanPrices.length,
+      cleanUnitPriceMin: cleanPrices.length ? cleanPrices[0] : 0,
+      cleanUnitPriceMax: cleanPrices.length ? cleanPrices[cleanPrices.length - 1] : 0,
+      variantSales,
       prevQty,
       prevRev,
       growthPct,
@@ -974,8 +1181,9 @@ export function buildProductStats(orders, {
     };
   });
 
-  const nonGeneric = allProducts.filter((p) => p.kind !== 'generic');
+  const nonGeneric = allProducts.filter((p) => p.kind !== 'generic' && p.kind !== 'review');
   const genericProducts = allProducts.filter((p) => p.kind === 'generic');
+  const reviewProducts = allProducts.filter((p) => p.kind === 'review');
 
   const topByQty = [...nonGeneric].sort((a, b) => b.qty - a.qty || b.revenue - a.revenue).slice(0, 10);
   const topByRev = [...nonGeneric].sort((a, b) => b.revenue - a.revenue || b.qty - a.qty).slice(0, 10);
@@ -1013,6 +1221,7 @@ export function buildProductStats(orders, {
     bounds,
     products: nonGeneric,
     genericProducts,
+    reviewProducts,
     allProducts,
     suspiciousOrders,
     highValueOrders,

@@ -1,4 +1,3 @@
-/** زیرتب حسابداری: ledgerTab (جدا شده برای بارگذاری تنبل) */
 import { esc, hasPermission } from '../../core/security.js';
 import { faNumber, faOrderCode, toJalaliISO, toFaDigits } from '../../core/jalali.js';
 import { downloadBlob } from '../../services/importExport.js';
@@ -52,9 +51,7 @@ import {
 import { copyToClipboard } from '../../services/messaging.js';
 import { generatePersianPdfBytes } from '../../services/pdfExportService.js';
 import { detectColorAndSize, normalizeSupplierName } from '../../core/crmEngine.js';
-
 import { PAY_LABEL, ACC_LABEL, fmt, fmtShort, isMob, bindSubKpiTaps, SUB_PAGE_STEP } from './shared.js';
-
 
 /* ============================================================================
  * ۴. تب دفتر روزنامه دوطرفه و ترازنامه آزمایشی (Ledger)
@@ -276,3 +273,4 @@ export function renderLedgerTab(container, shared) {
     downloadBlob(`emperor-ledger-${toJalaliISO().replace(/\//g, '-')}.csv`, buildSafeCsv(headers, rows), 'text/csv;charset=utf-8');
   });
 }
+

@@ -58,7 +58,7 @@ import { crmRepo, toCanonicalPhone, buildAllCustomerProfiles } from '../core/crm
 import { calculateCustomerTier, getTierRank, renderTierBadgeButton } from '../core/tiers.js';
 import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
 import { attachJalaliPickers, attachTomanFormatter, playNotificationChime } from '../ui/jalaliPicker.js';
-import { openDialog, showToast, pushOverlayHistory } from '../ui/feedback.js';
+import { openDialog, showToast, pushOverlayHistory, showBusy, hideBusy } from '../ui/feedback.js';
 import { contactActionsHtml } from '../ui/contactActions.js';
 import {
   resolveOrderCarrierId,
@@ -1571,8 +1571,10 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         }
 
         orderFormSubmitting = true;
+        let orderSaved = false;
         const submitBtn = formEl.querySelector('button[type="submit"]');
-        if (submitBtn) submitBtn.disabled = true;
+        showBusy('در حال ذخیره سفارش…', submitBtn);
+        try {
 
         // ثبت سطح مشتری پیش از ذخیره سفارش برای تشخیص خودکار ارتقای سطح
         const beforeState = ctx.store.getState();
@@ -1797,6 +1799,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         });
         const tierAfter = calculateCustomerTier(ordersForCustomerAfter);
 
+        orderSaved = true;
         close();
         if (!existing && afterState.settings.alerts?.sound !== false) {
           playNotificationChime('order');
@@ -1809,6 +1812,10 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             showToast(celebMsg, 'ok', 6500);
           }, 350);
           ctx.store.update(() => {}, `ارتقای سطح مشتری «${customerName}» از ${tierBefore.tier} به ${tierAfter.tier}`);
+        }
+        } finally {
+          hideBusy(submitBtn);
+          if (!orderSaved) orderFormSubmitting = false;
         }
       });
     },

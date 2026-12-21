@@ -36,7 +36,7 @@ import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../co
 import { accRepo, EXPENSE_CATEGORIES, Reminders } from '../core/accountingEngine.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { attachTomanFormatter, attachJalaliPickers } from '../ui/jalaliPicker.js';
-import { showToast } from '../ui/feedback.js';
+import { showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import { contactActionsHtml } from '../ui/contactActions.js';
 import {
   QUICK_OUTCOMES,
@@ -204,10 +204,16 @@ export function refreshOpenCustomerProfile(ctx) {
   }
 }
 
+let _lastInvalidPhoneToastAt = 0;
+
 export function openCustomerProfileModal(ctx, phoneOrRaw) {
   const canon = toCanonicalPhone(phoneOrRaw);
   if (!canon) {
-    showToast('شماره موبایل معتبر نیست.', 'warn');
+    const now = Date.now();
+    if (now - _lastInvalidPhoneToastAt > 1500) {
+      _lastInvalidPhoneToastAt = now;
+      showToast('شماره موبایل معتبر نیست.', 'warn');
+    }
     return;
   }
 
@@ -1284,12 +1290,17 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   dialog.querySelectorAll('[data-prof-del-ord]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.profDelOrd;
-      ctx.store.update((s) => {
-        const target = s.orders.find((o) => o.id === id);
-        if (target) target.archived = true;
-      }, 'انتقال سفارش به بایگانی از پروفایل مشتری');
-      showToast('سفارش به بایگانی منتقل شد.', 'ok');
-      renderProfileIntoDialog(dialog, canonPhone, ctx);
+      showBusy('در حال بایگانی سفارش…', btn);
+      try {
+        ctx.store.update((s) => {
+          const target = s.orders.find((o) => o.id === id);
+          if (target) target.archived = true;
+        }, 'انتقال سفارش به بایگانی از پروفایل مشتری');
+        showToast('سفارش به بایگانی منتقل شد.', 'ok');
+        renderProfileIntoDialog(dialog, canonPhone, ctx);
+      } finally {
+        hideBusy(btn);
+      }
     });
   });
 
@@ -1307,14 +1318,20 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   });
 
   // حذف نرم مخاطب غیرخریدار
-  dialog.querySelector('#prof-soft-del')?.addEventListener('click', () => {
+  dialog.querySelector('#prof-soft-del')?.addEventListener('click', (ev) => {
     if (p.orderCount > 0) return;
-    crmRepo.mutate((d) => {
-      const curCx = d.cx[canonPhone] || {};
-      d.cx[canonPhone] = { ...curCx, del: true };
-    });
-    showToast('مخاطب با حذف نرم از فهرست خارج شد.', 'ok');
-    dialog.close();
+    const delBtn = ev.currentTarget;
+    showBusy('در حال حذف مخاطب…', delBtn);
+    try {
+      crmRepo.mutate((d) => {
+        const curCx = d.cx[canonPhone] || {};
+        d.cx[canonPhone] = { ...curCx, del: true };
+      });
+      showToast('مخاطب با حذف نرم از فهرست خارج شد.', 'ok');
+      dialog.close();
+    } finally {
+      hideBusy(delBtn);
+    }
   });
 }
 

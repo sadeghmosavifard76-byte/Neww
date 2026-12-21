@@ -1,8 +1,9 @@
 /**
- * نمای سازگار (facade) زیرتب‌های حسابداری — کد هر تب در accountingTabs/ است.
+ * Thin re-export facade for backward compatibility.
+ * Each accounting sub-tab lives in web/src/modules/accountingTabs/*.js and is lazy-loaded by accounting.js.
  */
-export const loadReceivablesTab = () => import('./accountingTabs/receivablesTab.js');
-export const loadSuppliersTab = () => import('./accountingTabs/suppliersTab.js');
-export const loadBankChequeTab = () => import('./accountingTabs/bankChequeTab.js');
-export const loadLedgerTab = () => import('./accountingTabs/ledgerTab.js');
-export const loadReportsAuditTab = () => import('./accountingTabs/reportsAuditTab.js');
+export { renderReceivablesTab } from './accountingTabs/receivablesTab.js';
+export { renderSuppliersTab } from './accountingTabs/suppliersTab.js';
+export { renderBankChequeTab } from './accountingTabs/bankChequeTab.js';
+export { renderLedgerTab } from './accountingTabs/ledgerTab.js';
+export { renderReportsAuditTab } from './accountingTabs/reportsAuditTab.js';

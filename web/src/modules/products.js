@@ -5,11 +5,14 @@
 import { esc, hasPermission } from '../core/security.js';
 import { faNumber, toFaDigits, toJalaliISO } from '../core/jalali.js';
 import { accRepo, getAccountingContextHelpers, Money, PAYMENT_METHOD_KEYS } from '../core/accountingEngine.js';
-import { openDialog, showToast } from '../ui/feedback.js';
+import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import {
   buildProductStats,
+  clearProductStatsCache,
   fmtShortMoney,
   normalizeJalaliDate,
+  normalizeProductText,
+  parseProduct,
   resolveCatalogCostAtDate,
   resolveCatalogPriceAtDate,
   suggestFuzzyMerges,
@@ -27,6 +30,7 @@ import {
   undoLastBulkUpdate,
   buildInitialCatalogSuggestions,
   validatePriceInput,
+  importCatalogSeed,
 } from './productsCatalog.js';
 import {
   openFullProductEditModal,
@@ -64,6 +68,7 @@ const uiState = {
   category: 'all',
   supplier: 'all',
   color: 'all',
+  modelFilter: 'all',
   sort: 'qty',
   pageLimit: PAGE_SIZE,
 };
@@ -77,6 +82,7 @@ export function resetProductsUiState() {
   uiState.category = 'all';
   uiState.supplier = 'all';
   uiState.color = 'all';
+  uiState.modelFilter = 'all';
   uiState.sort = 'qty';
   uiState.pageLimit = PAGE_SIZE;
 }
@@ -404,6 +410,30 @@ function openProductDrawer(ctx, prod, { canViewMoney, canEdit, onChanged }) {
           <h4>تفکیک رنگ</h4>
           ${renderBreakdownBars(prod.byColor, 8)}
         </section>
+        ${Array.isArray(prod.variantSales) && prod.variantSales.length ? `
+        <section class="prod-drawer-sec">
+          <h4>فروش به تفکیک تنوع (رنگ × سایز)</h4>
+          <div class="table-wrap">
+            <table class="prod-price-table">
+              <thead>
+                <tr>
+                  <th>رنگ</th>
+                  <th>سایز</th>
+                  <th>تعداد فروش</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${prod.variantSales.slice(0, 30).map((vs) => `
+                  <tr>
+                    <td>${esc(vs.color || 'نامشخص')}</td>
+                    <td>${esc(toFaDigits(vs.size || 'نامشخص'))}</td>
+                    <td><strong>${faNumber(vs.qty || 0)}</strong></td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+          ${prod.variantSales.length > 30 ? `<div class="small muted">و ${faNumber(prod.variantSales.length - 30)} ترکیب دیگر...</div>` : ''}
+        </section>` : ''}
         <section class="prod-drawer-sec">
           <h4>۵ شهر برتر</h4>
           ${renderBreakdownBars(prod.byCity, 5)}
@@ -660,7 +690,11 @@ function renderListTab(stats, { canViewMoney, canEdit, catalog = [] }) {
   const suppliers = [...new Set(stats.allProducts.flatMap((p) => Object.keys(p.bySupplier || {})).filter((s) => s && s !== 'نامشخص'))].sort();
   const colors = [...new Set(stats.allProducts.flatMap((p) => Object.keys(p.byColor || {})).filter((c) => c && c !== 'نامشخص'))].sort();
 
-  const filtered = stats.allProducts.filter((p) => {
+  const sourcePool = uiState.modelFilter === 'review' ? (stats.reviewProducts || []) : stats.allProducts;
+  const filtered = sourcePool.filter((p) => {
+    if (uiState.modelFilter === 'modeled' && !(p.kind === 'model' || p.kind === 'code' || p.kind === 'bag')) return false;
+    if (uiState.modelFilter === 'generic' && p.kind !== 'generic') return false;
+    if (uiState.modelFilter === 'review' && p.kind !== 'review') return false;
     const catItem = catByKey.get(p.key) || catByKey.get(p.catalogId) || null;
     if (uiState.search && !matchesProductSearch(p, catItem, uiState.search)) return false;
     if (uiState.category !== 'all' && p.category !== uiState.category) return false;
@@ -709,6 +743,12 @@ function renderListTab(stats, { canViewMoney, canEdit, catalog = [] }) {
         <select class="select" id="prod-color-flt" aria-label="رنگ">
           <option value="all">همه رنگ‌ها</option>
           ${colors.map((c) => `<option value="${esc(c)}" ${uiState.color === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+        </select>
+        <select class="select" id="prod-model-flt" aria-label="وضعیت مدل">
+          <option value="all" ${uiState.modelFilter === 'all' ? 'selected' : ''}>همه وضعیت‌ها</option>
+          <option value="modeled" ${uiState.modelFilter === 'modeled' ? 'selected' : ''}>دارای مدل / کد</option>
+          <option value="generic" ${uiState.modelFilter === 'generic' ? 'selected' : ''}>بدون مدل (عمومی)</option>
+          <option value="review" ${uiState.modelFilter === 'review' ? 'selected' : ''}>نیاز به بررسی</option>
         </select>
         <select class="select" id="prod-sort-sel" aria-label="مرتب‌سازی">
           <option value="qty" ${uiState.sort === 'qty' ? 'selected' : ''}>پرفروش‌ترین</option>
@@ -816,10 +856,18 @@ function renderCleanupTab(stats, state, { canViewMoney, canEdit }) {
   const accData = accRepo.getData();
   const catalog = loadCatalog(accData);
   const colorsList = getColorsFromState(state);
+  const ignoredNames = Array.isArray(accData.productIgnoredNames) ? accData.productIgnoredNames : [];
+  const existingKeys = new Set(catalog.filter((x) => x && x.active !== false).map((x) => x.key));
   const genericQty = stats.genericProducts.reduce((a, p) => a + p.qty, 0);
   const mergePairs = suggestFuzzyMerges(stats.products).slice(0, 15);
-  const modelSuggestions = suggestModelNames(state.orders || [], { minCount: 5, colorsList }).slice(0, 15);
-  const initialSuggestions = buildInitialCatalogSuggestions(state.orders || [], { colorsList, existingCatalog: catalog }).slice(0, 20);
+  const modelSuggestions = suggestModelNames(state.orders || [], {
+    minCount: 5,
+    colorsList,
+    ignoredNames,
+  }).filter((s) => !existingKeys.has(s.key)).slice(0, 15);
+  const initialSuggestions = buildInitialCatalogSuggestions(state.orders || [], { colorsList, existingCatalog: catalog })
+    .filter((s) => !ignoredNames.some((ig) => normalizeProductText(ig) === normalizeProductText(s.name)))
+    .slice(0, 20);
   const missingCostTop20 = [...stats.products]
     .filter((p) => p.currentCost === null)
     .sort((a, b) => b.qty - a.qty)
@@ -833,18 +881,37 @@ function renderCleanupTab(stats, state, { canViewMoney, canEdit }) {
         </div>
         <div class="prod-mini-list">${missingCostTop20.map((p) => `
           <div class="prod-cleanup-row">
-            <div><strong>${esc(p.name)}</strong><div class="small muted">${faNumber(p.qty)} فروش</div></div>
+            <button type="button" class="prod-row-link" data-prod-open="${esc(p.key)}">
+              <strong>${esc(p.name)}</strong>
+              <div class="small muted">${faNumber(p.qty)} فروش · مشاهده سفارش‌ها</div>
+            </button>
             ${canEdit ? `<button type="button" class="btn btn-primary btn-sm" data-quick-cost="${esc(p.key)}" data-quick-name="${esc(p.name)}">ثبت قیمت</button>` : '<span class="pill pill-warn">نیاز به قیمت</span>'}
           </div>`).join('')}</div>
       </section>` : ''}
 
-    <section class="panel pad-sm">
+    <section class="panel pad-sm" id="prod-generic-summary">
       <div class="panel-header">
         <h3>محصولات گنگ (بدون نام مدل)</h3>
-        <span class="pill pill-warn">${faNumber(genericQty)} سفارش</span>
+        <button type="button" class="btn btn-sm btn-soft" id="prod-open-generic-btn">${faNumber(genericQty)} سفارش · مشاهده</button>
       </div>
       <p class="small muted">این سفارش‌ها فقط رنگ و سایز دارند؛ در آمار فروش محاسبه می‌شوند اما جدا نمایش داده می‌شوند تا مدل‌های واقعی شلوغ نشوند.</p>
     </section>
+
+    ${(stats.reviewProducts || []).length ? `
+      <section class="panel pad-sm prod-warn-panel">
+        <div class="panel-header">
+          <h3>نیاز به بررسی</h3>
+          <span class="pill pill-bad">${faNumber(stats.reviewProducts.length)} مورد</span>
+        </div>
+        <div class="prod-mini-list">${stats.reviewProducts.slice(0, 25).map((p) => `
+          <div class="prod-cleanup-row">
+            <div>
+              <strong>${esc(p.name)}</strong>
+              <div class="small muted">${faNumber(p.qty)} فروش${p.reviewReason ? ` · ${esc(p.reviewReason)}` : ''}</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-soft" data-prod-open="${esc(p.key)}">بررسی</button>
+          </div>`).join('')}</div>
+      </section>` : ''}
 
     <section class="panel pad-sm">
       <div class="panel-header">
@@ -868,8 +935,14 @@ function renderCleanupTab(stats, state, { canViewMoney, canEdit }) {
       </div>
       ${modelSuggestions.length ? `<div class="prod-mini-list">${modelSuggestions.map((s) => `
         <div class="prod-cleanup-row">
-          <div><strong>${esc(s.name)}</strong><div class="small muted">${faNumber(s.count)} تکرار</div></div>
-          ${canEdit ? `<button type="button" class="btn btn-sm" data-confirm-model="${esc(s.key)}" data-confirm-name="${esc(s.name)}">تأیید</button>` : ''}
+          <button type="button" class="prod-row-link" data-sug-preview="${esc(s.name)}">
+            <strong>${esc(s.name)}</strong>
+            <div class="small muted">${faNumber(s.count)} تکرار · مشاهده سفارش‌ها</div>
+          </button>
+          ${canEdit ? `<div class="toolbar gap-xs">
+            <button type="button" class="btn btn-sm btn-soft" data-ignore-model="${esc(s.name)}">نادیده بگیر</button>
+            <button type="button" class="btn btn-sm btn-primary" data-confirm-model="${esc(s.key)}" data-confirm-name="${esc(s.name)}">تأیید</button>
+          </div>` : ''}
         </div>`).join('')}</div>` : '<div class="small muted">نام جدیدی برای تأیید نیست.</div>'}
     </section>
 
@@ -880,6 +953,16 @@ function renderCleanupTab(stats, state, { canViewMoney, canEdit }) {
           <button type="button" class="btn btn-sm btn-soft" id="prod-seed-all-btn">تأیید همه</button>
         </div>
         <div class="small muted">محصولات پرتکرار شناسایی‌شده را با یک لمس به کاتالوگ اضافه کنید.</div>
+      </section>` : ''}
+
+    ${canEdit ? `
+      <section class="panel pad-sm">
+        <div class="prod-sec-head">
+          <h3>ورود کاتالوگ اولیه از فایل</h3>
+          <button type="button" class="btn btn-sm btn-soft" id="prod-seed-import-btn">انتخاب فایل JSON</button>
+        </div>
+        <input type="file" id="prod-seed-file" accept=".json,application/json" hidden />
+        <div class="small muted">فایل آرایه‌ی JSON کاتالوگ را وارد کنید؛ موارد تکراری رد می‌شوند و قیمت خرید خالی می‌ماند تا دستی ثبت شود.</div>
       </section>` : ''}
 
     ${canViewMoney && stats.suspiciousOrders.length ? `
@@ -930,6 +1013,7 @@ export function renderProductsView(root, ctx) {
 
   const reviewCount =
     stats.genericProducts.reduce((a, p) => a + p.qty, 0) +
+    (stats.reviewProducts || []).length +
     stats.suspiciousOrders.length +
     stats.products.filter((p) => p.currentCost === null).length;
 
@@ -1019,6 +1103,11 @@ export function renderProductsView(root, ctx) {
     uiState.color = ev.target.value;
     rerender();
   });
+  root.querySelector('#prod-model-flt')?.addEventListener('change', (ev) => {
+    uiState.modelFilter = ev.target.value;
+    uiState.pageLimit = PAGE_SIZE;
+    rerender();
+  });
   root.querySelector('#prod-sort-sel')?.addEventListener('change', (ev) => {
     uiState.sort = ev.target.value;
     rerender();
@@ -1081,20 +1170,169 @@ export function renderProductsView(root, ctx) {
     });
   });
 
-  root.querySelectorAll('[data-confirm-model]').forEach((btn) => {
+  const openOrdersDrawerForList = (title, ordersList) => {
+    openDialog({
+      title,
+      bottomSheet: true,
+      html: ordersList.length
+        ? `<div class="prod-ord-list">${ordersList.slice(0, 40).map((o) => `
+            <div class="prod-ord-row">
+              <div>
+                <strong>${esc(o.customerName || 'مشتری')}</strong>
+                <div class="small muted">${esc(toFaDigits(o.date || ''))} · ${esc(o.product || '')}</div>
+              </div>
+              ${canViewMoney ? `<div class="prod-ord-money"><span>${esc(fmtShortMoney(o.amount || 0))}</span></div>` : ''}
+            </div>`).join('')}</div>`
+        : '<div class="small muted">سفارشی یافت نشد.</div>',
+    });
+  };
+
+  root.querySelector('#prod-open-generic-btn')?.addEventListener('click', () => {
+    const genOrders = stats.genericProducts.flatMap((p) => p.sampleOrders || []);
+    openOrdersDrawerForList('سفارش‌های بدون نام مدل', genOrders);
+  });
+
+  root.querySelectorAll('[data-sug-preview]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      upsertCatalogItem({ key: btn.dataset.confirmModel, name: btn.dataset.confirmName, category: 'کفش' }, { actor });
-      showToast('نام مدل در کاتالوگ ثبت شد.', 'ok');
+      const targetNorm = normalizeProductText(btn.dataset.sugPreview || '');
+      const hits = (state.orders || []).filter((o) => {
+        if (!o || o.archived || !o.product) return false;
+        const p = parseProduct(o.product, { colorsList });
+        return normalizeProductText(p.modelName || '') === targetNorm;
+      });
+      openOrdersDrawerForList(`سفارش‌های «${btn.dataset.sugPreview}» (${faNumber(hits.length)})`, hits);
+    });
+  });
+
+  root.querySelectorAll('[data-ignore-model]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nm = String(btn.dataset.ignoreModel || '').trim();
+      if (!nm) return;
+      btn.disabled = true;
+      const cur = Array.isArray(accData.productIgnoredNames) ? accData.productIgnoredNames : [];
+      if (!cur.some((x) => normalizeProductText(x) === normalizeProductText(nm))) {
+        accData.productIgnoredNames = [...cur, nm];
+        accRepo.save?.(accData);
+      }
+      clearProductStatsCache();
+      showToast(`«${nm}» به فهرست نادیده‌گرفته‌شده‌ها اضافه شد.`, 'ok');
       rerender();
     });
   });
 
+  root.querySelectorAll('[data-confirm-model]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.disabled) return;
+      const nm = btn.dataset.confirmName;
+      showBusy('در حال ثبت نام مدل…', btn);
+      try {
+        upsertCatalogItem({ key: btn.dataset.confirmModel, name: nm, category: 'کفش' }, { actor });
+        clearProductStatsCache();
+        showToast(`مدل «${nm}» در کاتالوگ ثبت شد.`, 'ok');
+        rerender();
+      } finally {
+        hideBusy(btn);
+      }
+    });
+  });
+
   root.querySelector('#prod-seed-all-btn')?.addEventListener('click', () => {
-    const items = buildInitialCatalogSuggestions(state.orders || [], { colorsList, existingCatalog: loadCatalog(accData) });
-    for (const s of items) {
-      upsertCatalogItem({ key: s.key, name: s.name, code: s.code, category: s.category, supplier: s.supplier }, { actor });
+    const ignoredNames = Array.isArray(accData.productIgnoredNames) ? accData.productIgnoredNames : [];
+    const items = buildInitialCatalogSuggestions(state.orders || [], { colorsList, existingCatalog: loadCatalog(accData) })
+      .filter((s) => !ignoredNames.some((ig) => normalizeProductText(ig) === normalizeProductText(s.name)))
+      .slice(0, 20);
+    if (!items.length) {
+      showToast('موردی برای افزودن وجود ندارد.', 'warn');
+      return;
     }
-    showToast(`${faNumber(items.length)} محصول به کاتالوگ اضافه شد.`, 'ok');
-    rerender();
+    openDialog({
+      title: `پیش‌نمایش افزودن ${faNumber(items.length)} محصول به کاتالوگ`,
+      bottomSheet: true,
+      html: `
+        <p class="small muted">موارد دلخواه را انتخاب کنید و سپس «ثبت نهایی» را بزنید.</p>
+        <div class="toolbar justify-between mb-2 gap-xs">
+          <span class="small muted" id="seed-prev-count">${faNumber(items.length)} از ${faNumber(items.length)} مورد انتخاب شده</span>
+          <button type="button" class="btn btn-sm btn-soft" id="seed-prev-toggle-all">لغو انتخاب همه</button>
+        </div>
+        <div class="prod-mini-list" id="seed-prev-list">${items.map((s, idx) => `
+          <label class="prod-cleanup-row seed-prev-row">
+            <span class="seed-prev-label">
+              <input type="checkbox" class="seed-prev-cb" data-seed-idx="${idx}" checked />
+              <strong>${esc(s.name)}</strong>
+            </span>
+            <span class="small muted">${faNumber(s.count || 0)} تکرار</span>
+          </label>`).join('')}</div>
+        <div class="toolbar justify-end mt-2 gap-xs">
+          <button type="button" class="btn btn-sm" id="seed-prev-cancel">انصراف</button>
+          <button type="button" class="btn btn-sm btn-primary" id="seed-prev-confirm">ثبت نهایی (${faNumber(items.length)})</button>
+        </div>
+      `,
+      onMount(body, close) {
+        const cbs = Array.from(body.querySelectorAll('.seed-prev-cb'));
+        const countEl = body.querySelector('#seed-prev-count');
+        const toggleBtn = body.querySelector('#seed-prev-toggle-all');
+        const confirmBtn = body.querySelector('#seed-prev-confirm');
+        const getSelected = () => cbs.filter((cb) => cb.checked).map((cb) => items[Number(cb.dataset.seedIdx)]).filter(Boolean);
+        const syncUi = () => {
+          const n = getSelected().length;
+          if (countEl) countEl.textContent = `${faNumber(n)} از ${faNumber(items.length)} مورد انتخاب شده`;
+          if (confirmBtn) {
+            confirmBtn.textContent = `ثبت نهایی (${faNumber(n)})`;
+            confirmBtn.disabled = n === 0;
+          }
+          if (toggleBtn) toggleBtn.textContent = n === items.length ? 'لغو انتخاب همه' : 'انتخاب همه';
+        };
+        cbs.forEach((cb) => cb.addEventListener('change', syncUi));
+        toggleBtn?.addEventListener('click', () => {
+          const checkAll = getSelected().length !== items.length;
+          cbs.forEach((cb) => { cb.checked = checkAll; });
+          syncUi();
+        });
+        body.querySelector('#seed-prev-cancel')?.addEventListener('click', close);
+        confirmBtn?.addEventListener('click', (ev) => {
+          const selected = getSelected();
+          if (!selected.length) {
+            showToast('حداقل یک مورد را انتخاب کنید.', 'warn');
+            return;
+          }
+          const btn = ev.currentTarget;
+          showBusy(`در حال افزودن ${faNumber(selected.length)} محصول…`, btn);
+          try {
+            for (const s of selected) {
+              upsertCatalogItem({ key: s.key, name: s.name, code: s.code, category: s.category, supplier: s.supplier }, { actor });
+            }
+            clearProductStatsCache();
+            close();
+            rerender();
+            showToast(`${faNumber(selected.length)} محصول به کاتالوگ اضافه شد.`, 'ok');
+          } finally {
+            hideBusy(btn);
+          }
+        });
+      },
+    });
+  });
+
+  const seedFileInput = root.querySelector('#prod-seed-file');
+  const seedImportBtn = root.querySelector('#prod-seed-import-btn');
+  seedImportBtn?.addEventListener('click', () => {
+    seedFileInput?.click();
+  });
+  seedFileInput?.addEventListener('change', async (ev) => {
+    const file = ev.target?.files?.[0];
+    if (!file) return;
+    showBusy('در حال وارد کردن فایل محصولات…', seedImportBtn);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = importCatalogSeed(parsed, { actor, accDataOverride: accData });
+      showToast(`${faNumber(res.added)} محصول اضافه شد؛ ${faNumber(res.skipped)} مورد تکراری/نامعتبر رد شد.`, 'ok');
+      rerender();
+    } catch (err) {
+      showToast(err?.message || 'خواندن فایل JSON ناموفق بود.', 'bad');
+    } finally {
+      hideBusy(seedImportBtn);
+      ev.target.value = '';
+    }
   });
 }

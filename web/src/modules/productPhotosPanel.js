@@ -7,7 +7,7 @@
  */
 import { esc, hasPermission, sessionStore } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
-import { openDialog, showToast } from '../ui/feedback.js';
+import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import {
   MAX_PHOTOS_PER_PRODUCT,
   PHOTO_QUALITIES,
@@ -111,8 +111,8 @@ function openRotateCropDialog(ctx, photo, { onSaved }) {
           close();
           return;
         }
-        saveBtn.disabled = true;
         saveBtn.textContent = 'در حال ذخیره...';
+        showBusy('در حال ذخیره تغییرات عکس...', saveBtn);
         try {
           const payload = await transformImageBlob(srcBlob, {
             rotateDeg,
@@ -126,8 +126,9 @@ function openRotateCropDialog(ctx, photo, { onSaved }) {
           onSaved?.();
         } catch (err) {
           showToast(err?.message || 'ذخیره تغییرات عکس انجام نشد.', 'bad');
-          saveBtn.disabled = false;
           saveBtn.textContent = 'ذخیره تغییرات روی عکس';
+        } finally {
+          hideBusy(saveBtn);
         }
       });
     },
@@ -386,9 +387,15 @@ export function openProductPhotosModal(ctx, { productKey, productName = '', prod
           showToast(`فقط ${faNumber(remaining)} عکس اول اضافه می‌شوند (سقف ۱۰ عکس).`, 'warn');
         }
         busy = true;
+        const gInp = body.querySelector('#pph-gallery-inp');
+        const cInp = body.querySelector('#pph-cam-inp');
+        if (gInp) gInp.disabled = true;
+        if (cInp) cInp.disabled = true;
+        showBusy('در حال بارگذاری عکس‌ها...');
         try {
           for (let i = 0; i < toUpload.length; i += 1) {
-            setStatus(`در حال بارگذاری عکس ${faNumber(i + 1)} از ${faNumber(toUpload.length)}...`);
+            const msg = `در حال بارگذاری عکس ${faNumber(i + 1)} از ${faNumber(toUpload.length)}...`;
+            setStatus(msg);
             await uploadProductPhoto(ctx.store, {
               productKey: key,
               productName,
@@ -402,6 +409,9 @@ export function openProductPhotosModal(ctx, { productKey, productName = '', prod
           setStatus(err?.message || 'بارگذاری عکس ناموفق بود.', true);
           showToast(err?.message || 'بارگذاری عکس ناموفق بود.', 'bad');
         } finally {
+          hideBusy();
+          if (gInp) gInp.disabled = false;
+          if (cInp) cInp.disabled = false;
           busy = false;
         }
       };

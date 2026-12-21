@@ -10,7 +10,7 @@
 
 import { esc, hasPermission } from '../core/security.js';
 import { faNumber, faOrderCode, toJalaliISO } from '../core/jalali.js';
-import { openDialog, showToast } from '../ui/feedback.js';
+import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import {
   Money,
   Reports,
@@ -59,7 +59,7 @@ export function openCashReceiptViewerModal(txn, { masked = false } = {}) {
         </div>
         ${txn.note ? `<div class="small">شرح: <strong>${esc(txn.note)}</strong></div>` : ''}
         <div id="cRV-img-box" class="receipt-img-wrap">
-          ${txn.receiptImageId ? '<span class="small muted">در حال بارگذاری تصویر رسید...</span>' : '<span class="small muted">تصویر رسیدی ضمیمه نشده است.</span>'}
+          ${txn.receiptImageId ? '<span class="small muted inline-busy"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="32" height="32"/> در حال بارگذاری تصویر رسید...</span>' : '<span class="small muted">تصویر رسیدی ضمیمه نشده است.</span>'}
         </div>
         ${
           txn.receiptText
@@ -482,6 +482,7 @@ export function openSupplierSettlementModal({
         const file = fileEl.files?.[0];
         if (!file) return;
         imgStatusEl.textContent = 'در حال ذخیره تصویر رسید...';
+        showBusy('در حال ذخیره تصویر رسید...', fileEl);
         try {
           const saved = await saveReceiptPhoto(file);
           uploadedReceiptImageId = saved.id;
@@ -489,6 +490,8 @@ export function openSupplierSettlementModal({
         } catch (err) {
           uploadedReceiptImageId = '';
           imgStatusEl.innerHTML = `<span class="bad-text">${esc(err.message)}</span>`;
+        } finally {
+          hideBusy(fileEl);
         }
       });
 
@@ -683,6 +686,7 @@ export function openSupplierReceiveMoneyModal({
         const file = fileEl.files?.[0];
         if (!file) return;
         imgStatusEl.textContent = 'در حال ذخیره تصویر رسید...';
+        showBusy('در حال ذخیره تصویر رسید...', fileEl);
         try {
           const saved = await saveReceiptPhoto(file);
           uploadedReceiptImageId = saved.id;
@@ -690,6 +694,8 @@ export function openSupplierReceiveMoneyModal({
         } catch (err) {
           uploadedReceiptImageId = '';
           imgStatusEl.innerHTML = `<span class="bad-text">${esc(err.message)}</span>`;
+        } finally {
+          hideBusy(fileEl);
         }
       });
 
@@ -1260,12 +1266,15 @@ export function openSupplierChargeModal({
         const file = fileEl.files?.[0];
         if (!file) return;
         imgStatusEl.textContent = 'در حال ذخیره تصویر مدرک...';
+        showBusy('در حال ذخیره تصویر مدرک...', fileEl);
         try {
           const saved = await saveReceiptPhoto(file);
           uploadedReceiptImageId = saved.id;
           imgStatusEl.innerHTML = '<span class="ok-text">✓ تصویر مدرک ضمیمه شد</span>';
         } catch (err) {
           imgStatusEl.innerHTML = `<span class="bad-text">${esc(err.message)}</span>`;
+        } finally {
+          hideBusy(fileEl);
         }
       });
 

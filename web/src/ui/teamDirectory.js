@@ -86,7 +86,8 @@ function normalizeDirectoryPerson(raw) {
   const role = String(raw.role || '').trim().toLowerCase() || 'staff';
   const roleKey = String(raw.roleKey || raw.perms?.roleKey || role).trim().toLowerCase() || 'staff';
   const title = String(raw.title || '').replace(/\s+/g, ' ').trim();
-  return { name, title, role, roleKey };
+  const lastSeenAt = raw.lastSeenAt ? (Number(raw.lastSeenAt) || String(raw.lastSeenAt)) : null;
+  return { name, title, role, roleKey, ...(lastSeenAt ? { lastSeenAt } : {}) };
 }
 
 export function dedupeTeamPeople(people = []) {

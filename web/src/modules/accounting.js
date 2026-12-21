@@ -8,7 +8,7 @@
 import { esc, safeImageDataUrl, cleanText, hasPermission } from '../core/security.js';
 import { faNumber, faOrderCode, toJalaliISO, toFaDigits } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
-import { openDialog, showToast } from '../ui/feedback.js';
+import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import {
   getSavedViewMode,
   renderViewToggleHtml,
@@ -56,7 +56,8 @@ function renderLazyAccountingTab(key, container, shared) {
     cached(container, shared);
     return Promise.resolve();
   }
-  container.innerHTML = '<div class="empty-state"><p>در حال بارگذاری بخش…</p></div>';
+  container.innerHTML = '<div class="empty-state" aria-busy="true"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="44" height="44"/><p>در حال بارگذاری بخش…</p></div>';
+  showBusy('در حال بارگذاری بخش…');
   return _accTabLoaders[key]()
     .then((renderFn) => {
       _accTabModCache.set(key, renderFn);
@@ -65,7 +66,8 @@ function renderLazyAccountingTab(key, container, shared) {
     .catch((err) => {
       if (container.isConnected === false) return;
       container.innerHTML = `<div class="empty-state"><p>خطا در بارگذاری بخش: ${esc(err?.message || String(err))}</p></div>`;
-    });
+    })
+    .finally(() => hideBusy());
 }
 
 export const ACC_MAIN_TABS = Object.freeze([

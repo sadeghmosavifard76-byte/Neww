@@ -983,6 +983,8 @@ function createSeedAccountingData() {
 const EMPTY_ACC_OM = Object.freeze({});
 const EMPTY_ACC_FIN = Object.freeze({});
 
+const _commCache = new Map();
+
 export const Calc = Object.freeze({
   /** محاسبه خودکار نسبت بهای خرید تقریبی (بیس‌پوینت) از سفارش‌های کامل (حداقل ۱۰ سفارش) */
   computeAutoApproxBuyBp(orders, orderFinMap, omMap) {
@@ -1620,27 +1622,44 @@ export const Calc = Object.freeze({
     };
   },
 
-  /** محاسبه پورسانت فروشنده‌ها (پشتیبانی از نرخ اختصاصی، کف، سقف و فروشندگان ترکیبی مثل «فرشته + بنفشه») */
-  calculateSellerCommissions(rows, settings) {
-    const cfg = settings.commission || { defaultBp: 500, floor: 0, cap: 0, bySeller: {} };
-    const onProfit = settings.commissionOn === 'profit';
+  /** محاسبه پورسانت فروشنده‌ها (پشتیبانی از نرخ اختصاصی، کف، سقف، فروشندگان ترکیبی و کش نسخه+بازه) */
+  calculateSellerCommissions(rows, settings, { cacheKey = '' } = {}) {
+    if (cacheKey && _commCache.has(cacheKey)) {
+      return _commCache.get(cacheKey);
+    }
+    const cfg = settings?.commission || { defaultBp: 500, floor: 0, cap: 0, bySeller: {} };
+    const onProfit = settings?.commissionOn === 'profit';
+    const defaultBp = cfg.defaultBp ?? 500;
+    const bySellerCfg = cfg.bySeller || {};
     const bySeller = new Map();
+    const list = Array.isArray(rows) ? rows : [];
 
-    for (const r of rows) {
-      if (r.cancelled || r.depositOnly) continue;
-      const rawSeller = cleanText(r.order.seller || 'نامشخص', 80);
-      const parts = rawSeller.split(/[+،,]/).map((s) => s.trim()).filter(Boolean);
-      const sellers = parts.length ? parts : ['نامشخص'];
+    for (let i = 0; i < list.length; i += 1) {
+      const r = list[i];
+      if (!r || r.cancelled || r.depositOnly) continue;
+      const rawSeller = cleanText(r.order?.seller || 'نامشخص', 80);
+      const parts = rawSeller.split(/[+،,]/);
+      let validCount = 0;
+      for (let p = 0; p < parts.length; p += 1) {
+        const t = parts[p].trim();
+        if (t) parts[validCount++] = t;
+      }
+      if (validCount === 0) {
+        parts[0] = 'نامشخص';
+        validCount = 1;
+      }
       const shareBase = onProfit ? Math.max(0, r.profit) : Math.max(0, r.netSales);
-      const perSellerBase = Money.roundMoney(shareBase / sellers.length);
-      const perSellerSales = Money.roundMoney(r.netSales / sellers.length);
-      const perSellerProfit = Money.roundMoney(r.profit / sellers.length);
+      const perSellerBase = Money.roundMoney(shareBase / validCount);
+      const perSellerSales = Money.roundMoney(r.netSales / validCount);
+      const perSellerProfit = Money.roundMoney(r.profit / validCount);
 
-      for (const sName of sellers) {
-        if (!bySeller.has(sName)) {
-          bySeller.set(sName, { seller: sName, orders: 0, sales: 0, profit: 0, base: 0, rateBp: cfg.bySeller?.[sName] ?? cfg.defaultBp ?? 500 });
+      for (let p = 0; p < validCount; p += 1) {
+        const sName = parts[p];
+        let entry = bySeller.get(sName);
+        if (!entry) {
+          entry = { seller: sName, orders: 0, sales: 0, profit: 0, base: 0, rateBp: bySellerCfg[sName] ?? defaultBp };
+          bySeller.set(sName, entry);
         }
-        const entry = bySeller.get(sName);
         entry.orders += 1;
         entry.sales += perSellerSales;
         entry.profit += perSellerProfit;
@@ -1648,7 +1667,7 @@ export const Calc = Object.freeze({
       }
     }
 
-    return Array.from(bySeller.values())
+    const result = Array.from(bySeller.values())
       .map((s) => {
         let comm = Money.applyBp(s.base, s.rateBp);
         if (cfg.floor > 0 && s.orders > 0) comm = Math.max(comm, Money.roundMoney(cfg.floor));
@@ -1656,6 +1675,98 @@ export const Calc = Object.freeze({
         return { ...s, commission: comm };
       })
       .sort((a, b) => b.commission - a.commission);
+
+    if (cacheKey) {
+      setBoundedMap(_commCache, cacheKey, result, 32);
+    }
+    return result;
+  },
+
+  /** محاسبه غیرمسدودکننده پورسانت در تکه‌های ۲۰۰ سفارشی (بدون حلقه تودرتوی سنگین) */
+  async calculateSellerCommissionsChunked(
+    rows,
+    settings,
+    { chunkSize = 200, cacheKey = '', onProgress = null, yieldFn = null } = {}
+  ) {
+    if (cacheKey && _commCache.has(cacheKey)) {
+      const cached = _commCache.get(cacheKey);
+      if (typeof onProgress === 'function') onProgress(rows?.length || 0, rows?.length || 0);
+      return cached;
+    }
+    const list = Array.isArray(rows) ? rows : [];
+    const safeChunk = Math.max(50, Math.min(1000, Math.floor(Number(chunkSize) || 200)));
+    const cfg = settings?.commission || { defaultBp: 500, floor: 0, cap: 0, bySeller: {} };
+    const onProfit = settings?.commissionOn === 'profit';
+    const defaultBp = cfg.defaultBp ?? 500;
+    const bySellerCfg = cfg.bySeller || {};
+    const bySeller = new Map();
+    const doYield =
+      typeof yieldFn === 'function'
+        ? yieldFn
+        : () =>
+            new Promise((resolve) => {
+              if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+                window.requestIdleCallback(() => resolve(), { timeout: 60 });
+              } else {
+                setTimeout(resolve, 0);
+              }
+            });
+
+    for (let start = 0; start < list.length; start += safeChunk) {
+      const end = Math.min(start + safeChunk, list.length);
+      for (let i = start; i < end; i += 1) {
+        const r = list[i];
+        if (!r || r.cancelled || r.depositOnly) continue;
+        const rawSeller = cleanText(r.order?.seller || 'نامشخص', 80);
+        const parts = rawSeller.split(/[+،,]/);
+        let validCount = 0;
+        for (let p = 0; p < parts.length; p += 1) {
+          const t = parts[p].trim();
+          if (t) parts[validCount++] = t;
+        }
+        if (validCount === 0) {
+          parts[0] = 'نامشخص';
+          validCount = 1;
+        }
+        const shareBase = onProfit ? Math.max(0, r.profit) : Math.max(0, r.netSales);
+        const perSellerBase = Money.roundMoney(shareBase / validCount);
+        const perSellerSales = Money.roundMoney(r.netSales / validCount);
+        const perSellerProfit = Money.roundMoney(r.profit / validCount);
+
+        for (let p = 0; p < validCount; p += 1) {
+          const sName = parts[p];
+          let entry = bySeller.get(sName);
+          if (!entry) {
+            entry = { seller: sName, orders: 0, sales: 0, profit: 0, base: 0, rateBp: bySellerCfg[sName] ?? defaultBp };
+            bySeller.set(sName, entry);
+          }
+          entry.orders += 1;
+          entry.sales += perSellerSales;
+          entry.profit += perSellerProfit;
+          entry.base += perSellerBase;
+        }
+      }
+      if (typeof onProgress === 'function') onProgress(end, list.length);
+      if (end < list.length) await doYield();
+    }
+
+    const result = Array.from(bySeller.values())
+      .map((s) => {
+        let comm = Money.applyBp(s.base, s.rateBp);
+        if (cfg.floor > 0 && s.orders > 0) comm = Math.max(comm, Money.roundMoney(cfg.floor));
+        if (cfg.cap > 0) comm = Math.min(comm, Money.roundMoney(cfg.cap));
+        return { ...s, commission: comm };
+      })
+      .sort((a, b) => b.commission - a.commission);
+
+    if (cacheKey) {
+      setBoundedMap(_commCache, cacheKey, result, 32);
+    }
+    return result;
+  },
+
+  clearCommissionCache() {
+    _commCache.clear();
   },
 
   /**
@@ -7801,13 +7912,17 @@ export function getCachedAccountingBundle({
     }
   }
 
+  const commCfg = accData?.settings?.commission || {};
+  const commCfgKey = `${accData?.settings?.commissionOn || 'sales'}|${commCfg.defaultBp ?? 500}|${commCfg.floor ?? 0}|${commCfg.cap ?? 0}|${Object.keys(commCfg.bySeller || {}).sort().map((k) => `${k}:${commCfg.bySeller[k]}`).join(',')}`;
+  const commCacheKey = `${base.key}|${filterKey}|${summary?.startIso || ''}|${summary?.endIso || ''}|${commCfgKey}`;
+
   let summaryExtras = null;
   let profitBreakdown = null;
   if (includeSummaryExtras || breakdownDim) {
     summaryExtras = base.summaryExtrasMap.get(filterKey);
     if (!summaryExtras) {
       const paySplit = Calc.buildPaymentMethodSplit(summary.rows);
-      const sellerCommissions = Calc.calculateSellerCommissions(summary.rows, accData.settings);
+      const sellerCommissions = Calc.calculateSellerCommissions(summary.rows, accData.settings, { cacheKey: commCacheKey });
       const totalSellerComm = sellerCommissions.reduce((acc, c) => acc + c.commission, 0);
       summaryExtras = setBoundedMap(
         base.summaryExtrasMap,
@@ -7835,7 +7950,7 @@ export function getCachedAccountingBundle({
     reportsGroups = base.reportsMap.get(filterKey);
     if (!reportsGroups) {
       const commissions = summaryExtras?.sellerCommissions
-        || Calc.calculateSellerCommissions(summary.rows, accData.settings);
+        || Calc.calculateSellerCommissions(summary.rows, accData.settings, { cacheKey: commCacheKey });
       reportsGroups = setBoundedMap(
         base.reportsMap,
         filterKey,
@@ -7851,6 +7966,7 @@ export function getCachedAccountingBundle({
             return `${cs.color || 'نامشخص'} · سایز ${cs.size || '—'}`;
           }).slice(0, 15),
           commissions,
+          commCacheKey,
         },
         16
       );

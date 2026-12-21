@@ -15,7 +15,7 @@ import { faNumber } from '../core/jalali.js';
 import { ordersMetaRepo } from '../core/ordersEngine.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { resolveServerApiBase } from '../ui/invitePage.js';
-import { openDialog, showToast } from '../ui/feedback.js';
+import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import { accRepo } from '../core/accountingEngine.js';
 import { getCarriersList, validateTrackingTemplate, isBuiltInCarrierId } from '../core/carriers.js';
 import { THEME_PRESETS, readSavedThemePrefs } from '../core/themeEngine.js';
@@ -103,12 +103,12 @@ const PERM_SECTIONS = Object.freeze([
       { key: 'acc.del', label: 'حذف هزینه حسابداری', level: 4 },
       { key: 'acc.unlock', label: 'باز کردن ماه بسته‌شده', level: 4 },
       { key: 'acc.audit', label: 'مشاهده گزارش تغییرات مالی', level: 4 },
-      { key: 'payroll.view', label: 'مشاهده حقوق پرسنل', level: 3 },
-      { key: 'payroll.manage', label: 'مدیریت پرونده و فیش حقوقی', level: 4 },
+      { key: 'payroll.view', label: 'مشاهده حقوق و دستمزد پرسنل', level: 1 },
+      { key: 'payroll.manage', label: 'تنظیم و تأیید فیش حقوق پرسنل', level: 3 },
       { key: 'payroll.pay', label: 'پرداخت حقوق پرسنل', level: 4 },
-      { key: 'commitments.view', label: 'مشاهده تعهدات و بدهی‌ها', level: 3 },
-      { key: 'commitments.manage', label: 'ثبت و ویرایش تعهدات', level: 3 },
-      { key: 'commitments.pay', label: 'ثبت پرداخت تعهدات', level: 4 },
+      { key: 'commitments.view', label: 'مشاهده تعهدات و بدهی‌های مالی', level: 1 },
+      { key: 'commitments.manage', label: 'ثبت و مدیریت تعهدات مالی', level: 3 },
+      { key: 'commitments.pay', label: 'ثبت پرداخت تعهدات مالی', level: 4 },
       { key: 'products.photos.view', label: 'مشاهده و دانلود عکس محصولات', level: 1 },
       { key: 'products.photos.edit', label: 'افزودن و ویرایش عکس محصولات', level: 3 },
       { key: 'products.photos.delete', label: 'حذف عکس محصولات', level: 4 },
@@ -1775,20 +1775,26 @@ export function openMemberAccessEditor(
           if (sessionStore.isAuthenticated()) {
             isSaving = true;
             renderEditor();
-            const r = await saveMemberAccessToServer(
-              ctx.store,
-              {
-                name: finalName,
-                title: finalJob,
-                email: finalEmail,
-                role: serverRole,
-                permissions: finalPerms,
-                sections: finalSections,
-                roleKey: presetSel.roleKey,
-              },
-              { targetServerId: effectiveSrvId }
-            );
-            isSaving = false;
+            showBusy('در حال ذخیره دسترسی‌ها...');
+            let r;
+            try {
+              r = await saveMemberAccessToServer(
+                ctx.store,
+                {
+                  name: finalName,
+                  title: finalJob,
+                  email: finalEmail,
+                  role: serverRole,
+                  permissions: finalPerms,
+                  sections: finalSections,
+                  roleKey: presetSel.roleKey,
+                },
+                { targetServerId: effectiveSrvId }
+              );
+            } finally {
+              hideBusy();
+              isSaving = false;
+            }
             if (r.ok) {
               if (matchedLocal && r.user?.id && !matchedLocal.serverUserId) {
                 ctx.store.update((s) => {

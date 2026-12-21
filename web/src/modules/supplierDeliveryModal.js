@@ -710,7 +710,7 @@ export function openDeliveryGalleryModal({
         <div class="stack gap-xs">
           <strong class="small">تصاویر و مدارک پیوست (${faNumber(atts.length)} عدد):</strong>
           <div id="dg-photos-box" class="wiz-att-grid">
-            ${atts.length ? '<div class="small muted">در حال بارگذاری تصاویر...</div>' : '<div class="small muted">تصویری پیوست نشده است.</div>'}
+            ${atts.length ? '<div class="small muted inline-busy"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="32" height="32"/> در حال بارگذاری تصاویر...</div>' : '<div class="small muted">تصویری پیوست نشده است.</div>'}
           </div>
         </div>
 

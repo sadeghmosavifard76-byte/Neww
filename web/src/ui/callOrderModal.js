@@ -61,24 +61,20 @@ function renderCategoryRowsHtml(draft) {
       const isLast = idx === draft.categories.length - 1;
       return `
         <div class="co-cat-row ${cat.enabled ? '' : 'is-off'}" draggable="true" data-co-idx="${idx}" data-co-key="${esc(cat.key)}">
-          <div class="co-cat-main">
-            <span class="co-drag-handle" aria-hidden="true" title="کشیدن برای جابه‌جایی">⋮⋮</span>
-            <span class="co-rank-num">${faNumber(idx + 1)}</span>
-            <label class="co-switch" title="روشن یا خاموش کردن در کار امروز">
-              <input type="checkbox" data-co-toggle="${idx}" ${cat.enabled ? 'checked' : ''} aria-label="فعال بودن ${esc(label)}" />
-              <span class="co-cat-name">${esc(label)}</span>
-            </label>
-          </div>
-          <div class="co-cat-controls">
-            <select class="select co-sort-select" data-co-sort="${idx}" aria-label="ترتیب داخل ${esc(label)}">
-              ${CALL_ORDER_SORT_OPTIONS.map(
-                (opt) => `<option value="${esc(opt.key)}" ${cat.sort === opt.key ? 'selected' : ''}>${esc(opt.label)}</option>`
-              ).join('')}
-            </select>
-            <div class="co-move-btns">
-              <button type="button" class="btn btn-xs" data-co-up="${idx}" ${isFirst ? 'disabled' : ''} aria-label="بالا بردن ${esc(label)}">▲</button>
-              <button type="button" class="btn btn-xs" data-co-down="${idx}" ${isLast ? 'disabled' : ''} aria-label="پایین بردن ${esc(label)}">▼</button>
-            </div>
+          <span class="co-drag-handle" aria-hidden="true" title="کشیدن">⋮⋮</span>
+          <span class="co-rank-num">${faNumber(idx + 1)}</span>
+          <label class="co-switch" title="روشن یا خاموش">
+            <input type="checkbox" data-co-toggle="${idx}" ${cat.enabled ? 'checked' : ''} aria-label="فعال بودن ${esc(label)}" />
+            <span class="co-cat-name">${esc(label)}</span>
+          </label>
+          <select class="select co-sort-select" data-co-sort="${idx}" aria-label="ترتیب داخل ${esc(label)}">
+            ${CALL_ORDER_SORT_OPTIONS.map(
+              (opt) => `<option value="${esc(opt.key)}" ${cat.sort === opt.key ? 'selected' : ''}>${esc(opt.label)}</option>`
+            ).join('')}
+          </select>
+          <div class="co-move-btns">
+            <button type="button" class="btn btn-xs co-mv-btn" data-co-up="${idx}" ${isFirst ? 'disabled' : ''} aria-label="بالا بردن ${esc(label)}">▲</button>
+            <button type="button" class="btn btn-xs co-mv-btn" data-co-down="${idx}" ${isLast ? 'disabled' : ''} aria-label="پایین بردن ${esc(label)}">▼</button>
           </div>
         </div>
       `;

@@ -157,18 +157,91 @@ export function getLastReadAt(scopeKey) {
   return Number(map[scopeKey] || 0);
 }
 
+const TASK_REM_PREFIX = 'emperor_task_rem_v1_';
+
 export function markScopeRead(scopeKey, ts = Date.now()) {
   if (!scopeKey) return;
+  const raw = String(scopeKey).trim();
+  const normKey = raw.startsWith('dm:') ? `dm:${normalizeChatAccountName(raw.slice(3))}` : raw;
   const map = readJsonMap(getStorageKey(READ_PREFIX));
-  const prev = Number(map[scopeKey] || 0);
+  const prev = Number(map[normKey] || 0);
   if (ts >= prev) {
-    map[scopeKey] = ts;
+    map[normKey] = ts;
     writeJsonMap(getStorageKey(READ_PREFIX), map);
   }
-  if (unreadCounts[scopeKey]) {
-    delete unreadCounts[scopeKey];
-    syncBadgeAndTitle({ pulse: false });
+  let cleared = false;
+  if (unreadCounts[normKey]) {
+    delete unreadCounts[normKey];
+    cleared = true;
   }
+  if (raw !== normKey && unreadCounts[raw]) {
+    delete unreadCounts[raw];
+    cleared = true;
+  }
+  if (cleared) syncBadgeAndTitle({ pulse: false });
+}
+
+export function computeTaskDueMs(task) {
+  if (!task || task.done) return 0;
+  if (Number(task.dueAt) > 0) return Number(task.dueAt);
+  const dueStr = String(task.dueDate || '').trim();
+  if (!dueStr) return 0;
+  if (/^\d{4}-\d{2}-\d{2}/.test(dueStr)) {
+    const t = String(task.reminderTime || '09:00').trim();
+    const dt = new Date(`${dueStr.slice(0, 10)}T${/^\d{2}:\d{2}/.test(t) ? t : '09:00'}:00`);
+    return Number.isNaN(dt.getTime()) ? 0 : dt.getTime();
+  }
+  return 0;
+}
+
+export function checkDueTaskReminders(tasks = [], myName = '', nowMs = Date.now()) {
+  const meNorm = normalizeChatAccountName(myName);
+  if (!meNorm || !Array.isArray(tasks) || !tasks.length) return [];
+  const sentMap = readJsonMap(getStorageKey(TASK_REM_PREFIX));
+  const fired = [];
+  for (const t of tasks) {
+    if (!t || t.done || !t.id) continue;
+    const assNorm = normalizeChatAccountName(t.assignee);
+    if (assNorm && assNorm !== meNorm) continue;
+    const dueMs = computeTaskDueMs(t);
+    if (!dueMs) continue;
+    const diff = dueMs - nowMs;
+    let stage = '';
+    let label = '';
+    if (diff <= 0) {
+      stage = 'overdue';
+      label = 'تأخیر وظیفه';
+    } else if (diff <= 3_600_000) {
+      stage = '1h';
+      label = 'یادآوری ۱ ساعت مانده';
+    } else if (diff <= 86_400_000) {
+      stage = '1d';
+      label = 'یادآوری ۱ روز مانده';
+    }
+    if (!stage) continue;
+    const key = `${t.id}|${stage}`;
+    if (sentMap[key]) continue;
+    sentMap[key] = nowMs;
+    fired.push({ taskId: t.id, stage, label, title: String(t.title || 'وظیفه') });
+    if (typeof document !== 'undefined') {
+      const payload = {
+        key: `task:${t.id}`,
+        kind: stage === 'overdue' ? 'announce' : 'group',
+        sender: label,
+        groupLabel: 'وظایف تیمی',
+        preview: String(t.title || 'وظیفه نیازمند انجام است').slice(0, 120),
+        channelId: '',
+        peer: '',
+        isDm: false,
+      };
+      currentBanner = mergeBannerPayload(currentBanner, payload);
+      renderBanner(currentBanner);
+    }
+  }
+  if (fired.length) {
+    writeJsonMap(getStorageKey(TASK_REM_PREFIX), sentMap);
+  }
+  return fired;
 }
 
 export function getUnreadCountForScope(scopeKey) {
@@ -516,6 +589,8 @@ function seedAndScanStore(state) {
       createdAt: Number(d.createdAt || Date.now()),
     });
   }
+  const myName = resolveUserDisplayName(state, sessionStore.getUser?.());
+  checkDueTaskReminders(tc.tasks || [], myName);
 }
 
 async function pollLiveChatEvents() {

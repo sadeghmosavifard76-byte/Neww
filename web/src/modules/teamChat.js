@@ -10,7 +10,7 @@
 
 import { esc, cleanText, uid, can, sessionStore, ROLE_PRESETS, resolveUserDisplayName } from '../core/security.js';
 import { DELEGATION_ACTION_LABELS } from '../core/delegationSecurity.js';
-import { faNumber, normalizePersian } from '../core/jalali.js';
+import { faNumber, normalizePersian, toJalaliISO } from '../core/jalali.js';
 import { playNotificationChime } from '../ui/jalaliPicker.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import {
@@ -37,6 +37,8 @@ import {
   setChannelMute,
   sortChannelsUnreadFirst,
   normalizeChatAccountName,
+  checkDueTaskReminders,
+  computeTaskDueMs,
 } from '../ui/chatAlerts.js';
 import {
   readCachedTeamDirectory,
@@ -160,6 +162,7 @@ let taskScopeFilter = 'all'; // 'all' | 'daily' | 'weekly'
 let feedLimit = TC_FEED_PAGE_SIZE;
 let chatSearchQuery = '';
 let chatSearchOpen = false;
+let listSearchQuery = '';
 let replyDraft = null; // { id, sender, body }
 let linkDraft = null; // { type: 'order'|'customer', id, label }
 let mentionBarOpen = false;
@@ -184,8 +187,39 @@ function formatMsgTime(ts) {
   }
 }
 
+export function formatLastSeenFa(lastSeenAt, nowMs = Date.now()) {
+  if (!lastSeenAt) return '';
+  const ts = typeof lastSeenAt === 'number' ? lastSeenAt : Date.parse(String(lastSeenAt));
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const diff = nowMs - ts;
+  if (diff < 120_000) return 'آنلاین';
+  try {
+    const seenDate = new Date(ts);
+    const todayIso = toJalaliISO(new Date(nowMs));
+    const seenIso = toJalaliISO(seenDate);
+    const hm = seenDate.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+    if (seenIso === todayIso) return `آخرین بازدید امروز ساعت ${hm}`;
+    const yest = new Date(nowMs - 86_400_000);
+    if (seenIso === toJalaliISO(yest)) return `آخرین بازدید دیروز ساعت ${hm}`;
+    return `آخرین بازدید ${faNumber(seenIso)} ساعت ${hm}`;
+  } catch {
+    return '';
+  }
+}
+
 function samePerson(a, b) {
-  return normalizePersian(a || '') === normalizePersian(b || '');
+  const na = normalizePersonName(a || '');
+  const nb = normalizePersonName(b || '');
+  return Boolean(na && nb && na === nb);
+}
+
+function isCurrentUserPerson(personName, me, sessionUser, isAdmin) {
+  if (!personName) return true;
+  if (samePerson(personName, me)) return true;
+  if (sessionUser?.name && samePerson(personName, sessionUser.name)) return true;
+  if (sessionUser?.email && samePerson(personName, sessionUser.email)) return true;
+  if (isAdmin && /^(مدیر\s*کل|admin|ادمین)$/i.test(normalizePersonName(personName))) return true;
+  return false;
 }
 
 function ensureChannelsList(rawChannels) {
@@ -281,12 +315,19 @@ export function mountTeamChatInto(
         }
       }).catch(() => {});
     }
+    const sessionUser = sessionStore.getUser();
     const userRoleMap = new Map();
+    const userLastSeenMap = new Map();
     for (const u of dirPeople) {
       if (u?.name) {
         const lbl = u.title || ROLE_PRESETS[u.roleKey]?.label || u.role || 'همکار';
-        userRoleMap.set(normalizePersonName(u.name), lbl);
+        const nk = normalizePersonName(u.name);
+        userRoleMap.set(nk, lbl);
         userRoleMap.set(normalizePersian(u.name), lbl);
+        if (u.lastSeenAt) {
+          userLastSeenMap.set(nk, u.lastSeenAt);
+          userLastSeenMap.set(normalizePersian(u.name), u.lastSeenAt);
+        }
       }
     }
     userRoleMap.set(normalizePersonName(me), myRoleLabel);
@@ -296,10 +337,11 @@ export function mountTeamChatInto(
     for (const p of dirPeople) {
       const n = String(p?.name || '').trim();
       const nk = normalizePersonName(n);
-      if (!n || !nk || seenCol.has(nk) || samePerson(n, me)) continue;
+      if (!n || !nk || seenCol.has(nk) || isCurrentUserPerson(n, me, sessionUser, isAdmin)) continue;
       seenCol.add(nk);
       colleagues.push(n);
     }
+    checkDueTaskReminders(tasks, me);
 
     if (!channels.some((c) => c.id === activeChannelId) && channels[0]) {
       activeChannelId = channels[0].id;
@@ -386,6 +428,7 @@ export function mountTeamChatInto(
         : '';
 
     const renderRichComposerControls = (placeholder, formId, inputId) => `
+      <div class="tc-upload-status" id="tc-upload-status" hidden></div>
       ${renderRichComposerExtrasHtml({
         replyDraft,
         linkDraft,
@@ -396,21 +439,30 @@ export function mountTeamChatInto(
       })}
       <form ${formId === 'tc-dm-form' ? 'id="tc-dm-form"' : 'id="tc-form"'} class="fs-composer">
         <div class="fs-composer-row tc-composer-rich">
-          <button type="button" class="tc-ico-btn" id="tc-attach-btn" title="ارسال عکس، PDF یا اکسل" aria-label="پیوست فایل">📎</button>
+          <button type="button" class="tc-ico-btn" id="tc-attach-btn" title="ارسال فایل یا عکس" aria-label="پیوست فایل">📎</button>
           <input type="file" id="tc-file-inp" accept="image/jpeg,image/png,image/webp,application/pdf,.xlsx,.xls,.csv,audio/*" hidden />
+          <button type="button" class="tc-ico-btn" id="tc-cam-btn" title="گرفتن عکس با دوربین" aria-label="دوربین">📷</button>
+          <input type="file" id="tc-cam-inp" accept="image/jpeg,image/png,image/webp" capture="environment" hidden />
           <button type="button" class="tc-ico-btn ${isRecordingVoice ? 'is-rec' : ''}" id="tc-voice-btn" title="ضبط پیام صوتی" aria-label="ضبط صدا">🎙</button>
           <button type="button" class="tc-ico-btn" id="tc-mention-btn" title="منشن همکار" aria-label="منشن همکار">@</button>
-          <button type="button" class="tc-ico-btn" id="tc-link-btn" title="اتصال به سفارش یا مشتری" aria-label="اتصال به سفارش یا مشتری">🔗</button>
           <input
             class="fs-composer-input"
             id="${inputId}"
             placeholder="${esc(placeholder)}"
             autocomplete="off"
           />
-          <button type="submit" class="fs-send-btn">ارسال ➤</button>
+          <button type="submit" class="fs-send-btn" aria-label="ارسال">➤</button>
         </div>
       </form>
     `;
+
+    const renderListSearchHtml = () => `
+      <div class="tc-list-search-wrap">
+        <input type="search" class="input tc-list-search-in" id="tc-list-search" value="${esc(listSearchQuery)}" placeholder="جستجو در گفتگوها..." aria-label="جستجو در گفتگوها" />
+      </div>
+    `;
+    const listNormQ = normalizePersonName(listSearchQuery);
+    const matchesListQuery = (label) => !listNormQ || normalizePersonName(label).includes(listNormQ);
 
     // ─── ۱) بخش گروه: کانال‌ها + فهرست همکاران ───
     if (activeTab === 'channels') {
@@ -456,24 +508,27 @@ export function mountTeamChatInto(
       const orderedChannels = sortChannelsUnreadFirst(channels, chUnreadMap);
       const unreadTop = orderedChannels.filter((c) => chUnreadMap[`ch:${c.id}`] > 0);
       const renderChItem = (ch) => {
+        if (!matchesListQuery(ch.name)) return '';
         const st = chStats.get(ch.id);
-        const cnt = st ? st.count : 0;
         const unread = chUnreadMap[`ch:${ch.id}`] || 0;
         const muted = isChannelMuted(ch.id, false);
         const last = st ? st.last : null;
         return `
           <button
             type="button"
-            class="fs-thread-item ${ch.id === activeChannelId ? 'active' : ''} ${unread > 0 ? 'is-unread' : ''}"
+            class="fs-thread-item tc-min-row ${ch.id === activeChannelId ? 'active' : ''} ${unread > 0 ? 'is-unread' : ''}"
             data-tc-ch="${esc(ch.id)}"
           >
             <span class="fs-thread-avatar is-ch">${esc(ch.icon || '💬')}</span>
             <span class="fs-thread-info">
               <span class="fs-thread-row">
                 <strong class="fs-thread-name">${esc(ch.name)}${muted ? ' 🔕' : ''}</strong>
-                <span class="fs-thread-badge ${unread > 0 ? 'is-unread-cnt' : ''}">${faNumber(unread > 0 ? unread : cnt)}</span>
+                <span class="tc-row-time">${esc(last ? formatMsgTime(last.createdAt) : '')}</span>
               </span>
-              <span class="fs-thread-preview">${esc(last ? `${last.sender}: ${last.body}` : 'بدون پیام')}</span>
+              <span class="fs-thread-row">
+                <span class="fs-thread-preview">${esc(last ? `${last.sender}: ${last.body || last.attachment?.fileName || 'فایل'}` : 'بدون پیام')}</span>
+                ${unread > 0 ? `<span class="fs-thread-badge is-unread-cnt">${faNumber(unread)}</span>` : ''}
+              </span>
             </span>
           </button>
         `;
@@ -537,10 +592,12 @@ export function mountTeamChatInto(
       contentHtml = `
         <div class="fs-chat-body">
           <aside class="fs-chat-sidebar ${mobilePane === 'list' ? 'is-mobile-active' : ''}" aria-label="کانال‌های گروه و فهرست همکاران">
+            ${renderListSearchHtml()}
             <div class="fs-thread-scroll">
               ${groupedChannelsHtml}
               ${colleaguesInGroupHtml}
             </div>
+            <button type="button" class="tc-fab" id="tc-new-chat-fab" aria-label="گفتگوی جدید" title="گفتگوی جدید">＋</button>
           </aside>
 
           <div class="fs-chat-main ${mobilePane === 'chat' ? 'is-mobile-active' : ''}">
@@ -624,34 +681,55 @@ export function mountTeamChatInto(
         setActiveChatScope('');
       }
 
+      const activePeerSeen = formatLastSeenFa(userLastSeenMap.get(normalizePersonName(activePeer || '')) || userLastSeenMap.get(activePeerNorm) || null);
+      const dmUnreadByPeer = new Map();
+      for (const peer of colleagues) {
+        const pNorm = normalizePersian(peer);
+        const lr = getLastReadAt(`dm:${normalizeChatAccountName(peer)}`);
+        let uc = 0;
+        for (let i = 0; i < dms.length; i += 1) {
+          const d = dms[i];
+          if (normalizePersian(d.sender || '') === pNorm && samePerson(d.peer, me) && Number(d.createdAt || 0) > lr) {
+            uc += 1;
+          }
+        }
+        dmUnreadByPeer.set(pNorm, uc);
+      }
+
       contentHtml = `
         <div class="fs-chat-body">
           <aside class="fs-chat-sidebar ${mobilePane === 'list' ? 'is-mobile-active' : ''}" aria-label="فهرست همکاران">
+            ${renderListSearchHtml()}
             <div class="fs-thread-scroll">
               <div class="fs-cat-group">
-                <div class="fs-cat-title">گفتگوی مستقیم با همکاران (${faNumber(colleagues.length)})</div>
                 ${
                   colleagues.length
                     ? colleagues
+                        .filter((peer) => matchesListQuery(peer))
                         .map((peer) => {
                           const pNorm = normalizePersian(peer);
                           const st = dmStats.get(pNorm);
-                          const cnt = st ? st.count : 0;
+                          const unread = dmUnreadByPeer.get(pNorm) || 0;
                           const last = st ? st.last : null;
+                          const seenTxt = formatLastSeenFa(userLastSeenMap.get(normalizePersonName(peer)) || userLastSeenMap.get(pNorm) || null);
+                          const isOnline = seenTxt === 'آنلاین';
                           const pRole = userRoleMap.get(pNorm) || 'همکار تیم';
                           return `
                             <button
                               type="button"
-                              class="fs-thread-item ${pNorm === activePeerNorm ? 'active' : ''}"
+                              class="fs-thread-item tc-min-row ${pNorm === activePeerNorm ? 'active' : ''} ${unread > 0 ? 'is-unread' : ''}"
                               data-tc-peer="${esc(peer)}"
                             >
-                              <span class="fs-thread-avatar is-peer">${esc(peer.charAt(0) || 'ه')}</span>
+                              <span class="fs-thread-avatar is-peer">${esc(peer.charAt(0) || 'ه')}${isOnline ? '<span class="tc-online-dot" aria-label="آنلاین"></span>' : ''}</span>
                               <span class="fs-thread-info">
                                 <span class="fs-thread-row">
                                   <strong class="fs-thread-name">${esc(peer)}</strong>
-                                  <span class="fs-thread-badge">${faNumber(cnt)}</span>
+                                  <span class="tc-row-time">${esc(last ? formatMsgTime(last.createdAt) : '')}</span>
                                 </span>
-                                <span class="fs-thread-preview">${esc(last ? last.body : pRole)}</span>
+                                <span class="fs-thread-row">
+                                  <span class="fs-thread-preview">${esc(last ? (last.body || last.attachment?.fileName || 'فایل') : (seenTxt || pRole))}</span>
+                                  ${unread > 0 ? `<span class="fs-thread-badge is-unread-cnt">${faNumber(unread)}</span>` : ''}
+                                </span>
                               </span>
                             </button>
                           `;
@@ -661,16 +739,17 @@ export function mountTeamChatInto(
                 }
               </div>
             </div>
+            <button type="button" class="tc-fab" id="tc-new-chat-fab" aria-label="گفتگوی جدید" title="گفتگوی جدید">＋</button>
           </aside>
 
           <div class="fs-chat-main ${mobilePane === 'chat' ? 'is-mobile-active' : ''}">
             <div class="fs-chat-subhead">
-              <button type="button" class="fs-back-btn" id="tc-back-list">→ همکاران</button>
+              <button type="button" class="fs-back-btn" id="tc-back-list">→</button>
               <div class="fs-subhead-peer">
                 <span class="fs-thread-avatar is-peer is-sm">${esc((activePeer || 'ه').charAt(0))}</span>
                 <div class="fs-subhead-ident">
                   <strong>${esc(activePeer || 'انتخاب همکار')}</strong>
-                  <span class="small muted">${typingUsers.length ? `${esc(typingUsers.join('، '))} در حال تایپ…` : `گفتگوی خصوصی · ${faNumber(dmFeed.length)} پیام`}</span>
+                  <span class="small muted">${typingUsers.length ? `${esc(typingUsers.join('، '))} در حال تایپ…` : esc(activePeerSeen)}</span>
                 </div>
               </div>
               <button type="button" class="tc-ico-btn" id="tc-search-toggle" aria-label="جستجو در گفتگو">🔍</button>
@@ -727,32 +806,63 @@ export function mountTeamChatInto(
       const scopeFiltered = tabFiltered.filter((t) =>
         taskScopeFilter === 'all' ? true : (t.scope || 'daily') === taskScopeFilter
       );
-      const dailyTasks = scopeFiltered.filter((t) => (t.scope || 'daily') === 'daily');
-      const weeklyTasks = scopeFiltered.filter((t) => t.scope === 'weekly');
+      const sortByDue = (arr) =>
+        [...arr].sort((a, b) => {
+          if (Boolean(a.done) !== Boolean(b.done)) return a.done ? 1 : -1;
+          const da = computeTaskDueMs(a) || Number.MAX_SAFE_INTEGER;
+          const db = computeTaskDueMs(b) || Number.MAX_SAFE_INTEGER;
+          if (da !== db) return da - db;
+          return Number(b.createdAt || 0) - Number(a.createdAt || 0);
+        });
+      const dailyTasks = sortByDue(scopeFiltered.filter((t) => (t.scope || 'daily') === 'daily'));
+      const weeklyTasks = sortByDue(scopeFiltered.filter((t) => t.scope === 'weekly'));
 
       const renderTaskCard = (t) => {
-        const canDelete = isAdmin || t.kind !== 'assigned';
+        const owner = t.createdBy || t.assignedBy || '';
+        const isCreator = owner ? samePerson(owner, me) : t.kind !== 'assigned';
+        const canManage = isAdmin || isCreator;
         const delObj = t.delegationId ? delivMap.get(t.delegationId) : null;
+        const reps = Array.isArray(t.reports) ? t.reports : [];
+        const dueMs = computeTaskDueMs(t);
+        const isOverdue = !t.done && dueMs > 0 && dueMs < Date.now();
         return `
-          <div class="fs-task-card ${t.done ? 'is-done' : ''}">
+          <div class="fs-task-card ${t.done ? 'is-done' : ''} ${isOverdue ? 'is-overdue' : ''}">
             <label class="fs-task-check-wrap">
               <input type="checkbox" class="fs-task-chk" data-tsk-toggle="${esc(t.id)}" ${t.done ? 'checked' : ''} />
               <span class="fs-task-body">
                 <strong class="fs-task-title">${esc(t.title)}</strong>
                 <span class="fs-task-meta">
                   <span class="pill ${t.scope === 'weekly' ? 'pill-gold' : 'pill-info'}">${t.scope === 'weekly' ? '🗓 هفتگی' : '📅 روزانه'}</span>
+                  ${t.dueDate ? `<span class="pill ${isOverdue ? 'pill-bad' : 'pill-warn'} ltr">📅 ${faNumber(t.dueDate)}</span>` : ''}
                   ${t.weekday ? `<span class="pill pill-muted">${esc(t.weekday)}</span>` : ''}
                   ${t.reminderTime ? `<span class="pill pill-warn ltr">⏰ ${faNumber(t.reminderTime)}</span>` : ''}
                   ${t.assignee ? `<span class="pill pill-muted">👤 ${esc(t.assignee)}</span>` : ''}
-                  ${t.kind === 'assigned' && t.assignedBy ? `<span class="pill pill-brand">از طرف ${esc(t.assignedBy)}</span>` : ''}
+                  ${owner ? `<span class="pill pill-brand">سازنده: ${esc(owner)}</span>` : ''}
                   ${delObj ? `<span class="pill pill-gold">🔐 دسترسی محدود</span>` : ''}
                 </span>
                 ${t.delegationId ? renderDelegationBubbleCardHtml({ type: 'delegation', delegationId: t.delegationId, dueDate: t.dueDate }, delivMap, isPrivActor) : ''}
               </span>
             </label>
+            <div class="tc-task-actions">
+              <button type="button" class="btn btn-xs" data-tsk-report="${esc(t.id)}">📝 ثبت گزارش${reps.length ? ` (${faNumber(reps.length)})` : ''}</button>
+              ${canManage ? `<button type="button" class="btn btn-xs" data-tsk-edit="${esc(t.id)}" aria-label="ویرایش وظیفه">✏️ ویرایش</button>` : ''}
+              ${canManage ? `<button type="button" class="fs-task-del" data-tsk-del="${esc(t.id)}" aria-label="حذف وظیفه">✕</button>` : ''}
+            </div>
             ${
-              canDelete
-                ? `<button type="button" class="fs-task-del" data-tsk-del="${esc(t.id)}" aria-label="حذف وظیفه">✕</button>`
+              reps.length
+                ? `<div class="tc-task-reports">
+                     ${reps
+                       .map(
+                         (r) => `<div class="tc-task-rep-item">
+                           <div class="small"><strong>${esc(r.by || 'همکار')}</strong> · <span class="muted">${esc(formatMsgTime(r.at))}</span></div>
+                           ${r.text ? `<div class="small">${esc(r.text)}</div>` : ''}
+                           ${Array.isArray(r.photos) && r.photos.length
+                             ? `<div class="tc-task-rep-photos">${r.photos.map((ph) => renderAttachmentBubbleHtml(ph)).join('')}</div>`
+                             : ''}
+                         </div>`
+                       )
+                       .join('')}
+                   </div>`
                 : ''
             }
           </div>
@@ -765,95 +875,66 @@ export function mountTeamChatInto(
       contentHtml = `
         <div class="fs-tasks-wrap">
           <div class="fs-tasks-inner">
+            ${
+              showNewTaskForm
+                ? `
+              <form id="tc-task-form" class="fs-task-form tc-task-form-compact">
+                <div class="tc-task-compact-row">
+                  <input
+                    type="text"
+                    class="input grow"
+                    id="tc-task-title"
+                    placeholder="${taskTab === 'mgr' ? 'وظیفه برای همکار...' : 'عنوان وظیفه جدید...'}"
+                    required
+                  />
+                  <button type="submit" class="btn btn-primary btn-sm">＋ ثبت</button>
+                </div>
+                <div class="tc-task-compact-opts">
+                  <select class="select" id="tc-task-scope" aria-label="بازه تکرار">
+                    <option value="daily">روزانه</option>
+                    <option value="weekly">هفتگی</option>
+                  </select>
+                  <input type="date" class="input ltr" id="tc-task-due" aria-label="تاریخ سررسید" />
+                  <input type="time" class="input ltr" id="tc-task-time" aria-label="ساعت یادآوری" />
+                  <select class="select" id="tc-task-weekday" aria-label="روز هفته">
+                    <option value="">همه روزها</option>
+                    ${WEEKDAYS.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
+                  </select>
+                  <select class="select" id="tc-task-assignee" aria-label="مسئول وظیفه">
+                    ${taskTab === 'mgr'
+                      ? (colleagues.length ? colleagues : allAssignees).map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')
+                      : `<option value="${esc(me)}">${esc(me)} (خودم)</option>${colleagues.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}`}
+                  </select>
+                </div>
+              </form>
+            `
+                : `
+              <div class="fs-task-info-note">
+                📌 وظایفی که مدیر یا همکار برای شما ثبت کرده اینجا هستند؛ می‌توانید انجام آن را تیک بزنید یا گزارش ثبت کنید.
+              </div>
+            `
+            }
+
             <div class="fs-task-subtabs" role="tablist" aria-label="دسته وظایف">
               <button type="button" class="fs-subtab ${taskTab === 'mine' ? 'active' : ''}" data-tsk-tab="mine">
-                📋 وظایف من <span class="fs-subtab-cnt">${faNumber(mineOpenCount)}</span>
+                📋 من <span class="fs-subtab-cnt">${faNumber(mineOpenCount)}</span>
               </button>
               <button type="button" class="fs-subtab ${taskTab === 'given' ? 'active' : ''}" data-tsk-tab="given">
-                📌 از طرف مدیر <span class="fs-subtab-cnt">${faNumber(givenOpenCount)}</span>
+                📌 محول‌شده <span class="fs-subtab-cnt">${faNumber(givenOpenCount)}</span>
               </button>
               <button type="button" class="fs-subtab ${taskTab === 'mgr' ? 'active' : ''}" data-tsk-tab="mgr">
-                👔 تعیین برای همکاران
+                👔 برای همکاران
               </button>
             </div>
 
             <div class="fs-task-scope-row">
               <div class="fs-filter-pills">
                 <button type="button" class="fs-pill-btn ${taskScopeFilter === 'all' ? 'active' : ''}" data-tsk-scope="all">همه (${faNumber(tabFiltered.length)})</button>
-                <button type="button" class="fs-pill-btn ${taskScopeFilter === 'daily' ? 'active' : ''}" data-tsk-scope="daily">📅 روزانه</button>
-                <button type="button" class="fs-pill-btn ${taskScopeFilter === 'weekly' ? 'active' : ''}" data-tsk-scope="weekly">🗓 هفتگی</button>
+                <button type="button" class="fs-pill-btn ${taskScopeFilter === 'daily' ? 'active' : ''}" data-tsk-scope="daily">روزانه</button>
+                <button type="button" class="fs-pill-btn ${taskScopeFilter === 'weekly' ? 'active' : ''}" data-tsk-scope="weekly">هفتگی</button>
               </div>
               <span class="pill pill-warn">باز: ${faNumber(tabFiltered.filter((t) => !t.done).length)}</span>
             </div>
-
-            ${
-              showNewTaskForm
-                ? `
-              <form id="tc-task-form" class="fs-task-form">
-                <div class="fs-task-form-title">
-                  ${taskTab === 'mgr' ? '👔 تعیین وظیفه جدید برای همکار' : '＋ وظیفهٔ جدید'}
-                </div>
-                <div class="fs-task-grid">
-                  <div class="fs-task-field is-full">
-                    <label for="tc-task-title">عنوان وظیفه *</label>
-                    <input
-                      type="text"
-                      class="input"
-                      id="tc-task-title"
-                      placeholder="مثلاً پیگیری سفارش‌های ارسال‌نشده یا تماس با مشتریان تولد..."
-                      required
-                    />
-                  </div>
-                  <div class="fs-task-field">
-                    <label for="tc-task-scope">بازه تکرار</label>
-                    <select class="select" id="tc-task-scope">
-                      <option value="daily">📅 روزانه</option>
-                      <option value="weekly">🗓 هفتگی</option>
-                    </select>
-                  </div>
-                  <div class="fs-task-field">
-                    <label for="tc-task-weekday">روز هفته (اختیاری)</label>
-                    <select class="select" id="tc-task-weekday">
-                      <option value="">هر روز / بدون روز خاص</option>
-                      ${WEEKDAYS.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}
-                    </select>
-                  </div>
-                  <div class="fs-task-field">
-                    <label for="tc-task-time">ساعت یادآوری (اختیاری)</label>
-                    <input type="time" class="input ltr" id="tc-task-time" />
-                  </div>
-                  ${
-                    taskTab === 'mgr'
-                      ? `
-                    <div class="fs-task-field">
-                      <label for="tc-task-assignee">همکار مسئول</label>
-                      <select class="select" id="tc-task-assignee">
-                        ${(colleagues.length ? colleagues : allAssignees)
-                          .map((c) => `<option value="${esc(c)}">${esc(c)}</option>`)
-                          .join('')}
-                      </select>
-                    </div>`
-                      : `
-                    <div class="fs-task-field">
-                      <label for="tc-task-assignee">انجام‌دهنده</label>
-                      <select class="select" id="tc-task-assignee">
-                        <option value="${esc(me)}">${esc(me)} (خودم)</option>
-                        ${colleagues.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
-                      </select>
-                    </div>`
-                  }
-                  <div class="fs-task-field is-full">
-                    <button type="submit" class="btn btn-primary fs-task-submit">＋ ثبت وظیفه جدید</button>
-                  </div>
-                </div>
-              </form>
-            `
-                : `
-              <div class="fs-task-info-note">
-                📌 وظایفی که مدیر برای شما ثبت کرده اینجا نمایش داده می‌شوند؛ پس از انجام، تیک آن را بزنید.
-              </div>
-            `
-            }
 
             <div class="fs-task-sections">
               ${
@@ -919,22 +1000,18 @@ export function mountTeamChatInto(
       `;
 
     bodyEl.innerHTML = `
-      <div class="fs-chat-shell ${embedded ? 'is-embedded' : ''}">
+      <div class="fs-chat-shell tc-minimal-shell ${embedded ? 'is-embedded' : ''}">
         ${teamHeaderHtml}
 
-        <div class="tc-identity-bar" role="status">
-          <span>شما با نام <strong>${esc(me)}</strong> — <span class="tc-role-chip">${esc(myRoleLabel)}</span> وارد شده‌اید</span>
-        </div>
-
-        <nav class="fs-mode-bar" aria-label="بخش‌های ارتباط تیمی">
+        <nav class="fs-mode-bar tc-slim-tabs" aria-label="بخش‌های ارتباط تیمی">
           <button type="button" class="fs-mode-btn ${activeTab === 'channels' ? 'active' : ''}" data-tc-tab="channels">
-            👥 گروه و کانال‌ها
+            گروه‌ها
           </button>
           <button type="button" class="fs-mode-btn ${activeTab === 'dms' ? 'active' : ''}" data-tc-tab="dms">
-            💬 چت تیمی
+            چت تیمی
           </button>
           <button type="button" class="fs-mode-btn ${activeTab === 'tasks' ? 'active' : ''}" data-tc-tab="tasks">
-            ✅ وظایف (${faNumber(openTasksCount)})
+            وظایف (${faNumber(openTasksCount)})
           </button>
         </nav>
 
@@ -1027,23 +1104,62 @@ export function mountTeamChatInto(
       renderInto(bodyEl, close);
     });
 
+    bodyEl.querySelector('#tc-list-search')?.addEventListener('input', (e) => {
+      listSearchQuery = e.target.value;
+      renderInto(bodyEl, close);
+      const inp = bodyEl.querySelector('#tc-list-search');
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    });
+
+    bodyEl.querySelector('#tc-new-chat-fab')?.addEventListener('click', () => {
+      if (!colleagues.length) {
+        showToast('همکاری در فهرست تیم ثبت نشده است.', 'info');
+        return;
+      }
+      openDialog({
+        title: 'گفتگوی جدید',
+        bottomSheet: true,
+        html: `<div class="stack gap-xs">${colleagues
+          .map(
+            (p) =>
+              `<button type="button" class="btn justify-between" data-fab-peer="${esc(p)}"><span>${esc(p)}</span><span class="small muted">${esc(userRoleMap.get(normalizePersian(p)) || 'همکار')}</span></button>`
+          )
+          .join('')}</div>`,
+        onMount(dlgBody, dlgClose) {
+          dlgBody.querySelectorAll('[data-fab-peer]').forEach((b) => {
+            b.addEventListener('click', () => {
+              activePeer = b.dataset.fabPeer;
+              activeTab = 'dms';
+              mobilePane = 'chat';
+              markScopeRead(`dm:${normalizeChatAccountName(activePeer)}`, Date.now());
+              dlgClose();
+              renderInto(bodyEl, close);
+            });
+          });
+        },
+      });
+    });
+
     const pushRichChatMessage = ({ text = '', attachment = null }) => {
       const bodyTxt = cleanText(text, 500);
       if (!bodyTxt && !attachment) return;
       const isDm = activeTab === 'dms';
       if (isDm && !activePeer) return;
+      const rec = {
+        id: uid(isDm ? 'dm' : 'msg'),
+        ...(isDm ? { peer: activePeer, threadId: dmThreadIdClient(me, activePeer) } : { channelId: activeChannelId }),
+        sender: me,
+        body: bodyTxt,
+        ...(attachment ? { attachment } : {}),
+        ...(replyDraft ? { replyTo: { ...replyDraft } } : {}),
+        ...(linkDraft ? { link: { ...linkDraft } } : {}),
+        createdAt: Date.now(),
+      };
       ctx.store.update((s) => {
         if (!s.teamChat) s.teamChat = {};
-        const rec = {
-          id: uid(isDm ? 'dm' : 'msg'),
-          ...(isDm ? { peer: activePeer, threadId: dmThreadIdClient(me, activePeer) } : { channelId: activeChannelId }),
-          sender: me,
-          body: bodyTxt,
-          ...(attachment ? { attachment } : {}),
-          ...(replyDraft ? { replyTo: { ...replyDraft } } : {}),
-          ...(linkDraft ? { link: { ...linkDraft } } : {}),
-          createdAt: Date.now(),
-        };
         if (isDm) {
           if (!Array.isArray(s.teamChat.dms)) s.teamChat.dms = [];
           s.teamChat.dms.push(rec);
@@ -1052,12 +1168,31 @@ export function mountTeamChatInto(
           s.teamChat.messages.push(rec);
         }
       });
+      const hadExtras = Boolean(replyDraft || linkDraft || mentionBarOpen);
       replyDraft = null;
       linkDraft = null;
       mentionBarOpen = false;
       if (state.settings.alerts?.sound !== false) playNotificationChime('chat');
-      renderInto(bodyEl, close);
-      bodyEl.querySelector(isDm ? '#tc-dm-input' : '#tc-input')?.focus();
+
+      const feedNow = bodyEl.querySelector('#tc-feed');
+      if (feedNow && !hadExtras) {
+        feedNow.querySelector('.fs-empty-pane')?.remove();
+        feedNow.insertAdjacentHTML('beforeend', renderBubbleInner(rec, isDm));
+        feedNow.scrollTop = feedNow.scrollHeight;
+        const inp = bodyEl.querySelector(isDm ? '#tc-dm-input' : '#tc-input');
+        if (inp) {
+          inp.value = '';
+          inp.focus();
+        }
+        const previewSel = isDm
+          ? `[data-tc-peer="${CSS.escape(activePeer)}"] .fs-thread-preview`
+          : `[data-tc-ch="${CSS.escape(activeChannelId)}"] .fs-thread-preview`;
+        const prevEl = bodyEl.querySelector(previewSel);
+        if (prevEl) prevEl.textContent = rec.body || rec.attachment?.fileName || 'فایل';
+      } else {
+        renderInto(bodyEl, close);
+        bodyEl.querySelector(isDm ? '#tc-dm-input' : '#tc-input')?.focus();
+      }
     };
 
     // ثبت «دیده شده» در گفتگوی خصوصی هنگام باز کردن صفحه
@@ -1200,6 +1335,32 @@ export function mountTeamChatInto(
       });
     });
 
+    const uploadFileHelper = async (file, label = 'فایل') => {
+      const statusEl = bodyEl.querySelector('#tc-upload-status');
+      try {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.textContent = `در حال ارسال ${label}...`;
+        }
+        const att = await uploadChatAttachment(ctx.store, {
+          file,
+          scope: activeTab === 'dms' ? 'dm' : 'channel',
+          channelId: activeChannelId,
+          peer: activePeer,
+        });
+        if (statusEl) statusEl.hidden = true;
+        pushRichChatMessage({ text: '', attachment: att });
+        showToast(`${label} ارسال شد.`, 'ok');
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.textContent = err?.message || `ارسال ${label} ناموفق بود.`;
+          setTimeout(() => { if (statusEl) statusEl.hidden = true; }, 4500);
+        }
+        showToast(err?.message || `ارسال ${label} ناموفق بود.`, 'bad');
+      }
+    };
+
     bodyEl.querySelector('#tc-attach-btn')?.addEventListener('click', () => {
       bodyEl.querySelector('#tc-file-inp')?.click();
     });
@@ -1207,19 +1368,16 @@ export function mountTeamChatInto(
       const file = e.target.files?.[0];
       e.target.value = '';
       if (!file) return;
-      try {
-        showToast('در حال فشرده‌سازی و ارسال فایل...', 'info');
-        const att = await uploadChatAttachment(ctx.store, {
-          file,
-          scope: activeTab === 'dms' ? 'dm' : 'channel',
-          channelId: activeChannelId,
-          peer: activePeer,
-        });
-        pushRichChatMessage({ text: '', attachment: att });
-        showToast('فایل ارسال شد.', 'ok');
-      } catch (err) {
-        showToast(err?.message || 'ارسال فایل ناموفق بود.', 'bad');
-      }
+      await uploadFileHelper(file, file.type.startsWith('image/') ? 'عکس' : 'فایل');
+    });
+    bodyEl.querySelector('#tc-cam-btn')?.addEventListener('click', () => {
+      bodyEl.querySelector('#tc-cam-inp')?.click();
+    });
+    bodyEl.querySelector('#tc-cam-inp')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      await uploadFileHelper(file, 'عکس دوربین');
     });
 
     bodyEl.querySelector('#tc-voice-btn')?.addEventListener('click', async () => {
@@ -1396,10 +1554,12 @@ export function mountTeamChatInto(
       }
       taskSubmitting = true;
       const scope = bodyEl.querySelector('#tc-task-scope')?.value || 'daily';
+      const dueDate = cleanText(bodyEl.querySelector('#tc-task-due')?.value, 20);
       const weekday = cleanText(bodyEl.querySelector('#tc-task-weekday')?.value, 20);
       const reminderTime = cleanText(bodyEl.querySelector('#tc-task-time')?.value, 10);
       const assignee = cleanText(bodyEl.querySelector('#tc-task-assignee')?.value, 60) || me;
       const kind = taskTab === 'mgr' || !samePerson(assignee, me) ? 'assigned' : 'self';
+      const dueAt = computeTaskDueMs({ dueDate, reminderTime }) || 0;
 
       ctx.store.update((s) => {
         if (!Array.isArray(s.teamChat.tasks)) s.teamChat.tasks = [];
@@ -1409,9 +1569,13 @@ export function mountTeamChatInto(
           scope,
           assignee,
           kind,
+          createdBy: me,
           assignedBy: kind === 'assigned' ? me : '',
+          dueDate,
+          dueAt,
           weekday,
           reminderTime,
+          reports: [],
           done: false,
           createdAt: Date.now(),
         });
@@ -1425,15 +1589,145 @@ export function mountTeamChatInto(
         const id = chk.dataset.tskToggle;
         ctx.store.update((s) => {
           const t = (s.teamChat.tasks || []).find((x) => x.id === id);
-          if (t) t.done = chk.checked;
+          if (t) {
+            t.done = chk.checked;
+            t.doneAt = chk.checked ? Date.now() : 0;
+            t.completedBy = chk.checked ? me : '';
+          }
         });
         renderInto(bodyEl, close);
+      });
+    });
+
+    bodyEl.querySelectorAll('[data-tsk-report]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.tskReport;
+        const task = (ctx.store.getState().teamChat?.tasks || []).find((x) => x.id === id);
+        if (!task) return;
+        const uploadedPhotos = [];
+        openDialog({
+          title: `📝 گزارش وظیفه`,
+          bottomSheet: true,
+          html: `<div class="stack gap-sm">
+            <div class="small muted">${esc(task.title)}</div>
+            <textarea class="input" id="tsk-rep-text" rows="3" placeholder="توضیح انجام کار..."></textarea>
+            <div class="toolbar gap-xs">
+              <button type="button" class="btn btn-sm" id="tsk-rep-photo-btn">📷 افزودن عکس</button>
+              <input type="file" id="tsk-rep-photo-inp" accept="image/jpeg,image/png,image/webp" multiple hidden />
+              <span class="small muted" id="tsk-rep-photo-cnt">بدون عکس</span>
+            </div>
+            <button type="button" class="btn btn-primary" id="tsk-rep-save">ثبت گزارش</button>
+          </div>`,
+          onMount(dlgBody, dlgClose) {
+            dlgBody.querySelector('#tsk-rep-photo-btn')?.addEventListener('click', () => {
+              dlgBody.querySelector('#tsk-rep-photo-inp')?.click();
+            });
+            dlgBody.querySelector('#tsk-rep-photo-inp')?.addEventListener('change', async (ev) => {
+              const files = Array.from(ev.target.files || []);
+              ev.target.value = '';
+              const cntEl = dlgBody.querySelector('#tsk-rep-photo-cnt');
+              for (const f of files) {
+                try {
+                  if (cntEl) cntEl.textContent = 'در حال ارسال عکس...';
+                  const att = await uploadChatAttachment(ctx.store, {
+                    file: f,
+                    scope: 'channel',
+                    channelId: 'ch_general',
+                    peer: '',
+                  });
+                  uploadedPhotos.push(att);
+                  if (cntEl) cntEl.textContent = `${faNumber(uploadedPhotos.length)} عکس آماده`;
+                } catch (err) {
+                  showToast(err?.message || 'آپلود عکس ناموفق بود.', 'bad');
+                }
+              }
+            });
+            dlgBody.querySelector('#tsk-rep-save')?.addEventListener('click', () => {
+              const txt = cleanText(dlgBody.querySelector('#tsk-rep-text')?.value, 600);
+              if (!txt && !uploadedPhotos.length) {
+                showToast('متن یا عکس گزارش را وارد کنید.', 'warn');
+                return;
+              }
+              ctx.store.update((s) => {
+                const t = (s.teamChat.tasks || []).find((x) => x.id === id);
+                if (!t) return;
+                if (!Array.isArray(t.reports)) t.reports = [];
+                t.reports.push({ by: me, at: Date.now(), text: txt, photos: [...uploadedPhotos] });
+              }, `ثبت گزارش برای وظیفه: ${task.title}`);
+              showToast('گزارش وظیفه ثبت شد.', 'ok');
+              dlgClose();
+              renderInto(bodyEl, close);
+            });
+          },
+        });
+      });
+    });
+
+    bodyEl.querySelectorAll('[data-tsk-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.tskEdit;
+        const task = (ctx.store.getState().teamChat?.tasks || []).find((x) => x.id === id);
+        if (!task) return;
+        const owner = task.createdBy || task.assignedBy || '';
+        const allowed = isAdmin || (owner ? samePerson(owner, me) : task.kind !== 'assigned');
+        if (!allowed) {
+          showToast('فقط سازنده یا مدیر می‌تواند وظیفه را ویرایش کند.', 'bad');
+          return;
+        }
+        openDialog({
+          title: '✏️ ویرایش وظیفه',
+          bottomSheet: true,
+          html: `<div class="stack gap-sm">
+            <input class="input" id="tsk-ed-title" value="${esc(task.title)}" placeholder="عنوان وظیفه" />
+            <div class="tc-task-compact-opts">
+              <select class="select" id="tsk-ed-scope">
+                <option value="daily" ${task.scope !== 'weekly' ? 'selected' : ''}>روزانه</option>
+                <option value="weekly" ${task.scope === 'weekly' ? 'selected' : ''}>هفتگی</option>
+              </select>
+              <input type="date" class="input ltr" id="tsk-ed-due" value="${esc(task.dueDate || '')}" />
+              <input type="time" class="input ltr" id="tsk-ed-time" value="${esc(task.reminderTime || '')}" />
+            </div>
+            <button type="button" class="btn btn-primary" id="tsk-ed-save">ذخیره تغییرات</button>
+          </div>`,
+          onMount(dlgBody, dlgClose) {
+            dlgBody.querySelector('#tsk-ed-save')?.addEventListener('click', () => {
+              const nextTitle = cleanText(dlgBody.querySelector('#tsk-ed-title')?.value, 160);
+              if (!nextTitle) {
+                showToast('عنوان الزامی است.', 'warn');
+                return;
+              }
+              const nextScope = dlgBody.querySelector('#tsk-ed-scope')?.value || 'daily';
+              const nextDue = cleanText(dlgBody.querySelector('#tsk-ed-due')?.value, 20);
+              const nextTime = cleanText(dlgBody.querySelector('#tsk-ed-time')?.value, 10);
+              ctx.store.update((s) => {
+                const t = (s.teamChat.tasks || []).find((x) => x.id === id);
+                if (!t) return;
+                t.title = nextTitle;
+                t.scope = nextScope;
+                t.dueDate = nextDue;
+                t.reminderTime = nextTime;
+                t.dueAt = computeTaskDueMs({ dueDate: nextDue, reminderTime: nextTime }) || 0;
+              }, `ویرایش وظیفه: ${nextTitle}`);
+              showToast('تغییرات ذخیره شد.', 'ok');
+              dlgClose();
+              renderInto(bodyEl, close);
+            });
+          },
+        });
       });
     });
 
     bodyEl.querySelectorAll('[data-tsk-del]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.tskDel;
+        const task = (ctx.store.getState().teamChat?.tasks || []).find((x) => x.id === id);
+        if (!task) return;
+        const owner = task.createdBy || task.assignedBy || '';
+        const allowed = isAdmin || (owner ? samePerson(owner, me) : task.kind !== 'assigned');
+        if (!allowed) {
+          showToast('فقط سازنده یا مدیر می‌تواند وظیفه را حذف کند.', 'bad');
+          return;
+        }
         ctx.store.update((s) => {
           s.teamChat.tasks = (s.teamChat.tasks || []).filter((x) => x.id !== id);
         });

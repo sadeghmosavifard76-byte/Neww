@@ -199,13 +199,13 @@ const ctx = {
       runLazyAction(loadPhoneLookupMod, (m) => m.openQuickPhoneLookupModal(ctx, q)),
     openReceiptImport: () =>
       runLazyAction(loadParcelsMod, (m) => m.openReceiptImportModal(ctx)),
-    openTeamChat:(o)=>runLazyAction(loadChatHubMod,(m)=>m.openChatHubModal(ctx,{initialTab:'team',initialTeamTab:o?.tab||'channels',initialChannelId:o?.channelId||'',initialPeer:o?.peer||''})),
+    openTeamChat:(o)=>runLazyAction(loadChatHubMod,(m)=>m.openChatHubModal(ctx,{initialTab:'team',standalone:true,initialTeamTab:o?.tab||'channels',initialChannelId:o?.channelId||'',initialPeer:o?.peer||''})),
     openTeamTasks: () =>
-      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'team', initialTeamTab: 'tasks' })),
+      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'team', standalone: true, initialTeamTab: 'tasks' })),
     openBulkMessaging: (seg) =>
       runLazyAction(loadBulkMessagingMod, (m) => m.openBulkMessagingModal(seg)),
     openSupportChat: () =>
-      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'support' })),
+      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'support', standalone: true })),
     openChatHub: () =>
       runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'support' })),
     openCustomerNotes: () =>
@@ -488,12 +488,11 @@ function updateHeaderAndBadges() {
     linkBadge.hidden = newLinks === 0;
   }
 
-  const totalChatUnread = Number(openTasks || 0) + Number(openSupport || 0);
-  const chatHubBadge = document.getElementById('chat-hub-unread-badge');
-  if (chatHubBadge) {
-    chatHubBadge.textContent = totalChatUnread > 99 ? '۹۹+' : faNumber(totalChatUnread);
-    chatHubBadge.hidden = totalChatUnread === 0;
-  }
+  const tN = Number(openTasks || 0), sN = Number(openSupport || 0);
+  const setB = (id, n) => { const el = document.getElementById(id); if (el) { el.textContent = n > 99 ? '۹۹+' : faNumber(n); el.hidden = !n; } };
+  setB('chat-hub-unread-badge', tN);
+  setB('support-hub-unread-badge', sN);
+  setB('bnav-badge-support', sN);
 
   const setHidden = (id, hide) => {
     const el = document.getElementById(id);
@@ -501,6 +500,7 @@ function updateHeaderAndBadges() {
   };
   setHidden('btn-quick-new-order', !hasPermission(role, 'orders.create'));
   setHidden('btn-chat-hub', !hasPermission(role, 'chat.use'));
+  setHidden('btn-support-hub', !hasPermission(role, 'chat.use'));
   setHidden('btn-link-orders', !(hasPermission(role, 'o.review') || hasPermission(role, 'orders.create')));
   setHidden('btn-phone-lookup', !hasPermission(role, 'customers.view'));
 
@@ -559,13 +559,7 @@ function renderUserMenuPopover() {
 }
 
 function renderLoadingPlaceholder(root, title, subtitle = 'لطفاً چند لحظه صبر کنید...') {
-  root.innerHTML = `
-    <section class="panel empty-state" aria-busy="true" aria-live="polite">
-      <div class="brand-splash-spinner" aria-hidden="true"></div>
-      <strong>در حال بارگذاری ${esc(title)}...</strong>
-      <p class="small muted">${esc(subtitle)}</p>
-    </section>
-  `;
+  root.innerHTML = `<section class="panel empty-state" aria-busy="true" aria-live="polite"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="48" height="48"/><strong>در حال بارگذاری ${esc(title)}...</strong><p class="small muted">${esc(subtitle)}</p></section>`;
 }
 
 const routeSyncInFlight = new Map();
@@ -733,6 +727,7 @@ function bindGlobalEvents() {
   const handleNavTap = (e) => {
     const moreBtn = e.target.closest('#bnav-more-btn');
     if (moreBtn) { openMobileMoreSheet(); return; }
+    if (e.target.closest('[data-bnav-action="support-chat"]')) { if (hasPermission(store.getRoleState(), 'chat.use')) ctx.actions.openSupportChat(); return; }
     const routeBtn = e.target.closest('[data-route]');
     if (routeBtn) navigate(routeBtn.dataset.route);
   };
@@ -828,7 +823,11 @@ function bindGlobalEvents() {
   });
   document.getElementById('btn-chat-hub')?.addEventListener('click', () => {
     if (!hasPermission(store.getRoleState(), 'chat.use')) return;
-    ctx.actions.openChatHub();
+    ctx.actions.openTeamChat();
+  });
+  document.getElementById('btn-support-hub')?.addEventListener('click', () => {
+    if (!hasPermission(store.getRoleState(), 'chat.use')) return;
+    ctx.actions.openSupportChat();
   });
   document.getElementById('btn-link-orders')?.addEventListener('click', () => {
     const r = store.getRoleState();

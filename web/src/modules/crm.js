@@ -63,6 +63,7 @@ import {
   bindProgressiveList,
 } from '../ui/lazyList.js';
 import { bindTelefonchyTabEvents, TELEFONCHY_PAGE_SIZE } from './crmTelefonchyTab.js';
+import { showUndoOutcomeToast } from '../ui/operatorCard.js';
 
 export const CRM_PAGE_SIZE = 40;
 let crmCardsSearchTimer = null;
@@ -1163,9 +1164,10 @@ export function openCallFormModal(ctx, preset = {}) {
         const orderId = body.querySelector('#cf2-ord').value;
         const direction = body.querySelector('#cf2-dir').value;
 
+        const callId = uid('call');
         ctx.store.update((s) => {
           s.calls.unshift({
-            id: uid('call'),
+            id: callId,
             date: today,
             time: timeStr,
             ts: nowSave.getTime(),
@@ -1185,6 +1187,8 @@ export function openCallFormModal(ctx, preset = {}) {
           });
         }, `ثبت گزارش تماس (${topic}) با ${customerName}`);
 
+        const addedRemId = remDays > 0 ? uid('rem') : '';
+        const prevTasteSnap = {};
         // ذخیره هم‌زمان مخاطب جدید، یادآوری خودکار و سلیقه‌های ویرایش‌شده
         crmRepo.mutate((d) => {
           crmRepo.ensureCustomerCode(canon);
@@ -1197,6 +1201,7 @@ export function openCallFormModal(ctx, preset = {}) {
           curCd.sourceMask = (curCd.sourceMask || 0) | 8;
           curCd.taste = curCd.taste || {};
           for (const f of TASTE_FIELDS) {
+            prevTasteSnap[f.key] = curCd.taste[f.key];
             const v = cleanText(body.querySelector(`#cf2-t-${f.key}`)?.value, 160);
             if (v) curCd.taste[f.key] = v;
           }
@@ -1208,7 +1213,7 @@ export function openCallFormModal(ctx, preset = {}) {
 
           if (remDays > 0) {
             d.rem.unshift({
-              id: uid('rem'),
+              id: addedRemId,
               phone: canon,
               date: addDaysToJalali(today, remDays),
               text: `${topic}${summary ? ` — ${summary.slice(0, 80)}` : ''}`,
@@ -1217,9 +1222,47 @@ export function openCallFormModal(ctx, preset = {}) {
           }
         });
 
-        markQueueCustomerHandled(canon, { outcome: result, byUser: op, todayIso: today });
+        const safePhoneSel = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(canon) : canon;
+        const pendingCards = typeof document !== 'undefined'
+          ? Array.from(document.querySelectorAll(`[data-op-phone="${safePhoneSel}"]`))
+          : [];
+        pendingCards.forEach((c) => c.classList.add('is-undo-pending'));
+
         close();
-        showToast('گزارش تماس، سلیقه و یادآوری پیگیری ثبت شد.', 'ok');
+        showUndoOutcomeToast(
+          `گزارش تماس «${result}» ثبت شد. پس از ۸ ثانیه از صف برداشته می‌شود.`,
+          () => {
+            ctx.store.update((s) => {
+              if (Array.isArray(s.calls)) {
+                const idx = s.calls.findIndex((c) => c?.id === callId);
+                if (idx >= 0) s.calls.splice(idx, 1);
+              }
+            }, `برگردان گزارش تماس (${topic}) با ${customerName}`);
+            crmRepo.mutate((d) => {
+              const curCd = d.cd?.[canon];
+              if (curCd) {
+                for (const f of TASTE_FIELDS) {
+                  if (prevTasteSnap[f.key] === undefined) delete curCd.taste?.[f.key];
+                  else if (curCd.taste) curCd.taste[f.key] = prevTasteSnap[f.key];
+                }
+                if (summary && Array.isArray(curCd.notes) && curCd.notes[0]?.text === `${topic}: ${summary}`) {
+                  curCd.notes.shift();
+                }
+              }
+              if (addedRemId && Array.isArray(d.rem)) {
+                const rIdx = d.rem.findIndex((r) => r?.id === addedRemId);
+                if (rIdx >= 0) d.rem.splice(rIdx, 1);
+              }
+            });
+            pendingCards.forEach((c) => c.classList.remove('is-undo-pending'));
+            showToast('ثبت نتیجه لغو شد و کارت در صف ماند.', 'info');
+          },
+          () => {
+            markQueueCustomerHandled(canon, { outcome: result, byUser: op, todayIso: today });
+            pendingCards.forEach((c) => c.remove());
+          },
+          8000
+        );
       });
     },
   });

@@ -122,11 +122,22 @@
           type="button"
           class="icon-btn"
           id="btn-chat-hub"
-          title="گفتگوها (پشتیبانی و تیم)"
-          aria-label="گفتگوها (پشتیبانی و تیم)"
+          title="چت تیمی"
+          aria-label="چت تیمی"
         >
           <span>💬</span>
           <span class="badge-dot" id="chat-hub-unread-badge" hidden>0</span>
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn"
+          id="btn-support-hub"
+          title="پشتیبانی مشتریان"
+          aria-label="پشتیبانی مشتریان"
+        >
+          <span>🎧</span>
+          <span class="badge-dot" id="support-hub-unread-badge" hidden>0</span>
         </button>
 
         <button
@@ -189,8 +200,14 @@
       <section class="view-container" id="view-root" aria-live="polite"></section>
     </main>
 
-    <!-- Mobile Bottom Navigation (ساخته شده از navMap.js · حداکثر ۶ و در ۳۶۰px حداکثر ۵) -->
-    <nav class="bottom-nav" id="bottom-nav" data-bnav-cols="5" aria-label="ناوبری سریع موبایل"></nav>
+    <!-- Mobile Bottom Navigation (ساخته شده از navMap.js · حداکثر ۵ گزینه شامل «بیشتر») -->
+    <nav class="bottom-nav" id="bottom-nav" data-bnav-cols="5" aria-label="ناوبری سریع موبایل">
+      <button type="button" class="bnav-item" data-bnav-action="support-chat" aria-label="پشتیبانی">
+        <span class="bnav-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/></svg></span>
+        <small>پشتیبانی</small>
+        <span class="bnav-badge bnav-badge-bad" id="bnav-badge-support" hidden>۰</span>
+      </button>
+    </nav>
 
     <!-- ویجت شناور کناری (قابل جابه‌جایی و شخصی‌سازی) توسط floatingWidget.js مدیریت می‌شود -->
 

@@ -5,6 +5,7 @@
 import { faNumber, normalizePhone } from '../core/jalali.js';
 import { WORK_STATUSES, SHIP_STATUSES } from '../core/ordersEngine.js';
 import { VersionedComputeCache } from '../core/versionedCache.js';
+import { showBusy, hideBusy } from '../ui/feedback.js';
 
 const ANALYTICS_CACHE = new VersionedComputeCache(16);
 let _analyticsHubMod = null;
@@ -190,8 +191,9 @@ export function renderAnalyticsView(root, ctx) {
     return;
   }
   if (root) {
-    root.innerHTML = '<div class="panel pad-sm"><p class="small muted">در حال بارگذاری تحلیل و گزارش‌ها…</p></div>';
+    root.innerHTML = '<div class="panel empty-state" aria-busy="true"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="44" height="44"/><p class="small muted">در حال بارگذاری تحلیل و گزارش‌ها…</p></div>';
   }
+  showBusy('در حال بارگذاری تحلیل و گزارش‌ها…');
   import('./analyticsHub.js')
     .then((hubMod) => {
       _analyticsHubMod = hubMod;
@@ -201,6 +203,7 @@ export function renderAnalyticsView(root, ctx) {
       if (root) {
         root.innerHTML = '<div class="panel pad-sm"><p class="small bad">خطا در بارگذاری مرکز تحلیل و گزارش‌ها.</p></div>';
       }
-    });
+    })
+    .finally(() => hideBusy());
 }
 

@@ -99,7 +99,7 @@ async function ensureLoggedIn(page, baseUrl, roleKey, { goto = true } = {}) {
     () => {
       const gate = document.querySelector('#login-gate');
       const gateOpen = Boolean(gate && !gate.hidden && getComputedStyle(gate).display !== 'none' && document.querySelector('#gate-email'));
-      const appReady = Boolean(document.querySelector('#view-root > *'));
+      const appReady = Array.from(document.querySelectorAll('#view-root > *')).some((e) => e.getClientRects().length > 0);
       return gateOpen || appReady;
     },
     { timeout: 15000 }
@@ -242,14 +242,15 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
         await page.waitForSelector('dialog[open]', { timeout: 5000 });
         await closeAllDialogs(page);
       }
-      // Unified Chat Hub modal (#btn-chat-hub opens Stage 10 2-tab Support/Team modal directly)
+      // Separated Team Chat (#btn-chat-hub) and Support Chat (#btn-support-hub) minimal modals
       await closeAllDialogs(page);
       await page.click('#btn-chat-hub');
-      await page.waitForSelector('[data-chathub="1"] [data-chathub-tab="support"]', { timeout: 5000 });
-      await page.click('[data-chathub="1"] [data-chathub-tab="team"]');
-      await page.waitForSelector('[data-chathub="1"] [data-chathub-tab="team"][aria-selected="true"]', { timeout: 5000 });
-      await page.click('[data-chathub="1"] [data-chathub-tab="support"]');
-      await page.waitForSelector('[data-chathub="1"] [data-chathub-tab="support"][aria-selected="true"]', { timeout: 5000 });
+      await page.waitForSelector('[data-chathub="1"][data-chathub-mode="team"]', { timeout: 5000 });
+      assert.equal(await page.locator('[data-chathub="1"] .chathub-tabs').count(), 0, 'Team chat must open in minimal separated mode');
+      await closeAllDialogs(page);
+      await page.click('#btn-support-hub');
+      await page.waitForSelector('[data-chathub="1"][data-chathub-mode="support"]', { timeout: 5000 });
+      assert.equal(await page.locator('[data-chathub="1"] .chathub-tabs').count(), 0, 'Support chat must open in minimal separated mode');
       await closeAllDialogs(page);
 
       // Theme toggle
@@ -546,8 +547,8 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
       assert.match(usrOk, /کاربر|عضو|همکار|اضافه/, 'Adding team member should succeed without errors');
       await closeAllDialogs(page);
 
-      // Support chat new thread validation (opened directly via Stage 10 unified #btn-chat-hub)
-      await page.click('#btn-chat-hub');
+      // Support chat new thread validation (opened directly via dedicated #btn-support-hub)
+      await page.click('#btn-support-hub');
       await page.waitForSelector('[data-chathub="1"] #sup-new-thread', { timeout: 5000 });
       await page.click('[data-chathub="1"] #sup-new-thread');
       await page.waitForSelector('#sup-create-form', { timeout: 5000 });

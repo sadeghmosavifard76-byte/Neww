@@ -5,6 +5,7 @@
 import { store } from '../core/store.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { sessionStore } from '../core/security.js';
+import { showBusy, hideBusy } from './feedback.js';
 
 export async function serverIsReachable() {
   const host = window.location.hostname || '';
@@ -29,10 +30,12 @@ export async function serverIsReachable() {
 const bio = () => (window.EmperorAndroid && window.EmperorAndroid.biometricAvailable && window.EmperorAndroid.biometricAvailable() ? window.EmperorAndroid : null);
 
 export function requireLogin() {
+  const host = typeof window !== 'undefined' ? (window.location.hostname || '') : '';
+  const isExternalHost = !host || host === 'appassets.androidplatform.net' || host.endsWith('.github.io');
   store.update((s) => {
     s.settings.backendMode = 'rest';
     if (!s.settings.domesticBaseUrl || !/^https?:\/\//i.test(s.settings.domesticBaseUrl)) {
-      s.settings.domesticBaseUrl = '/api/v1';
+      s.settings.domesticBaseUrl = isExternalHost ? 'https://emperor-leather.weblines.ir/api/v1' : '/api/v1';
     }
   });
   document.body.classList.add('gate-locked');
@@ -92,16 +95,18 @@ export function requireLogin() {
       window.__onBio = async (r) => {
         if (r.type !== 'login') return;
         if (!r.ok) return;
+        showBusy('در حال ورود…', bioBtn);
         try { await doLogin(r.email, r.password); finish(); }
         catch { A.biometricDisable(); bioBtn.hidden = true; err.textContent = 'رمز تغییر کرده؛ یک بار با رمز وارد شوید.'; err.hidden = false; }
+        finally { hideBusy(bioBtn); }
       };
       setTimeout(start, 300);
     }
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       err.hidden = true;
-      btn.disabled = true;
       btn.textContent = 'صبر کنید…';
+      showBusy('در حال ورود…', btn);
       try {
         const em = gate.querySelector('#gate-email').value.trim();
         const pw = gate.querySelector('#gate-pass').value;
@@ -126,8 +131,9 @@ export function requireLogin() {
           err.textContent = 'ایمیل یا رمز درست نیست.';
         }
         err.hidden = false;
-        btn.disabled = false;
         btn.textContent = 'ورود';
+      } finally {
+        hideBusy(btn);
       }
     });
   });

@@ -25,6 +25,7 @@ import {
   applyBulkSupplierCostPct,
   getLastBulkUpdateInfo,
   undoLastBulkUpdate,
+  importCatalogSeed,
 } from '../web/src/modules/productsCatalog.js';
 import {
   filterPublicProductCatalog,
@@ -63,9 +64,12 @@ test('parseProduct: generic, factory code, model+variants, bag, and Arabic/Persi
   const c2 = parseProduct('151f');
   const c3 = parseProduct('151 F مشکی 38');
   assert.equal(c1.kind, 'code');
-  assert.equal(c1.key, 'code:151f');
-  assert.equal(c2.key, 'code:151f');
-  assert.equal(c3.key, 'code:151f');
+  assert.equal(c1.key, 'code:151');
+  assert.equal(c1.sellerMark, 'f');
+  assert.equal(c2.key, 'code:151');
+  assert.equal(c2.sellerMark, 'f');
+  assert.equal(c3.key, 'code:151');
+  assert.equal(c3.sellerMark, 'f');
   assert.equal(c3.color, 'مشکی');
   assert.equal(c3.size, '38');
 
@@ -495,4 +499,151 @@ test('Server RBAC: public catalog projection strips cost/profit/supplier, order 
   assert.equal('grossProfit' in sanitizedOrder, false);
   assert.equal('marginBp' in sanitizedOrder, false);
   assert.equal(sanitizedOrder.amount, 650000);
+});
+
+test('Products v29 rules: all 11 parsing cases, variantSales, cleanUnitPriceMedian, and importCatalogSeed', () => {
+  // 1) بوت مشکی ۴۰ -> generic:بوت
+  const r1 = parseProduct('بوت مشکی ۴۰');
+  assert.equal(r1.kind, 'generic');
+  assert.equal(r1.key, 'generic:بوت');
+  assert.equal(r1.color, 'مشکی');
+  assert.equal(r1.size, '40');
+
+  // 2) کتونی / صندل -> generic (نه مدل)
+  const r2a = parseProduct('کتونی مشکی ۳۸');
+  const r2b = parseProduct('صندل کرم ۳۹');
+  assert.equal(r2a.kind, 'generic');
+  assert.equal(r2a.key, 'generic:کتونی');
+  assert.equal(r2b.kind, 'generic');
+  assert.equal(r2b.key, 'generic:صندل');
+
+  // 3) کیف اناهیتا مشکی کرو -> model:کیف اناهیتا
+  const r3 = parseProduct('کیف اناهیتا مشکی کرو');
+  assert.equal(r3.kind, 'model');
+  assert.equal(r3.key, 'model:کیف اناهیتا');
+  assert.equal(r3.color, 'مشکی');
+  assert.ok(r3.attrs.includes('کرو'));
+
+  // 4) 151 f / 149 b / 150 k -> code بدون نشانه فروشنده
+  const r4a = parseProduct('151 f');
+  const r4b = parseProduct('149 b');
+  const r4c = parseProduct('150 k');
+  assert.equal(r4a.key, 'code:151');
+  assert.equal(r4a.sellerMark, 'f');
+  assert.equal(r4b.key, 'code:149');
+  assert.equal(r4b.sellerMark, 'b');
+  assert.equal(r4c.key, 'code:150');
+  assert.equal(r4c.sellerMark, 'k');
+
+  // 5) بوت1010 سماقی سایز 41 -> code:1010
+  const r5 = parseProduct('بوت1010 سماقی سایز 41');
+  assert.equal(r5.kind, 'code');
+  assert.equal(r5.code, '1010');
+  assert.equal(r5.key, 'code:1010');
+  assert.equal(r5.color, 'سماقی');
+  assert.equal(r5.size, '41');
+
+  // 6) عبارات نامشخص -> review
+  for (const txt of ['تیم مشکی 39', 'همین', 'هر دو']) {
+    const r6 = parseProduct(txt);
+    assert.equal(r6.kind, 'review', `Expected review for "${txt}"`);
+    assert.ok(r6.reviewReason);
+  }
+
+  // 7) رنگ/سایز تنها + نرمال‌سازی سرمه‌ای -> generic:کفش
+  const r7a = parseProduct('سورمه ای سایز ۴۱');
+  const r7b = parseProduct('عسلی ساده');
+  assert.equal(r7a.kind, 'generic');
+  assert.equal(r7a.key, 'generic:کفش');
+  assert.equal(r7a.color, 'سرمه‌ای');
+  assert.equal(r7a.size, '41');
+  assert.equal(r7b.kind, 'generic');
+  assert.equal(r7b.key, 'generic:کفش');
+  assert.equal(r7b.color, 'عسلی');
+
+  // 8) پاراد زیپی مشکی ۳۹ -> model:پاراد + attr زیپی
+  const r8 = parseProduct('پاراد زیپی مشکی ۳۹');
+  assert.equal(r8.kind, 'model');
+  assert.equal(r8.key, 'model:پاراد');
+  assert.ok(r8.attrs.includes('زیپی'));
+
+  // 9) هزار بند == هزاربند
+  const r9a = parseProduct('هزار بند مشکی 38');
+  const r9b = parseProduct('هزاربند عسلی 39');
+  assert.equal(r9a.key, 'model:هزاربند');
+  assert.equal(r9b.key, 'model:هزاربند');
+
+  // 10) کد ۳۵ ... سایز ۳۹ -> code 35 و size 39 (نه 35)
+  const r10 = parseProduct('کد ۳۵ مشکی زیره سفید سایز ۳۹');
+  assert.equal(r10.kind, 'code');
+  assert.equal(r10.code, '35');
+  assert.equal(r10.key, 'code:35');
+  assert.equal(r10.size, '39');
+  assert.equal(r10.color, 'مشکی');
+
+  // 11) split multi-product
+  assert.deepEqual(
+    splitMultiProductText('کفش رستا مسکی ۳۹ / کیف مشکی فلوتر'),
+    ['کفش رستا مسکی ۳۹', 'کیف مشکی فلوتر']
+  );
+
+  // buildProductStats: variantSales, reviewProducts, and outlier-filtered cleanUnitPriceMedian
+  clearProductStatsCache();
+  const accData = makeAccData();
+  const orders = [
+    { id: 'v1', date: '1405/08/01', product: 'بوفالو مشکی 38', amount: 1200000, status: 'delivered', paymentMethod: 'card' },
+    { id: 'v2', date: '1405/08/02', product: 'بوفالو مشکی 38', amount: 1250000, status: 'delivered', paymentMethod: 'card' },
+    { id: 'v3', date: '1405/08/03', product: 'بوفالو عسلی 39', amount: 1300000, status: 'delivered', paymentMethod: 'card' },
+    // outlier > 3x median (excluded from cleanUnitPriceMedian)
+    { id: 'v4', date: '1405/08/04', product: 'بوفالو مشکی 40', amount: 9000000, status: 'delivered', paymentMethod: 'card' },
+    // below 500k (excluded from cleanUnitPriceMedian)
+    { id: 'v5', date: '1405/08/05', product: 'بوفالو مشکی 39', amount: 250000, status: 'delivered', paymentMethod: 'card' },
+    // multi-product order (excluded from cleanUnitPriceMedian)
+    { id: 'v6', date: '1405/08/06', product: 'بوفالو مشکی 38 / کیف مشکی', amount: 2400000, status: 'delivered', paymentMethod: 'card' },
+    // review item
+    { id: 'v7', date: '1405/08/07', product: 'همین', amount: 800000, status: 'delivered', paymentMethod: 'card' },
+    // generic item display name
+    { id: 'v8', date: '1405/08/08', product: 'بوت مشکی 40', amount: 1500000, status: 'delivered', paymentMethod: 'card' },
+  ];
+  const st = buildProductStats(orders, { range: 'this_month', todayIso: '1405/08/20', accData, rev: 9, catalogVersion: 0 });
+  const buf = st.products.find((p) => p.key === 'model:بوفالو');
+  assert.ok(buf);
+  // v6 contains 'کیف' (multi-product) so it is NOT counted under model:بوفالو and does not pollute cleanUnitPriceMedian
+  assert.equal(buf.byVariant['مشکی|38'], 2);
+  assert.equal(buf.variantSales[0].color, 'مشکی');
+  assert.equal(buf.variantSales[0].size, '38');
+  assert.equal(buf.variantSales[0].qty, 2);
+  assert.equal(buf.cleanUnitPriceCount, 3); // v1, v2, v3 (excludes v4 >3x, v5 <500k, v6 multi)
+  assert.equal(buf.cleanUnitPriceMedian, 1250000);
+  assert.equal(st.reviewProducts.length, 1);
+  assert.equal(st.reviewProducts[0].key, 'review:همین');
+  const genBoot = st.genericProducts.find((p) => p.key === 'generic:بوت');
+  assert.ok(genBoot);
+  assert.equal(genBoot.name, 'بوت (بدون مدل)');
+
+  // importCatalogSeed: deduplicates by key, leaves costHistory empty, generates barcodes, records audit
+  upsertCatalogItem({ key: 'model:بوفالو', name: 'بوفالو', category: 'کفش' }, { actor: 'مدیر', accDataOverride: accData });
+  const seedRes = importCatalogSeed(
+    [
+      { key: 'model:بوفالو', name: 'بوفالو تکراری', category: 'کفش' },
+      {
+        key: 'model:اناهیتا',
+        name: 'اناهیتا',
+        code: 'ANH',
+        category: 'کیف',
+        costHistory: [{ cost: 999999, from: '1405/01/01' }], // must be ignored!
+        variantConfig: { mode: 'color', colors: ['مشکی', 'کرم'] },
+      },
+      { key: '', name: 'نامعتبر' },
+    ],
+    { actor: 'مدیر', accDataOverride: accData }
+  );
+  assert.equal(seedRes.added, 1);
+  assert.equal(seedRes.skipped, 2);
+  const anh = accData.productCatalog.find((x) => x.key === 'model:اناهیتا');
+  assert.ok(anh);
+  assert.deepEqual(anh.costHistory, []);
+  assert.equal(anh.variants.length, 2);
+  assert.ok(anh.variants.every((v) => v.barcode && v.barcode.length >= 3));
+  assert.ok(accData.audit.some((a) => a.action === 'import_seed'));
 });

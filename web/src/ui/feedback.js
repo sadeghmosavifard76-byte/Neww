@@ -1,9 +1,7 @@
-/**
- * کنترل‌کننده مشترک Toast و پنجره مودال دسترسی‌پذیر (<dialog>)
- */
-
 import { esc } from '../core/security.js';
-
+let _busyN=0;let _busyEl=null;
+export function showBusy(txt='در حال انجام...',btn=null){_busyN+=1;if(btn)btn.disabled=true;if(typeof document==='undefined')return;if(!_busyEl||!_busyEl.isConnected){_busyEl=document.createElement('div');_busyEl.id='app-busy-overlay';_busyEl.className='app-busy-overlay';_busyEl.setAttribute('role','status');_busyEl.setAttribute('aria-live','polite');_busyEl.innerHTML='<div class="app-busy-card"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="52" height="52"/><span id="app-busy-txt"></span></div>';document.body.appendChild(_busyEl);}const t=_busyEl.querySelector('#app-busy-txt');if(t)t.textContent=txt;_busyEl.hidden=false;}
+export function hideBusy(btn=null){if(btn)btn.disabled=false;_busyN=Math.max(0,_busyN-1);if(_busyN===0&&_busyEl)_busyEl.hidden=true;}
 export function showToast(message, tone = 'default', durationMs = 3200) {
   if (typeof document === 'undefined') return;
   const stack = document.getElementById('toast-stack');
@@ -12,35 +10,26 @@ export function showToast(message, tone = 'default', durationMs = 3200) {
   el.className = `toast ${tone}`;
   el.textContent = String(message || '');
   stack.appendChild(el);
-  setTimeout(() => {
-    el.remove();
-  }, durationMs);
+  setTimeout(() => el.remove(), durationMs);
 }
-
 let modalHistoryPushed = false;
-
 export function pushOverlayHistory(tag = 'overlay') {
   if (typeof window === 'undefined' || !window.history?.pushState) return;
   try {
     if (window.history.state?.__empOverlay) return;
     window.history.pushState({ ...(window.history.state || {}), __empOverlay: tag }, '');
-  } catch {
-    // Ignore restricted history environments
-  }
+  } catch {}
 }
-
 export function clearOverlayHistoryTag() {
   if (typeof window === 'undefined' || !window.history?.replaceState) return;
   try {
     if (window.history.state?.__empOverlay) {
-      const nextState = { ...window.history.state };
-      delete nextState.__empOverlay;
-      delete nextState.__empModal;
-      window.history.replaceState(nextState, '');
+      const next = { ...window.history.state };
+      delete next.__empOverlay;
+      delete next.__empModal;
+      window.history.replaceState(next, '');
     }
-  } catch {
-    // Ignore restricted history environments
-  }
+  } catch {}
 }
 
 export function openDialog({

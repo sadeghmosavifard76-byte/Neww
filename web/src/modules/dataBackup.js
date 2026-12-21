@@ -31,7 +31,7 @@ import {
 } from '../services/importExport.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { logoutAndReload } from '../ui/loginGate.js';
-import { openDialog, showToast } from '../ui/feedback.js';
+import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import {
   previewSafeDataCleanup,
   commitSafeDataCleanup,
@@ -1047,7 +1047,9 @@ export async function renderDataBackupView(root, ctx) {
   }
 
   // ۲. همگام‌سازی
-  root.querySelector('#bk-push-btn')?.addEventListener('click', async () => {
+  root.querySelector('#bk-push-btn')?.addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    showBusy('در حال ارسال به سرور…', b);
     try {
       const res = await getActiveAdapter().push();
       showToast(res.message || 'به سرور ارسال شد.', 'ok');
@@ -1055,10 +1057,14 @@ export async function renderDataBackupView(root, ctx) {
       renderDataBackupView(root, ctx);
     } catch (err) {
       showToast(`خطا در ارسال به سرور: ${err.message}`, 'bad');
+    } finally {
+      hideBusy(b);
     }
   });
 
-  root.querySelector('#bk-pull-btn')?.addEventListener('click', async () => {
+  root.querySelector('#bk-pull-btn')?.addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    showBusy('در حال دریافت از سرور…', b);
     try {
       const res = await getActiveAdapter().pull();
       showToast(res.message || 'اطلاعات از سرور دریافت شد.', 'ok');
@@ -1066,10 +1072,14 @@ export async function renderDataBackupView(root, ctx) {
       renderDataBackupView(root, ctx);
     } catch (err) {
       showToast(`خطا در گرفتن از سرور: ${err.message}`, 'bad');
+    } finally {
+      hideBusy(b);
     }
   });
 
-  root.querySelector('#bk-pull-full-btn')?.addEventListener('click', async () => {
+  root.querySelector('#bk-pull-full-btn')?.addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    showBusy('در حال دریافت کامل از سرور…', b);
     try {
       const res = await getActiveAdapter().pull({ forceFull: true });
       showToast(res.message || 'دریافت کامل اطلاعات از سرور انجام شد.', 'ok');
@@ -1077,10 +1087,14 @@ export async function renderDataBackupView(root, ctx) {
       renderDataBackupView(root, ctx);
     } catch (err) {
       showToast(`خطا در دریافت کامل از سرور: ${err.message}`, 'bad');
+    } finally {
+      hideBusy(b);
     }
   });
 
-  root.querySelector('#bk-sync-now-btn')?.addEventListener('click', async () => {
+  root.querySelector('#bk-sync-now-btn')?.addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    showBusy('در حال همگام‌سازی…', b);
     try {
       const adapter = getActiveAdapter();
       if (ctx.store.getState().settings.backendMode === 'rest') {
@@ -1101,6 +1115,8 @@ export async function renderDataBackupView(root, ctx) {
       renderDataBackupView(root, ctx);
     } catch (err) {
       showToast(`خطا در همگام‌سازی: ${err.message}`, 'bad');
+    } finally {
+      hideBusy(b);
     }
   });
 

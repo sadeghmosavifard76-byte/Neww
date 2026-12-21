@@ -11,10 +11,10 @@
  */
 
 import { esc, sessionStore, hasPermission } from '../core/security.js';
-import { faNumber, formatToman, displayJalali, normalizePersian } from '../core/jalali.js';
+import { faNumber, formatToman, displayJalali, normalizePersian, toJalaliISO } from '../core/jalali.js';
 import { ordersMetaRepo, WORK_STATUSES, SHIP_STATUSES } from '../core/ordersEngine.js';
-import { crmRepo, buildAllCustomerProfiles } from '../core/crmEngine.js';
-import { getCachedCallAnalyticsBundle } from '../core/crmAnalytics.js';
+import { crmRepo, buildAllCustomerProfiles, addDaysToJalali } from '../core/crmEngine.js';
+import { getCachedCallAnalyticsBundle, collectUnifiedCalls } from '../core/crmAnalytics.js';
 import { accRepo, getAccountingContextHelpers, getCachedAccountingBundle } from '../core/accountingEngine.js';
 import { buildDataVersionKey } from '../core/versionedCache.js';
 import { renderBarList, pushOverlayHistory } from '../ui/feedback.js';
@@ -35,6 +35,7 @@ export const ANALYTICS_TABS = Object.freeze([
 let activeTab = '';
 let rangeFrom = '';
 let rangeTo = '';
+let selectedTeamStaff = '';
 const rangeDebouncer = createDebouncer(SEARCH_DEBOUNCE_MS);
 const JALALI_DATE_RX = /^\d{4}\/\d{2}\/\d{2}$/;
 
@@ -42,6 +43,7 @@ export function resetAnalyticsHubUiState() {
   activeTab = '';
   rangeFrom = '';
   rangeTo = '';
+  selectedTeamStaff = '';
 }
 
 export function getAllowedAnalyticsTabs(roleState) {
@@ -75,10 +77,23 @@ export function getAllowedAnalyticsTabs(roleState) {
   );
 }
 
+export function normalizePersonName(raw) {
+  return normalizePersian(String(raw || ''))
+    .replace(/[\u200c\u200e\u200f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 function sameActor(a, b) {
-  const na = normalizePersian(a || '');
-  const nb = normalizePersian(b || '');
-  return Boolean(na && nb && na === nb);
+  const na = normalizePersonName(a);
+  const nb = normalizePersonName(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const stripTitle = (v) => v.replace(/^(آقای|خانم)\s+/, '').trim();
+  const sa = stripTitle(na);
+  const sb = stripTitle(nb);
+  return Boolean(sa && sb && sa === sb);
 }
 
 export function filterTeamMetricsForActor({ sellerList = [], operatorStats = [], actorName = '', isAdmin = false } = {}) {
@@ -301,11 +316,100 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
   };
 
   const renderTeamTab = () => {
+    const allCalls = collectUnifiedCalls(state, crmData);
+    const crmReports = Array.isArray(state.calls) ? state.calls : [];
+    const allOrders = Array.isArray(state.orders) ? state.orders : [];
+    const allTasks = Array.isArray(state.teamChat?.tasks) ? state.teamChat.tasks : [];
+
+    const staffSet = new Map();
+    const registerStaff = (name) => {
+      const clean = String(name || '').trim();
+      const key = normalizePersonName(clean);
+      if (!key || staffSet.has(key)) return;
+      staffSet.set(key, clean);
+    };
+    if (isAdmin) {
+      for (const [sName] of stats.sellerList || []) registerStaff(sName);
+      for (const op of callBundle?.operatorStats || []) registerStaff(op?.operator);
+      for (const c of allCalls) registerStaff(c?.operator);
+      for (const t of allTasks) {
+        registerStaff(t?.assignee);
+        registerStaff(t?.completedBy);
+      }
+      for (const u of state.users || []) registerStaff(u?.name);
+    }
+    const staffOptions = [...staffSet.entries()].sort((a, b) => a[1].localeCompare(b[1], 'fa'));
+    if (isAdmin && selectedTeamStaff && !staffSet.has(normalizePersonName(selectedTeamStaff))) {
+      selectedTeamStaff = '';
+    }
+    const targetPerson = isAdmin ? selectedTeamStaff : actorName;
+
+    const todayIso = toJalaliISO();
+    const weekStartIso = addDaysToJalali(todayIso, -6);
+    const monthStartIso = `${todayIso.slice(0, 7)}/01`;
+
+    const matchesTarget = (name) => (!targetPerson && isAdmin) || sameActor(name, targetPerson);
+    const countWindow = (fromIso, toIso) => {
+      let inbound = 0;
+      let outbound = 0;
+      let answered = 0;
+      let missed = 0;
+      for (const c of allCalls) {
+        const d = String(c?.date || '').slice(0, 10);
+        if (!d || d < fromIso || d > toIso) continue;
+        if (!matchesTarget(c?.operator)) continue;
+        if (c.direction === 'outbound') outbound += 1;
+        else inbound += 1;
+        const isMissed = Boolean(c.missed || /بی.?پاسخ|عدم پاسخ|از دست/i.test(String(c.result || '')));
+        if (isMissed) missed += 1;
+        else answered += 1;
+      }
+      let crmLogged = 0;
+      for (const r of crmReports) {
+        const d = String(r?.date || '').slice(0, 10);
+        if (!d || d < fromIso || d > toIso) continue;
+        if (matchesTarget(r?.operator)) crmLogged += 1;
+      }
+      let ordersCount = 0;
+      let ordersAmount = 0;
+      for (const o of allOrders) {
+        if (!o || o.cancelled) continue;
+        const d = String(o.date || '').slice(0, 10);
+        if (!d || d < fromIso || d > toIso) continue;
+        if (matchesTarget(o.seller) || matchesTarget(o.createdBy)) {
+          ordersCount += 1;
+          ordersAmount += Number(o.amount || o.total || 0);
+        }
+      }
+      let tasksDone = 0;
+      for (const t of allTasks) {
+        const isDone = Boolean(t?.done || t?.status === 'done');
+        if (!isDone) continue;
+        const doneDate = t?.doneAt ? toJalaliISO(new Date(Number(t.doneAt))) : String(t?.dueDate || '').slice(0, 10);
+        if (!doneDate || doneDate < fromIso || doneDate > toIso) continue;
+        if (matchesTarget(t?.completedBy || t?.assignee)) tasksDone += 1;
+      }
+      return { inbound, outbound, answered, missed, totalCalls: inbound + outbound, crmLogged, ordersCount, ordersAmount, tasksDone };
+    };
+
+    const winToday = countWindow(todayIso, todayIso);
+    const winWeek = countWindow(weekStartIso, todayIso);
+    const winMonth = countWindow(monthStartIso, todayIso);
+
+    const renderWinCard = (title, w) => `
+      <div class="kpi-card">
+        <span class="kpi-label">${esc(title)}</span>
+        <strong class="kpi-value">${faNumber(w.totalCalls)} تماس</strong>
+        <span class="kpi-sub">ورودی ${faNumber(w.inbound)} · خروجی ${faNumber(w.outbound)}</span>
+        <span class="kpi-sub">پاسخ ${faNumber(w.answered)} · بی‌پاسخ ${faNumber(w.missed)}</span>
+        <span class="kpi-sub">گزارش CRM: ${faNumber(w.crmLogged)} · سفارش: ${faNumber(w.ordersCount)} · وظیفه: ${faNumber(w.tasksDone)}</span>
+      </div>`;
+
     const filtered = filterTeamMetricsForActor({
       sellerList: stats.sellerList,
       operatorStats: callBundle?.operatorStats || [],
-      actorName,
-      isAdmin,
+      actorName: targetPerson,
+      isAdmin: isAdmin && !targetPerson,
     });
     const maxSeller = filtered.sellers[0]?.[1] || 1;
     const totalPersonalSales = filtered.sellers.reduce((acc, [, amt]) => acc + (Number(amt) || 0), 0);
@@ -313,8 +417,17 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
 
     return `
       ${
-        !isAdmin
-          ? `<section class="kpi-grid acc-kpi-2x2">
+        isAdmin
+          ? `<section class="panel pad-sm mb-2">
+               <div class="toolbar justify-between gap-xs">
+                 <label for="an-team-staff-sel" class="small fw-bold">انتخاب همکار:</label>
+                 <select class="select" id="an-team-staff-sel" aria-label="انتخاب همکار برای مشاهده عملکرد">
+                   <option value="" ${!selectedTeamStaff ? 'selected' : ''}>همه تیم</option>
+                   ${staffOptions.map(([, label]) => `<option value="${esc(label)}" ${sameActor(selectedTeamStaff, label) ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+                 </select>
+               </div>
+             </section>`
+          : `<section class="kpi-grid acc-kpi-2x2 mb-2">
                <div class="kpi-card hero-kpi">
                  <span class="kpi-label">فروش ثبت‌شده من (${esc(actorName || 'همکار')})</span>
                  <strong class="kpi-value toman-amt">${formatToman(totalPersonalSales)}</strong>
@@ -326,12 +439,22 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
                  <span class="kpi-sub">ورودی، خروجی و پیگیری‌ها</span>
                </div>
              </section>`
-          : ''
       }
+
+      <section class="panel pad-sm mb-2">
+        <div class="panel-header">
+          <h3>📅 خلاصه عملکرد ${esc(targetPerson ? targetPerson : 'کل تیم')}</h3>
+        </div>
+        <div class="kpi-grid">
+          ${renderWinCard('امروز', winToday)}
+          ${renderWinCard('این هفته (۷ روز)', winWeek)}
+          ${renderWinCard('این ماه', winMonth)}
+        </div>
+      </section>
 
       <section class="panel pad-sm mt-2">
         <div class="panel-header">
-          <h3>${isAdmin ? '👤 عملکرد فروشندگان' : '👤 آمار فروش من'}</h3>
+          <h3>${isAdmin && !targetPerson ? '👤 عملکرد فروشندگان' : '👤 آمار فروش'}</h3>
           <span class="pill pill-muted">${faNumber(filtered.sellers.length)} مورد</span>
         </div>
         <div class="stack">
@@ -357,7 +480,7 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
 
       <section class="panel pad-sm mt-2">
         <div class="panel-header">
-          <h3>${isAdmin ? '☎️ عملکرد تماس اپراتورها' : '☎️ عملکرد تماس من'}</h3>
+          <h3>${isAdmin && !targetPerson ? '☎️ عملکرد تماس اپراتورها' : '☎️ عملکرد تماس'}</h3>
           <span class="pill pill-muted">${faNumber(filtered.operators.length)} اپراتور</span>
         </div>
         <div class="stack gap-xs">
@@ -634,6 +757,11 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
         });
     }
   }
+
+  root.querySelector('#an-team-staff-sel')?.addEventListener('change', (e) => {
+    selectedTeamStaff = String(e.target.value || '').trim();
+    renderAnalyticsHubView(root, ctx, engineDeps);
+  });
 
   root.querySelectorAll('[data-an-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {

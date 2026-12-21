@@ -123,9 +123,6 @@ export function uid(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/**
- * جدول کامل مجوزهای ریز (PERMG) مطابق سامانه مرجع امپراطور چرم
- */
 export const PERMG = Object.freeze([
   {
     group: 'سفارش‌ها — مشاهده و فیلتر',
@@ -225,11 +222,6 @@ const ALL_SECTION_PERMS = Object.freeze({
   priv: PERMG.filter((g) => g.section === 'priv').flatMap((g) => g.items.map((i) => i.key)),
 });
 
-/**
- * جدول نقش‌ها و مجوزهای استاندارد (RBAC)
- * نکته امنیتی: در اتصال به سرور داکر، دسترسی به داده‌های خصوصی/حسابداری
- * در سمت سرور (server/server.mjs) نیز بر اساس توکن JWT بررسی و اعمال می‌شود.
- */
 export const ROLE_PRESETS = Object.freeze({
   admin: {
     label: '⭐ مدیر کل',
@@ -251,7 +243,6 @@ export const ROLE_PRESETS = Object.freeze({
       'acc.ledger', 'acc.close', 'acc.settle', 'acc.supplier', 'acc.cheque', 'acc.backup',
       'payroll.view', 'payroll.manage', 'payroll.pay',
       'commitments.view', 'commitments.manage', 'commitments.pay',
-      // عمداً بدون acc.unlock و acc.audit طبق سیاست دسترسی
       'data.view',
       'tools.export',
     ],
@@ -294,13 +285,6 @@ export const ROLE_PRESETS = Object.freeze({
   },
 });
 
-/**
- * تابع مرکزی کنترل دسترسی (can)
- * - admin همه‌چیز دارد
- * - کاربر بدون v2 (legacy) همه‌ی کارهای بخش‌های موجود در sections[] خود را دارد (به‌جز acc.unlock/acc.audit)
- * - کاربر با v2 فقط مجوزهای صریح موجود در permissions یا sections خود را دارد
- * - اگر w1 نباشد، مجوزهای نوشتنی مسدود می‌شوند
- */
 const WRITE_PERMS = new Set([
   'orders.create', 'orders.edit', 'packing.update', 'parcels.import', 'customers.edit', 'crm.create',
   'o.import', 'o.manual', 'o.edit', 'o.flag', 'o.note', 'o.pay', 'o.img', 'o.lists', 'o.review',
@@ -318,7 +302,6 @@ export function can(roleState, permission) {
   const perms = Array.isArray(roleState.permissions) ? roleState.permissions : [];
   const hasV2 = sections.includes('v2');
 
-  // کاربر بدون v2: همه کارهای بخش‌هایش را دارد (به شرط داشتن w1 برای عملیات نوشتن)
   if (!hasV2 && sections.length > 0) {
     if (permission === 'acc.unlock' || permission === 'acc.audit') return false;
     if (WRITE_PERMS.has(permission) && !sections.includes('w1')) return false;
@@ -334,7 +317,6 @@ export function can(roleState, permission) {
     if (permission === 'today.view') return true;
   }
 
-  // کاربر با v2 یا فهرست مجوز صریح
   if (sections.length > 0 && WRITE_PERMS.has(permission) && !sections.includes('w1') && !perms.includes(permission)) {
     return false;
   }
@@ -421,7 +403,6 @@ class MemorySessionStore {
 
 export const sessionStore = new MemorySessionStore();
 
-/** منبع واحد نام نمایشی کاربر: اول نام حساب واردشده، بعد ایمیل (هرگز برچسب نقش نشان داده نمی‌شود) */
 export function resolveUserDisplayName(state = null, sessUser = undefined) {
   const u = sessUser === undefined ? sessionStore.getUser() : sessUser;
   if (u && typeof u === 'object') {
