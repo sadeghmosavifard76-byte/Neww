@@ -24,7 +24,8 @@ export async function paintConnBadge({ isLocal, cached, authed }) {
   const dot = document.getElementById('conn-dot');
   const label = document.getElementById('conn-label');
   if (!dot || !label) return;
-  if (!(cached && lastHealthOk !== null)) {
+  if (cached) lastHealthOk = true; // رویداد همگام‌سازی موفق = سرور در دسترس است
+  else {
     lastHealthOk = Boolean((await getActiveAdapter().healthCheck()).ok);
   }
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
