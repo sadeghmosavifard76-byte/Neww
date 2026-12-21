@@ -2257,9 +2257,78 @@ function invitePayload(inv) {
   return { token: inv.token, kind: inv.kind, expiresAt: inv.expiresAt, inviteId: inv.inviteId, path: `/#/invite/${inv.token}` };
 }
 
+// درخواست ورود از دستگاه سوم: تا تأیید یکی از دو نشست فعال همان حساب یا مدیر، نشست صادر نمی‌شود
+const MAX_ACTIVE_SESSIONS = 2;
+const SESSION_APPROVAL_ON = process.env.SESSION_APPROVAL === '1'; // تا آماده شدن رابط کاربری تأیید، پیش‌فرض خاموش
+const SESSION_REQUEST_TTL_MS = 10 * 60 * 1000;
+const sessionRequests = new Map();
+function pruneSessionRequests() {
+  const t = Date.now();
+  for (const [id, r] of sessionRequests) if (r.expiresAt <= t || (r.status !== 'pending' && t - r.decidedAt > 120000)) sessionRequests.delete(id);
+}
+function createSessionRequest(req, u) {
+  pruneSessionRequests();
+  for (const [id, r] of sessionRequests) if (r.userId === u.id) sessionRequests.delete(id);
+  const r = {
+    id: crypto.randomBytes(10).toString('hex'), secret: crypto.randomBytes(24).toString('hex'),
+    userId: u.id, email: u.email, name: u.name || '', status: 'pending', createdAt: Date.now(),
+    expiresAt: Date.now() + SESSION_REQUEST_TTL_MS, decidedAt: 0, claimed: false,
+    ip: clientIp(req), ua: String(req.headers['user-agent'] || '').slice(0, 160),
+  };
+  sessionRequests.set(r.id, r);
+  return r;
+}
+const publicSessionRequest = (r) => ({ id: r.id, name: r.name, email: r.email, createdAt: r.createdAt, expiresAt: r.expiresAt, ip: r.ip, ua: r.ua });
+
 /** مسیرهای حساب‌های مستقل. true یعنی درخواست رسیدگی شد. */
 async function handleAccountsApi(req, res, pathname) {
   const method = req.method;
+
+  if (pathname === '/api/v1/auth/login/status' && method === 'GET') {
+    pruneSessionRequests();
+    const q = new URL(req.url, 'http://x').searchParams;
+    const r = sessionRequests.get(String(q.get('id') || ''));
+    const given = Buffer.from(String(q.get('secret') || ''));
+    const real = Buffer.from(r ? r.secret : '');
+    if (!r || given.length !== real.length || !crypto.timingSafeEqual(given, real)) {
+      return sendJson(req, res, 404, { status: 'expired' }), true;
+    }
+    if (r.status === 'approved' && !r.claimed) {
+      const acct = accounts.getUser ? accounts.getUser(r.userId) : accounts.listUsers().find((x) => x.id === r.userId);
+      const login = acct && acct.status === 'active' ? issueAccountLogin(req, acct) : null;
+      r.claimed = true;
+      sessionRequests.delete(r.id);
+      if (!login) return sendJson(req, res, 403, { status: 'denied' }), true;
+      auditLog.append({ event: 'login_ok', actor: acct.email, role: acct.role, ip: clientIp(req), status: 'approved_device' });
+      return sendJson(req, res, 200, { status: 'approved', ...login }), true;
+    }
+    return sendJson(req, res, 200, { status: r.status }), true;
+  }
+
+  if (pathname === '/api/v1/auth/session-requests' && method === 'GET') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'نشست کاربری معتبر نیست.' }), true;
+    pruneSessionRequests();
+    const isOwner = user.role === 'admin' && !user.sid;
+    const list = [...sessionRequests.values()].filter((r) => r.status === 'pending' && (isOwner || r.userId === user.uid));
+    return sendJson(req, res, 200, { requests: list.map(publicSessionRequest) }), true;
+  }
+
+  const srm = pathname.match(/^\/api\/v1\/auth\/session-requests\/([a-f0-9]{20})\/(approve|deny)$/);
+  if (srm && method === 'POST') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'نشست کاربری معتبر نیست.' }), true;
+    pruneSessionRequests();
+    const r = sessionRequests.get(srm[1]);
+    const isOwner = user.role === 'admin' && !user.sid;
+    if (!r || r.status !== 'pending' || !(isOwner || r.userId === user.uid)) {
+      return sendJson(req, res, 404, { error: 'درخواست پیدا نشد یا منقضی شده است.' }), true;
+    }
+    r.status = srm[2] === 'approve' ? 'approved' : 'denied';
+    r.decidedAt = Date.now();
+    auditLog.append({ event: srm[2] === 'approve' ? 'session_approved' : 'session_denied', actor: user.email, target: r.email, ip: clientIp(req) });
+    return sendJson(req, res, 200, { ok: true, status: r.status }), true;
+  }
 
   if (pathname === '/api/v1/auth/me' && method === 'GET') {
     const user = authenticate(req);
@@ -2528,6 +2597,12 @@ async function handleApi(req, res, pathname) {
     if (!role && !candidateCred) {
       const acct = await accounts.verifyLogin(email, password);
       if (acct.ok) {
+        if (SESSION_APPROVAL_ON && accounts.listSessions(acct.user.id).length >= MAX_ACTIVE_SESSIONS) {
+          const pr = createSessionRequest(req, acct.user);
+          clearLoginFails(ip, email);
+          auditLog.append({ event: 'login_pending', actor: acct.user.email, ip });
+          return sendJson(req, res, 202, { pending: true, requestId: pr.id, secret: pr.secret, expiresInSec: Math.round(SESSION_REQUEST_TTL_MS / 1000), message: 'این حساب روی دو دستگاه وارد است. ورود شما باید از یکی از آن دو دستگاه یا از طرف مدیر تأیید شود.' });
+        }
         const login = issueAccountLogin(req, acct.user);
         if (login) {
           clearLoginFails(ip, email);
