@@ -109,6 +109,18 @@ test('دستگاه سوم: ورود در انتظار تأیید می‌ماند
     await s.call('POST', `/api/v1/auth/session-requests/${l4.json.requestId}/deny`, { token: tok });
     const den = await s.call('GET', `/api/v1/auth/login/status?id=${l4.json.requestId}&secret=${l4.json.secret}`);
     assert.equal(den.json.status, 'denied');
+    // تأیید با کد
+    const l5 = await login(s, 'dev3@example.test', STRONG);
+    assert.equal(l5.status, 202);
+    const lst = await s.call('GET', '/api/v1/auth/session-requests', { token: tok });
+    const code = lst.json.requests[0].code;
+    assert.match(code, /^\d{6}$/);
+    const wrong = await s.call('POST', '/api/v1/auth/login/code', { body: { id: l5.json.requestId, secret: l5.json.secret, code: '000000' } });
+    assert.equal(wrong.status, 400);
+    const right = await s.call('POST', '/api/v1/auth/login/code', { body: { id: l5.json.requestId, secret: l5.json.secret, code } });
+    assert.equal(right.status, 200);
+    const fin = await s.call('GET', `/api/v1/auth/login/status?id=${l5.json.requestId}&secret=${l5.json.secret}`);
+    assert.ok(fin.json.accessToken);
     assert.equal(u.id.length > 0, true);
   } finally { await s.stop(); }
 });

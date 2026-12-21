@@ -2271,14 +2271,14 @@ function createSessionRequest(req, u) {
   for (const [id, r] of sessionRequests) if (r.userId === u.id) sessionRequests.delete(id);
   const r = {
     id: crypto.randomBytes(10).toString('hex'), secret: crypto.randomBytes(24).toString('hex'),
-    userId: u.id, email: u.email, name: u.name || '', status: 'pending', createdAt: Date.now(),
+    userId: u.id, email: u.email, name: u.name || '', status: 'pending', code: String(crypto.randomInt(100000, 1000000)), codeTries: 0, createdAt: Date.now(),
     expiresAt: Date.now() + SESSION_REQUEST_TTL_MS, decidedAt: 0, claimed: false,
     ip: clientIp(req), ua: String(req.headers['user-agent'] || '').slice(0, 160),
   };
   sessionRequests.set(r.id, r);
   return r;
 }
-const publicSessionRequest = (r) => ({ id: r.id, name: r.name, email: r.email, createdAt: r.createdAt, expiresAt: r.expiresAt, ip: r.ip, ua: r.ua });
+const publicSessionRequest = (r) => ({ code: r.code, id: r.id, name: r.name, email: r.email, createdAt: r.createdAt, expiresAt: r.expiresAt, ip: r.ip, ua: r.ua });
 
 /** مسیرهای حساب‌های مستقل. true یعنی درخواست رسیدگی شد. */
 async function handleAccountsApi(req, res, pathname) {
@@ -2303,6 +2303,26 @@ async function handleAccountsApi(req, res, pathname) {
       return sendJson(req, res, 200, { status: 'approved', ...login }), true;
     }
     return sendJson(req, res, 200, { status: r.status }), true;
+  }
+
+  // تأیید با کد: مدیر یا نشست فعال کاربر کد ۶ رقمی را می‌بیند و به کاربر می‌دهد؛ کاربر روی دستگاه جدید وارد می‌کند
+  if (pathname === '/api/v1/auth/login/code' && method === 'POST') {
+    pruneSessionRequests();
+    const body = await readJsonBody(req, 1024);
+    const r = sessionRequests.get(String(body.id || ''));
+    const given = Buffer.from(String(body.secret || ''));
+    const real = Buffer.from(r ? r.secret : '');
+    if (!r || r.status !== 'pending' || given.length !== real.length || !crypto.timingSafeEqual(given, real)) {
+      return sendJson(req, res, 404, { error: 'درخواست پیدا نشد یا منقضی شده است.' }), true;
+    }
+    r.codeTries += 1;
+    if (r.codeTries > 5) { r.status = 'denied'; r.decidedAt = Date.now(); }
+    else if (String(body.code || '').trim() === r.code) {
+      r.status = 'approved'; r.decidedAt = Date.now();
+      auditLog.append({ event: 'session_approved', actor: r.email, target: r.email, status: 'code', ip: clientIp(req) });
+      return sendJson(req, res, 200, { ok: true, status: 'approved' }), true;
+    }
+    return sendJson(req, res, 400, { error: r.status === 'denied' ? 'تعداد تلاش بیش از حد بود. درخواست رد شد.' : 'کد درست نیست.' }), true;
   }
 
   if (pathname === '/api/v1/auth/session-requests' && method === 'GET') {
