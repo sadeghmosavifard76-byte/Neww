@@ -56,7 +56,7 @@ test('Stage 5: personal vs team scope badges, non-admin read-only tools & auto-s
   assert.ok(appearance.includes('فقط برای حساب شما'));
 
   const conn = read('web/src/ui/connStatus.js');
-  assert.ok(conn.includes('خودکار — توسط مدیر'));
+  assert.ok(conn.includes('همیشه روشن'));
 });
 
 test('Stage 6: packing 3 categories, qty & note, and *** masking hidden across views', () => {

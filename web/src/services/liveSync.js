@@ -18,7 +18,7 @@ let pushTimer = 0;
 /** برای همکارانِ غیرمدیر ارسال خودکار اجباری است (اختیاری بودن فقط برای مدیر) */
 export function isAutoPushForced() {
   const u = sessionStore.getUser();
-  return Boolean(sessionStore.isAuthenticated() && u && u.role !== 'admin');
+  return Boolean(sessionStore.isAuthenticated() && u);
 }
 
 export function isAutoPushOn() {

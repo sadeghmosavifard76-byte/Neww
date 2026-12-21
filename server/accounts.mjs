@@ -23,7 +23,7 @@ const WEAK = new Set([
   'password', 'password1', '12345678', '123456789', '1234567890', 'qwertyuiop', 'admin123', 'admin1234',
   'emperor123', 'leather123', 'letmein123', 'welcome123', 'iloveyou1', 'changeme123',
 ]);
-const MAX_SESSIONS_PER_USER = 10;
+const MAX_SESSIONS_PER_USER = 2;
 const MAX_TOTAL_SESSIONS = 2000;
 const KEEP_OLD_MS = 30 * 24 * 3600_000;
 

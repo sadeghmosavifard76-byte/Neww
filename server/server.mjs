@@ -1554,6 +1554,7 @@ function passwordVersion(role) {
     : '';
 }
 
+const envLastSeen = new Map();
 function authenticate(req) {
   const auth = req.headers.authorization || '';
   if (!auth.startsWith('Bearer ')) return null;
@@ -1573,6 +1574,7 @@ function authenticate(req) {
     };
   }
   if (!user.pv || user.pv !== passwordVersion(user.role)) return null;
+  envLastSeen.set(user.role, Date.now());
   return user.name ? user : { ...user, name: ENV_ROLE_NAMES[user.role] || '' };
 }
 
@@ -2989,6 +2991,7 @@ async function handleApi(req, res, pathname) {
         title: String(raw?.title || '').replace(/\s+/g, ' ').trim(),
         role: String(raw?.role || 'staff').trim().toLowerCase() || 'staff',
         roleKey: String(raw?.roleKey || raw?.role || 'staff').trim().toLowerCase() || 'staff',
+        lastSeenAt: Number(raw?.lastSeenAt) || 0,
       });
     };
     pushPerson({
@@ -2996,7 +2999,12 @@ async function handleApi(req, res, pathname) {
       title: 'مدیر کل',
       role: 'admin',
       roleKey: 'admin',
+      lastSeenAt: envLastSeen.get('admin') || 0,
     });
+    const lastSeenByUser = new Map();
+    for (const ss of accounts.listSessions()) {
+      lastSeenByUser.set(ss.userId, Math.max(lastSeenByUser.get(ss.userId) || 0, Number(ss.lastSeenAt) || 0));
+    }
     for (const u of accounts.listUsers()) {
       if (!u || u.status !== 'active') continue;
       pushPerson({
@@ -3004,6 +3012,7 @@ async function handleApi(req, res, pathname) {
         title: u.title || '',
         role: u.role || 'staff',
         roleKey: u.perms?.roleKey || u.role || 'staff',
+        lastSeenAt: lastSeenByUser.get(u.id) || 0,
       });
     }
     return sendJson(req, res, 200, { ok: true, people });

@@ -175,7 +175,7 @@ export function openConnStatusSheet(ctx) {
               isLocal
                 ? ''
                 : isAutoPushForced()
-                  ? '<div class="cs-readonly-row">🔄 <strong>همگام‌سازی خودکار:</strong> <span>خودکار — توسط مدیر</span></div>'
+                  ? '<div class="cs-readonly-row">🔄 <strong>همگام‌سازی خودکار:</strong> <span>همیشه روشن</span></div>'
                   : `<label class="cs-toggle"><input type="checkbox" id="cs-autopush" ${isAutoPushOn() ? 'checked' : ''} /> <span>ارسال خودکار تغییرات این دستگاه به سرور<small>دریافت از سرور همیشه هر ۳۰ ثانیه خودکار است.</small></span></label>`
             }
             ${newer ? '<button type="button" class="btn btn-primary" id="cs-reload">⬆️ بارگذاری نسخهٔ جدید</button>' : ''}
