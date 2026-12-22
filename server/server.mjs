@@ -31,6 +31,7 @@ import {
 } from './chatSecurity.mjs';
 import { createChatAttachmentStore } from './chatAttachments.mjs';
 import { computeStaffManagementReport } from './staffAnalytics.mjs';
+import { createSupervisor } from './aiSupervisor.mjs';
 import { createProductPhotoStore, canProductPhoto } from './productPhotos.mjs';
 import { createRateLimitStore } from './rateLimitStore.mjs';
 import zlib from 'node:zlib';
@@ -314,6 +315,17 @@ const accounts = createAccountsStore({
   inviteTtlMs: INVITE_TTL_SECONDS * 1000,
 });
 const auditLog = createAuditLogger({ dataDir: DATA_DIR });
+// ناظر هوشمند: پیش‌فرض فقط‌خواندنی؛ نوشتن فقط با تأیید موردی مالک (aiSupervisor.mjs)
+const supervisor = createSupervisor({
+  dataDir: DATA_DIR,
+  readDb: () => readDb(),
+  writeDbAtomic: (next) => writeDbAtomic(next),
+  auditLog,
+  getUsers: () => {
+    try { return accounts.listUsers(); } catch { return []; }
+  },
+  computeStaffReport: computeStaffManagementReport,
+});
 const chatAttachments = createChatAttachmentStore({ dataDir: DATA_DIR });
 const productPhotos = createProductPhotoStore({ dataDir: DATA_DIR });
 const chatTypingMap = new Map(); // key: scopeId -> Map<userName, expiresAt>
@@ -2422,6 +2434,13 @@ async function handleAccountsApi(req, res, pathname) {
     return sendJson(req, res, 403, { error: 'این بخش فقط برای مالک سامانه است.' }), true;
   }
 
+  if (pathname === '/api/v1/admin/supervisor' || pathname.startsWith('/api/v1/admin/supervisor/')) {
+    const qs = new URL(req.url || '/', 'http://localhost').searchParams;
+    const body = method === 'GET' ? {} : await readJsonBody(req, 65536);
+    const out = await supervisor.handle(method, pathname.slice('/api/v1/admin/supervisor'.length), qs, body, owner.email);
+    return sendJson(req, res, out.status, out.body), true;
+  }
+
   if (pathname === '/api/v1/admin/audit' && method === 'GET') {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
     const page = Number(reqUrl.searchParams.get('page') || 1);
@@ -2868,6 +2887,14 @@ async function handleApi(req, res, pathname) {
   }
 
   // ---- مرحله ۳ (#8): گزارش مدیریتی پرسنل (فقط مدیر کل یا مجوز صریح analytics.staff) ----
+  // گزارش رویداد کلیدها از وب/اپ (هر کاربر واردشده؛ فقط شمارش، بدون محتوای کاربر)
+  if (pathname === '/api/v1/supervisor/client-events' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا وارد شوید.' });
+    const body = await readJsonBody(req, 32768);
+    return sendJson(req, res, 200, { ok: true, accepted: supervisor.recordClientEvents(body?.events, user.role) });
+  }
+
   if (pathname === '/api/v1/analytics/staff-report' && req.method === 'GET') {
     const user = authenticate(req);
     if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
@@ -4618,6 +4645,8 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', 'http://localhost');
     if (url.pathname.startsWith('/api/v1/')) {
+      const t0 = Date.now();
+      res.on('finish', () => supervisor.recordRequest(req.method || 'GET', url.pathname, res.statusCode, Date.now() - t0));
       await handleApi(req, res, url.pathname);
     } else if (url.pathname.startsWith('/api/')) {
       sendJson(req, res, 404, { error: 'مسیر API یافت نشد.' });
@@ -4659,6 +4688,7 @@ server.listen(PORT, HOST, () => {
   }, BACKUP_CLEANUP_INTERVAL_MS);
   if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
+  supervisor.start();
   console.log(`Emperor Panel Server listening on http://${HOST}:${PORT}`);
   console.log(`Serving web from: ${WEB_ROOT}`);
   console.log(`Data volume path: ${DATA_DIR}`);
