@@ -638,9 +638,9 @@ fun EmperorWebView(
                 }
             }.toTypedArray()
             if (grantedResources.isNotEmpty()) {
-                req.grant(grantedResources)
+                safeGrant(req, grantedResources)
             } else {
-                req.deny()
+                safeDeny(req)
                 Toast.makeText(context, "مجوز میکروفون یا دوربین داده نشد.", Toast.LENGTH_SHORT).show()
             }
         }
@@ -834,7 +834,7 @@ fun EmperorWebView(
                         val isTrustedOrigin = (allowedHost.isNotBlank() && originHost == allowedHost) ||
                             originHost == "appassets.androidplatform.net"
                         if (!isTrustedOrigin) {
-                            request.deny()
+                            safeDeny(request)
                             return
                         }
                         val neededPerms = mutableListOf<String>()
@@ -859,14 +859,20 @@ fun EmperorWebView(
                         }
                         if (neededPerms.isEmpty()) {
                             if (immediateResources.isNotEmpty()) {
-                                request.grant(immediateResources.toTypedArray())
+                                safeGrant(request, immediateResources.toTypedArray())
                             } else {
-                                request.deny()
+                                safeDeny(request)
                             }
                         } else {
-                            pendingPermissionRequest?.deny()
+                            pendingPermissionRequest?.let { safeDeny(it) }
                             pendingPermissionRequest = request
                             runtimePermissionLauncher.launch(neededPerms.toTypedArray())
+                        }
+                    }
+
+                    override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                        if (request != null && pendingPermissionRequest == request) {
+                            pendingPermissionRequest = null
                         }
                     }
 
@@ -896,6 +902,22 @@ fun EmperorWebView(
             }
         },
     )
+}
+
+private fun safeGrant(request: PermissionRequest, resources: Array<String>) {
+    try {
+        request.grant(resources)
+    } catch (_: Exception) {
+        // Request was already answered or cancelled by WebView.
+    }
+}
+
+private fun safeDeny(request: PermissionRequest) {
+    try {
+        request.deny()
+    } catch (_: Exception) {
+        // Request was already answered or cancelled by WebView.
+    }
 }
 
 private fun safeStartIntent(context: Context, intent: Intent) {
