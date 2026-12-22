@@ -1,0 +1,257 @@
+/**
+ * هسته کلاینت گردش‌کار ۹‌مرحله‌ای سفارش‌ها («بسته‌بندی و ارسال» هوشمند)
+ * بدون وابستگی خارجی؛ تمام درخواست‌ها با Bearer توکن نشست در حافظه ارسال می‌شوند.
+ */
+
+import { sessionStore, safeUrl } from './security.js';
+
+export const WORKFLOW_STAGES = Object.freeze({
+  awaiting_warehouse: Object.freeze({ key: 'awaiting_warehouse', label: 'منتظر بررسی انبار', tab: 'review', tone: 'warn', order: 1 }),
+  ready_to_pack: Object.freeze({ key: 'ready_to_pack', label: 'صف بسته‌بندی', tab: 'pack', tone: 'info', order: 2 }),
+  with_seller: Object.freeze({ key: 'with_seller', label: 'نزد فروشنده', tab: 'reply', tone: 'bad', order: 3 }),
+  awaiting_seller_reply: Object.freeze({ key: 'awaiting_seller_reply', label: 'منتظر پاسخ فروشنده', tab: 'reply', tone: 'warn', order: 4 }),
+  pending_accounting_approval: Object.freeze({ key: 'pending_accounting_approval', label: 'منتظر تأیید حسابدار', tab: 'review', tone: 'gold', order: 5 }),
+  awaiting_warehouse_recheck: Object.freeze({ key: 'awaiting_warehouse_recheck', label: 'منتظر بررسی مجدد انبار', tab: 'review', tone: 'info', order: 6 }),
+  shipped_awaiting_close: Object.freeze({ key: 'shipped_awaiting_close', label: 'ارسال‌شده / منتظر بستن', tab: 'shipped', tone: 'ok', order: 7 }),
+  closed: Object.freeze({ key: 'closed', label: 'بسته‌شده', tab: 'shipped', tone: 'muted', order: 8 }),
+});
+
+export const WORKFLOW_REJECT_REASONS = Object.freeze([
+  'خرابی یا زدگی کالا',
+  'ناموجود در انبار',
+  'نیاز به تعویض رنگ یا سایز',
+  'عدم تطابق با سفارش',
+  'تأخیر در تأمین کالا',
+  'سایر موارد',
+]);
+
+export const DEFAULT_SLA_CONFIG = Object.freeze({
+  awaiting_warehouse: 24,
+  with_seller: 24,
+  awaiting_seller_reply: 24,
+  pending_accounting_approval: 12,
+  awaiting_warehouse_recheck: 24,
+  shipped_awaiting_close: 168,
+});
+
+export const SLA_LABELS = Object.freeze({
+  awaiting_warehouse: 'منتظر بررسی انبار (ساعت)',
+  with_seller: 'نزد فروشنده (ساعت)',
+  awaiting_seller_reply: 'منتظر پاسخ فروشنده (ساعت)',
+  pending_accounting_approval: 'منتظر تأیید حسابدار (ساعت)',
+  awaiting_warehouse_recheck: 'بررسی مجدد انبار (ساعت)',
+  shipped_awaiting_close: 'ارسال‌شده تا بستن نهایی (ساعت)',
+});
+
+export const ACTION_LABELS = Object.freeze({
+  warehouse_approve: 'تأیید انبار → صف بسته‌بندی',
+  warehouse_reject: 'عدم تأیید انبار → نزد فروشنده',
+  warehouse_note: 'یادداشت / تأخیر انبار → منتظر پاسخ فروشنده',
+  seller_reply: 'پاسخ فروشنده → بررسی مجدد انبار',
+  seller_propose_change: 'پیشنهاد جایگزینی / اختلاف قیمت → منتظر تأیید حسابدار',
+  seller_request_cancel: 'درخواست لغو سفارش → منتظر تأیید حسابدار',
+  accountant_approve: 'تأیید حسابدار',
+  accountant_return: 'برگشت به فروشنده توسط حسابدار',
+  dispatch_ship: 'ثبت ارسال / بارنامه',
+  accountant_close: 'بستن نهایی پرونده',
+  reassign_owner: 'تغییر فروشنده مسئول',
+  takeover_request: 'درخواست پیگیری («من پیگیری می‌کنم»)',
+  takeover_approved: 'تأیید واگذاری مسئولیت',
+  takeover_rejected: 'رد درخواست پیگیری',
+  add_note: 'یادداشت پرونده',
+});
+
+export const ROLE_LABELS_FA = Object.freeze({
+  admin: 'مدیر',
+  accountant: 'حسابدار',
+  packer: 'مسئول انبار/بسته‌بندی',
+  seller: 'فروشنده',
+  viewer: 'مشاهده‌گر',
+});
+
+export const ATTACHMENT_KIND_LABELS = Object.freeze({
+  product_photo: 'عکس محصول',
+  payment_receipt: 'رسید پرداخت',
+  invoice: 'فاکتور',
+  freight_receipt: 'رسید بارنامه/ارسال',
+  delivery_proof: 'تأیید تحویل',
+});
+
+/** رابط آماده برای اتصال آینده به سرویس پیامک خودکار (فعلاً غیرفعال — «به‌زودی») */
+export const smsProviderAdapter = Object.freeze({
+  enabled: false,
+  providerName: 'به‌زودی',
+  async sendSms(/* { phone, text, orderId } */) {
+    return { ok: false, error: 'ارسال خودکار پیامک هنوز فعال نشده است (به‌زودی).' };
+  },
+});
+
+export function resolveClientWorkflowRole(roleState) {
+  if (!roleState || typeof roleState !== 'object') return 'guest';
+  const r = String(roleState.role || '').trim().toLowerCase();
+  if (r === 'admin' || roleState.isAdmin || roleState.permissions?.includes?.('*')) return 'admin';
+  if (r === 'accountant') return 'accountant';
+  if (r === 'packer' || String(roleState.roleKey || '').trim().toLowerCase() === 'packer') return 'packer';
+  if (r === 'viewer') return 'viewer';
+  if (r === 'staff' || r === 'operator') return 'seller';
+  return 'guest';
+}
+
+export function isClientPackerRole(roleState) {
+  return resolveClientWorkflowRole(roleState) === 'packer';
+}
+
+export function deriveWorkflowStage(order) {
+  if (!order || typeof order !== 'object') return 'awaiting_warehouse';
+  const cur = order.workflow?.stage;
+  if (cur && WORKFLOW_STAGES[cur]) return cur;
+  if (order.archived || order.status === 'cancelled' || order.status === 'delivered') return 'closed';
+  if (
+    order.shipStatus === 'shipped' ||
+    order.status === 'shipped' ||
+    Boolean(order.barcode || order.parcel?.barcode)
+  ) {
+    return 'shipped_awaiting_close';
+  }
+  if (order.packed || order.status === 'packing') return 'ready_to_pack';
+  return 'awaiting_warehouse';
+}
+
+export function getWorkflowTabForOrder(order) {
+  const stage = deriveWorkflowStage(order);
+  return WORKFLOW_STAGES[stage]?.tab || 'review';
+}
+
+export function formatDurationHoursFa(hours) {
+  const h = Number(hours);
+  if (!Number.isFinite(h) || h < 0) return '—';
+  if (h < 1) return `${Math.max(1, Math.round(h * 60)).toLocaleString('fa-IR')} دقیقه`;
+  if (h < 24) return `${Math.round(h).toLocaleString('fa-IR')} ساعت`;
+  const days = Math.floor(h / 24);
+  const rem = Math.round(h % 24);
+  return rem > 0
+    ? `${days.toLocaleString('fa-IR')} روز و ${rem.toLocaleString('fa-IR')} ساعت`
+    : `${days.toLocaleString('fa-IR')} روز`;
+}
+
+export function computeClientOverdueInfo(order, slaConfig = DEFAULT_SLA_CONFIG, now = Date.now()) {
+  const stage = deriveWorkflowStage(order);
+  if (stage === 'closed' || stage === 'ready_to_pack') {
+    return { overdue: false, ageHours: 0, limitHours: 0 };
+  }
+  const entered = Number(order?.workflow?.stageEnteredAt || order?.updatedAt || order?.createdAt || now);
+  const ageHours = Math.max(0, (now - entered) / 3600_000);
+  const limitHours = Number(slaConfig?.[stage]) || DEFAULT_SLA_CONFIG[stage] || 24;
+  return {
+    overdue: ageHours > limitHours,
+    ageHours: Math.round(ageHours * 10) / 10,
+    limitHours,
+  };
+}
+
+/** متن آماده برای ارسال دستی واتساپ/پیامک (بدون لینک عمومی عکس) */
+export function buildCustomerFollowupText(order, { reason = '', note = '', followUpDate = '' } = {}) {
+  const name = String(order?.customerName || 'مشتری گرامی').trim();
+  const product = String(order?.product || 'سفارش شما').trim();
+  const code = order?.oc || order?.code ? `#${order.oc || order.code}` : '';
+  const parts = [
+    `سلام ${name} عزیز، از فروشگاه امپراطور چرم پیام می‌دهیم.`,
+    `در خصوص سفارش ${code} (${product}):`,
+  ];
+  if (reason) parts.push(`موضوع: ${reason}`);
+  if (note) parts.push(note);
+  if (followUpDate) parts.push(`زمان پیگیری/ارسال پیشنهادی: ${followUpDate}`);
+  parts.push('لطفاً نتیجه و نظر خود را برای ما ارسال بفرمایید. سپاس از همراهی شما.');
+  return parts.join('\n');
+}
+
+export function buildWhatsappHref(phone, text) {
+  const digits = String(phone || '').replace(/\D+/g, '');
+  if (!digits || digits.length < 10) return '#';
+  const intl = digits.startsWith('98')
+    ? digits
+    : digits.startsWith('0')
+      ? `98${digits.slice(1)}`
+      : `98${digits}`;
+  return safeUrl(`https://wa.me/${intl}?text=${encodeURIComponent(String(text || ''))}`);
+}
+
+export function buildSmsHref(phone, text) {
+  const digits = String(phone || '').replace(/\D+/g, '');
+  if (!digits || digits.length < 10) return '#';
+  return safeUrl(`sms:${digits}?body=${encodeURIComponent(String(text || ''))}`);
+}
+
+function getAuthHeaders(extra = {}) {
+  const tok = sessionStore.getToken();
+  return {
+    'X-Requested-With': 'EmperorLeatherApp',
+    ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+    ...extra,
+  };
+}
+
+async function apiJson(url, { method = 'GET', body } = {}) {
+  const headers = getAuthHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : {});
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    json = null;
+  }
+  return { ok: res.ok, status: res.status, data: json };
+}
+
+export const workflowApi = Object.freeze({
+  getOverview: () => apiJson('/api/v1/workflow/overview'),
+  getBroadcasts: () => apiJson('/api/v1/workflow/broadcasts'),
+  getOrder: (orderId) => apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}`),
+  transition: (orderId, payload) =>
+    apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}/transition`, {
+      method: 'POST',
+      body: payload,
+    }),
+  requestTakeover: (orderId, note = '') =>
+    apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}/takeover-request`, {
+      method: 'POST',
+      body: { note },
+    }),
+  decideTakeover: (orderId, approve, note = '') =>
+    apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}/takeover-decide`, {
+      method: 'POST',
+      body: { approve: Boolean(approve), note },
+    }),
+  uploadAttachment: ({ orderId, kind, fileName, dataBase64 }) =>
+    apiJson('/api/v1/workflow/attachments', {
+      method: 'POST',
+      body: { orderId, kind, fileName, dataBase64 },
+    }),
+  getSettings: () => apiJson('/api/v1/workflow/settings'),
+  saveSettings: (sla) =>
+    apiJson('/api/v1/workflow/settings', {
+      method: 'PUT',
+      body: { sla },
+    }),
+  async fetchAttachmentBlob(url) {
+    if (!url || !String(url).startsWith('/api/v1/workflow/attachments/')) {
+      throw new Error('مسیر پیوست نامعتبر است.');
+    }
+    const res = await fetch(url, { headers: getAuthHeaders() });
+    if (!res.ok) throw new Error('دریافت فایل ممکن نشد.');
+    return res.blob();
+  },
+});
+
+export function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('خواندن فایل ناموفق بود.'));
+    reader.readAsDataURL(file);
+  });
+}

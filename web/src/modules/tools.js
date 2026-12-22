@@ -132,6 +132,7 @@ const PERM_SECTIONS = Object.freeze([
       { key: 'o.print', label: 'چاپ و فایل PDF سفارش‌ها', level: 2 },
       { key: 'o.sms', label: 'ارسال پیامک و پیام‌رسان', level: 2 },
       { key: 'orders.message', label: 'ارسال پیام به مشتری', level: 2 },
+      { key: 'orders.view_all', label: 'دیدن سفارش‌های همهٔ فروشنده‌ها (وگرنه فقط سفارش‌های خودش)', level: 2 },
       { key: 'orders.create', label: 'ثبت سفارش جدید', level: 3 },
       { key: 'orders.edit', label: 'ویرایش اطلاعات سفارش', level: 3 },
       { key: 'o.import', label: 'ورود سفارش از فایل اکسل', level: 3 },
@@ -519,7 +520,7 @@ export const PERM_GRID_TILES = Object.freeze([
     fineGroupId: 'orders',
     viewKeys: Object.freeze(['orders.view', 'o.filter', 'o.payf', 'o.urgent', 'o.unship', 'o.export', 'o.copy', 'o.print', 'o.sms', 'orders.message']),
     editKeys: Object.freeze(['orders.create', 'orders.edit', 'o.import', 'o.manual', 'o.edit', 'o.flag', 'o.note', 'o.pay', 'o.img', 'o.lists', 'o.review', 'o.importdel', 'o.listdel']),
-    extraKeys: Object.freeze([]),
+    extraKeys: Object.freeze(['orders.view_all']),
     desc: Object.freeze({
       none: 'سفارش‌ها را نمی‌بیند',
       view: 'سفارش‌ها را می‌بیند، قیمت خرید را نه',
@@ -1901,6 +1902,8 @@ export async function renderToolsView(root, ctx) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
   const isAuthed = sessionStore.isAuthenticated();
+  const sessUser = isAuthed ? sessionStore.getUser() : null;
+  const isOwnerOnline = Boolean(state.settings?.backendMode === 'rest' && isAuthed && sessUser?.role === 'admin' && !sessUser?.sid);
   const isAdmin = role?.role === 'admin' || Boolean(role?.isAdmin) || can(role, 'admin.roles');
   if (role && !isAdmin) {
     const savedTheme = readSavedThemePrefs();
@@ -2055,6 +2058,23 @@ export async function renderToolsView(root, ctx) {
                 </table>
               </div>
               <div id="tools-server-audit-slot"></div>
+            </div>
+          </details>` : ''}
+
+          ${showGrp('admin') && isOwnerOnline ? `<details class="tool-acc" data-tool-card="ai-supervisor" ${isOpen('ai-supervisor') ? 'open' : ''}>
+            <summary class="tool-acc-head">
+              <span class="tool-acc-title">
+                <span class="tool-acc-icon" aria-hidden="true">🛡️</span>
+                <span>ناظر هوشمند</span>
+                <span class="badge-dot" id="ai-sup-entry-badge" hidden>0</span>
+              </span>
+              <span class="tool-acc-end">
+                <span class="tool-status">فقط مالک</span>
+                <span class="tool-acc-chev" aria-hidden="true">▾</span>
+              </span>
+            </summary>
+            <div class="tool-acc-body">
+              <div id="tools-ai-supervisor-slot"></div>
             </div>
           </details>` : ''}
 
@@ -2507,6 +2527,21 @@ export async function renderToolsView(root, ctx) {
         if (srvAuditSlot && isAuthed) m.mountServerAuditSection({ container: srvAuditSlot, ctx });
       })
       .catch(() => {});
+  }
+
+  const aiSupDet = root.querySelector('details[data-tool-card="ai-supervisor"]');
+  const aiSupSlot = root.querySelector('#tools-ai-supervisor-slot');
+  if (aiSupDet && aiSupSlot && isOwnerOnline) {
+    let aiSupMounted = false;
+    const mountAiSup = () => {
+      if (aiSupMounted) return;
+      aiSupMounted = true;
+      import('./aiSupervisorPanel.js')
+        .then((m) => m.mountAiSupervisorSection({ container: aiSupSlot, ctx }))
+        .catch(() => { aiSupMounted = false; });
+    };
+    if (aiSupDet.open) mountAiSup();
+    aiSupDet.addEventListener('toggle', () => { if (aiSupDet.open) mountAiSup(); });
   }
 
   // هشدارها و دکمه سریع

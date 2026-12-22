@@ -97,8 +97,9 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
   const canClearBarcode = can(role, 'p.clear');
   const canSms = can(role, 'o.sms') || can(role, 'orders.message');
   const canAcc = can(role, 'accounting.view');
-  const canCustomerProfile = can(role, 'customers.view');
-  const canPrintQr = can(role, 'o.print') && String(o.address || '').trim() !== '***';
+  const isPacker = String(role?.role || '').toLowerCase() === 'packer' || String(role?.roleKey || '').toLowerCase() === 'packer';
+  const canCustomerProfile = !isPacker && can(role, 'customers.view');
+  const canPrintQr = !isPacker && can(role, 'o.print') && String(o.address || '').trim() !== '***';
   const canViewSupDocs = can(role, 'acc.supplier') || can(role, 'w.pack') || can(role, 'packing.update');
 
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
@@ -184,7 +185,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             : ''
         }
 
-        <div class="pay-summary-banner ${payStatus.hasRemaining ? 'pay-summary-warn' : payStatus.cancelled ? 'pay-summary-bad' : 'pay-summary-ok'}">
+        ${isPacker ? '' : `<div class="pay-summary-banner ${payStatus.hasRemaining ? 'pay-summary-warn' : payStatus.cancelled ? 'pay-summary-bad' : 'pay-summary-ok'}">
           <div class="toolbar justify-between">
             <strong>💳 وضعیت پرداخت، بیعانه و تسویه</strong>
             <span class="pill pill-${esc(payStatus.tone)}">${esc(payStatus.label)}</span>
@@ -261,7 +262,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
               </div>
             `;
           })()}
-        </div>
+        </div>`}
 
         <!-- نمایش یک‌باره و واضح کد رهگیری و شرکت ارسال بدون بیرون‌زدگی -->
         ${(() => {
@@ -575,10 +576,11 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
         <!-- دکمه‌های پایانی -->
         <div class="toolbar">
+          <button type="button" class="btn btn-sm btn-primary" id="od-workflow-btn">📋 پرونده گردش‌کار</button>
           ${canCustomerProfile ? '<button type="button" class="btn btn-sm btn-gold" id="od-customer-profile">👤 پروفایل مشتری</button>' : ''}
           ${canPrintQr ? '<button type="button" class="btn btn-sm" id="od-qr-label">🖨️ برچسب QR</button>' : ''}
-          ${canAcc ? '<button type="button" class="btn btn-sm btn-primary" id="od-acc-edit">🧮 حسابداری</button>' : ''}
-          ${canEdit ? '<button type="button" class="btn btn-sm" id="od-edit">✏️ ویرایش کامل</button>' : ''}
+          ${canAcc && !isPacker ? '<button type="button" class="btn btn-sm btn-primary" id="od-acc-edit">🧮 حسابداری</button>' : ''}
+          ${canEdit && !isPacker ? '<button type="button" class="btn btn-sm" id="od-edit">✏️ ویرایش کامل</button>' : ''}
           ${
             canArchive
               ? `<button type="button" class="btn btn-sm btn-danger" id="od-archive">${o.archived ? '↩ بازگردانی از بایگانی' : '🗄️ بایگانی سفارش'}</button>`
@@ -590,6 +592,12 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
     onMount(body, close) {
       attachJalaliPickers(body);
       attachTomanFormatter(body);
+
+      body.querySelector('#od-workflow-btn')?.addEventListener('click', () => {
+        import('./packingWorkflowModal.js')
+          .then(({ openOrderWorkflowModal }) => openOrderWorkflowModal(ctx, o.id))
+          .catch(() => showToast('بارگذاری پرونده گردش‌کار ناموفق بود.', 'bad'));
+      });
 
       // کپی با fallback و پیام «کپی شد»
       body.querySelectorAll('[data-cp]').forEach((btn) => {

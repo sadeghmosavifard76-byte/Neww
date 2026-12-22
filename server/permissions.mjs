@@ -6,6 +6,12 @@
  * عملیات: view | create | edit | delete | export
  */
 
+import {
+  isPackerUser,
+  isOrderVisibleToUser,
+  stripOrderForPacker,
+} from './workflowEngine.mjs';
+
 export const PERMISSION_DOMAINS = Object.freeze([
   'orders',
   'parcels',
@@ -74,6 +80,19 @@ export const ROLE_PERMISSIONS = Object.freeze({
     payroll: NO_ACCESS,
     commitments: NO_ACCESS,
   }),
+  packer: Object.freeze({
+    orders: buildRule(true, false, false, false, false, { maskPhone: true, maskAddress: true, hideFinancials: true }),
+    parcels: buildRule(true, true, true, false, false, { maskPhone: true, maskAddress: true, hideFinancials: true }),
+    customers: NO_ACCESS,
+    calls: NO_ACCESS,
+    accounting: NO_ACCESS,
+    privateInfo: NO_ACCESS,
+    settings: NO_ACCESS,
+    backups: NO_ACCESS,
+    teamChat: buildRule(true, true, false, false, false),
+    payroll: NO_ACCESS,
+    commitments: NO_ACCESS,
+  }),
   viewer: Object.freeze({
     orders: buildRule(true, false, false, false, false, { maskPhone: true, maskAddress: true }),
     parcels: buildRule(true, false, false, false, false, { maskPhone: true, maskAddress: true }),
@@ -130,7 +149,7 @@ export function normalizeRoleName(roleOrUser) {
         ? roleOrUser.role
         : '';
   const r = String(raw || '').trim().toLowerCase();
-  if (r === 'admin' || r === 'accountant' || r === 'staff' || r === 'viewer') return r;
+  if (r === 'admin' || r === 'accountant' || r === 'staff' || r === 'packer' || r === 'viewer') return r;
   if (r === 'operator') return 'staff';
   return 'guest';
 }
@@ -270,17 +289,26 @@ export function sanitizeOrderForRole(order, roleOrUser) {
   const role = normalizeRoleName(roleOrUser);
   if (role === 'admin') return order;
 
-  const hideFin = !canRole(roleOrUser, 'accounting', 'view');
+  const packerMode = isPackerUser(roleOrUser);
+  const hideFin = packerMode || !canRole(roleOrUser, 'accounting', 'view');
   const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
-  if (!hideFin && !maskPhone && !maskAddress) return order;
+  const effectiveMaskPhone = packerMode || maskPhone;
+  const effectiveMaskAddress = packerMode || maskAddress;
+  if (!hideFin && !effectiveMaskPhone && !effectiveMaskAddress) return order;
 
-  let copy = hideFin ? stripOrderFinancials(order) : order;
-  if (maskPhone || maskAddress) {
-    copy = maskContactKeysInObject(copy === order ? order : copy, maskPhone, maskAddress);
+  let copy = packerMode ? stripOrderForPacker(order) : (hideFin ? stripOrderFinancials(order) : order);
+  if (effectiveMaskPhone || effectiveMaskAddress) {
+    copy = maskContactKeysInObject(copy === order ? order : copy, effectiveMaskPhone, effectiveMaskAddress);
     for (const nestedKey of ['parcel', 'customer', 'shipping', 'billing', 'meta']) {
       if (copy[nestedKey] && typeof copy[nestedKey] === 'object' && !Array.isArray(copy[nestedKey])) {
-        copy[nestedKey] = maskContactKeysInObject(copy[nestedKey], maskPhone, maskAddress);
+        copy[nestedKey] = maskContactKeysInObject(copy[nestedKey], effectiveMaskPhone, effectiveMaskAddress);
       }
+    }
+    if (packerMode && copy.parcel && typeof copy.parcel === 'object') {
+      const pCopy = { ...copy.parcel };
+      delete pCopy.postageCost;
+      delete pCopy.postagePaidBySupplier;
+      copy.parcel = pCopy;
     }
     if (hasCustomerDetailImage(copy)) {
       copy.containsCustomerDetails = true;
@@ -341,57 +369,84 @@ export function filterPublicSnapshotForRole(publicPart = {}, roleOrUser) {
     return {};
   }
 
+  const isObjUser = Boolean(roleOrUser && typeof roleOrUser === 'object');
+  const packerMode = isPackerUser(roleOrUser);
+  const sellerScoped = isObjUser && role === 'staff' && !packerMode;
+  const visibleOrderIds = new Set();
+
   const out = {};
   if ('schemaVersion' in publicPart) out.schemaVersion = publicPart.schemaVersion;
 
   if (canRole(roleOrUser, 'orders', 'view') && Array.isArray(publicPart.orders)) {
     const src = publicPart.orders;
-    const hideFin = !canRole(roleOrUser, 'accounting', 'view');
+    const hideFin = packerMode || !canRole(roleOrUser, 'accounting', 'view');
     const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
-    if (!hideFin && !maskPhone && !maskAddress) {
-      out.orders = src;
-    } else {
-      const dst = new Array(src.length);
-      for (let i = 0; i < src.length; i += 1) {
-        dst[i] = sanitizeOrderForRole(src[i], roleOrUser);
-      }
-      out.orders = dst;
+    const shouldTransform = hideFin || packerMode || maskPhone || maskAddress;
+    const dst = [];
+    for (let i = 0; i < src.length; i += 1) {
+      const ord = src[i];
+      if (sellerScoped && !isOrderVisibleToUser(ord, roleOrUser)) continue;
+      if (ord && ord.id) visibleOrderIds.add(String(ord.id));
+      dst.push(shouldTransform ? sanitizeOrderForRole(ord, roleOrUser) : ord);
     }
+    out.orders = dst;
   }
 
   if (canRole(roleOrUser, 'parcels', 'view') && Array.isArray(publicPart.parcels)) {
     const src = publicPart.parcels;
     const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
-    if (!maskPhone && !maskAddress) {
-      out.parcels = src;
-    } else {
-      const dst = new Array(src.length);
-      for (let i = 0; i < src.length; i += 1) {
-        dst[i] = sanitizeParcelForRole(src[i], roleOrUser);
+    const dst = [];
+    for (let i = 0; i < src.length; i += 1) {
+      const p = src[i];
+      if (sellerScoped && p && p.orderId && Array.isArray(publicPart.orders)) {
+        const linkedOrd = publicPart.orders.find((o) => o && String(o.id) === String(p.orderId));
+        if (linkedOrd && !isOrderVisibleToUser(linkedOrd, roleOrUser)) continue;
       }
-      out.parcels = dst;
+      if (packerMode && p && typeof p === 'object') {
+        const pSafe = sanitizeParcelForRole(p, roleOrUser);
+        const pCopy = { ...pSafe };
+        delete pCopy.postageCost;
+        delete pCopy.postagePaidBySupplier;
+        delete pCopy.amount;
+        delete pCopy.receipt;
+        delete pCopy.receiptUrl;
+        dst.push(pCopy);
+      } else {
+        dst.push((maskPhone || maskAddress) ? sanitizeParcelForRole(p, roleOrUser) : p);
+      }
     }
+    out.parcels = dst;
   }
 
   if (canRole(roleOrUser, 'orders', 'view') && Array.isArray(publicPart.linkOrders)) {
     const src = publicPart.linkOrders;
     const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
-    if (!maskPhone && !maskAddress) {
-      out.linkOrders = src;
-    } else {
-      const dst = new Array(src.length);
-      for (let i = 0; i < src.length; i += 1) {
-        dst[i] = sanitizeLinkOrderForRole(src[i], roleOrUser);
+    const dst = [];
+    for (let i = 0; i < src.length; i += 1) {
+      const l = src[i];
+      if (sellerScoped && l && !isOrderVisibleToUser(l, roleOrUser) && (l.seller || l.sellerUserId)) continue;
+      if (packerMode && l && typeof l === 'object') {
+        const lSafe = sanitizeLinkOrderForRole(l, roleOrUser);
+        const lCopy = { ...lSafe };
+        delete lCopy.amount;
+        delete lCopy.deposit;
+        delete lCopy.receipt;
+        delete lCopy.receiptUrl;
+        delete lCopy.receiptImg;
+        delete lCopy.paymentReceipt;
+        dst.push(lCopy);
+      } else {
+        dst.push((maskPhone || maskAddress) ? sanitizeLinkOrderForRole(l, roleOrUser) : l);
       }
-      out.linkOrders = dst;
     }
+    out.linkOrders = dst;
   }
 
   if ('lists' in publicPart) out.lists = publicPart.lists;
   if (role !== 'viewer' && 'templates' in publicPart) out.templates = publicPart.templates;
   if ('ordersMeta' in publicPart) {
     const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
-    out.ordersMeta = (maskPhone || maskAddress) ? sanitizeOrdersMetaForRole(publicPart.ordersMeta, roleOrUser) : publicPart.ordersMeta;
+    out.ordersMeta = (packerMode || maskPhone || maskAddress) ? sanitizeOrdersMetaForRole(publicPart.ordersMeta, roleOrUser) : publicPart.ordersMeta;
   }
 
   // تنظیمات و لیست کاربران/نقش‌ها هرگز برای غیرمدیر ارسال نمی‌شود
@@ -552,6 +607,13 @@ function filterPrivateSnapshotForRoleInner(privatePart = {}, roleOrUser, scopedP
     return out;
   }
 
+  if (role === 'packer') {
+    for (const key of ['teamChat', 'supportChat']) {
+      if (key in privatePart) out[key] = privatePart[key];
+    }
+    return out;
+  }
+
   if (role === 'staff') {
     for (const key of Object.keys(privatePart)) {
       if (STAFF_PRIVATE_KEYS.has(key)) {
@@ -586,6 +648,18 @@ export function isSectionAllowedInGetSnapshot(sectionKey, roleOrUser, { hasScope
       sectionKey === 'linkOrders' ||
       sectionKey === 'lists' ||
       sectionKey === 'ordersMeta'
+    );
+  }
+  if (role === 'packer') {
+    return (
+      sectionKey === 'schemaVersion' ||
+      sectionKey === 'orders' ||
+      sectionKey === 'parcels' ||
+      sectionKey === 'linkOrders' ||
+      sectionKey === 'lists' ||
+      sectionKey === 'ordersMeta' ||
+      sectionKey === 'teamChat' ||
+      sectionKey === 'supportChat'
     );
   }
   if (role === 'accountant') {
@@ -669,21 +743,21 @@ export function mergeChatObjectAppendOnly(prevChat = {}, nextChat = {}, { forceS
 
 export function getAllowedRouteRoles() {
   return Object.freeze({
-    'GET:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff', 'viewer'],
-    'PUT:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff'],
-    'GET:/api/v1/products/public': ['admin', 'accountant', 'staff', 'viewer'],
-    'GET:/api/v1/team/directory': ['admin', 'accountant', 'staff', 'viewer'],
+    'GET:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff', 'packer', 'viewer'],
+    'PUT:/api/v1/sync/snapshot': ['admin', 'accountant', 'staff', 'packer'],
+    'GET:/api/v1/products/public': ['admin', 'accountant', 'staff', 'packer', 'viewer'],
+    'GET:/api/v1/team/directory': ['admin', 'accountant', 'staff', 'packer', 'viewer'],
     'GET:/api/v1/products': ['admin', 'accountant'],
-    'GET:/api/v1/products/photos': ['admin', 'accountant', 'staff', 'viewer'],
-    'GET:/api/v1/products/photos/covers': ['admin', 'accountant', 'staff', 'viewer'],
+    'GET:/api/v1/products/photos': ['admin', 'accountant', 'staff', 'packer', 'viewer'],
+    'GET:/api/v1/products/photos/covers': ['admin', 'accountant', 'staff', 'packer', 'viewer'],
     'GET:/api/v1/products/photos/stats': ['admin'],
-    'GET:/api/v1/products/photos/zip': ['admin', 'accountant', 'staff', 'viewer'],
+    'GET:/api/v1/products/photos/zip': ['admin', 'accountant', 'staff', 'packer', 'viewer'],
     'POST:/api/v1/products/photos': ['admin', 'accountant', 'staff'],
     'POST:/api/v1/products/photos/reorder': ['admin', 'accountant', 'staff'],
     'PUT:/api/v1/products/photos/replace': ['admin', 'accountant', 'staff'],
     'DELETE:/api/v1/products/photos': ['admin', 'accountant', 'staff'],
-    'GET:/api/v1/products/photos/file': ['admin', 'accountant', 'staff', 'viewer'],
-    'GET:/api/v1/link-orders': ['admin', 'accountant', 'staff', 'viewer'],
+    'GET:/api/v1/products/photos/file': ['admin', 'accountant', 'staff', 'packer', 'viewer'],
+    'GET:/api/v1/link-orders': ['admin', 'accountant', 'staff', 'packer', 'viewer'],
     'GET:/api/v1/backups': ['admin'],
     'GET:/api/v1/backups/download': ['admin'],
     'POST:/api/v1/backups': ['admin'],
@@ -691,7 +765,7 @@ export function getAllowedRouteRoles() {
     'POST:/api/v1/backups/decrypt': ['admin'],
     'GET:/api/v1/supabase/status': ['admin', 'accountant'],
     'POST:/api/v1/supabase/customers/extract': ['admin'],
-    'GET:/api/v1/live/events': ['admin', 'staff'],
+    'GET:/api/v1/live/events': ['admin', 'accountant', 'staff', 'packer'],
     'GET:/api/v1/live/lookup': ['admin', 'staff'],
     'POST:/api/v1/live/report': ['admin', 'staff'],
     'GET:/api/v1/live/reports': ['admin', 'staff'],
@@ -705,12 +779,23 @@ export function getAllowedRouteRoles() {
     'POST:/api/v1/delegations/submit-result': ['admin', 'accountant', 'staff'],
     'POST:/api/v1/delegations/approve': ['admin', 'accountant'],
     'POST:/api/v1/delegations/revoke': ['admin', 'accountant'],
-    'GET:/api/v1/chat/dm': ['admin', 'accountant', 'staff'],
-    'POST:/api/v1/chat/typing': ['admin', 'accountant', 'staff'],
-    'GET:/api/v1/chat/typing': ['admin', 'accountant', 'staff'],
-    'POST:/api/v1/chat/attachments': ['admin', 'accountant', 'staff'],
-    'GET:/api/v1/chat/attachments': ['admin', 'accountant', 'staff'],
+    'GET:/api/v1/chat/dm': ['admin', 'accountant', 'staff', 'packer'],
+    'POST:/api/v1/chat/typing': ['admin', 'accountant', 'staff', 'packer'],
+    'GET:/api/v1/chat/typing': ['admin', 'accountant', 'staff', 'packer'],
+    'POST:/api/v1/chat/attachments': ['admin', 'accountant', 'staff', 'packer'],
+    'GET:/api/v1/chat/attachments': ['admin', 'accountant', 'staff', 'packer'],
     'GET:/api/v1/analytics/staff-report': ['admin', 'accountant', 'staff'],
+    'GET:/api/v1/workflow/overview': ['admin', 'accountant', 'staff', 'packer'],
+    'GET:/api/v1/workflow/broadcasts': ['admin', 'accountant', 'staff', 'packer'],
+    'GET:/api/v1/workflow/alerts': ['admin', 'accountant', 'staff', 'packer'],
+    'GET:/api/v1/workflow/settings': ['admin', 'accountant', 'staff', 'packer'],
+    'PUT:/api/v1/workflow/settings': ['admin', 'accountant'],
+    'GET:/api/v1/workflow/order': ['admin', 'accountant', 'staff', 'packer'],
+    'POST:/api/v1/workflow/transition': ['admin', 'accountant', 'staff', 'packer'],
+    'POST:/api/v1/workflow/takeover-request': ['admin', 'accountant', 'staff'],
+    'POST:/api/v1/workflow/takeover-decide': ['admin', 'accountant'],
+    'POST:/api/v1/workflow/attachments': ['admin', 'accountant', 'staff', 'packer'],
+    'GET:/api/v1/workflow/attachments': ['admin', 'accountant', 'staff', 'packer'],
   });
 }
 

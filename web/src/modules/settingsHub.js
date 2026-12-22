@@ -26,6 +26,7 @@ export const CARD_TO_SETTINGS_GROUP = Object.freeze({
   'role-matrix': 'admin',
   role: 'admin',
   audit: 'admin',
+  'ai-supervisor': 'admin',
   appearance: 'appearance',
   widget: 'appearance',
   lists: 'shop',

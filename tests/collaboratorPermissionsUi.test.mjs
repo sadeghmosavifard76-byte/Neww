@@ -59,11 +59,12 @@ test('Stage 5: personal vs team scope badges, non-admin read-only tools & auto-s
   assert.ok(conn.includes('همیشه روشن'));
 });
 
-test('Stage 6: packing 3 categories, qty & note, and *** masking hidden across views', () => {
+test('Stage 6: packing 4 workflow tabs, qty & note, and *** masking hidden across views', () => {
   const packing = read('web/src/modules/packing.js');
-  assert.ok(packing.includes('در انتظار آماده‌سازی'));
-  assert.ok(packing.includes('در حال بسته‌بندی'));
-  assert.ok(packing.includes('آماده ارسال'));
+  assert.ok(packing.includes('منتظر بررسی'));
+  assert.ok(packing.includes('آماده بسته‌بندی'));
+  assert.ok(packing.includes('منتظر پاسخ'));
+  assert.ok(packing.includes('ارسال‌شده‌ها'));
   assert.ok(packing.includes('بسته شد'));
   assert.ok(packing.includes('تعداد:'));
   assert.ok(packing.includes("isMaskedField"));

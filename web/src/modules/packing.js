@@ -1,20 +1,34 @@
 /**
- * ماژول «بسته‌بندی و ارسال» (مرحله ۶ + ارتقای فاز ۴: گروه‌های تاشو، اسکن بارکد دوربین و برچسب QR)
+ * ماژول «بسته‌بندی و ارسال» هوشمند — پرونده مشترک ۹‌مرحله‌ای
  *
- * شامل:
- * - تمام سفارش‌های ارسال‌نشده (حتی روزهای قبل و قدیمی)
- * - گروه‌بندی تاشو (<details class="panel pk-group">) بر اساس تاریخ، مدل محصول، نام مشتری و شهر
- * - فیلتر صف (data-pkfl): همه، بسته‌بندی‌نشده، بسته‌بندی‌شده
- * - اسکن سریع بارکد/QR با دوربین یا بارکدخوان USB + چاپ برچسب QR روی هر بسته
- * - تیک بسته‌بندی (data-pk) قفل‌شده با مجوز w.pack
+ * ۴ تب با شمارنده:
+ * - منتظر بررسی (awaiting_warehouse, awaiting_warehouse_recheck, pending_accounting_approval)
+ * - آماده بسته‌بندی (ready_to_pack)
+ * - منتظر پاسخ (with_seller, awaiting_seller_reply)
+ * - ارسال‌شده‌ها (shipped_awaiting_close, closed)
+ *
+ * امکانات حفظ‌شده: اسکن بارکد/QR با دوربین، برچسب QR (فقط برای نقش دارای دسترسی تماس)،
+ * گروه‌بندی تاشو، جستجو، فیلتر تاریخ، نمایش کارتی/جدولی.
+ * امنیت: نقش مسئول بسته‌بندی هیچ اطلاعات تماس، مبلغ یا رسید پرداخت نمی‌بیند.
  */
 
-import { esc, can } from '../core/security.js';
+import { esc, can, sessionStore } from '../core/security.js';
 import { faNumber, formatCodeFa, displayJalali, normalizePersian, toJalaliISO } from '../core/jalali.js';
 import { ordersMetaRepo, computeOrderDelayDays } from '../core/ordersEngine.js';
 import { crmRepo } from '../core/crmEngine.js';
 import { accRepo } from '../core/accountingEngine.js';
 import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
+import {
+  WORKFLOW_STAGES,
+  DEFAULT_SLA_CONFIG,
+  resolveClientWorkflowRole,
+  isClientPackerRole,
+  deriveWorkflowStage,
+  getWorkflowTabForOrder,
+  computeClientOverdueInfo,
+  formatDurationHoursFa,
+  workflowApi,
+} from '../core/orderWorkflow.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
 import { openPrintableQrLabelDialog } from '../services/qrSvg.js';
 import { openDialog, showToast, pushOverlayHistory } from '../ui/feedback.js';
@@ -30,12 +44,71 @@ import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 
 const PACKING_PAGE_SIZE = 50;
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
-let pkFl = 'all'; // 'all' | 'todo' | 'packing' | 'done'
+let pkTab = 'review'; // 'review' | 'pack' | 'reply' | 'shipped'
 let pkQuery = '';
+let pkDateFilter = '';
 let pkLimit = PACKING_PAGE_SIZE;
 let pkSearchTimer = null;
-const pkOpen = new Map(); // وضعیت باز/بسته هر گروه
+let pkSlaCache = { ...DEFAULT_SLA_CONFIG };
+let pkBroadcastsCache = [];
+let pkTakeoversCache = [];
+let pkLastFetchAt = 0;
+let pkLoadingMeta = false;
+const pkOpen = new Map();
 const isMaskedField = (val) => String(val ?? '').trim() === '***';
+
+function openOrderWorkflowLazy(ctx, orderId, root) {
+  import('./packingWorkflowModal.js')
+    .then(({ openOrderWorkflowModal }) =>
+      openOrderWorkflowModal(ctx, orderId, {
+        onUpdated: () => {
+          pkLastFetchAt = 0;
+          if (root?.isConnected) renderPackingView(root, ctx);
+        },
+      })
+    )
+    .catch(() => showToast('بارگذاری فرم گردش‌کار ناموفق بود.', 'bad'));
+}
+
+function openSlaModalLazy(ctx, root) {
+  import('./packingWorkflowModal.js')
+    .then(({ openWorkflowSlaSettingsModal }) =>
+      openWorkflowSlaSettingsModal(ctx, {
+        onSaved: (nextSla) => {
+          if (nextSla) pkSlaCache = { ...DEFAULT_SLA_CONFIG, ...nextSla };
+          if (root?.isConnected) renderPackingView(root, ctx);
+        },
+      })
+    )
+    .catch(() => showToast('بارگذاری تنظیمات زمان مجاز ناموفق بود.', 'bad'));
+}
+
+function refreshWorkflowMetaIfNeeded(root, ctx) {
+  if (!sessionStore.isAuthenticated()) return;
+  if (pkLoadingMeta || Date.now() - pkLastFetchAt < 12000) return;
+  pkLoadingMeta = true;
+  Promise.all([workflowApi.getOverview(), workflowApi.getBroadcasts()])
+    .then(([ovRes, bcRes]) => {
+      let changed = false;
+      if (ovRes?.ok && ovRes.data) {
+        if (ovRes.data.sla) pkSlaCache = { ...DEFAULT_SLA_CONFIG, ...ovRes.data.sla };
+        pkTakeoversCache = Array.isArray(ovRes.data.takeovers) ? ovRes.data.takeovers : [];
+        changed = true;
+      }
+      if (bcRes?.ok && bcRes.data) {
+        pkBroadcastsCache = Array.isArray(bcRes.data.broadcasts) ? bcRes.data.broadcasts : [];
+        changed = true;
+      }
+      pkLastFetchAt = Date.now();
+      if (changed && root?.isConnected) {
+        renderPackingView(root, ctx, { skipMetaFetch: true });
+      }
+    })
+    .catch(() => { /* fallback gracefully offline */ })
+    .finally(() => {
+      pkLoadingMeta = false;
+    });
+}
 
 function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
   const customCarriers = ctx.store.getState()?.settings?.carriers || [];
@@ -61,8 +134,8 @@ function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
                 <div class="order-card">
                   <div class="order-card-top">
                     <div>
-                      <strong>#${formatCodeFa(o.oc || o.code)} · ${esc(o.customerName)}</strong>
-                      <div class="small muted">${esc(o.product)} · ${esc(o.city || '—')} · ${displayJalali(o.date)}</div>
+                      <strong>#${formatCodeFa(o.oc || o.code)} · ${esc(o.product)}</strong>
+                      <div class="small muted">${esc(o.city || '—')} · ${displayJalali(o.date)}</div>
                     </div>
                     <button type="button" class="btn btn-sm btn-primary" data-assign-ord="${esc(o.id)}">✓ ثبت روی این سفارش</button>
                   </div>
@@ -138,47 +211,50 @@ function openAssignScannedBarcodeModal(ctx, scannedCode, candidates) {
   });
 }
 
-export function renderPackingView(root, ctx) {
+export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
+  const wfRole = resolveClientWorkflowRole(role);
+  const isPacker = isClientPackerRole(role);
+  const isAdminOrAcc = wfRole === 'admin' || wfRole === 'accountant';
   const canPack = can(role, 'w.pack') || can(role, 'packing.update');
-  const canPrintLabel = can(role, 'o.print');
+  const canPrintLabel = !isPacker && can(role, 'o.print');
   const { enriched } = ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev);
 
-  const allUnshipped = [];
-  let packedCount = 0;
-  let packingCount = 0;
+  const tabCounts = { review: 0, pack: 0, reply: 0, shipped: 0 };
+  const activeOrders = [];
+  const unshippedCandidates = [];
+  let overdueCount = 0;
+
   for (let i = 0; i < enriched.length; i += 1) {
     const o = enriched[i];
-    if (!o.archived && o.ws !== 'cancelled' && o.shipStatus !== 'shipped' && o.shipStatus !== 'hist') {
-      allUnshipped.push(o);
-      if (o.packed) packedCount += 1;
-      else if (o.status === 'packing') packingCount += 1;
-    }
+    if (o.archived || o.ws === 'cancelled') continue;
+    const stage = deriveWorkflowStage(o);
+    const tab = getWorkflowTabForOrder(o);
+    const ov = computeClientOverdueInfo(o, pkSlaCache);
+    if (ov.overdue) overdueCount += 1;
+    tabCounts[tab] = (tabCounts[tab] || 0) + 1;
+    activeOrders.push({ ...o, _wfStage: stage, _wfTab: tab, _wfOv: ov });
+    if (tab !== 'shipped') unshippedCandidates.push(o);
   }
-  allUnshipped.sort((a, b) => {
-    const ad = a.date || '';
-    const bd = b.date || '';
-    return ad < bd ? -1 : ad > bd ? 1 : 0;
-  });
 
-  const todoCount = allUnshipped.length - packedCount - packingCount;
   const q = normalizePersian(pkQuery);
+  const dFilt = String(pkDateFilter || '').trim();
 
   const queue = [];
-  for (let i = 0; i < allUnshipped.length; i += 1) {
-    const o = allUnshipped[i];
-    if (pkFl === 'todo' && (o.packed || o.status === 'packing')) continue;
-    if (pkFl === 'packing' && (o.packed || o.status !== 'packing')) continue;
-    if (pkFl === 'done' && !o.packed) continue;
+  for (let i = 0; i < activeOrders.length; i += 1) {
+    const o = activeOrders[i];
+    if (o._wfTab !== pkTab) continue;
+    if (dFilt && !String(o.date || '').includes(dFilt)) continue;
     if (q) {
       let hay = o._searchHay;
       if (hay === undefined) {
-        const safePhone = isMaskedField(o.phone) ? '' : o.phone || '';
-        const safeDispPhone = isMaskedField(o.displayPhone) ? '' : o.displayPhone || '';
-        const safeAddr = isMaskedField(o.address) ? '' : o.address || '';
+        const safePhone = isPacker || isMaskedField(o.phone) ? '' : o.phone || '';
+        const safeDispPhone = isPacker || isMaskedField(o.displayPhone) ? '' : o.displayPhone || '';
+        const safeAddr = isPacker || isMaskedField(o.address) ? '' : o.address || '';
+        const safeName = isPacker ? '' : o.customerName || '';
         hay = normalizePersian(
-          `${o.oc} ${o.cc} ${o.customerName || ''} ${safePhone} ${safeDispPhone} ${o.city || ''} ${safeAddr} ${o.product || ''} ${o.parcel?.barcode || o.barcode || ''} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
+          `${o.oc} ${o.cc} ${safeName} ${safePhone} ${safeDispPhone} ${o.city || ''} ${safeAddr} ${o.product || ''} ${o.parcel?.barcode || o.barcode || ''} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
         );
         o._searchHay = hay;
       }
@@ -186,6 +262,15 @@ export function renderPackingView(root, ctx) {
     }
     queue.push(o);
   }
+
+  queue.sort((a, b) => {
+    if (Boolean(b._wfOv?.overdue) !== Boolean(a._wfOv?.overdue)) {
+      return b._wfOv?.overdue ? 1 : -1;
+    }
+    const ad = a.date || '';
+    const bd = b.date || '';
+    return pkTab === 'shipped' ? (ad > bd ? -1 : ad < bd ? 1 : 0) : (ad < bd ? -1 : ad > bd ? 1 : 0);
+  });
 
   const visibleQueue = queue.slice(0, pkLimit);
   const groups = new Map();
@@ -197,7 +282,7 @@ export function renderPackingView(root, ctx) {
         ? displayJalali(o.date)
         : pkBy === 'product'
           ? o.product || 'نامشخص'
-          : pkBy === 'name'
+          : pkBy === 'name' && !isPacker
             ? o.customerName || 'نامشخص'
             : detectedCity;
     if (!groups.has(key)) groups.set(key, []);
@@ -205,53 +290,40 @@ export function renderPackingView(root, ctx) {
   }
 
   const viewMode = getSavedViewMode('packing', 'c');
-  const crmOmMap = crmRepo.getData().om || {};
-  const accFinMap = accRepo.getData().orderFin || {};
-
-  const accSnapForAlerts = accRepo.getData();
+  const crmOmMap = isPacker ? {} : (crmRepo.getData().om || {});
+  const accSnapForAlerts = isPacker ? {} : accRepo.getData();
+  const accFinMap = isPacker ? {} : (accSnapForAlerts.orderFin || {});
   const payOptsAlert = {
     platformConfigs: accSnapForAlerts.platformConfigs || null,
     settings: accSnapForAlerts.settings || null,
   };
-  let delayedPackCnt = 0;
-  let unpaidPackCnt = 0;
-  let missingAddrCnt = 0;
-  for (let i = 0; i < allUnshipped.length; i += 1) {
-    const o = allUnshipped[i];
-    const age = computeOrderDelayDays(o.date);
-    if (!o.packed && age !== null && age >= 3) delayedPackCnt += 1;
-    const p = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null, payOptsAlert);
-    if (p.hasRemaining) unpaidPackCnt += 1;
-    if (!isMaskedField(o.address) && !String(o.address || '').trim()) missingAddrCnt += 1;
-  }
+
   const pkAlerts = [];
-  if (delayedPackCnt > 0) {
-    pkAlerts.push({ level: 'bad', text: `${faNumber(delayedPackCnt)} سفارش قدیمی (۳ روز+) در انتظار بسته‌بندی`, attrs: 'data-pk-alert="todo"' });
+  if (overdueCount > 0) {
+    pkAlerts.push({ level: 'bad', text: `${faNumber(overdueCount)} سفارش از زمان مجاز (SLA) عبور کرده است`, attrs: 'data-pk-alert="reply"' });
   }
-  if (todoCount > 0) {
-    pkAlerts.push({ level: 'warn', text: `${faNumber(todoCount)} سفارش هنوز تیک بسته‌بندی نخورده است`, attrs: 'data-pk-alert="todo"' });
+  if (pkTakeoversCache.length > 0 && isAdminOrAcc) {
+    pkAlerts.push({ level: 'warn', text: `${faNumber(pkTakeoversCache.length)} درخواست «من پیگیری می‌کنم» در انتظار تأیید است`, attrs: 'data-pk-alert="reply"' });
   }
-  if (unpaidPackCnt > 0) {
-    pkAlerts.push({ level: 'warn', text: `${faNumber(unpaidPackCnt)} سفارش در صف دارای مانده تسویه‌نشده است`, attrs: 'data-pk-alert="all"' });
-  }
-  if (missingAddrCnt > 0) {
-    pkAlerts.push({ level: 'info', text: `${faNumber(missingAddrCnt)} سفارش در صف بدون آدرس کامل است`, attrs: 'data-pk-alert="todo"' });
+  if (tabCounts.reply > 0) {
+    pkAlerts.push({ level: 'warn', text: `${faNumber(tabCounts.reply)} سفارش نزد فروشنده یا منتظر پاسخ است`, attrs: 'data-pk-alert="reply"' });
   }
 
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط با سفارش و ارسال">
       <button type="button" class="ws-link-pill" data-ws-nav="orders">🛍️ سفارش‌ها</button>
-      <button type="button" class="ws-link-pill active" data-ws-nav="packing">📦 صف ارسال</button>
+      <button type="button" class="ws-link-pill active" data-ws-nav="packing">📦 بسته‌بندی و ارسال</button>
       <button type="button" class="ws-link-pill" data-ws-nav="parcels">📮 ارسال و پست</button>
     </div>
 
     <section class="panel stack pk-head-panel">
       <div class="panel-header">
         <div>
-          <h3>📦 صف بسته‌بندی و ارسال (${faNumber(allUnshipped.length)})</h3>
-          <p class="muted small">بسته‌بندی‌شده: ${faNumber(packedCount)} · باقی‌مانده: ${faNumber(todoCount)}</p>
+          <h3>📦 بسته‌بندی و ارسال (${faNumber(activeOrders.length)})</h3>
+          <p class="muted small">منتظر بررسی: ${faNumber(tabCounts.review)} · آماده بسته‌بندی: ${faNumber(tabCounts.pack)} · منتظر پاسخ: ${faNumber(tabCounts.reply)}</p>
         </div>
         <div class="toolbar pk-top-actions">
+          ${isAdminOrAcc ? '<button type="button" class="btn btn-sm" id="pk-sla-btn">⏱ زمان مجاز</button>' : ''}
           <button type="button" class="btn btn-sm btn-primary" id="pk-scan-btn">📷 اسکن بارکد</button>
           <div class="mob-kebab-wrap">
             <button type="button" class="btn btn-sm mob-kebab-btn" id="pk-kebab-btn" aria-label="امکانات بیشتر صف ارسال" aria-expanded="false">⋮</button>
@@ -263,32 +335,91 @@ export function renderPackingView(root, ctx) {
       </div>
 
       <div class="chip-bar mob-scroll-chips" role="tablist">
-        <button type="button" class="chip ${pkFl === 'all' ? 'active' : ''}" data-pkfl="all">همه (${faNumber(allUnshipped.length)})</button>
-        <button type="button" class="chip ${pkFl === 'todo' ? 'active' : ''}" data-pkfl="todo">در انتظار آماده‌سازی (${faNumber(todoCount)})</button>
-        <button type="button" class="chip ${pkFl === 'packing' ? 'active' : ''}" data-pkfl="packing">در حال بسته‌بندی (${faNumber(packingCount)})</button>
-        <button type="button" class="chip ${pkFl === 'done' ? 'active' : ''}" data-pkfl="done">آماده ارسال (${faNumber(packedCount)})</button>
+        <button type="button" class="chip ${pkTab === 'review' ? 'active' : ''}" data-pktab="review">منتظر بررسی (${faNumber(tabCounts.review)})</button>
+        <button type="button" class="chip ${pkTab === 'pack' ? 'active' : ''}" data-pktab="pack">آماده بسته‌بندی (${faNumber(tabCounts.pack)})</button>
+        <button type="button" class="chip ${pkTab === 'reply' ? 'active' : ''}" data-pktab="reply">منتظر پاسخ (${faNumber(tabCounts.reply)})</button>
+        <button type="button" class="chip ${pkTab === 'shipped' ? 'active' : ''}" data-pktab="shipped">ارسال‌شده‌ها (${faNumber(tabCounts.shipped)})</button>
       </div>
 
       <div class="toolbar pk-search-row">
-        <input type="search" class="input search-grow" id="pk-search" placeholder="جستجو در صف بسته‌بندی (نام، محصول، شهر، کد سفارش)..." value="${esc(pkQuery)}" />
+        <input type="search" class="input search-grow" id="pk-search" placeholder="جستجو (محصول، کد سفارش، شهر${isPacker ? '' : '، مشتری'})..." value="${esc(pkQuery)}" />
+        <input type="text" class="input ltr pk-date-filter" id="pk-date-filter" placeholder="تاریخ (مثلاً 1405/09)" value="${esc(pkDateFilter)}" aria-label="فیلتر تاریخ" />
         <div class="chip-bar mob-scroll-chips">
           <button type="button" class="chip ${pkBy === 'date' ? 'active' : ''}" data-pkby="date">📅 تاریخ</button>
           <button type="button" class="chip ${pkBy === 'product' ? 'active' : ''}" data-pkby="product">👞 محصول</button>
-          <button type="button" class="chip ${pkBy === 'name' ? 'active' : ''}" data-pkby="name">👤 مشتری</button>
+          ${!isPacker ? `<button type="button" class="chip ${pkBy === 'name' ? 'active' : ''}" data-pkby="name">👤 مشتری</button>` : ''}
           <button type="button" class="chip ${pkBy === 'city' ? 'active' : ''}" data-pkby="city">🏙️ شهر</button>
         </div>
       </div>
     </section>
 
-    ${renderSectionAlertsHtml(pkAlerts, 'هشدار بسته‌بندی')}
+    ${renderSectionAlertsHtml(pkAlerts, 'هشدار گردش‌کار')}
+
+    ${isAdminOrAcc && pkTakeoversCache.length ? `
+      <section class="panel stack wf-takeover-list">
+        <div class="panel-header">
+          <h4>🙋 درخواست‌های «من پیگیری می‌کنم» (${faNumber(pkTakeoversCache.length)})</h4>
+        </div>
+        <div class="stack gap-xs">
+          ${pkTakeoversCache.map((tr) => `
+            <div class="toolbar justify-between wf-bc-row">
+              <div class="small">
+                <strong>${esc(tr.product)}</strong> (#${formatCodeFa(tr.oc)}) — فروشنده فعلی: ${esc(tr.currentSeller)} ← متقاضی: <strong>${esc(tr.requestedBy)}</strong>
+              </div>
+              <div class="toolbar gap-xs">
+                <button type="button" class="btn btn-sm btn-primary" data-pk-tr-dec="1" data-pk-tr-oid="${esc(tr.orderId)}">✓ تأیید</button>
+                <button type="button" class="btn btn-sm btn-danger" data-pk-tr-dec="0" data-pk-tr-oid="${esc(tr.orderId)}">✕ رد</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+    ` : ''}
+
+    ${pkBroadcastsCache.length ? `
+      <section class="panel stack wf-broadcast-panel">
+        <div class="panel-header">
+          <h4>📢 پیام‌های انبار (اطلاعات فقط‌محصول · ${faNumber(pkBroadcastsCache.length)})</h4>
+        </div>
+        <div class="u-card-grid">
+          ${pkBroadcastsCache.slice(0, 12).map((bc) => `
+            <article class="order-card wf-bc-card">
+              <div class="toolbar justify-between">
+                <strong>👞 ${esc(bc.product)}</strong>
+                <span class="pill pill-warn">${esc(bc.stageLabel)}</span>
+              </div>
+              <div class="small muted">${esc(bc.color || '—')} / ${esc(bc.size || '—')} · تعداد: ${faNumber(bc.qty || 1)} · مسئول: <strong>${esc(bc.responsibleSeller)}</strong></div>
+              ${bc.reason ? `<div class="small"><strong>علت:</strong> ${esc(bc.reason)}</div>` : ''}
+              ${bc.note ? `<div class="small muted">${esc(bc.note)}</div>` : ''}
+              ${bc.followUpDate ? `<div class="small">📅 پیگیری: ${esc(bc.followUpDate)}</div>` : ''}
+              ${Array.isArray(bc.photos) && bc.photos.length ? `
+                <div class="wf-att-grid">
+                  ${bc.photos.slice(0, 2).map((p) => `<figure class="wf-att-thumb"><img data-pk-bc-img="${esc(p.url)}" alt="${esc(bc.product)}" /></figure>`).join('')}
+                </div>
+              ` : ''}
+              <div class="toolbar justify-end mt-1">
+                ${bc.isMine || isAdminOrAcc
+                  ? `<button type="button" class="btn btn-sm btn-primary" data-pk-wf="${esc(bc.orderId)}">📋 باز کردن پرونده</button>`
+                  : bc.pendingTakeover?.isMineRequest
+                    ? '<span class="pill pill-info">درخواست شما منتظر تأیید است</span>'
+                    : wfRole === 'seller'
+                      ? `<button type="button" class="btn btn-sm btn-gold" data-pk-takeover="${esc(bc.orderId)}">🙋 من پیگیری می‌کنم</button>`
+                      : `<button type="button" class="btn btn-sm" data-pk-wf="${esc(bc.orderId)}">📋 مشاهده پرونده</button>`
+                }
+              </div>
+            </article>
+          `).join('')}
+        </div>
+      </section>
+    ` : ''}
 
     ${
       !queue.length
-        ? `<section class="panel empty-state"><strong>صف بسته‌بندی با این فیلتر خالی است 🎉</strong><span>همه سفارش‌های این صف رسیدگی شده‌اند.</span></section>`
+        ? `<section class="panel empty-state"><strong>این تب با فیلتر فعلی خالی است 🎉</strong><span>موردی در این مرحله وجود ندارد.</span></section>`
         : Array.from(groups.entries())
             .map(([label, items], idx) => {
-              const gKey = `${pkBy}:${label}`;
-              const isOpen = Boolean(pkQuery) || (pkOpen.has(gKey) ? pkOpen.get(gKey) : idx === 0);
+              const gKey = `${pkTab}:${pkBy}:${label}`;
+              const isOpen = Boolean(pkQuery) || Boolean(pkDateFilter) || (pkOpen.has(gKey) ? pkOpen.get(gKey) : idx === 0);
               return `
           <details class="panel pk-group" data-pkgroup="${esc(gKey)}" ${isOpen ? 'open' : ''}>
             <summary>
@@ -300,39 +431,41 @@ export function renderPackingView(root, ctx) {
                 ? `<div class="u-card-grid">
                     ${items
                       .map((o) => {
-                        const accSnap = accRepo.getData();
-                        const pay = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null, {
-                          platformConfigs: accSnap.platformConfigs || null,
-                          settings: accSnap.settings || null,
-                        });
+                        const stageMeta = WORKFLOW_STAGES[o._wfStage] || WORKFLOW_STAGES.awaiting_warehouse;
+                        const pay = isPacker
+                          ? null
+                          : calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null, payOptsAlert);
                         const qty = Number(o.qty || o.quantity || 1) || 1;
                         const shortNote = String(o.manualNote?.t || o.notes || '').trim();
-                        const addrMasked = isMaskedField(o.address);
+                        const addrMasked = isPacker || isMaskedField(o.address);
                         const stripParts = [
                           !addrMasked ? `<div class="small muted">📮 ${esc(o.address || 'آدرس ثبت نشده')}</div>` : '',
                           shortNote ? `<div class="small pk-note">📝 ${esc(shortNote.slice(0, 120))}</div>` : '',
                         ].filter(Boolean);
                         return renderEntityCard({
-                          tone: o.packed ? 'ok' : pay.hasRemaining ? 'bad' : 'warn',
-                          classes: o.packed ? 'is-flagged' : '',
+                          tone: o._wfOv?.overdue ? 'bad' : o._wfStage === 'ready_to_pack' || o._wfStage === 'shipped_awaiting_close' ? 'ok' : 'warn',
+                          classes: o._wfOv?.overdue ? 'wf-card-overdue' : '',
                           leadingHtml: `<label class="pk-done-chk"><input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="تیک بسته شد سفارش ${formatCodeFa(o.oc || o.code)}" /><span>بسته شد</span></label>`,
                           codeHtml: `<span class="u-code-pill">#${formatCodeFa(o.oc || o.code)}</span>`,
-                          titleHtml: esc(o.customerName),
-                          statusHtml: `<span class="pill ${o.packed ? 'pill-ok' : o.status === 'packing' ? 'pill-info' : 'pill-warn'}">${o.packed ? 'آماده ارسال ✔' : o.status === 'packing' ? 'در حال بسته‌بندی' : 'در انتظار آماده‌سازی'}</span>`,
+                          titleHtml: isPacker ? esc(o.product) : esc(o.customerName),
+                          statusHtml: `<span class="pill pill-${esc(stageMeta.tone)}">${esc(stageMeta.label)}</span>${o._wfOv?.overdue ? ` <span class="pill pill-bad">⏰ تأخیر</span>` : ''}`,
                           metaItems: [
                             `<span>📍 ${esc(o.detectedCity)}</span>`,
                             `<span>📅 ${displayJalali(o.date)}</span>`,
+                            `<span>مسئول: ${esc(o.seller || 'نامشخص')}</span>`,
+                            `<span>مدت: ${formatDurationHoursFa(o._wfOv?.ageHours || 0)}</span>`,
                             `<span>تعداد: ${faNumber(qty)}</span>`,
                           ],
                           highlightHtml: `<span>👞 ${esc(o.product)} <span class="small muted">(${esc(o.color || '—')} / ${esc(o.size || '—')})</span></span>`,
                           financeHtml:
-                            pay.hasRemaining || pay.status === 'platform_pending'
+                            !isPacker && pay && (pay.hasRemaining || pay.status === 'platform_pending')
                               ? `<div class="toolbar gap-xs">${renderPaymentStatusPillsHtml(pay, { compact: false, showWhenSettled: false })}</div>`
                               : '',
                           stripHtml: stripParts.join(''),
                           actionsHtml: `
-                            <div class="toolbar gap-xs">
-                              <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 جزئیات / ثبت بارکد</button>
+                            <div class="toolbar gap-xs wrap">
+                              <button type="button" class="btn btn-sm btn-primary" data-pk-wf="${esc(o.id)}">📋 پرونده</button>
+                              ${!isPacker ? `<button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 جزئیات / بارکد</button>` : ''}
                               ${canPrintLabel && !addrMasked ? `<button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">🖨️ برچسب QR</button>` : ''}
                             </div>
                           `,
@@ -345,35 +478,34 @@ export function renderPackingView(root, ctx) {
                       <thead>
                         <tr>
                           <th>✓</th>
-                          <th>سفارش و مشتری</th>
-                          <th class="col-hide-sm">محصول و شهر</th>
-                          <th>تسویه</th>
+                          <th>سفارش</th>
+                          <th class="col-hide-sm">محصول و وضعیت</th>
+                          <th>${isPacker ? 'مسئول' : 'تسویه'}</th>
                           <th>عملیات</th>
                         </tr>
                       </thead>
                       <tbody>
                         ${items
                           .map((o) => {
-                            const accSnap = accRepo.getData();
-                            const pay = calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null, {
-                              platformConfigs: accSnap.platformConfigs || null,
-                              settings: accSnap.settings || null,
-                            });
+                            const stageMeta = WORKFLOW_STAGES[o._wfStage] || WORKFLOW_STAGES.awaiting_warehouse;
+                            const pay = isPacker
+                              ? null
+                              : calculateOrderPaymentStatus(o, crmOmMap[o.id] || {}, accFinMap[o.id] || null, payOptsAlert);
                             return `<tr>
                               <td><input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="بسته‌بندی" /></td>
                               <td>
                                 <strong class="u-code-pill">#${formatCodeFa(o.oc || o.code)}</strong>
-                                <strong>${esc(o.customerName)}</strong>
-                                <div class="small muted show-sm-only">${esc(o.product)} · ${esc(o.detectedCity)}</div>
+                                <strong>${esc(isPacker ? o.product : o.customerName)}</strong>
+                                <div class="small muted show-sm-only">${esc(stageMeta.label)} · ${esc(o.detectedCity)}</div>
                               </td>
                               <td class="col-hide-sm">
                                 ${esc(o.product)} (${esc(o.color || '—')} / ${esc(o.size || '—')})
-                                <div class="small muted">${esc(o.detectedCity)} · ${displayJalali(o.date)}</div>
+                                <div class="small muted"><span class="pill pill-${esc(stageMeta.tone)}">${esc(stageMeta.label)}</span> ${o._wfOv?.overdue ? '<span class="pill pill-bad">تأخیر</span>' : ''} · ${esc(o.detectedCity)}</div>
                               </td>
-                              <td>${renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: true })}</td>
+                              <td>${isPacker ? esc(o.seller || 'نامشخص') : renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: true })}</td>
                               <td>
                                 <div class="toolbar gap-xs">
-                                  <button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 بارکد</button>
+                                  <button type="button" class="btn btn-sm btn-primary" data-pk-wf="${esc(o.id)}">📋 پرونده</button>
                                   ${canPrintLabel && !isMaskedField(o.address) ? `<button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">QR</button>` : ''}
                                 </div>
                               </td>
@@ -400,6 +532,17 @@ export function renderPackingView(root, ctx) {
     }
   `;
 
+  if (!skipMetaFetch) refreshWorkflowMetaIfNeeded(root, ctx);
+
+  // بارگذاری عکس‌های اعلان عمومی انبار با توکن Bearer
+  const bcImgs = root.querySelectorAll('img[data-pk-bc-img]');
+  if (bcImgs.length) {
+    import('./packingWorkflowModal.js').then(({ loadAuthImageInto }) => {
+      const urls = [];
+      bcImgs.forEach((img) => loadAuthImageInto(img, img.dataset.pkBcImg, urls));
+    }).catch(() => {});
+  }
+
   root.querySelectorAll('[data-ws-nav]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.wsNav;
@@ -408,12 +551,14 @@ export function renderPackingView(root, ctx) {
   });
   root.querySelectorAll('[data-pk-alert]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      pkFl = btn.dataset.pkAlert || 'todo';
+      pkTab = btn.dataset.pkAlert || 'reply';
       pkLimit = PACKING_PAGE_SIZE;
-      renderPackingView(root, ctx);
+      renderPackingView(root, ctx, { skipMetaFetch: true });
     });
   });
-  bindViewToggleEvents(root, 'packing', () => renderPackingView(root, ctx));
+  bindViewToggleEvents(root, 'packing', () => renderPackingView(root, ctx, { skipMetaFetch: true }));
+
+  root.querySelector('#pk-sla-btn')?.addEventListener('click', () => openSlaModalLazy(ctx, root));
 
   const pkKebabBtn = root.querySelector('#pk-kebab-btn');
   const pkKebabMenu = root.querySelector('#pk-kebab-menu');
@@ -437,10 +582,11 @@ export function renderPackingView(root, ctx) {
             String(o.parcel?.barcode || o.barcode || '') === cleanCode
         );
         if (matched) {
-          showToast(`سفارش #${formatCodeFa(matched.oc || matched.code)} (${matched.customerName}) پیدا شد ✔`, 'ok');
-          ctx.actions.openOrderDetail(matched.id);
+          showToast(`سفارش #${formatCodeFa(matched.oc || matched.code)} پیدا شد ✔`, 'ok');
+          if (isPacker) openOrderWorkflowLazy(ctx, matched.id, root);
+          else ctx.actions.openOrderDetail(matched.id);
         } else {
-          openAssignScannedBarcodeModal(ctx, cleanCode, allUnshipped);
+          openAssignScannedBarcodeModal(ctx, cleanCode, unshippedCandidates);
         }
       },
     });
@@ -456,21 +602,28 @@ export function renderPackingView(root, ctx) {
     btn.addEventListener('click', () => {
       pkBy = btn.dataset.pkby;
       pkLimit = PACKING_PAGE_SIZE;
-      renderPackingView(root, ctx);
+      renderPackingView(root, ctx, { skipMetaFetch: true });
     });
   });
 
-  root.querySelectorAll('[data-pkfl]').forEach((btn) => {
+  root.querySelectorAll('[data-pktab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      pkFl = btn.dataset.pkfl;
+      pkTab = btn.dataset.pktab;
       pkLimit = PACKING_PAGE_SIZE;
-      renderPackingView(root, ctx);
+      renderPackingView(root, ctx, { skipMetaFetch: true });
     });
   });
 
   root.querySelector('#pk-load-more')?.addEventListener('click', () => {
     pkLimit += PACKING_PAGE_SIZE;
-    renderPackingView(root, ctx);
+    renderPackingView(root, ctx, { skipMetaFetch: true });
+  });
+
+  root.querySelector('#pk-date-filter')?.addEventListener('input', (e) => {
+    pkDateFilter = e.target.value;
+    pkLimit = PACKING_PAGE_SIZE;
+    clearTimeout(pkSearchTimer);
+    pkSearchTimer = setTimeout(() => renderPackingView(root, ctx, { skipMetaFetch: true }), 250);
   });
 
   root.querySelector('#pk-search')?.addEventListener('input', (e) => {
@@ -480,7 +633,7 @@ export function renderPackingView(root, ctx) {
     pkSearchTimer = setTimeout(() => {
       pkQuery = val;
       pkLimit = PACKING_PAGE_SIZE;
-      renderPackingView(root, ctx);
+      renderPackingView(root, ctx, { skipMetaFetch: true });
       const next = root.querySelector('#pk-search');
       if (next) {
         next.focus();
@@ -507,6 +660,39 @@ export function renderPackingView(root, ctx) {
         }
       }, isNowPacked ? 'تیک بسته‌بندی سفارش' : 'برداشتن تیک بسته‌بندی سفارش');
       showToast(isNowPacked ? 'سفارش بسته‌بندی‌شده ثبت شد ✔' : 'تیک بسته‌بندی برداشته شد.', 'ok');
+    });
+  });
+
+  root.querySelectorAll('[data-pk-wf]').forEach((btn) => {
+    btn.addEventListener('click', () => openOrderWorkflowLazy(ctx, btn.dataset.pkWf, root));
+  });
+
+  root.querySelectorAll('[data-pk-takeover]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const res = await workflowApi.requestTakeover(btn.dataset.pkTakeover);
+      if (!res.ok) {
+        btn.disabled = false;
+        return showToast(res.data?.error || 'ثبت درخواست ناموفق بود.', 'bad');
+      }
+      showToast('درخواست «من پیگیری می‌کنم» برای تأیید مدیر/حسابدار ارسال شد ✔', 'ok');
+      pkLastFetchAt = 0;
+      refreshWorkflowMetaIfNeeded(root, ctx);
+    });
+  });
+
+  root.querySelectorAll('[data-pk-tr-dec]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const approve = btn.dataset.pkTrDec === '1';
+      const res = await workflowApi.decideTakeover(btn.dataset.pkTrOid, approve);
+      if (!res.ok) {
+        btn.disabled = false;
+        return showToast(res.data?.error || 'ثبت تصمیم ناموفق بود.', 'bad');
+      }
+      showToast(approve ? 'مسئولیت سفارش واگذار شد ✔' : 'درخواست رد شد.', 'ok');
+      pkLastFetchAt = 0;
+      refreshWorkflowMetaIfNeeded(root, ctx);
     });
   });
 

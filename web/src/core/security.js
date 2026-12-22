@@ -1,4 +1,3 @@
-// Security Core: XSS escaping, URL/image validation, CSV neutralization, safe JSON, SHA-256, RBAC, RAM session.
 const HTML_ESCAPE_MAP = Object.freeze({
   '&': '&amp;',
   '<': '&lt;',
@@ -9,12 +8,10 @@ const HTML_ESCAPE_MAP = Object.freeze({
   '/': '&#x2F;',
 });
 
-// ایمن‌سازی متن پیش از درج در قالب HTML
 export function esc(value) {
   return String(value ?? '').replace(/[&<>"'`/]/g, (ch) => HTML_ESCAPE_MAP[ch]);
 }
 
-// اعتبارسنجی آدرس اینترنتی در href/src
 export function safeUrl(url) {
   const raw = String(url ?? '').replace(/[\u0000-\u001F\u007F]/g, '').trim();
   if (!raw) return '#';
@@ -34,7 +31,6 @@ export function safeUrl(url) {
   return '#';
 }
 
-// اعتبارسنجی امن تصویر Base64 (بدون SVG)
 export function safeImageDataUrl(url, maxLen = 2_400_000) {
   if (typeof url !== 'string') return '';
   const trimmed = url.trim();
@@ -45,7 +41,6 @@ export function safeImageDataUrl(url, maxLen = 2_400_000) {
   return '';
 }
 
-// محافظت سلول‌های CSV در برابر Formula Injection
 export function sanitizeCsvCell(value) {
   let str = String(value ?? '')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
@@ -57,7 +52,6 @@ export function sanitizeCsvCell(value) {
   return `"${str.replace(/"/g, '""')}"`;
 }
 
-// تجزیه امن JSON بدون Prototype Pollution
 export function safeJsonParse(raw, fallback) {
   if (typeof raw !== 'string' || !raw.length) return fallback;
   try {
@@ -80,7 +74,6 @@ export function safeJsonParse(raw, fallback) {
   }
 }
 
-// پاک‌سازی و کوتاه‌سازی ورودی متنی کاربر
 const CLEAN_TEXT_DIRTY_RE = /[\u0000-\u001F\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]| {2}/;
 
 export function cleanText(value, maxLen = 200) {
@@ -97,7 +90,6 @@ export function cleanText(value, maxLen = 200) {
     .slice(0, maxLen);
 }
 
-// هش SHA-256 برای بررسی تغییرات داده
 export async function sha256Hex(text) {
   if (globalThis.crypto?.subtle) {
     const data = new TextEncoder().encode(String(text));
@@ -106,7 +98,6 @@ export async function sha256Hex(text) {
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
   }
-  // Fallback FNV-1a only for non-secure HTTP localhost previews without WebCrypto
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
     h ^= text.charCodeAt(i);
@@ -115,7 +106,6 @@ export async function sha256Hex(text) {
   return h.toString(16).padStart(8, '0');
 }
 
-// تولید شناسه یکتای ایمن
 export function uid(prefix = 'id') {
   if (globalThis.crypto?.randomUUID) {
     return `${prefix}_${crypto.randomUUID().slice(0, 12)}`;
@@ -269,7 +259,7 @@ export const ROLE_PRESETS = Object.freeze({
     sections: ['o', 'p', 'w', 'v2', 'w1'],
     permissions: [
       'today.view',
-      'orders.view', 'o.filter', 'o.unship', 'o.print',
+      'orders.view', 'o.filter', 'o.unship',
       'packing.view', 'packing.update', 'w.pack',
       'parcels.view', 'parcels.import',
       'p.smart', 'p.pdfed', 'p.barcode', 'p.pickpdf', 'p.pickx', 'p.confirm', 'p.addapp', 'p.paste',

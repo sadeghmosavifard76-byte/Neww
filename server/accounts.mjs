@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 
 const scryptAsync = promisify(crypto.scrypt);
 
-export const ASSIGNABLE_ROLES = Object.freeze(['accountant', 'staff', 'viewer']);
+export const ASSIGNABLE_ROLES = Object.freeze(['accountant', 'staff', 'packer', 'viewer']);
 export const USER_STATUSES = Object.freeze(['invited', 'active', 'disabled', 'blocked', 'deleted']);
 
 const SCRYPT = Object.freeze({ N: 16384, r: 8, p: 1, keylen: 64 });

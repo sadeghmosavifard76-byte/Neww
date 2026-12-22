@@ -251,6 +251,7 @@ const ctx = {
       runLazyAction(loadGlobalSearchMod, (m) => m.openGlobalSearchSheet(ctx)),
     rerenderCurrentView: () => renderCurrentView(),
     refreshHeaderBadges: () => updateHeaderAndBadges(),
+    syncAiSupervisorBadge: (b) => paintAiSupBadge(b),
     refreshConnectionBadge,
     applyShellPreferences,
   },
@@ -512,6 +513,7 @@ function updateHeaderAndBadges() {
   setHidden('btn-support-hub', !hasPermission(role, 'chat.use'));
   setHidden('btn-link-orders', !(hasPermission(role, 'o.review') || hasPermission(role, 'orders.create')));
   setHidden('btn-phone-lookup', !hasPermission(role, 'customers.view'));
+  setHidden('btn-ai-supervisor', !isAiSupOwner());
 
   syncNavFromMap(role, queueCount);
 
@@ -531,6 +533,25 @@ function updateHeaderAndBadges() {
   if (todayMod?.syncTodayReminderBadgeAndNotify && moduleCache.has('core:accountingEngine')) {
     todayMod.syncTodayReminderBadgeAndNotify(ctx, { notifyOnce: false });
   }
+}
+
+function isAiSupOwner() {
+  const u = sessionStore.isAuthenticated() ? sessionStore.getUser() : null;
+  return Boolean(store.getState().settings.backendMode === 'rest' && u?.role === 'admin' && !u?.sid);
+}
+function paintAiSupBadge({ unread = 0, bad = 0 } = {}) {
+  const n = Math.max(0, Number(unread) || 0);
+  for (const id of ['ai-sup-badge', 'ai-sup-entry-badge']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.textContent = faNumber(n);
+    el.hidden = !n;
+    el.classList.toggle('is-bad', Number(bad) > 0 && n > 0);
+  }
+}
+function pollAiSupBadge() {
+  if (!isAiSupOwner() || document.visibilityState !== 'visible') return;
+  import('./modules/aiSupervisorPanel.js').then((m) => m.fetchSupervisorBadge(store)).then((r) => { if (r?.ok) paintAiSupBadge(r); }).catch(() => {});
 }
 
 async function refreshConnectionBadge(opts = {}) {
@@ -844,6 +865,9 @@ function bindGlobalEvents() {
     if (!(hasPermission(r, 'o.review') || hasPermission(r, 'orders.create'))) return;
     ctx.actions.openLinkOrdersModal();
   });
+  document.getElementById('btn-ai-supervisor')?.addEventListener('click', () => {
+    if (isAiSupOwner()) ctx.actions.openToolsSection('ai-supervisor');
+  });
   document.getElementById('conn-status-btn')?.addEventListener('click', () => {
     ctx.actions.openConnStatus();
   });
@@ -851,7 +875,7 @@ function bindGlobalEvents() {
   window.addEventListener('offline', () => refreshConnectionBadge());
   window.addEventListener('emperor:synced', () => refreshConnectionBadge({ cached: true }));
   window.setInterval(() => {
-    if (document.visibilityState === 'visible') refreshConnectionBadge();
+    if (document.visibilityState === 'visible') { refreshConnectionBadge(); pollAiSupBadge(); }
   }, 60000);
 
   const userMenuBtn = document.getElementById('btn-user-menu');
@@ -1120,6 +1144,8 @@ async function bootstrap() {
     import('./ui/soundFx.js')
       .then((m) => m.installGlobalUiSounds())
       .catch(() => {});
+    import('./services/uiTelemetry.js').then((m) => m.initUiTelemetry(store)).catch(() => {});
+    pollAiSupBadge();
     ROUTES.today.load()
       .then((m) => m.syncTodayReminderBadgeAndNotify?.(ctx, { notifyOnce: true }))
       .catch(() => {});

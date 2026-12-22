@@ -456,7 +456,7 @@ test('Stage A3: full product edit, unique code validation, and safe migration', 
 test('Server RBAC: public catalog projection strips cost/profit/supplier, order sanitizer strips costOverride, route roles enforced', () => {
   const routes = getAllowedRouteRoles();
   assert.deepEqual(routes['GET:/api/v1/products'], ['admin', 'accountant']);
-  assert.deepEqual(routes['GET:/api/v1/products/public'], ['admin', 'accountant', 'staff', 'viewer']);
+  assert.deepEqual(routes['GET:/api/v1/products/public'], ['admin', 'accountant', 'staff', 'packer', 'viewer']);
 
   const pub = filterPublicProductCatalog([
     {

@@ -60,6 +60,22 @@ import {
   normalizePersonName,
   operatorMatches,
 } from './permissions.mjs';
+import {
+  WORKFLOW_STAGES,
+  DEFAULT_SLA_CONFIG,
+  sanitizeSlaConfig,
+  deriveWorkflowStage,
+  ensureOrderWorkflow,
+  computeOverdueInfo,
+  resolveEffectiveWorkflowRole,
+  isPackerUser,
+  isOrderVisibleToUser,
+  isOrderOwnedByUser,
+  hasExplicitOrderOwner,
+  stripOrderForPacker,
+  applyWorkflowTransition,
+} from './workflowEngine.mjs';
+import { createWorkflowAttachmentStore } from './workflowAttachments.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -328,6 +344,7 @@ const supervisor = createSupervisor({
   computeStaffReport: computeStaffManagementReport,
 });
 const chatAttachments = createChatAttachmentStore({ dataDir: DATA_DIR });
+const workflowAttachments = createWorkflowAttachmentStore({ dataDir: DATA_DIR });
 const productPhotos = createProductPhotoStore({ dataDir: DATA_DIR });
 const chatTypingMap = new Map(); // key: scopeId -> Map<userName, expiresAt>
 
@@ -749,8 +766,9 @@ function mergeRowsByIdDelta(prevList, nextList) {
 }
 
 function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, { delta = false } = {}) {
-  // حسابدار و مشاهده‌گر حق ایجاد یا ویرایش سفارش و ارسال ندارند؛ بخش عمومی سرور دست‌نخورده می‌ماند
-  if (user.role !== 'admin' && !canRole(user, 'orders', 'edit')) {
+  const wfRole = resolveEffectiveWorkflowRole(user);
+  // حسابدار، مسئول بسته‌بندی و مشاهده‌گر حق بازنویسی سفارش‌ها از مسیر sync را ندارند (تغییرات گردش‌کار فقط از /api/v1/workflow/*)
+  if (user.role !== 'admin' && (wfRole === 'packer' || !canRole(user, 'orders', 'edit'))) {
     return prevPublic;
   }
 
@@ -761,9 +779,36 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
     const prevById = new Map(prevPublic.orders.filter((o) => o && o.id).map((o) => [o.id, o]));
     const nextById = new Map(incomingPublic.orders.filter((o) => o && o.id).map((o) => [o.id, { ...o }]));
     const hideFin = !canRole(user, 'accounting', 'edit');
+    const isSeller = wfRole === 'seller';
 
     for (const [id, nextOrd] of nextById.entries()) {
       const prevOrd = prevById.get(id);
+      // فروشنده نمی‌تواند سفارشِ فروشنده دیگر یا سفارشِ غیرقابل‌مشاهده را از sync دستکاری کند
+      if (isSeller && prevOrd && !isOrderVisibleToUser(prevOrd, user)) {
+        nextById.set(id, { ...prevOrd });
+        continue;
+      }
+      if (user.role !== 'admin' && nextOrd && typeof nextOrd === 'object') {
+        // تاریخچه و وضعیت گردش‌کار فقط از مسیر سرور /api/v1/workflow/* تغییر می‌کند
+        if (prevOrd && 'workflow' in prevOrd) {
+          nextOrd.workflow = prevOrd.workflow;
+        } else if (!prevOrd && isSeller) {
+          const nowTs = Date.now();
+          nextOrd.sellerUserId = String(user.uid || user.id || '');
+          if (!nextOrd.seller || String(nextOrd.seller).trim() === 'نامشخص') {
+            nextOrd.seller = String(user.name || user.email || '').slice(0, 80);
+          }
+          nextOrd.workflow = ensureOrderWorkflow({ ...nextOrd, workflow: undefined }, nowTs);
+        } else {
+          delete nextOrd.workflow;
+        }
+        // فروشنده نمی‌تواند مالکیت سفارش را تغییر دهد
+        if (isSeller && prevOrd) {
+          if ('seller' in prevOrd) nextOrd.seller = prevOrd.seller;
+          if ('sellerUserId' in prevOrd) nextOrd.sellerUserId = prevOrd.sellerUserId;
+          if ('sellerUserIds' in prevOrd) nextOrd.sellerUserIds = prevOrd.sellerUserIds;
+        }
+      }
       if (hideFin && nextOrd && typeof nextOrd === 'object') {
         delete nextOrd.accounting;
         delete nextOrd.buyCost;
@@ -777,8 +822,8 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
     for (const [id, prevOrd] of prevById.entries()) {
       const nextOrd = nextById.get(id);
       if (!nextOrd) {
-        if (delta) {
-          // در ارسال دلتا، رکوردهای نیامده بدون تغییر باقی می‌مانند (بایگانی نمی‌شوند)
+        if (delta || (isSeller && !isOrderVisibleToUser(prevOrd, user))) {
+          // در ارسال دلتا یا وقتی فروشنده سفارش دیگری را ندیده است، رکورد بدون تغییر باقی می‌ماند
           nextById.set(id, { ...prevOrd });
         } else {
           // در ارسال کامل، هیچ سفارشی دائماً پاک نمی‌شود؛ در صورت نبودن در payload، بایگانی حفظ می‌شود
@@ -816,7 +861,7 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
     }
   }
   if (user.role !== 'admin') {
-    for (const restricted of ['users', 'roles', 'settings']) {
+    for (const restricted of ['users', 'roles', 'settings', 'workflowSettings']) {
       if (restricted in prevPublic) merged[restricted] = prevPublic[restricted];
       else delete merged[restricted];
     }
@@ -837,8 +882,8 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
     return prevPrivate;
   }
 
-  // کارمند فقط مجاز به ارسال پیام در چت تیمی/پشتیبانی است و سایر بخش‌های خصوصی سرور دست‌نخورده می‌مانند
-  if (roleName === 'staff') {
+  // کارمند و مسئول بسته‌بندی فقط مجاز به ارسال پیام در چت تیمی/پشتیبانی هستند و سایر بخش‌های خصوصی سرور دست‌نخورده می‌مانند
+  if (roleName === 'staff' || roleName === 'packer') {
     const cleanChat = stripDangerousKeys(isPlainObject(rawIncoming) ? rawIncoming : {});
     const mergedStaffPriv = { ...prevPrivate };
     if (canRole(user, 'teamChat', 'create')) {
@@ -1840,6 +1885,35 @@ function livePublishChat(msg) {
   liveFlushWaiters();
 }
 
+/** رویداد گردش‌کار سفارش (فیلتر نقش، مالکیت و حذف اطلاعات محرمانه در زمان تحویل انجام می‌شود) */
+function livePublishWorkflow(wfEvent) {
+  liveSeq += 1;
+  liveEvents.push({
+    seq: liveSeq,
+    at: Date.now(),
+    type: 'workflow',
+    workflow: {
+      id: String(wfEvent.id || `wfl_${Date.now()}`),
+      kind: String(wfEvent.kind || 'transition').slice(0, 40),
+      orderId: String(wfEvent.orderId || '').slice(0, 80),
+      oc: String(wfEvent.oc || '').slice(0, 40),
+      stage: String(wfEvent.stage || '').slice(0, 40),
+      stageLabel: String(wfEvent.stageLabel || '').slice(0, 60),
+      seller: String(wfEvent.seller || '').slice(0, 80),
+      sellerUserId: String(wfEvent.sellerUserId || '').slice(0, 80),
+      broadcast: Boolean(wfEvent.broadcast),
+      product: String(wfEvent.product || '').slice(0, 120),
+      reason: String(wfEvent.reason || '').slice(0, 120),
+      actor: String(wfEvent.actor || '').slice(0, 80),
+      actorId: String(wfEvent.actorId || '').slice(0, 80),
+      roles: Array.isArray(wfEvent.roles) ? wfEvent.roles : null,
+      preview: String(wfEvent.preview || '').slice(0, 120),
+    },
+  });
+  while (liveEvents.length > LIVE_MAX_EVENTS) liveEvents.shift();
+  liveFlushWaiters();
+}
+
 // ثبت تماس‌های پاسخ‌داده‌شده برای اخطار «گزارش ثبت‌نشده» (۴۸ ساعت، روی دیسک)
 const LIVE_CALL_LOG_TTL_MS = 48 * 60 * 60 * 1000;
 function liveCallLogRead() {
@@ -2028,11 +2102,13 @@ async function handleLiveApi(req, res, pathname) {
     return true;
   }
   // تماس زنده شماره و سوابق مشتری را برمی‌گرداند؛ فقط کسی که واقعاً دسترسی مشتریان/تماس‌ها دارد
-  if (
+  // استثنا: GET /api/v1/live/events برای دریافت هشدارهای چت و گردش‌کار برای حسابدار/انباردار هم باز است (بدون تماس‌ها)
+  const canSeeCalls = !(
     user.role !== 'admin' &&
     !canRole(user, 'calls', 'view') &&
     !canRole(user, 'customers', 'view')
-  ) {
+  );
+  if (!canSeeCalls && !(pathname === '/api/v1/live/events' && req.method === 'GET')) {
     auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
     sendJson(req, res, 403, { error: 'دسترسی تماس زنده برای حساب شما فعال نیست.' });
     return true;
@@ -2043,23 +2119,52 @@ async function handleLiveApi(req, res, pathname) {
     const after = Math.max(0, Number(url.searchParams.get('after') || 0) || 0);
     const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait') || 0) || 0));
     livePrune();
-    const scopeCalls = (rows) => filterLiveCallsStrict(rows, user);
-    const active = scopeCalls(Array.from(liveCalls.values()).filter((c) => c.state === 'ringing' || c.state === 'answered')).map(livePublicCall);
+    const scopeCalls = (rows) => (canSeeCalls ? filterLiveCallsStrict(rows, user) : []);
+    const active = canSeeCalls
+      ? scopeCalls(Array.from(liveCalls.values()).filter((c) => c.state === 'ringing' || c.state === 'answered')).map(livePublicCall)
+      : [];
     const meName = String(user.name || '').trim();
+    const meRole = resolveEffectiveWorkflowRole(user);
     // پیش‌نمایش چت فقط برای کسی که دسترسی چت تیمی دارد
     const canSeeChat = user.role === 'admin' || canRole(user, 'teamChat', 'view');
     const canSupChat = canSuperviseChats(user);
     const scopeEvents = (list) =>
       list
         .map((e) => {
-          if (e.type !== 'chat') return e;
+          if (e.type === 'workflow') {
+            const wf = e.workflow || {};
+            if (wf.roles && !wf.roles.includes(meRole) && meRole !== 'admin') return null;
+            if (wf.actorId && user.uid && wf.actorId === user.uid) return null;
+            const isOwner = isOrderOwnedByUser({ seller: wf.seller, sellerUserId: wf.sellerUserId }, user);
+            if (meRole === 'seller' && !isOwner && !wf.broadcast) return null;
+            if (wf.broadcast && meRole === 'seller' && !isOwner) {
+              // فقط اطلاعات محصول بدون نام/کد مشتری/مبلغ
+              return {
+                seq: e.seq,
+                at: e.at,
+                type: 'workflow',
+                workflow: {
+                  id: wf.id,
+                  kind: 'broadcast',
+                  orderId: wf.orderId,
+                  product: wf.product,
+                  reason: wf.reason,
+                  responsibleSeller: wf.seller || 'نامشخص',
+                  stage: wf.stage,
+                  stageLabel: wf.stageLabel,
+                },
+              };
+            }
+            return e;
+          }
+          if (e.type !== 'chat') return canSeeCalls ? e : null;
           if (!canSeeChat) return null;
           const ch = e.chat || {};
           if (ch.from && operatorMatches(ch.from, meName)) return null;
           if (ch.dmTo && !operatorMatches(ch.dmTo, meName) && !canSupChat) return null;
           return { ...e, chat: { id: ch.id, from: ch.from, channelId: ch.channelId, preview: ch.preview, toMe: Boolean(ch.dmTo && operatorMatches(ch.dmTo, meName)) } };
         })
-        .filter((e) => e && (e.type === 'chat' || scopeCalls([e.call || {}]).length > 0));
+        .filter((e) => e && (e.type === 'chat' || e.type === 'workflow' || scopeCalls([e.call || {}]).length > 0));
     const reply = (items) => sendJson(req, res, 200, { seq: liveSeq, items: scopeEvents(items), active });
     // اگر کلاینت شماره‌ی خیلی بزرگ‌تری دارد (ری‌استارت سرور)، همگام شو
     if (after > liveSeq) return reply([]), true;
@@ -2897,6 +3002,475 @@ async function handleApi(req, res, pathname) {
     return sendJson(req, res, 404, { error: 'مسیر چت یافت نشد.' });
   }
 
+  // ---- گردش‌کار مشترک سفارش‌ها («بسته‌بندی و ارسال» هوشمند) ----
+  if (pathname.startsWith('/api/v1/workflow/')) {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
+    const wfRole = resolveEffectiveWorkflowRole(user);
+    if (wfRole === 'guest' || wfRole === 'viewer') {
+      return sendJson(req, res, 403, { error: 'نقش شما اجازه دسترسی به گردش‌کار سفارش را ندارد.' });
+    }
+
+    const readSla = (db) => sanitizeSlaConfig(db?.publicPart?.workflowSettings?.sla || DEFAULT_SLA_CONFIG);
+    const getOrders = (db) => (Array.isArray(db?.publicPart?.orders) ? db.publicPart.orders : []);
+    const sanitizeOrderOut = (ord) => {
+      if (wfRole === 'packer') {
+        const s = stripOrderForPacker(ord);
+        return {
+          ...s,
+          phone: '***',
+          displayPhone: '***',
+          address: '***',
+          postalCode: '***',
+          postal_code: '***',
+        };
+      }
+      return ord;
+    };
+
+    // ۱) تنظیمات زمان مجاز (SLA)
+    if (pathname === '/api/v1/workflow/settings' && req.method === 'GET') {
+      const db = readDb();
+      return sendJson(req, res, 200, { ok: true, sla: readSla(db), defaults: DEFAULT_SLA_CONFIG });
+    }
+    if (pathname === '/api/v1/workflow/settings' && req.method === 'PUT') {
+      if (wfRole !== 'admin' && wfRole !== 'accountant') {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'فقط مدیر یا حسابدار می‌تواند زمان مجاز مراحل را ویرایش کند.' });
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      const nextSla = sanitizeSlaConfig(body?.sla || body);
+      const prev = readDb();
+      const next = {
+        ...prev,
+        publicPart: {
+          ...(prev.publicPart || {}),
+          workflowSettings: {
+            ...(prev.publicPart?.workflowSettings || {}),
+            sla: nextSla,
+            updatedAt: Date.now(),
+            updatedBy: user.email,
+          },
+        },
+        rev: (prev.rev || 1) + 1,
+        updatedAt: Date.now(),
+        updatedBy: user.email,
+      };
+      writeDbAtomic(next);
+      auditLog.append({ event: 'workflow_sla_update', actor: user.email, role: user.role, ip: clientIp(req), detail: nextSla });
+      return sendJson(req, res, 200, { ok: true, sla: nextSla, rev: next.rev });
+    }
+
+    // ۲) اعلان‌های عمومی انبار (فقط اطلاعات محصول — بدون نام/شماره/آدرس/مبلغ مشتری)
+    if (pathname === '/api/v1/workflow/broadcasts' && req.method === 'GET') {
+      const db = readDb();
+      const orders = getOrders(db);
+      const broadcasts = [];
+      for (const o of orders) {
+        if (!o || o.archived) continue;
+        const bc = o.workflow?.broadcast;
+        if (!bc || !bc.active) continue;
+        const isOwner = isOrderOwnedByUser(o, user);
+        const tr = o.workflow?.takeoverRequest;
+        broadcasts.push({
+          id: bc.id,
+          orderId: o.id,
+          oc: bc.oc || o.oc || o.code || '',
+          product: bc.product || o.product || '',
+          color: bc.color || o.color || '',
+          size: bc.size || o.size || '',
+          qty: bc.qty || 1,
+          reason: bc.reason || '',
+          note: bc.note || '',
+          followUpDate: bc.followUpDate || '',
+          responsibleSeller: bc.responsibleSeller || o.seller || 'نامشخص',
+          photos: Array.isArray(bc.photos) ? bc.photos : [],
+          stage: o.workflow.stage,
+          stageLabel: WORKFLOW_STAGES[o.workflow.stage]?.label || o.workflow.stage,
+          at: bc.at || 0,
+          isMine: isOwner,
+          pendingTakeover: tr && tr.status === 'pending' ? {
+            requestedBy: tr.requestedBy,
+            requestedById: tr.requestedById,
+            requestedAt: tr.requestedAt,
+            isMineRequest: Boolean(user.uid && tr.requestedById === user.uid),
+          } : null,
+        });
+      }
+      broadcasts.sort((a, b) => (b.at || 0) - (a.at || 0));
+      return sendJson(req, res, 200, { ok: true, broadcasts });
+    }
+
+    // ۳) نمای کلی، شمارنده‌ها و هشدارهای تأخیر (فیلتر بر اساس نقش و مالکیت)
+    if ((pathname === '/api/v1/workflow/overview' || pathname === '/api/v1/workflow/alerts') && req.method === 'GET') {
+      const db = readDb();
+      const sla = readSla(db);
+      const now = Date.now();
+      const orders = getOrders(db);
+      const counts = { review: 0, pack: 0, reply: 0, shipped: 0, closed: 0, overdue: 0, takeovers: 0, broadcasts: 0 };
+      const overdue = [];
+      const takeovers = [];
+      for (const o of orders) {
+        if (!o || o.archived) continue;
+        const wf = ensureOrderWorkflow(o, now);
+        if (wf.broadcast?.active) counts.broadcasts += 1;
+        if ((wfRole === 'admin' || wfRole === 'accountant') && wf.takeoverRequest?.status === 'pending') {
+          counts.takeovers += 1;
+          takeovers.push({
+            orderId: o.id,
+            oc: o.oc || o.code || '',
+            product: o.product || '',
+            currentSeller: o.seller || 'نامشخص',
+            requestedBy: wf.takeoverRequest.requestedBy,
+            requestedById: wf.takeoverRequest.requestedById,
+            requestedAt: wf.takeoverRequest.requestedAt,
+            note: wf.takeoverRequest.note || '',
+          });
+        }
+        if (!isOrderVisibleToUser(o, user)) continue;
+        const st = wf.stage;
+        if (st === 'closed') counts.closed += 1;
+        else {
+          const tab = WORKFLOW_STAGES[st]?.tab || 'review';
+          if (tab in counts) counts[tab] += 1;
+        }
+        const ov = computeOverdueInfo(o, sla, now);
+        if (ov.overdue) {
+          counts.overdue += 1;
+          overdue.push({
+            orderId: o.id,
+            oc: o.oc || o.code || '',
+            product: o.product || '',
+            seller: o.seller || 'نامشخص',
+            stage: st,
+            stageLabel: WORKFLOW_STAGES[st]?.label || st,
+            ageHours: ov.ageHours,
+            limitHours: ov.limitHours,
+            dueDate: ov.dueDate || '',
+          });
+        }
+      }
+      overdue.sort((a, b) => (b.ageHours || 0) - (a.ageHours || 0));
+      return sendJson(req, res, 200, { ok: true, counts, overdue: overdue.slice(0, 100), takeovers, sla });
+    }
+
+    // ۴) آپلود امن پیوست گردش‌کار
+    if (pathname === '/api/v1/workflow/attachments' && req.method === 'POST') {
+      const body = await readJsonBody(req, 12 * 1024 * 1024);
+      const orderId = String(body?.orderId || '').trim();
+      const db = readDb();
+      const order = getOrders(db).find((o) => o && String(o.id) === orderId);
+      if (!order) return sendJson(req, res, 404, { error: 'سفارش یافت نشد.' });
+      const saved = workflowAttachments.saveAttachment({
+        dataBase64: body?.dataBase64,
+        fileName: body?.fileName,
+        kind: body?.kind,
+        order,
+        user,
+      });
+      if (!saved.ok) {
+        if (saved.status === 403) {
+          auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: `wf_att_upload:${orderId}:${body?.kind}`, ip: clientIp(req) });
+        }
+        return sendJson(req, res, saved.status || 400, { error: saved.error });
+      }
+      auditLog.append({
+        event: 'workflow_attachment_upload',
+        actor: user.email,
+        role: user.role,
+        target: saved.attachment.id,
+        ip: clientIp(req),
+        detail: { orderId, kind: saved.attachment.kind, size: saved.attachment.size },
+      });
+      return sendJson(req, res, 201, { ok: true, attachment: saved.attachment });
+    }
+
+    // ۵) دانلود امن پیوست گردش‌کار
+    const wfAttMatch = pathname.match(/^\/api\/v1\/workflow\/attachments\/([A-Za-z0-9_-]+)$/);
+    if (wfAttMatch && req.method === 'GET') {
+      const attId = wfAttMatch[1];
+      const db = readDb();
+      const orders = getOrders(db);
+      const found = workflowAttachments.getAttachmentForUser(
+        attId,
+        user,
+        (oid) => orders.find((o) => o && String(o.id) === String(oid)) || null
+      );
+      if (!found.ok) {
+        if (found.status === 403) {
+          auditLog.append({ event: 'wf_attachment_forbidden', actor: user.email, role: user.role, target: attId, ip: clientIp(req) });
+        }
+        return sendJson(req, res, found.status || 404, { error: found.error });
+      }
+      const { record, filePath } = found;
+      const disp = record.mime.startsWith('image/') ? 'inline' : 'attachment';
+      const safeEncodedName = encodeURIComponent(record.fileName || 'file');
+      res.writeHead(200, {
+        'Content-Type': record.mime,
+        'Content-Length': record.size,
+        'Content-Disposition': `${disp}; filename*=UTF-8''${safeEncodedName}`,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'",
+        'Cache-Control': 'private, no-store',
+      });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
+
+    // ۶) دریافت پرونده گردش‌کار یک سفارش
+    const wfOrdGetMatch = pathname.match(/^\/api\/v1\/workflow\/orders\/([^/]+)$/);
+    if (wfOrdGetMatch && req.method === 'GET') {
+      const orderId = decodeURIComponent(wfOrdGetMatch[1]);
+      const db = readDb();
+      const ord = getOrders(db).find((o) => o && String(o.id) === orderId);
+      if (!ord) return sendJson(req, res, 404, { error: 'سفارش یافت نشد.' });
+      if (!isOrderVisibleToUser(ord, user)) {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: `wf_order:${orderId}`, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'اجازه مشاهده این پرونده را ندارید.' });
+      }
+      const sla = readSla(db);
+      const wf = ensureOrderWorkflow(ord);
+      const safeOrder = sanitizeOrderOut({ ...ord, workflow: wf });
+      return sendJson(req, res, 200, {
+        ok: true,
+        order: safeOrder,
+        workflow: safeOrder.workflow,
+        overdue: computeOverdueInfo({ ...ord, workflow: wf }, sla),
+      });
+    }
+
+    // ۷) انتقال وضعیت با قفل نسخه خوش‌بینانه wfVersion و تاریخچه تغییرناپذیر
+    const wfTransMatch = pathname.match(/^\/api\/v1\/workflow\/orders\/([^/]+)\/transition$/);
+    if (wfTransMatch && req.method === 'POST') {
+      const orderId = decodeURIComponent(wfTransMatch[1]);
+      const body = await readJsonBody(req, 256 * 1024);
+      const prev = readDb();
+      const orders = [...getOrders(prev)];
+      const idx = orders.findIndex((o) => o && String(o.id) === orderId);
+      if (idx < 0) return sendJson(req, res, 404, { error: 'سفارش یافت نشد.' });
+
+      const verifiedAtts = workflowAttachments.resolveMetaByIds(body?.attachmentIds, orderId);
+      const resTr = applyWorkflowTransition(orders[idx], body || {}, user, { verifiedAttachments: verifiedAtts });
+      if (!resTr.ok) {
+        if (resTr.status === 403) {
+          auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: `wf_transition:${orderId}:${body?.action}`, ip: clientIp(req) });
+        }
+        return sendJson(req, res, resTr.status || 400, {
+          error: resTr.error,
+          ...(resTr.code ? { code: resTr.code } : {}),
+          ...(resTr.serverWfVersion ? { serverWfVersion: resTr.serverWfVersion } : {}),
+        });
+      }
+
+      orders[idx] = resTr.order;
+      const next = {
+        ...prev,
+        publicPart: {
+          ...(prev.publicPart || {}),
+          orders,
+        },
+        rev: (prev.rev || 1) + 1,
+        updatedAt: Date.now(),
+        updatedBy: user.email,
+      };
+      writeDbAtomic(next);
+      auditLog.append({
+        event: 'workflow_transition',
+        actor: user.email,
+        role: user.role,
+        target: orderId,
+        ip: clientIp(req),
+        detail: {
+          action: body?.action,
+          fromStage: resTr.fromStage,
+          toStage: resTr.toStage,
+          wfVersion: resTr.order.workflow.wfVersion,
+        },
+      });
+      try {
+        livePublishWorkflow({
+          id: resTr.event.id,
+          kind: resTr.broadcastCreated ? 'broadcast' : 'transition',
+          orderId,
+          oc: resTr.order.oc || resTr.order.code || '',
+          stage: resTr.toStage,
+          stageLabel: WORKFLOW_STAGES[resTr.toStage]?.label || resTr.toStage,
+          seller: resTr.order.seller || 'نامشخص',
+          sellerUserId: resTr.order.sellerUserId || '',
+          broadcast: resTr.broadcastCreated,
+          product: resTr.order.product || '',
+          reason: resTr.event.reason || '',
+          actor: user.name || user.email,
+          actorId: user.uid || '',
+          preview: resTr.event.note || resTr.event.reason || '',
+        });
+      } catch { /* خطای رویداد زنده نباید ثبت اصلی را متوقف کند */ }
+      const safeOrder = sanitizeOrderOut(resTr.order);
+      return sendJson(req, res, 200, {
+        ok: true,
+        rev: next.rev,
+        order: safeOrder,
+        workflow: safeOrder.workflow,
+        event: resTr.event,
+      });
+    }
+
+    // ۸) درخواست «من پیگیری می‌کنم» توسط فروشنده
+    const wfTakeReqMatch = pathname.match(/^\/api\/v1\/workflow\/orders\/([^/]+)\/takeover-request$/);
+    if (wfTakeReqMatch && req.method === 'POST') {
+      if (wfRole !== 'seller' && wfRole !== 'admin' && wfRole !== 'accountant') {
+        return sendJson(req, res, 403, { error: 'فقط فروشنده می‌تواند درخواست پیگیری ثبت کند.' });
+      }
+      const orderId = decodeURIComponent(wfTakeReqMatch[1]);
+      const body = await readJsonBody(req, 16 * 1024);
+      const prev = readDb();
+      const orders = [...getOrders(prev)];
+      const idx = orders.findIndex((o) => o && String(o.id) === orderId);
+      if (idx < 0) return sendJson(req, res, 404, { error: 'سفارش یافت نشد.' });
+      const ord = orders[idx];
+      const wf = ensureOrderWorkflow(ord);
+      if (!wf.broadcast?.active) {
+        return sendJson(req, res, 400, { error: 'اعلان فعالی از انبار برای این سفارش ثبت نشده است.' });
+      }
+      if (isOrderOwnedByUser(ord, user)) {
+        return sendJson(req, res, 400, { error: 'این سفارش هم‌اکنون متعلق به شماست.' });
+      }
+      const now = Date.now();
+      const reqObj = {
+        status: 'pending',
+        requestedBy: String(user.name || user.email || '').slice(0, 80),
+        requestedById: String(user.uid || user.id || '').slice(0, 80),
+        requestedByEmail: String(user.email || '').slice(0, 120),
+        note: String(body?.note || '').trim().slice(0, 300),
+        requestedAt: now,
+      };
+      const ev = {
+        id: `wfe_${crypto.randomBytes(8).toString('hex')}`,
+        at: now,
+        actor: reqObj.requestedBy,
+        actorId: reqObj.requestedById,
+        actorRole: wfRole,
+        action: 'takeover_request',
+        fromStage: wf.stage,
+        toStage: wf.stage,
+        reason: 'درخواست پیگیری توسط فروشنده دیگر',
+        note: reqObj.note,
+        attachments: [],
+      };
+      orders[idx] = {
+        ...ord,
+        updatedAt: now,
+        workflow: {
+          ...wf,
+          wfVersion: wf.wfVersion + 1,
+          takeoverRequest: reqObj,
+          events: [...wf.events, ev],
+        },
+      };
+      const next = {
+        ...prev,
+        publicPart: { ...(prev.publicPart || {}), orders },
+        rev: (prev.rev || 1) + 1,
+        updatedAt: now,
+        updatedBy: user.email,
+      };
+      writeDbAtomic(next);
+      auditLog.append({ event: 'workflow_takeover_request', actor: user.email, role: user.role, target: orderId, ip: clientIp(req) });
+      try {
+        livePublishWorkflow({
+          id: ev.id,
+          kind: 'takeover_request',
+          orderId,
+          oc: ord.oc || ord.code || '',
+          stage: wf.stage,
+          stageLabel: WORKFLOW_STAGES[wf.stage]?.label || wf.stage,
+          product: ord.product || '',
+          actor: reqObj.requestedBy,
+          actorId: reqObj.requestedById,
+          roles: ['admin', 'accountant'],
+          preview: `${reqObj.requestedBy} درخواست پیگیری سفارش ${ord.product || ''} را ثبت کرد`,
+        });
+      } catch { /* ignore */ }
+      return sendJson(req, res, 200, { ok: true, rev: next.rev, takeoverRequest: { status: 'pending', requestedBy: reqObj.requestedBy, requestedAt: now } });
+    }
+
+    // ۹) تأیید یا رد درخواست «من پیگیری می‌کنم» توسط مدیر یا حسابدار
+    const wfTakeDecMatch = pathname.match(/^\/api\/v1\/workflow\/orders\/([^/]+)\/takeover-decide$/);
+    if (wfTakeDecMatch && req.method === 'POST') {
+      if (wfRole !== 'admin' && wfRole !== 'accountant') {
+        auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+        return sendJson(req, res, 403, { error: 'فقط مدیر یا حسابدار می‌تواند انتقال مسئولیت را تأیید یا رد کند.' });
+      }
+      const orderId = decodeURIComponent(wfTakeDecMatch[1]);
+      const body = await readJsonBody(req, 16 * 1024);
+      const approve = Boolean(body?.approve);
+      const decideNote = String(body?.note || '').trim().slice(0, 300);
+      const prev = readDb();
+      const orders = [...getOrders(prev)];
+      const idx = orders.findIndex((o) => o && String(o.id) === orderId);
+      if (idx < 0) return sendJson(req, res, 404, { error: 'سفارش یافت نشد.' });
+      const ord = orders[idx];
+      const wf = ensureOrderWorkflow(ord);
+      const tr = wf.takeoverRequest;
+      if (!tr || tr.status !== 'pending') {
+        return sendJson(req, res, 400, { error: 'درخواست پیگیری معلقی برای این سفارش وجود ندارد.' });
+      }
+      const now = Date.now();
+      const ev = {
+        id: `wfe_${crypto.randomBytes(8).toString('hex')}`,
+        at: now,
+        actor: String(user.name || user.email || '').slice(0, 80),
+        actorId: String(user.uid || user.id || '').slice(0, 80),
+        actorRole: wfRole,
+        action: approve ? 'takeover_approved' : 'takeover_rejected',
+        fromStage: wf.stage,
+        toStage: wf.stage,
+        reason: approve ? `واگذاری مسئولیت به ${tr.requestedBy}` : `رد درخواست پیگیری ${tr.requestedBy}`,
+        note: decideNote,
+        attachments: [],
+      };
+      orders[idx] = {
+        ...ord,
+        ...(approve ? { seller: tr.requestedBy, sellerUserId: tr.requestedById } : {}),
+        updatedAt: now,
+        workflow: {
+          ...wf,
+          wfVersion: wf.wfVersion + 1,
+          takeoverRequest: { ...tr, status: approve ? 'approved' : 'rejected', decidedAt: now, decidedBy: user.name || user.email, decideNote },
+          events: [...wf.events, ev],
+        },
+      };
+      const next = {
+        ...prev,
+        publicPart: { ...(prev.publicPart || {}), orders },
+        rev: (prev.rev || 1) + 1,
+        updatedAt: now,
+        updatedBy: user.email,
+      };
+      writeDbAtomic(next);
+      auditLog.append({ event: approve ? 'workflow_takeover_approved' : 'workflow_takeover_rejected', actor: user.email, role: user.role, target: orderId, ip: clientIp(req), detail: { to: tr.requestedBy } });
+      try {
+        livePublishWorkflow({
+          id: ev.id,
+          kind: approve ? 'takeover_approved' : 'takeover_rejected',
+          orderId,
+          oc: ord.oc || ord.code || '',
+          stage: wf.stage,
+          stageLabel: WORKFLOW_STAGES[wf.stage]?.label || wf.stage,
+          seller: approve ? tr.requestedBy : ord.seller || 'نامشخص',
+          sellerUserId: approve ? tr.requestedById : ord.sellerUserId || '',
+          product: ord.product || '',
+          actor: user.name || user.email,
+          actorId: user.uid || '',
+          preview: ev.reason,
+        });
+      } catch { /* ignore */ }
+      return sendJson(req, res, 200, { ok: true, rev: next.rev, order: orders[idx], approved: approve });
+    }
+
+    return sendJson(req, res, 404, { error: 'مسیر گردش‌کار یافت نشد.' });
+  }
+
   // ---- مرحله ۳ (#8): گزارش مدیریتی پرسنل (فقط مدیر کل یا مجوز صریح analytics.staff) ----
   // گزارش رویداد کلیدها از وب/اپ (هر کاربر واردشده؛ فقط شمارش، بدون محتوای کاربر)
   if (pathname === '/api/v1/supervisor/client-events' && req.method === 'POST') {
@@ -3081,10 +3655,26 @@ async function handleApi(req, res, pathname) {
     }
     const db = readDb();
     const rawLinks = Array.isArray(db.publicPart?.linkOrders) ? db.publicPart.linkOrders : [];
-    const maskOpts = getMaskOptionsForRole(user);
-    const safeLinks = maskOpts.maskPhone || maskOpts.maskAddress
-      ? rawLinks.map((item) => sanitizeLinkOrderForRole(item, user))
+    const packerMode = isPackerUser(user);
+    const sellerScoped = normalizeRoleName(user) === 'staff' && !packerMode;
+    const scopedLinks = sellerScoped
+      ? rawLinks.filter((item) => item && (isOrderVisibleToUser(item, user) || (!item.seller && !item.sellerUserId)))
       : rawLinks;
+    const maskOpts = getMaskOptionsForRole(user);
+    const safeLinks = packerMode || maskOpts.maskPhone || maskOpts.maskAddress
+      ? scopedLinks.map((item) => {
+          const s = sanitizeLinkOrderForRole(item, user);
+          if (!packerMode) return s;
+          const copy = { ...s };
+          delete copy.amount;
+          delete copy.deposit;
+          delete copy.receipt;
+          delete copy.receiptUrl;
+          delete copy.receiptImg;
+          delete copy.paymentReceipt;
+          return copy;
+        })
+      : scopedLinks;
     return sendJson(req, res, 200, {
       ok: true,
       linkOrders: safeLinks,
@@ -3658,11 +4248,12 @@ async function handleApi(req, res, pathname) {
       });
     };
 
-    // کلید کش باید شامل دسترسی دقیق همان کاربر و مجوز نظارت چت باشد؛ وگرنه پاسخ فیلترشده‌ی کاربر دیگر برگردانده می‌شود
+    // کلید کش باید شامل دسترسی دقیق همان کاربر، مالکیت فروشنده، نقش انباردار و مجوز نظارت چت باشد
     const chatScope = getChatCacheScopeToken(user);
+    const ownerScope = isPackerUser(user) ? 'packer' : (normalizeRoleName(user) === 'staff' ? `s:${user.uid || ''}:${user.name || ''}` : 'all');
     const roleScope = user.customRules
-      ? `${normalizeRoleName(user)}#${crypto.createHash('sha1').update(JSON.stringify([user.perms?.keys || [], chatScope])).digest('hex').slice(0, 12)}`
-      : `${normalizeRoleName(user)}@${crypto.createHash('sha1').update(chatScope).digest('hex').slice(0, 12)}`;
+      ? `${normalizeRoleName(user)}#${crypto.createHash('sha1').update(JSON.stringify([user.perms?.keys || [], chatScope, ownerScope])).digest('hex').slice(0, 12)}`
+      : `${normalizeRoleName(user)}@${crypto.createHash('sha1').update(`${chatScope}|${ownerScope}`).digest('hex').slice(0, 12)}`;
     const scopedPriv = normalizeRoleName(user) === 'staff' ? buildScopedPrivatePartForUser(db, user) : null;
     const hasScopedPriv = normalizeRoleName(user) === 'staff' && Boolean(scopedPriv?.accData?.delegations?.length);
     const fullPub = filterPublicSnapshotForRole(db.publicPart || {}, user);

@@ -68,10 +68,11 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
   const state = isCtx ? ctxOrState.store.getState() : (ctxOrState?.state || ctxOrState || {});
   const role = isCtx ? ctxOrState.store.getRoleState?.() : (ctxOrState?.role || { isAdmin: true, permissions: ['*'] });
 
-  const canCus = Boolean(role?.isAdmin) || can(role, 'customers.view');
+  const isPacker = String(role?.role || '').toLowerCase() === 'packer' || String(role?.roleKey || '').toLowerCase() === 'packer';
+  const canCus = !isPacker && (Boolean(role?.isAdmin) || can(role, 'customers.view'));
   const canOrd = Boolean(role?.isAdmin) || can(role, 'orders.view');
   const canPrc = Boolean(role?.isAdmin) || can(role, 'parcels.view');
-  const canCrm = Boolean(role?.isAdmin) || can(role, 'crm.view');
+  const canCrm = !isPacker && (Boolean(role?.isAdmin) || can(role, 'crm.view'));
   const want = (k) => filter === 'all' || filter === k;
   const maxPerType = filter === 'all' ? Math.max(6, Math.ceil(limit / 3)) : limit;
   const out = [];
@@ -148,7 +149,7 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
       const bcD = digitsOnly(o.barcode || o.trackingCode || '');
       const nm = normalizePersian(o.customerName || '');
       const pr = normalizePersian(o.product || '');
-      const phD = digitsOnly(o.phone || o.displayPhone || '');
+      const phD = isPacker ? '' : digitsOnly(o.phone || o.displayPhone || '');
       let reason = '';
       let score = 0;
       if (qDigits && codeD && codeD === qDigits) {
@@ -157,10 +158,10 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
       } else if (qDigits && qDigits.length >= 4 && bcD && bcD.includes(qDigits)) {
         reason = 'کد رهگیری';
         score = 112;
-      } else if (qDigits && qDigits.length >= 4 && phD.includes(qDigits)) {
+      } else if (!isPacker && qDigits && qDigits.length >= 4 && phD.includes(qDigits)) {
         reason = 'شماره';
         score = 92;
-      } else if (qNorm && nm.includes(qNorm)) {
+      } else if (!isPacker && qNorm && nm.includes(qNorm)) {
         reason = 'نام مشتری';
         score = 84;
       } else if (qNorm && pr.includes(qNorm)) {
@@ -175,8 +176,12 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
         type: 'order',
         id: `ord_${o.id}`,
         icon: '🛍️',
-        title: `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.customerName || 'مشتری'}`,
-        subtitle: [o.product || '', o.amount ? formatToman(o.amount) : ''].filter(Boolean).join(' · '),
+        title: isPacker
+          ? `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.product || 'محصول'}`
+          : `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.customerName || 'مشتری'}`,
+        subtitle: isPacker
+          ? [o.color || '', o.size || ''].filter(Boolean).join(' / ')
+          : [o.product || '', o.amount ? formatToman(o.amount) : ''].filter(Boolean).join(' · '),
         parentTitle: o.city ? `شهر: ${o.city}` : 'سفارش',
         reason,
         score,

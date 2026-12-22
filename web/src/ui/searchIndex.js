@@ -2,7 +2,7 @@
  * فهرست داده‌ی جستجوی سراسری بخش‌ها، زیرتب‌ها و تنظیمات برنامه
  * شامل مترادف‌های فارسی/انگلیسی و کنترل دسترسی بر اساس نقش کاربر (بدون هیچ داده مشتری یا رمز)
  */
-import { can, hasPermission } from '../core/security.js';
+import { can, hasPermission, sessionStore } from '../core/security.js';
 import { normalizePersian } from '../core/jalali.js';
 
 export const SEARCH_RECENT_KEY = 'emperor_global_search_recent_v1';
@@ -566,6 +566,20 @@ export const SEARCH_CATALOG = Object.freeze([
     perm: 'admin.roles',
     action: { type: 'toolsCard', card: 'audit' },
     highlight: '[data-tool-card="audit"]',
+  },
+  {
+    id: 'settings-ai-supervisor',
+    icon: '🛡️',
+    title: 'ناظر هوشمند',
+    subtitle: 'بررسی خودکار سلامت پنل، یافته‌ها، اصلاحات موردی و تنظیمات ربات بله',
+    parentTitle: 'تنظیمات › تیم و تنظیمات',
+    keywords: ['ناظر هوشمند', 'ناظر', 'هوش مصنوعی', 'مانیتور', 'بله', 'supervisor', 'monitor'],
+    perm: (role) => {
+      const u = sessionStore.getUser();
+      return Boolean(can(role, 'admin.roles') && sessionStore.isAuthenticated() && u?.role === 'admin' && !u?.sid);
+    },
+    action: { type: 'toolsCard', card: 'ai-supervisor' },
+    highlight: '[data-tool-card="ai-supervisor"]',
   },
   {
     id: 'settings-security-bio',
