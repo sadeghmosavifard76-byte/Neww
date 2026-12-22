@@ -70,3 +70,19 @@ test('server wires supervisor to owner-only admin route', () => {
   const j = s.indexOf("/api/v1/admin/supervisor'");
   assert.ok(i > 0 && j > i);
 });
+
+test('supervisor: secrets saved via API are never returned, are file-private, and clear on empty', async () => {
+  const { sup, dir } = mk();
+  const put = await sup.handle('PUT', '/secrets', new URLSearchParams(), { geminiKey: 'AIza-secret-1234', baleToken: '123:tok-abcd', baleChatIds: '111, 222 x', baleListen: true }, 'owner');
+  assert.equal(put.status, 200);
+  const txt = JSON.stringify(put.body);
+  assert.ok(!txt.includes('AIza-secret') && !txt.includes('tok-abcd'));
+  assert.equal(put.body.secrets.geminiKey.hint, '••••1234');
+  assert.equal(put.body.secrets.baleChatIds, '111,222');
+  assert.equal(fs.statSync(path.join(dir, 'supervisor-secrets.json')).mode & 0o077, 0);
+  const ov = await sup.handle('GET', '/overview', new URLSearchParams(), {}, 'owner');
+  assert.equal(ov.body.aiConfigured, true);
+  assert.ok(!JSON.stringify(ov.body).includes('AIza'));
+  await sup.handle('PUT', '/secrets', new URLSearchParams(), { geminiKey: '' }, 'owner');
+  assert.equal((await sup.handle('GET', '/secrets', new URLSearchParams(), {}, 'owner')).body.secrets.geminiKey.set, false);
+});

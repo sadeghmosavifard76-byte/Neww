@@ -61,6 +61,7 @@ function ageDays(o, now, today) {
 export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, getUsers = () => [], computeStaffReport = null, env = process.env, fetchImpl = globalThis.fetch, clock = Date.now }) {
   const FILE = path.resolve(dataDir, 'supervisor.json');
   const BACKUPS = path.resolve(dataDir, 'backups');
+  const SECRETS_FILE = path.resolve(dataDir, 'supervisor-secrets.json');
   let state = load();
   let running = false;
   let dirty = false;
@@ -88,6 +89,34 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     } catch (e) { console.warn('supervisor save failed:', e.message); }
   }
   const touch = () => { dirty = true; };
+
+  function readSecrets() {
+    try { const j = JSON.parse(fs.readFileSync(SECRETS_FILE, 'utf8')); return j && typeof j === 'object' ? j : {}; } catch { return {}; }
+  }
+  function cfg() {
+    const f = readSecrets();
+    return {
+      geminiKey: str(f.geminiKey || env.GEMINI_API_KEY, 300),
+      baleToken: str(f.baleToken || env.SUPERVISOR_BALE_TOKEN || env.BALE_BOT_TOKEN, 300),
+      baleChatIds: str(f.baleChatIds || env.SUPERVISOR_BALE_CHAT_IDS, 300),
+      baleListen: f.baleListen !== undefined ? Boolean(f.baleListen) : env.SUPERVISOR_BALE_LISTEN === '1',
+    };
+  }
+  const hint = (v) => (v ? { set: true, hint: `••••${v.slice(-4)}` } : { set: false, hint: '' });
+  function secretsView() {
+    const c = cfg();
+    return { geminiKey: hint(c.geminiKey), baleToken: hint(c.baleToken), baleChatIds: c.baleChatIds, baleListen: c.baleListen };
+  }
+  function saveSecrets(b) {
+    const f = readSecrets();
+    for (const k of ['geminiKey', 'baleToken']) if (typeof b[k] === 'string') { const v = str(b[k], 300); if (v) f[k] = v; else delete f[k]; }
+    if (typeof b.baleChatIds === 'string') { const v = b.baleChatIds.split(/[,\s]+/).filter((x) => /^-?\d+$/.test(x)).join(','); if (v) f.baleChatIds = v; else delete f.baleChatIds; }
+    if (typeof b.baleListen === 'boolean') f.baleListen = b.baleListen;
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const tmp = `${SECRETS_FILE}.tmp.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(f), { mode: 0o600 });
+    fs.renameSync(tmp, SECRETS_FILE);
+  }
 
   // ---------------- جمع‌آوری آمار درخواست‌ها و کلیدها ----------------
   const routeKey = (method, p) => `${method} ${p.replace(/\/[0-9a-f]{8,}|\/\d+/gi, '/:id').slice(0, 90)}`;
@@ -327,7 +356,7 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     return { today: tehranParts(clock()).day, counts: counts(), previousRunCounts: prev || null, findings: rows };
   }
   async function askModel() {
-    const key = str(env.GEMINI_API_KEY, 200);
+    const key = cfg().geminiKey;
     if (!state.settings.llmEnabled || !key) return { llm: 'off' };
     const base = str(env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com', 200).replace(/\/+$/, '');
     const model = str(env.SUPERVISOR_MODEL || 'gemini-2.5-flash', 60);
@@ -362,8 +391,8 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     touch();
   }
   async function bale(text) {
-    const token = str(env.SUPERVISOR_BALE_TOKEN || env.BALE_BOT_TOKEN, 200);
-    const ids = str(env.SUPERVISOR_BALE_CHAT_IDS, 300).split(/[,\s]+/).filter((x) => /^-?\d+$/.test(x));
+    const { baleToken: token, baleChatIds } = cfg();
+    const ids = baleChatIds.split(/[,\s]+/).filter((x) => /^-?\d+$/.test(x));
     if (!state.settings.baleEnabled || !token || !ids.length) return false;
     const base = str(env.BALE_API_BASE || 'https://tapi.bale.ai', 100).replace(/\/+$/, '');
     let ok = false;
@@ -498,7 +527,7 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     const bad = (status, error) => ({ status, body: { ok: false, error } });
     if (method === 'GET' && (sub === '' || sub === '/overview')) {
       const last = state.runs[0] || null;
-      return ok({ settings: state.settings, counts: counts(), unread: state.inbox.filter((x) => !x.read).length, running, lastRun: last, top: openFindings().slice(0, 5).map((f) => pubFinding(f)), serverStartedAt: startedAt, aiConfigured: Boolean(env.GEMINI_API_KEY), baleConfigured: Boolean((env.SUPERVISOR_BALE_TOKEN || env.BALE_BOT_TOKEN) && env.SUPERVISOR_BALE_CHAT_IDS) });
+      return ok({ settings: state.settings, counts: counts(), unread: state.inbox.filter((x) => !x.read).length, running, lastRun: last, top: openFindings().slice(0, 5).map((f) => pubFinding(f)), serverStartedAt: startedAt, aiConfigured: Boolean(cfg().geminiKey), baleConfigured: Boolean(cfg().baleToken && cfg().baleChatIds) });
     }
     if (method === 'GET' && sub === '/findings') {
       const status = query.get('status') || 'open';
@@ -549,6 +578,12 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
       const buttons = Object.entries(state.buttons).map(([k, b]) => { const [view, action] = k.split('|'); return { view, action, n: b.n, err: b.err, lastErr: b.lastErr, lastAt: b.lastAt }; }).sort((a, b) => b.n - a.n).slice(0, 100);
       return ok({ routes, buttons });
     }
+    if (method === 'GET' && sub === '/secrets') return ok({ secrets: secretsView() });
+    if (method === 'PUT' && sub === '/secrets') {
+      saveSecrets(body || {});
+      try { auditLog.append({ event: 'ai_supervisor_secrets', actor, detail: { fields: Object.keys(body || {}).filter((k) => ['geminiKey', 'baleToken', 'baleChatIds', 'baleListen'].includes(k)) } }); } catch { /* نادیده */ }
+      return ok({ secrets: secretsView() });
+    }
     if (method === 'GET' && sub === '/settings') return ok({ settings: state.settings });
     if (method === 'PUT' && sub === '/settings') {
       const s = state.settings, b = body || {};
@@ -565,5 +600,5 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     return bad(404, 'مسیر پیدا نشد.');
   }
 
-  return { handle, start, run, tick, recordRequest, recordClientEvents, save, _state: () => state };
+  return { handle, getBaleConfig: cfg, start, run, tick, recordRequest, recordClientEvents, save, _state: () => state };
 }

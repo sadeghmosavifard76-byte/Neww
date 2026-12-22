@@ -4,15 +4,17 @@ const MAX_REPLY = 3800;
 const HELP = 'دستورها:\n/status وضعیت کلی\n/today مهم‌ترین موارد باز\n/report آخرین گزارش\n/run بررسی سریع الان\n/help راهنما';
 
 export function createBaleOwnerBot({ supervisor, env = process.env, fetchImpl = globalThis.fetch }) {
-  const token = String(env.SUPERVISOR_BALE_TOKEN || env.BALE_BOT_TOKEN || '').trim();
-  const allowed = new Set(String(env.SUPERVISOR_BALE_CHAT_IDS || '').split(/[,\s]+/).filter((x) => /^-?\d+$/.test(x)));
   const base = String(env.BALE_API_BASE || 'https://tapi.bale.ai').replace(/\/+$/, '');
-  const enabled = env.SUPERVISOR_BALE_LISTEN === '1' && token && allowed.size > 0;
+  const live = () => {
+    const c = supervisor.getBaleConfig();
+    const allowed = new Set(c.baleChatIds.split(/[,\s]+/).filter((x) => /^-?\d+$/.test(x)));
+    return { token: c.baleToken, allowed, on: Boolean(c.baleListen && c.baleToken && allowed.size) };
+  };
   let offset = 0;
   let stopped = false;
 
   const api = async (method, body, ms = 35000) => {
-    const r = await fetchImpl(`${base}/bot${token}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+    const r = await fetchImpl(`${base}/bot${live().token}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
     return r.ok ? r.json() : null;
   };
   const say = (chatId, text) => api('sendMessage', { chat_id: chatId, text: String(text).slice(0, MAX_REPLY) }, 20000).catch(() => null);
@@ -42,13 +44,14 @@ export function createBaleOwnerBot({ supervisor, env = process.env, fetchImpl = 
   async function handleUpdate(u) {
     const m = u?.message;
     const chatId = String(m?.chat?.id ?? '');
-    if (!chatId || !allowed.has(chatId) || typeof m.text !== 'string') return;
+    if (!chatId || !live().allowed.has(chatId) || typeof m.text !== 'string') return;
     const cmd = m.text.trim().split(/\s+/)[0].toLowerCase().replace(/@.*$/, '');
     await say(chatId, await answer(cmd));
   }
 
   async function loop() {
     while (!stopped) {
+      if (!live().on) { await sleep(30000); continue; }
       try {
         const res = await api('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] });
         for (const u of res?.result || []) {
@@ -60,5 +63,5 @@ export function createBaleOwnerBot({ supervisor, env = process.env, fetchImpl = 
     }
   }
 
-  return { enabled, handleUpdate, start() { if (enabled) loop(); }, stop() { stopped = true; } };
+  return { get enabled() { return live().on; }, handleUpdate, start() { loop(); }, stop() { stopped = true; } };
 }
