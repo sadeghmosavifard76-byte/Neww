@@ -86,3 +86,20 @@ test('supervisor: secrets saved via API are never returned, are file-private, an
   await sup.handle('PUT', '/secrets', new URLSearchParams(), { geminiKey: '' }, 'owner');
   assert.equal((await sup.handle('GET', '/secrets', new URLSearchParams(), {}, 'owner')).body.secrets.geminiKey.set, false);
 });
+
+test('supervisor: monitor key is shown once, stored only as hash, verifies, and revokes', async () => {
+  const { sup, dir } = mk();
+  assert.equal(sup.verifyMonitorKey('mon_' + 'a'.repeat(48)), false);
+  const made = await sup.handle('POST', '/monitor-key', new URLSearchParams(), {}, 'owner');
+  const key = made.body.key;
+  assert.match(key, /^mon_[a-f0-9]{48}$/);
+  assert.ok(!fs.readFileSync(path.join(dir, 'supervisor-secrets.json'), 'utf8').includes(key));
+  assert.equal(sup.verifyMonitorKey(key), true);
+  assert.equal(sup.verifyMonitorKey(key + 'x'), false);
+  const sum = sup.monitorSummary();
+  assert.equal(sum.orders, 2);
+  assert.ok(!JSON.stringify(sum).includes('تست'));
+  assert.equal((await sup.handle('GET', '/secrets', new URLSearchParams(), {}, 'owner')).body.secrets.monitorKey.set, true);
+  await sup.handle('POST', '/monitor-key/revoke', new URLSearchParams(), {}, 'owner');
+  assert.equal(sup.verifyMonitorKey(key), false);
+});

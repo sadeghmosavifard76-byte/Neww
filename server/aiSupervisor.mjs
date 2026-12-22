@@ -103,15 +103,45 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     };
   }
   const hint = (v) => (v ? { set: true, hint: `••••${v.slice(-4)}` } : { set: false, hint: '' });
+  const keyHash = (v) => crypto.createHash('sha256').update(String(v)).digest();
+  function createMonitorKey() {
+    const key = `mon_${crypto.randomBytes(24).toString('hex')}`;
+    const f = readSecrets();
+    f.monitorKeyHash = keyHash(key).toString('hex');
+    f.monitorKeyAt = Date.now();
+    writeSecrets(f);
+    return key;
+  }
+  function revokeMonitorKey() {
+    const f = readSecrets();
+    delete f.monitorKeyHash; delete f.monitorKeyAt;
+    writeSecrets(f);
+  }
+  function verifyMonitorKey(given) {
+    const h = readSecrets().monitorKeyHash;
+    if (!h || typeof given !== 'string' || given.length < 20 || given.length > 100) return false;
+    return crypto.timingSafeEqual(keyHash(given), Buffer.from(h, 'hex'));
+  }
+  function monitorSummary() {
+    const db = readDb() || {};
+    const pub = db.publicPart || db.public || {};
+    const priv = db.privatePart || db.private || {};
+    const n = (x) => (Array.isArray(x) ? x.length : 0);
+    return { ok: true, at: Date.now(), orders: n(pub.orders), customers: n(priv.customers), rev: Number(db.rev) || 0 };
+  }
   function secretsView() {
     const c = cfg();
-    return { geminiKey: hint(c.geminiKey), baleToken: hint(c.baleToken), baleChatIds: c.baleChatIds, baleListen: c.baleListen };
+    const f = readSecrets();
+    return { geminiKey: hint(c.geminiKey), baleToken: hint(c.baleToken), baleChatIds: c.baleChatIds, baleListen: c.baleListen, monitorKey: { set: Boolean(f.monitorKeyHash), createdAt: f.monitorKeyAt || 0 } };
   }
   function saveSecrets(b) {
     const f = readSecrets();
     for (const k of ['geminiKey', 'baleToken']) if (typeof b[k] === 'string') { const v = str(b[k], 300); if (v) f[k] = v; else delete f[k]; }
     if (typeof b.baleChatIds === 'string') { const v = b.baleChatIds.split(/[,\s]+/).filter((x) => /^-?\d+$/.test(x)).join(','); if (v) f.baleChatIds = v; else delete f.baleChatIds; }
     if (typeof b.baleListen === 'boolean') f.baleListen = b.baleListen;
+    writeSecrets(f);
+  }
+  function writeSecrets(f) {
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const tmp = `${SECRETS_FILE}.tmp.${process.pid}`;
     fs.writeFileSync(tmp, JSON.stringify(f), { mode: 0o600 });
@@ -578,6 +608,15 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
       const buttons = Object.entries(state.buttons).map(([k, b]) => { const [view, action] = k.split('|'); return { view, action, n: b.n, err: b.err, lastErr: b.lastErr, lastAt: b.lastAt }; }).sort((a, b) => b.n - a.n).slice(0, 100);
       return ok({ routes, buttons });
     }
+    if (method === 'POST' && sub === '/monitor-key') {
+      try { auditLog.append({ event: 'ai_supervisor_monitor_key', actor, detail: { action: 'create' } }); } catch { /* نادیده */ }
+      return ok({ key: createMonitorKey(), note: 'این کلید فقط همین یک‌بار نمایش داده می‌شود.' });
+    }
+    if (method === 'POST' && sub === '/monitor-key/revoke') {
+      revokeMonitorKey();
+      try { auditLog.append({ event: 'ai_supervisor_monitor_key', actor, detail: { action: 'revoke' } }); } catch { /* نادیده */ }
+      return ok({ secrets: secretsView() });
+    }
     if (method === 'GET' && sub === '/secrets') return ok({ secrets: secretsView() });
     if (method === 'PUT' && sub === '/secrets') {
       saveSecrets(body || {});
@@ -600,5 +639,5 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     return bad(404, 'مسیر پیدا نشد.');
   }
 
-  return { handle, getBaleConfig: cfg, start, run, tick, recordRequest, recordClientEvents, save, _state: () => state };
+  return { handle, verifyMonitorKey, monitorSummary, getBaleConfig: cfg, start, run, tick, recordRequest, recordClientEvents, save, _state: () => state };
 }

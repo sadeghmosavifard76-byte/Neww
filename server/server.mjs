@@ -2573,6 +2573,16 @@ async function handleApi(req, res, pathname) {
     return sendJson(req, res, 403, { error: 'مبدا درخواست (Origin) مجاز نیست.' });
   }
 
+  if (pathname === '/api/v1/monitor/summary' && req.method === 'GET') {
+    if (loginBlocked(clientIp(req), 'monitor')) return sendJson(req, res, 429, { ok: false, error: 'rate_limited' });
+    const given = String(req.headers['x-monitor-key'] || '').trim();
+    if (!supervisor.verifyMonitorKey(given)) {
+      recordLoginFail(clientIp(req), 'monitor');
+      return sendJson(req, res, 401, { ok: false, error: 'unauthorized' });
+    }
+    return sendJson(req, res, 200, supervisor.monitorSummary());
+  }
+
   if (pathname === '/api/v1/health' && req.method === 'GET') {
     return sendJson(req, res, 200, {
       ok: true,
