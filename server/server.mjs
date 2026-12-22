@@ -32,6 +32,7 @@ import {
 import { createChatAttachmentStore } from './chatAttachments.mjs';
 import { computeStaffManagementReport } from './staffAnalytics.mjs';
 import { createSupervisor } from './aiSupervisor.mjs';
+import { createBaleOwnerBot } from './baleOwnerBot.mjs';
 import { createProductPhotoStore, canProductPhoto } from './productPhotos.mjs';
 import { createRateLimitStore } from './rateLimitStore.mjs';
 import zlib from 'node:zlib';
@@ -4689,6 +4690,7 @@ server.listen(PORT, HOST, () => {
   if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
   supervisor.start();
+  createBaleOwnerBot({ supervisor }).start();
   console.log(`Emperor Panel Server listening on http://${HOST}:${PORT}`);
   console.log(`Serving web from: ${WEB_ROOT}`);
   console.log(`Data volume path: ${DATA_DIR}`);
