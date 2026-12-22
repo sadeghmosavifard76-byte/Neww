@@ -165,6 +165,7 @@ export function markScopeRead(scopeKey, ts = Date.now()) {
   const normKey = raw.startsWith('dm:') ? `dm:${normalizeChatAccountName(raw.slice(3))}` : raw;
   const map = readJsonMap(getStorageKey(READ_PREFIX));
   const prev = Number(map[normKey] || 0);
+  const advanced = ts > prev;
   if (ts >= prev) {
     map[normKey] = ts;
     writeJsonMap(getStorageKey(READ_PREFIX), map);
@@ -178,7 +179,10 @@ export function markScopeRead(scopeKey, ts = Date.now()) {
     delete unreadCounts[raw];
     cleared = true;
   }
-  if (cleared) syncBadgeAndTitle({ pulse: false });
+  if (cleared || advanced) {
+    syncBadgeAndTitle({ pulse: false });
+    ctxRef?.actions?.refreshHeaderBadges?.();
+  }
 }
 
 export function computeTaskDueMs(task) {
@@ -395,7 +399,9 @@ function ensureBannerEl() {
     if (!currentBanner) return;
     const target = { ...currentBanner };
     hideChatAlertBanner();
-    if (target.isDm) {
+    if (target.isWorkflow) {
+      ctxRef?.navigate?.('packing');
+    } else if (target.isDm) {
       ctxRef?.actions?.openTeamChat?.({ tab: 'dms', peer: target.peer || target.sender });
     } else {
       ctxRef?.actions?.openTeamChat?.({ tab: 'channels', channelId: target.channelId || 'ch_general' });
@@ -616,6 +622,79 @@ function seedAndScanStore(state) {
   checkDueTaskReminders(tc.tasks || [], myName);
 }
 
+/**
+ * دریافت رویداد زنده گردش‌کار انبار (رد، یادداشت/تأخیر، اعلان محصولی)
+ * و نمایش هشدار/نشان روی همان سیستم اعلان چت.
+ */
+export function handleIncomingWorkflowEvent(wf, deps = null) {
+  if (!wf || typeof wf !== 'object') return false;
+  const ctx = deps?.ctx || ctxRef;
+  const state = ctx?.store?.getState?.() || {};
+  const role = ctx?.store?.getRoleState?.() || null;
+  const myUser = deps?.user || sessionStore.getUser?.() || {};
+  const myId = String(myUser.uid || myUser.id || '').trim();
+  const myName = resolveUserDisplayName(state, myUser);
+  const myNameNorm = normalizeChatAccountName(myName);
+
+  // اقدام خود کاربر اعلان نمی‌شود
+  if (myId && wf.actorId && String(wf.actorId).trim() === myId) return false;
+  if (myNameNorm && normalizeChatAccountName(wf.actor || '') === myNameNorm) return false;
+
+  const myRole = String(role?.role || myUser.role || '').trim().toLowerCase();
+  const isAdminOrAcc = Boolean(role?.isAdmin) || myRole === 'admin' || myRole === 'accountant';
+  const isOrderOwner = Boolean(
+    (myId && wf.sellerUserId && String(wf.sellerUserId).trim() === myId) ||
+    (myNameNorm && wf.seller && normalizeChatAccountName(wf.seller) === myNameNorm)
+  );
+  const isSellerRole = !isAdminOrAcc && myRole !== 'packer' && myRole !== 'viewer';
+  const shouldNotify = isOrderOwner || isAdminOrAcc || (Boolean(wf.broadcast) && isSellerRole);
+  if (!shouldNotify) return false;
+
+  const evId = wf.id ? `wf:${wf.id}` : `wf:${wf.orderId || ''}:${wf.stage || ''}:${wf.reason || ''}`;
+  if (!rememberSeenId(evId)) return false;
+
+  const scopeKey = `wf:${String(wf.orderId || 'general')}`;
+  unreadCounts[scopeKey] = (unreadCounts[scopeKey] || 0) + 1;
+  syncBadgeAndTitle({ pulse: true });
+
+  const ocLabel = wf.oc ? `#${faNumber(wf.oc)}` : '';
+  const titleSender = wf.stage === 'with_seller'
+    ? `رد انبار ${ocLabel}`.trim()
+    : wf.stage === 'awaiting_seller_reply'
+      ? `یادداشت/تأخیر انبار ${ocLabel}`.trim()
+      : `تغییر وضعیت انبار ${ocLabel}`.trim();
+  const detailParts = [
+    wf.product ? String(wf.product).trim() : '',
+    wf.reason ? String(wf.reason).trim() : '',
+    wf.preview && wf.preview !== wf.reason ? String(wf.preview).trim() : '',
+  ].filter(Boolean);
+  const payload = {
+    key: scopeKey,
+    kind: wf.stage === 'with_seller' || wf.broadcast ? 'announce' : 'group',
+    sender: titleSender,
+    groupLabel: wf.stageLabel || 'بسته‌بندی و ارسال',
+    preview: (detailParts.join(' · ') || 'سفارش نیازمند بررسی فروشنده است').slice(0, 140),
+    channelId: '',
+    peer: '',
+    isDm: false,
+    isWorkflow: true,
+    orderId: String(wf.orderId || ''),
+  };
+  currentBanner = mergeBannerPayload(currentBanner, payload);
+  renderBanner(currentBanner);
+
+  if (state?.settings?.alerts?.sound !== false) {
+    playNotificationChime('chat');
+  }
+  try {
+    navigator.vibrate?.([90, 50, 90]);
+  } catch {
+    // ignore unsupported vibration
+  }
+  triggerBrowserNotification(payload);
+  return true;
+}
+
 async function pollLiveChatEvents() {
   if (pollRunning) return;
   pollRunning = true;
@@ -624,10 +703,13 @@ async function pollLiveChatEvents() {
     try {
       const state = ctxRef?.store?.getState?.() || {};
       const role = ctxRef?.store?.getRoleState?.() || null;
+      const myRole = String(role?.role || '').trim().toLowerCase();
+      const canChat = !role || (myRole !== 'viewer' && hasPermission(role, 'chat.use'));
+      const canPack = !role || (myRole !== 'viewer' && (hasPermission(role, 'packing.view') || hasPermission(role, 'w.pack')));
       if (
         !sessionStore.isAuthenticated?.() ||
         state?.settings?.backendMode !== 'rest' ||
-        (role && !hasPermission(role, 'chat.use'))
+        (!canChat && !canPack)
       ) {
         await new Promise((r) => setTimeout(r, 8000));
         continue;
@@ -652,7 +734,12 @@ async function pollLiveChatEvents() {
       fails = 0;
       if (prevSeq > 0) {
         for (const ev of data.items || []) {
-          if (String(ev?.type || '').toLowerCase() !== 'chat' || !ev.chat) continue;
+          const evType = String(ev?.type || '').toLowerCase();
+          if (evType === 'workflow' && ev.workflow) {
+            handleIncomingWorkflowEvent(ev.workflow);
+            continue;
+          }
+          if (evType !== 'chat' || !ev.chat || !canChat) continue;
           const c = ev.chat;
           handleIncomingChatMessage({
             id: c.id || '',

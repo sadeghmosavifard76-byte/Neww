@@ -119,7 +119,8 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
   }
   function verifyMonitorKey(given) {
     const h = readSecrets().monitorKeyHash;
-    if (!h || typeof given !== 'string' || given.length < 20 || given.length > 100) return false;
+    if (typeof h !== 'string' || !/^[0-9a-f]{64}$/i.test(h)) return false;
+    if (typeof given !== 'string' || given.length < 20 || given.length > 100) return false;
     return crypto.timingSafeEqual(keyHash(given), Buffer.from(h, 'hex'));
   }
   function monitorSummary() {

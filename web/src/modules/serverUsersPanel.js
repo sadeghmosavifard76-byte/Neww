@@ -21,7 +21,7 @@ import {
 export const LEGACY_TO_SERVER_ROLE_MAP = Object.freeze([
   { id: 'none', label: 'فقط لیست', serverRole: 'viewer', note: 'بدون دسترسی ویرایش' },
   { id: 'viewer', label: 'فقط مشاهده', serverRole: 'viewer', note: 'مشاهده با شماره پنهان' },
-  { id: 'packer', label: 'بسته‌بندی', serverRole: 'staff', note: 'سفارش، ارسال و بسته‌بندی' },
+  { id: 'packer', label: 'بسته‌بندی', serverRole: 'packer', note: 'سفارش، ارسال و بسته‌بندی (بدون تماس/آدرس)' },
   { id: 'operator', label: 'فروش', serverRole: 'staff', note: 'سفارش، مشتری و تماس' },
   { id: 'crm_only', label: 'پیگیری و تماس', serverRole: 'staff', note: 'مشتریان و پیگیری تماس‌ها' },
   { id: 'seller', label: 'فروشنده', serverRole: 'staff', note: 'هم‌معنی فروش' },
@@ -32,7 +32,7 @@ export const LEGACY_TO_SERVER_ROLE_MAP = Object.freeze([
 /** ۵ کارت نقش ساده در ویزارد «➕ همکار جدید» (نگاشت خودکار نقش در پس‌زمینه) */
 export const WIZARD_ROLE_CARDS = Object.freeze([
   { id: 'operator', icon: '🛒', label: 'فروش', desc: 'سفارش‌ها، مشتریان و ثبت تماس', serverRole: 'staff' },
-  { id: 'packer', icon: '📦', label: 'بسته‌بندی', desc: 'آماده‌سازی، ارسال و بارکد مرسوله‌ها', serverRole: 'staff' },
+  { id: 'packer', icon: '📦', label: 'بسته‌بندی', desc: 'آماده‌سازی، ارسال و بارکد مرسوله‌ها', serverRole: 'packer' },
   { id: 'accountant', icon: '🧾', label: 'حسابدار', desc: 'حسابداری، هزینه‌ها و مشاهده سفارش‌ها', serverRole: 'accountant' },
   { id: 'viewer', icon: '👁️', label: 'فقط مشاهده', desc: 'فقط دیدن سفارش‌ها با شماره پنهان', serverRole: 'viewer' },
   { id: 'crm_only', icon: '☎️', label: 'پیگیری و تماس', desc: 'تماس‌ها، یادآورها و پیگیری مشتریان', serverRole: 'staff' },
@@ -94,7 +94,8 @@ export function mapPresetToServerRole(presetOrRoleKey) {
   const key = String(presetOrRoleKey || '').trim().toLowerCase();
   if (key === 'accountant') return 'accountant';
   if (key === 'viewer' || key === 'none') return 'viewer';
-  if (key === 'sales' || key === 'seller' || key === 'packer' || key === 'operator' || key === 'crm_only') return 'staff';
+  if (key === 'packer') return 'packer';
+  if (key === 'sales' || key === 'seller' || key === 'operator' || key === 'crm_only') return 'staff';
   if (key === 'supervisor' || key === 'admin') return 'staff';
   return 'staff';
 }

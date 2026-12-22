@@ -8,6 +8,7 @@
 import { esc, hasPermission, sessionStore } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
 import {
   MAX_PHOTOS_PER_PRODUCT,
   PHOTO_QUALITIES,
@@ -53,7 +54,7 @@ function openRotateCropDialog(ctx, photo, { onSaved }) {
       <div class="pph-crop-wrap">
         <div class="pph-crop-stage">
           <img id="pph-crop-img" class="pph-crop-img" alt="پیش‌نمایش ویرایش عکس" />
-          <div id="pph-crop-loading" class="small muted">در حال آماده‌سازی تصویر...</div>
+          <div id="pph-crop-loading" class="small muted inline-busy">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال آماده‌سازی تصویر...' })}</div>
         </div>
         <div class="pph-crop-actions">
           <button type="button" class="btn btn-sm" id="pph-rot-left">↺ ۹۰° چپ</button>
@@ -192,7 +193,7 @@ export function openProductPhotosModal(ctx, { productKey, productName = '', prod
         </div>
         <div id="pph-status" class="small muted pph-status" hidden></div>
         <div id="pph-grid" class="pph-grid">
-          <div class="small muted">در حال بارگذاری عکس‌ها...</div>
+          ${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال بارگذاری عکس‌ها...' })}
         </div>
       </div>
     `,

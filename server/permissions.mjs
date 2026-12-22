@@ -10,6 +10,7 @@ import {
   isPackerUser,
   isOrderVisibleToUser,
   stripOrderForPacker,
+  redactCustomerPiiForPacker,
 } from './workflowEngine.mjs';
 
 export const PERMISSION_DOMAINS = Object.freeze([
@@ -320,9 +321,22 @@ export function sanitizeOrderForRole(order, roleOrUser) {
 
 export function sanitizeParcelForRole(parcel, roleOrUser) {
   if (!parcel || typeof parcel !== 'object') return parcel;
+  const packerMode = isPackerUser(roleOrUser);
   const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
-  if (!maskPhone && !maskAddress) return parcel;
-  const copy = maskContactKeysInObject(parcel, maskPhone, maskAddress);
+  const effectiveMaskPhone = packerMode || maskPhone;
+  const effectiveMaskAddress = packerMode || maskAddress;
+  if (!effectiveMaskPhone && !effectiveMaskAddress) return parcel;
+  const copy = maskContactKeysInObject(parcel, effectiveMaskPhone, effectiveMaskAddress);
+  if (packerMode) {
+    delete copy.postageCost;
+    delete copy.postagePaidBySupplier;
+    delete copy.amount;
+    delete copy.receipt;
+    delete copy.receiptUrl;
+    for (const txtKey of ['note', 'notes', 'rawLine', 'description', 'sender', 'receiver']) {
+      if (typeof copy[txtKey] === 'string') copy[txtKey] = redactCustomerPiiForPacker(copy[txtKey]);
+    }
+  }
   if (hasCustomerDetailImage(copy)) {
     copy.containsCustomerDetails = true;
     copy.privacyWarning = 'احتمال وجود شماره تماس یا آدرس مشتری در تصویر رسید پستی وجود دارد.';
@@ -332,9 +346,26 @@ export function sanitizeParcelForRole(parcel, roleOrUser) {
 
 export function sanitizeLinkOrderForRole(linkOrder, roleOrUser) {
   if (!linkOrder || typeof linkOrder !== 'object') return linkOrder;
+  const packerMode = isPackerUser(roleOrUser);
   const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
-  if (!maskPhone && !maskAddress) return linkOrder;
-  const copy = maskContactKeysInObject(linkOrder, maskPhone, maskAddress);
+  const effectiveMaskPhone = packerMode || maskPhone;
+  const effectiveMaskAddress = packerMode || maskAddress;
+  if (!effectiveMaskPhone && !effectiveMaskAddress) return linkOrder;
+  const copy = maskContactKeysInObject(linkOrder, effectiveMaskPhone, effectiveMaskAddress);
+  if (packerMode) {
+    delete copy.deposit;
+    delete copy.paymentMethod;
+    delete copy.platform;
+    delete copy.platformName;
+    if (copy.hideReceiptsFromPacker === true) {
+      delete copy.receipt;
+      delete copy.receiptUrl;
+      delete copy.receiptImg;
+      delete copy.paymentReceipt;
+      delete copy.snap;
+      delete copy.snapUrl;
+    }
+  }
   if (hasCustomerDetailImage(copy)) {
     copy.containsCustomerDetails = true;
     copy.privacyWarning = 'احتمال وجود شماره تماس یا آدرس مشتری در تصویر پیوست وجود دارد.';
@@ -344,8 +375,11 @@ export function sanitizeLinkOrderForRole(linkOrder, roleOrUser) {
 
 export function sanitizeOrdersMetaForRole(meta, roleOrUser) {
   if (!meta || typeof meta !== 'object') return meta;
+  const packerMode = isPackerUser(roleOrUser);
   const { maskPhone, maskAddress } = getMaskOptionsForRole(roleOrUser);
-  if (!maskPhone && !maskAddress) return meta;
+  const effectiveMaskPhone = packerMode || maskPhone;
+  const effectiveMaskAddress = packerMode || maskAddress;
+  if (!effectiveMaskPhone && !effectiveMaskAddress) return meta;
   if (!meta.edits || typeof meta.edits !== 'object') return meta;
   const nextEdits = {};
   for (const [k, v] of Object.entries(meta.edits)) {
@@ -353,7 +387,9 @@ export function sanitizeOrdersMetaForRole(meta, roleOrUser) {
       nextEdits[k] = v;
       continue;
     }
-    nextEdits[k] = maskContactKeysInObject(v, maskPhone, maskAddress);
+    const clean = maskContactKeysInObject(v, effectiveMaskPhone, effectiveMaskAddress);
+    if (packerMode && typeof clean.note === 'string') clean.note = redactCustomerPiiForPacker(clean.note);
+    nextEdits[k] = clean;
   }
   return { ...meta, edits: nextEdits };
 }
@@ -426,15 +462,7 @@ export function filterPublicSnapshotForRole(publicPart = {}, roleOrUser) {
       const l = src[i];
       if (sellerScoped && l && !isOrderVisibleToUser(l, roleOrUser) && (l.seller || l.sellerUserId)) continue;
       if (packerMode && l && typeof l === 'object') {
-        const lSafe = sanitizeLinkOrderForRole(l, roleOrUser);
-        const lCopy = { ...lSafe };
-        delete lCopy.amount;
-        delete lCopy.deposit;
-        delete lCopy.receipt;
-        delete lCopy.receiptUrl;
-        delete lCopy.receiptImg;
-        delete lCopy.paymentReceipt;
-        dst.push(lCopy);
+        dst.push(sanitizeLinkOrderForRole(l, roleOrUser));
       } else {
         dst.push((maskPhone || maskAddress) ? sanitizeLinkOrderForRole(l, roleOrUser) : l);
       }
@@ -553,11 +581,71 @@ function scopeCrmRows(priv, user) {
   return out;
 }
 
+/** پاک‌سازی پیام‌های چت تیمی برای نقش بسته‌بند (حذف کانال پشتیبانی و اطلاعات تماس/مالی پیوندهای داخل پیام) */
+export function sanitizeTeamChatForPacker(teamChat) {
+  if (!teamChat || typeof teamChat !== 'object') return teamChat;
+  const cleanMsg = (m) => {
+    if (!m || typeof m !== 'object') return m;
+    const copy = { ...m };
+    if (typeof copy.body === 'string') copy.body = redactCustomerPiiForPacker(copy.body);
+    if (copy.link && typeof copy.link === 'object') {
+      const l = { ...copy.link };
+      if (l.type === 'customer') {
+        delete l.phone;
+        delete l.address;
+        delete l.postalCode;
+        delete l.subtitle;
+      } else {
+        for (const k of PHONE_MASK_KEYS) if (k in l) l[k] = '***';
+        for (const k of ADDRESS_MASK_KEYS) if (k in l) l[k] = '***';
+      }
+      copy.link = l;
+    }
+    if (Array.isArray(copy.links)) {
+      copy.links = copy.links.map((lk) => {
+        if (!lk || typeof lk !== 'object') return lk;
+        const l = { ...lk };
+        for (const k of PHONE_MASK_KEYS) if (k in l) l[k] = '***';
+        for (const k of ADDRESS_MASK_KEYS) if (k in l) l[k] = '***';
+        if (l.type === 'customer') delete l.subtitle;
+        return l;
+      });
+    }
+    if (copy.attachment && typeof copy.attachment === 'object' && copy.attachment.hideFromPacker === true) {
+      delete copy.attachment;
+    }
+    return copy;
+  };
+  const out = { ...teamChat };
+  if (Array.isArray(out.channels)) {
+    out.channels = out.channels.filter((ch) => ch && String(ch.id || '').toLowerCase() !== 'ch_support');
+  }
+  if (Array.isArray(out.messages)) {
+    out.messages = out.messages
+      .filter((m) => m && String(m.channelId || '').toLowerCase() !== 'ch_support')
+      .map(cleanMsg);
+  }
+  if (Array.isArray(out.dms)) {
+    out.dms = out.dms.map(cleanMsg);
+  }
+  return out;
+}
+
 function filterPrivateSnapshotForRoleInner(privatePart = {}, roleOrUser, scopedPriv = null) {
   const role = normalizeRoleName(roleOrUser);
   if (role === 'admin') return privatePart;
-  if (role === 'viewer' && !(roleOrUser && roleOrUser.customRules)) return {};
   if (role === 'guest') return {};
+
+  // قفل سخت نقش بسته‌بند: همیشه قبل از customRules اجرا می‌شود تا حتی با priv.view یا orders.contact دور زده نشود
+  if (isPackerUser(roleOrUser) || role === 'packer') {
+    const outP = {};
+    if ('teamChat' in privatePart) {
+      outP.teamChat = sanitizeTeamChatForPacker(privatePart.teamChat);
+    }
+    return outP;
+  }
+
+  if (role === 'viewer' && !(roleOrUser && roleOrUser.customRules)) return {};
 
   if (roleOrUser && roleOrUser.customRules) {
     const outC = {};
@@ -603,13 +691,6 @@ function filterPrivateSnapshotForRoleInner(privatePart = {}, roleOrUser, scopedP
       delete restCrm.calls;
       delete restCrm.promises;
       out.crmData = restCrm;
-    }
-    return out;
-  }
-
-  if (role === 'packer') {
-    for (const key of ['teamChat', 'supportChat']) {
-      if (key in privatePart) out[key] = privatePart[key];
     }
     return out;
   }

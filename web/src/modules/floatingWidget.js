@@ -10,13 +10,20 @@
  * - ذخیره کامل تنظیمات و موقعیت در localStorage و کاملاً سازگار با CSP سخت‌گیرانه (بدون تزریق <style> یا style=)
  */
 
-import { esc, safeJsonParse, can } from '../core/security.js';
+import { esc, safeJsonParse, can, sessionStore } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 import { pushOverlayHistory } from '../ui/feedback.js';
 
 const STORAGE_SEL = 'hc_dial';
 const STORAGE_CFG = 'hc_dial_cfg';
 const STORAGE_POS = 'hc_dial_pos';
+
+/** کلید ذخیره‌سازی اختصاصی هر کاربر برای تنظیمات دکمه‌ی کناری */
+export function getWidgetStorageKey(baseKey, user = null) {
+  const rawId = user?.id || user?.email || user?.username || '';
+  const clean = String(rawId).trim().toLowerCase().replace(/[^a-z0-9_@.-]+/g, '_');
+  return clean ? `${baseKey}:${clean}` : baseKey;
+}
 
 const MAX_ITEMS = 8;
 
@@ -269,11 +276,24 @@ export function initFloatingWidget(ctx) {
     return controller;
   }
 
-  // بارگذاری تنظیمات از localStorage (پیش‌فرض روشن؛ اگر کاربر خاموش کرده باشد، خاموش می‌ماند)
-  const savedCfg = readStorage(STORAGE_CFG, null);
+  const getActiveUserKey = () => {
+    try {
+      const u = ctx?.store?.getRoleState?.() || sessionStore?.getSession?.()?.user || null;
+      return u?.id || u?.email || u?.username ? u : null;
+    } catch {
+      return null;
+    }
+  };
+  const activeUser = getActiveUserKey();
+  const cfgKey = getWidgetStorageKey(STORAGE_CFG, activeUser);
+  const selKey = getWidgetStorageKey(STORAGE_SEL, activeUser);
+  const posKey = getWidgetStorageKey(STORAGE_POS, activeUser);
+
+  // بارگذاری تنظیمات اختصاصی کاربر (پیش‌فرض روشن؛ با fallback از کلید قدیمی)
+  const savedCfg = readStorage(cfgKey, null) ?? readStorage(STORAGE_CFG, null);
   const cfg = resolveWidgetConfig(savedCfg);
 
-  const savedSel = readStorage(STORAGE_SEL, null);
+  const savedSel = readStorage(selKey, null) ?? readStorage(STORAGE_SEL, null);
   let selectedIds = Array.isArray(savedSel)
     ? savedSel.filter((id) => CATALOG_MAP.has(id)).slice(0, MAX_ITEMS)
     : [...DEFAULT_SELECTED];
@@ -281,7 +301,7 @@ export function initFloatingWidget(ctx) {
     selectedIds = [...DEFAULT_SELECTED];
   }
 
-  const savedPos = readStorage(STORAGE_POS, null);
+  const savedPos = readStorage(posKey, null) ?? readStorage(STORAGE_POS, null);
   const pos = {
     side: savedPos?.side === 'left' ? 'left' : 'right',
     x: typeof savedPos?.x === 'number' ? savedPos.x : null,
@@ -322,9 +342,10 @@ export function initFloatingWidget(ctx) {
   const badgeEl = btn.querySelector('.hc-dbd');
 
   function saveAll() {
-    writeStorage(STORAGE_CFG, cfg);
-    writeStorage(STORAGE_SEL, selectedIds);
-    writeStorage(STORAGE_POS, pos);
+    const u = getActiveUserKey();
+    writeStorage(getWidgetStorageKey(STORAGE_CFG, u), cfg);
+    writeStorage(getWidgetStorageKey(STORAGE_SEL, u), selectedIds);
+    writeStorage(getWidgetStorageKey(STORAGE_POS, u), pos);
   }
 
   function getUnreadCount() {
@@ -702,7 +723,7 @@ export function initFloatingWidget(ctx) {
       <div class="hc-dchecks">
         <label class="hc-dck">
           <input type="checkbox" id="hc-chk-enabled" ${cfg.enabled ? 'checked' : ''} />
-          <span>نمایش دکمه شناور روی لبه صفحه</span>
+          <span>نمایش دکمه‌ی کناری</span>
         </label>
         <label class="hc-dck">
           <input type="checkbox" id="hc-chk-snap" ${cfg.snap ? 'checked' : ''} />

@@ -154,9 +154,11 @@ export function computeTelefonchySummary(
     const kind = classifyTelefonchyCall(c);
     const dur = Math.max(0, Math.round(Number(c.durationSec) || 0));
     const operator = pbxCallOperator(c);
-    const canonPhone = toCanonicalPhone(c.phone);
+    const rawPhoneStr = String(c.phone || '').trim();
+    const isMaskedPhone = /[*•]/.test(rawPhoneStr);
+    const canonPhone = isMaskedPhone ? '' : toCanonicalPhone(rawPhoneStr);
     const isSavedCustomer = Boolean(canonPhone && savedCustomerPhones.has(canonPhone));
-    const displayPhone = canonPhone ? formatDisplayPhone(canonPhone) : String(c.phone || '').trim();
+    const displayPhone = isMaskedPhone ? rawPhoneStr : canonPhone ? formatDisplayPhone(canonPhone) : rawPhoneStr;
     const customerName =
       (canonPhone && nameByPhone.get(canonPhone)) ||
       (c.customerName && c.customerName !== 'مخاطب خط تلفن' ? c.customerName : '');
@@ -435,16 +437,19 @@ function renderTelefonchyCallRowHtml(c) {
           : 'پاسخ‌داده';
   const kindTone = c.kind === 'missed' ? 'bad' : c.kind === 'outbound' ? 'gold' : 'ok';
   const dirIcon = c.direction === 'outbound' ? '📤' : c.kind === 'missed' ? '📵' : '📲';
-  const titleText = c.customerName || c.displayPhone || 'شماره ناشناس';
-  const phoneLabel = c.displayPhone || c.phone || 'شماره ناشناس';
+  const phoneLabel = c.displayPhone || c.phone || 'شماره دریافت نشد';
+  const hasRealName = Boolean(c.customerName && c.customerName !== 'شماره ناشناس' && c.customerName !== 'ناشناس');
+  const titleHtml = hasRealName
+    ? esc(c.customerName)
+    : `ناشناس · <bdi dir="ltr" class="bidi-phone">${esc(phoneLabel)}</bdi>`;
 
   return `
     <article class="order-card" data-tf-row="${esc(c.id)}">
       <div class="order-card-top">
         <div>
-          <strong>${dirIcon} ${esc(titleText)}</strong>
+          <strong>${dirIcon} ${titleHtml}</strong>
           <div class="small muted">
-            <span class="${c.canonPhone ? 'ltr' : ''}">${esc(phoneLabel)}</span>
+            <bdi dir="ltr" class="bidi-phone">${esc(phoneLabel)}</bdi>
             · اپراتور: <strong>${esc(c.operator)}</strong>
             ${c.date ? `· ${formatReasonRichHtml(formatJalaliDateTimeFa(c.date, c.time || ''))}` : ''}
           </div>

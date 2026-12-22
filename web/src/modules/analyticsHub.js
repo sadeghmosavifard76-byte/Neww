@@ -717,8 +717,8 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
         <h3>📊 تحلیل و گزارش‌ها</h3>
         <button type="button" class="btn btn-sm mob-flt-toggle ${rangeFrom || rangeTo ? 'btn-primary' : ''}" id="an-flt-toggle" aria-expanded="false">🔍 بازه تاریخ</button>
         <div class="toolbar mob-flt-body" id="an-flt-body">
-          <input class="input ltr w-date" id="an-from" placeholder="از 1405/01/01" value="${esc(rangeFrom)}" />
-          <input class="input ltr w-date" id="an-to" placeholder="تا 1405/12/29" value="${esc(rangeTo)}" />
+          <input class="input ltr w-date" id="an-from" placeholder="از 1405/01/01" value="${esc(rangeFrom)}" / data-jalali-date>
+          <input class="input ltr w-date" id="an-to" placeholder="تا 1405/12/29" value="${esc(rangeTo)}" / data-jalali-date>
           ${rangeFrom || rangeTo ? '<button type="button" class="btn btn-sm" id="an-reset">پاک‌سازی</button>' : '<button type="button" class="btn btn-sm" id="an-reset" hidden>پاک‌سازی</button>'}
         </div>
       </div>

@@ -59,10 +59,14 @@ export const BOTTOM_NAV_SLOTS = Object.freeze([
 
 export const BNAV_PREF_KEY = 'emperor_bnav_v1';
 export const BNAV_MAX = 6;
-export function loadBnavPref() {
+export const bnavKey = (u) => {
+  const s = String(u || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '_').slice(0, 48);
+  return s ? `${BNAV_PREF_KEY}_${s}` : BNAV_PREF_KEY;
+};
+export function loadBnavPref(u = '') {
   try {
-    const arr = JSON.parse(window.localStorage.getItem(BNAV_PREF_KEY) || 'null');
-    return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string').slice(0, BNAV_MAX) : null;
+    const arr = JSON.parse(window.localStorage.getItem(bnavKey(u)) || 'null');
+    return Array.isArray(arr) ? [...new Set(arr.filter((x) => typeof x === 'string'))].slice(0, BNAV_MAX) : null;
   } catch {
     return null;
   }
@@ -80,11 +84,12 @@ export function getAllowedBottomNavSlots(role, canFn) {
   return out;
 }
 
-export function getVisibleBottomNavSlots(role, canFn) {
+export function getVisibleBottomNavSlots(role, canFn, _vw, u = '') {
   const all = getAllowedBottomNavSlots(role, canFn);
-  const pref = loadBnavPref();
+  const pref = loadBnavPref(u);
   if (pref && pref.length) {
-    const chosen = pref.map((id) => all.find((s) => s.id === id)).filter(Boolean);
+    const seen = new Set();
+    const chosen = pref.map((id) => (seen.has(id) ? null : (seen.add(id), all.find((s) => s.id === id)))).filter(Boolean).slice(0, BNAV_MAX);
     if (chosen.length) return chosen;
   }
   return all.slice(0, 4);
@@ -101,8 +106,8 @@ export function buildPrimaryNavHtml() {
   }).join('');
 }
 
-export function buildBottomNavHtml(role, canFn, vw, cur) {
-  const slots = getVisibleBottomNavSlots(role, canFn, vw);
+export function buildBottomNavHtml(role, canFn, vw, cur, u = '') {
+  const slots = getVisibleBottomNavSlots(role, canFn, vw, u);
   const vis = new Set(slots.map((s) => s.targetRoute).filter(Boolean));
   const btns = slots.map((s) => {
     const b = s.badgeId ? `<span class="bnav-badge ${s.badgeCls || ''}" id="${s.badgeId}" hidden>۰</span>` : '';

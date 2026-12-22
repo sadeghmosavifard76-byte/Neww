@@ -545,14 +545,14 @@ export function renderOrdersView(root, ctx) {
               <div class="field">
                 <label for="f-from">از تاریخ</label>
                 <div class="ord-date-input-wrap">
-                  <input class="input ltr" id="f-from" placeholder="1405/01/01" value="${esc(filters.dateFrom)}" />
+                  <input class="input ltr" id="f-from" placeholder="1405/01/01" value="${esc(filters.dateFrom)}" / data-jalali-date>
                   <button type="button" class="btn btn-xs" data-jalali-trigger="f-from" aria-label="انتخاب تاریخ شروع">📅</button>
                 </div>
               </div>
               <div class="field">
                 <label for="f-to">تا تاریخ</label>
                 <div class="ord-date-input-wrap">
-                  <input class="input ltr" id="f-to" placeholder="1405/12/29" value="${esc(filters.dateTo)}" />
+                  <input class="input ltr" id="f-to" placeholder="1405/12/29" value="${esc(filters.dateTo)}" / data-jalali-date>
                   <button type="button" class="btn btn-xs" data-jalali-trigger="f-to" aria-label="انتخاب تاریخ پایان">📅</button>
                 </div>
               </div>
@@ -1124,36 +1124,84 @@ export function openOrderDetailModal(ctx, orderId) {
  * - خرید پیش‌فرض: آخرین قیمت کاتالوگ محصول یا آخرین قیمت خرید ثبت‌شده همان محصول
  * - فروش پیش‌فرض: آخرین قیمت فروش همان محصول (یا قیمت فروش کاتالوگ در صورت نبود سفارش قبلی)
  */
-export function resolveDefaultProductPrices(productName, { catalog = [], orders = [], orderFinMap = {} } = {}) {
-  const target = normalizePersian(String(productName || '').trim());
-  if (!target) return { buyPrice: null, salePrice: null, buySource: '', saleSource: '' };
+function normalizeProdSearchKey(raw) {
+  return normalizePersian(toLatinDigits(String(raw || '').trim()));
+}
+
+function isExcludedHistoryOrder(ord) {
+  if (!ord || ord.archived) return true;
+  const st = String(ord.status || ord.st || ord.workflowStatus || '').toLowerCase();
+  if (st === 'cancelled' || st === 'canceled' || st === 'returned' || st === 'refunded') return true;
+  const rt = String(ord.rt || '').toLowerCase();
+  if (rt === 'r' || rt === 'ret' || rt === 'c' || rt === 'cancel') return true;
+  if (ord.cancelled || ord.returned || ord.isReturned) return true;
+  return false;
+}
+
+function orderMatchesSupplier(ord, supplierNameNorm = '', supplierId = '') {
+  if (supplierId && ord?.supplierId && String(ord.supplierId) === String(supplierId)) return true;
+  if (!supplierNameNorm) return false;
+  const sups = Array.isArray(ord?.sups) ? ord.sups : [ord?.supplier];
+  return sups.some((s) => normalizeProdSearchKey(s) === supplierNameNorm);
+}
+
+/**
+ * محاسبه قیمت پیش‌فرض خرید و فروش یک محصول:
+ * - خرید پیش‌فرض (فقط با دسترسی حسابداری): نرخ خرید فعلی کاتالوگ (costHistory)، وگرنه آخرین خرید (ابتدا همان تأمین‌کننده)
+ * - فروش پیش‌فرض: آخرین قیمت فروش همان محصول با نادیده‌گرفتن سفارش‌های لغوشده و مرجوعی
+ */
+export function resolveDefaultProductPrices(
+  productName,
+  { catalog = [], orders = [], orderFinMap = {}, supplierName = '', supplierId = '', includeBuy = true } = {}
+) {
+  const target = normalizeProdSearchKey(productName);
+  const empty = { buyPrice: null, salePrice: null, buySource: '', saleSource: '', buyDate: '', saleDate: '' };
+  if (!target) return empty;
 
   let buyPrice = null;
   let buySource = '';
+  let buyDate = '';
   let salePrice = null;
   let saleSource = '';
+  let saleDate = '';
 
   const catHit = (catalog || []).find((it) => {
     if (!it || it.active === false) return false;
-    return normalizePersian(it.name || '') === target || normalizePersian(it.key || '') === target;
+    if (normalizeProdSearchKey(it.name || '') === target) return true;
+    if (normalizeProdSearchKey(it.key || '') === target) return true;
+    if (Array.isArray(it.aliases) && it.aliases.some((a) => normalizeProdSearchKey(a) === target)) return true;
+    return false;
   });
+
   if (catHit) {
-    if (Array.isArray(catHit.priceHistory) && catHit.priceHistory.length) {
-      const valid = catHit.priceHistory
-        .filter((r) => r && Number.isFinite(Number(r.price)) && Number(r.price) >= 0)
-        .sort((a, b) => String(a.from || '').localeCompare(String(b.from || '')));
-      if (valid.length) {
-        const lastP = Math.round(Number(valid[valid.length - 1].price));
-        if (lastP > 0) {
-          buyPrice = lastP;
+    if (includeBuy) {
+      if (Array.isArray(catHit.costHistory) && catHit.costHistory.length) {
+        const validCost = catHit.costHistory
+          .filter((r) => r && Number.isFinite(Number(r.cost)) && Number(r.cost) > 0)
+          .sort((a, b) => String(a.from || '').localeCompare(String(b.from || '')));
+        if (validCost.length) {
+          const lastC = validCost[validCost.length - 1];
+          buyPrice = Math.round(Number(lastC.cost));
           buySource = 'catalog';
+          buyDate = String(lastC.from || '');
         }
       }
-    }
-    const directBuy = Math.round(Number(catHit.buyPrice ?? catHit.purchasePrice ?? 0));
-    if (buyPrice === null && Number.isFinite(directBuy) && directBuy > 0) {
-      buyPrice = directBuy;
-      buySource = 'catalog';
+      if (buyPrice === null && Array.isArray(catHit.priceHistory) && catHit.priceHistory.length) {
+        const validP = catHit.priceHistory
+          .filter((r) => r && Number.isFinite(Number(r.price)) && Number(r.price) > 0)
+          .sort((a, b) => String(a.from || '').localeCompare(String(b.from || '')));
+        if (validP.length) {
+          const lastP = validP[validP.length - 1];
+          buyPrice = Math.round(Number(lastP.price));
+          buySource = 'catalog';
+          buyDate = String(lastP.from || '');
+        }
+      }
+      const directBuy = Math.round(Number(catHit.buyPrice ?? catHit.purchasePrice ?? 0));
+      if (buyPrice === null && Number.isFinite(directBuy) && directBuy > 0) {
+        buyPrice = directBuy;
+        buySource = 'catalog';
+      }
     }
     const catSale = Math.round(Number(catHit.salePrice ?? 0));
     if (Number.isFinite(catSale) && catSale > 0) {
@@ -1163,8 +1211,12 @@ export function resolveDefaultProductPrices(productName, { catalog = [], orders 
   }
 
   const matchingOrders = (orders || [])
-    .filter((ord) => ord && !ord.archived && normalizePersian(ord.product || '') === target)
+    .filter((ord) => !isExcludedHistoryOrder(ord) && normalizeProdSearchKey(ord.product || '') === target)
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.createdAt || 0) - Number(a.createdAt || 0)));
+
+  const supNorm = normalizeProdSearchKey(supplierName);
+  let fallbackBuy = null;
+  let fallbackBuyDate = '';
 
   for (const ord of matchingOrders) {
     if (saleSource !== 'last_order') {
@@ -1172,20 +1224,33 @@ export function resolveDefaultProductPrices(productName, { catalog = [], orders 
       if (Number.isFinite(sVal) && sVal > 0) {
         salePrice = sVal;
         saleSource = 'last_order';
+        saleDate = String(ord.date || '');
       }
     }
-    if (buyPrice === null) {
+    if (includeBuy && buyPrice === null) {
       const fin = orderFinMap?.[ord.id];
       const bVal = Math.round(Number(fin?.buy ?? ord.accounting?.buyCost ?? ord.buy ?? 0));
       if (Number.isFinite(bVal) && bVal > 0) {
-        buyPrice = bVal;
-        buySource = 'last_order';
+        if ((supNorm || supplierId) && orderMatchesSupplier(ord, supNorm, supplierId)) {
+          buyPrice = bVal;
+          buySource = 'last_order_supplier';
+          buyDate = String(ord.date || '');
+        } else if (fallbackBuy === null) {
+          fallbackBuy = bVal;
+          fallbackBuyDate = String(ord.date || '');
+        }
       }
     }
-    if (saleSource === 'last_order' && buyPrice !== null) break;
+    if (saleSource === 'last_order' && (!includeBuy || buyPrice !== null)) break;
   }
 
-  return { buyPrice, salePrice, buySource, saleSource };
+  if (includeBuy && buyPrice === null && fallbackBuy !== null) {
+    buyPrice = fallbackBuy;
+    buySource = 'last_order';
+    buyDate = fallbackBuyDate;
+  }
+
+  return { buyPrice, salePrice, buySource, saleSource, buyDate, saleDate };
 }
 
 /**
@@ -1195,6 +1260,8 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
   const state = ctx.store.getState();
   const existingRaw = editId ? state.orders.find((o) => o.id === editId) : null;
   const existing = existingRaw ? ordersMetaRepo.enrichOrder(existingRaw) : null;
+  const roleState = ctx.store.getRoleState?.() || null;
+  const canSeeAccCost = Boolean(roleState?.isAdmin || can(roleState, 'accounting.view') || can(roleState, 'acc.view'));
   const accSnapForm = accRepo.getData() || {};
   const accFin = existing ? accSnapForm.orderFin?.[existing.id] : null;
   const catalogList = Array.isArray(accSnapForm.productCatalog) ? accSnapForm.productCatalog : [];
@@ -1203,13 +1270,25 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
       ...catalogList.filter((it) => it && it.active !== false && it.name).map((it) => String(it.name).trim()),
       ...state.orders.filter((ord) => ord && !ord.archived && ord.product).map((ord) => String(ord.product).trim()),
     ])
-  ).slice(0, 120);
-  const allSupplierOptions = Array.from(
-    new Set([
-      ...(state.lists?.suppliers || []),
-      ...((accSnapForm.suppliers || []).filter((s) => s && !s.deletedAt && s.name).map((s) => s.name)),
-    ].map((x) => String(x || '').trim()).filter(Boolean))
-  );
+  ).slice(0, 200);
+  const registeredSuppliers = [];
+  const seenSupKey = new Set();
+  for (const s of accSnapForm.suppliers || []) {
+    if (!s || s.deletedAt || !s.name) continue;
+    const nm = String(s.name).trim();
+    const k = normalizeProdSearchKey(nm);
+    if (!k || seenSupKey.has(k)) continue;
+    seenSupKey.add(k);
+    registeredSuppliers.push({ id: String(s.id || ''), name: nm });
+  }
+  for (const sName of state.lists?.suppliers || []) {
+    const nm = String(sName || '').trim();
+    const k = normalizeProdSearchKey(nm);
+    if (!k || seenSupKey.has(k)) continue;
+    seenSupKey.add(k);
+    registeredSuppliers.push({ id: '', name: nm });
+  }
+  const allSupplierOptions = registeredSuppliers.map((s) => s.name);
   const allProfiles = buildAllCustomerProfiles(state);
 
   const initialPhone = existing?.displayPhone || existing?.phone || linkOrder?.phone || prefill?.phone || '';
@@ -1243,7 +1322,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
     sups: [state.lists.suppliers[0] || ''],
     rt: '',
     notes: linkOrder ? 'ثبت‌شده از سفارش لینکی' : '',
-    accounting: { buyCost: 0, shipCost: 85000, packCost: 45000, otherCost: 0 },
+    accounting: { buyCost: '', shipCost: 85000, packCost: 45000, otherCost: 0 },
   };
 
   const nextOrderPreview = existing ? existing.oc || existing.code : ctx.store.peekNextOrderCode();
@@ -1286,20 +1365,20 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
               <button type="button" class="btn btn-sm" data-jalali-trigger="of-date" aria-label="تقویم شمسی">📅</button>
             </div>
           </div>
-          <div class="field">
+          <div class="field of-picker-wrap">
             <label for="of-city">شهر</label>
-            <input class="input" id="of-city" value="${esc(o.city || '')}" />
+            <input class="input" id="of-city" autocomplete="off" placeholder="نام شهر را تایپ کنید..." value="${esc(o.city || '')}" />
+            <div class="of-picker-dd" id="of-city-dd" hidden role="listbox" aria-label="انتخاب شهر"></div>
+            <div class="small of-city-hint" id="of-city-hint" hidden></div>
           </div>
           <div class="field">
             <label for="of-postal">کدپستی ۱۰ رقمی (اختیاری)</label>
             <input class="input ltr mono" id="of-postal" maxlength="10" value="${esc(o.postal_code || '')}" />
           </div>
-          <div class="field">
+          <div class="field of-picker-wrap">
             <label for="of-product">نام محصول *</label>
-            <input class="input" id="of-product" list="of-prod-list" required value="${esc(o.product)}" />
-            <datalist id="of-prod-list">
-              ${productSuggestions.map((pn) => `<option value="${esc(pn)}"></option>`).join('')}
-            </datalist>
+            <input class="input" id="of-product" autocomplete="off" required placeholder="جستجو یا انتخاب از کاتالوگ..." value="${esc(o.product)}" />
+            <div class="of-picker-dd" id="of-prod-dd" hidden role="listbox" aria-label="انتخاب محصول"></div>
           </div>
           <div class="field">
             <label for="of-carrier">شرکت ارسال</label>
@@ -1336,6 +1415,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           <div class="field">
             <label for="of-amount">مبلغ کل (تومان) *</label>
             <input class="input ltr" id="of-amount" data-toman-input inputmode="numeric" required value="${esc(o.amountToman ?? o.amount ?? '')}" />
+            <div class="small muted of-price-hint" id="of-amount-hint" hidden></div>
           </div>
           <div class="field">
             <label for="of-deposit">دریافتی / بیعانه (تومان)</label>
@@ -1358,33 +1438,40 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             </select>
           </div>
           <div class="field">
-            <label for="of-suppliers">تأمین‌کننده</label>
-            ${(() => {
-              const curSupVal = (o.sups || [o.supplier]).filter(Boolean).join(' + ');
-              const supOpts = curSupVal && !allSupplierOptions.includes(curSupVal)
-                ? [curSupVal, ...allSupplierOptions]
-                : allSupplierOptions;
-              return `<select class="select" id="of-suppliers">
-                <option value="">انتخاب تأمین‌کننده...</option>
-                ${supOpts.map((s) => `<option value="${esc(s)}" ${curSupVal === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
-              </select>`;
-            })()}
+            <label for="of-suppliers">تأمین‌کننده (چندتایی مجاز)</label>
+            <div class="of-sup-chips" id="of-suppliers-chips" aria-label="تأمین‌کننده‌های انتخاب‌شده"></div>
+            <div class="toolbar gap-xs mt-1">
+              <select class="select flex-1" id="of-suppliers">
+                <option value="">＋ افزودن تأمین‌کننده...</option>
+                ${allSupplierOptions.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}
+                <option value="__new__">＋ تأمین‌کننده جدید...</option>
+              </select>
+            </div>
+            <div class="toolbar gap-xs mt-1" id="of-new-sup-row" hidden>
+              <input type="text" class="input flex-1" id="of-new-sup-input" placeholder="نام تأمین‌کننده جدید..." maxlength="60" />
+              <button type="button" class="btn btn-sm btn-gold" id="of-new-sup-ok">تأیید و افزودن</button>
+              <button type="button" class="btn btn-sm" id="of-new-sup-cancel">لغو</button>
+            </div>
+            <input type="hidden" id="of-suppliers-val" value="${esc((o.sups || [o.supplier]).filter(Boolean).join(' + '))}" />
           </div>
-          <div class="field">
-            <label for="of-color">رنگ</label>
-            <select class="select" id="of-color">
-              ${state.lists.colors.map((c) => `<option value="${esc(c)}" ${o.color === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label for="of-size">سایز</label>
-            <select class="select" id="of-size">
-              ${state.lists.sizes.map((sz) => `<option value="${esc(sz)}" ${String(o.size) === sz ? 'selected' : ''}>${esc(sz)}</option>`).join('')}
-            </select>
+          <div class="field of-side-pair">
+            <div class="of-side-col">
+              <label for="of-color">رنگ</label>
+              <select class="select" id="of-color">
+                ${state.lists.colors.map((c) => `<option value="${esc(c)}" ${o.color === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="of-side-col">
+              <label for="of-size">سایز</label>
+              <select class="select" id="of-size">
+                ${state.lists.sizes.map((sz) => `<option value="${esc(sz)}" ${String(o.size) === sz ? 'selected' : ''}>${esc(sz)}</option>`).join('')}
+              </select>
+            </div>
           </div>
           <div class="field">
             <label for="of-buycost">قیمت خرید کالا (حسابداری · تومان)</label>
-            <input class="input ltr" id="of-buycost" data-toman-input inputmode="numeric" value="${esc(accFin?.buy ?? o.accounting?.buyCost ?? 0)}" />
+            <input class="input ltr" id="of-buycost" data-toman-input inputmode="numeric" value="${esc(accFin?.buy ?? o.accounting?.buyCost ?? '')}" placeholder="خالی در صورت نبود سابقه" />
+            <div class="small muted of-price-hint" id="of-buycost-hint" hidden></div>
           </div>
           <div class="field">
             <label for="of-shipcost">هزینه ارسال (تومان)</label>
@@ -1503,36 +1590,349 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
       });
       phoneInp?.addEventListener('input', () => phoneDebouncer.run(lookupByPhone));
 
-      // پیش‌پر کردن هوشمند قیمت خرید (کاتالوگ یا آخرین خرید) و فروش (آخرین فروش همان محصول) در سفارش جدید — کاملاً قابل ویرایش
+      // --- مرحله ۵: چیپ‌های چندتایی تأمین‌کننده با اتصال به supplierId ثبت‌شده ---
+      const supSelect = body.querySelector('#of-suppliers');
+      const supChipsBox = body.querySelector('#of-suppliers-chips');
+      const supHiddenVal = body.querySelector('#of-suppliers-val');
+      const selectedSuppliers = [...new Set((o.sups || [o.supplier]).map((x) => cleanText(x || '', 60)).filter(Boolean))];
+      const renderSupplierChips = () => {
+        if (supHiddenVal) supHiddenVal.value = selectedSuppliers.join(' + ');
+        if (!supChipsBox) return;
+        if (!selectedSuppliers.length) {
+          supChipsBox.innerHTML = '<span class="small muted">هنوز تأمین‌کننده‌ای انتخاب نشده.</span>';
+          return;
+        }
+        supChipsBox.innerHTML = selectedSuppliers
+          .map((nm, idx) => {
+            const isReg = registeredSuppliers.some((r) => normalizeProdSearchKey(r.name) === normalizeProdSearchKey(nm));
+            return `<span class="of-sup-chip${isReg ? '' : ' is-legacy'}" title="${isReg ? 'ثبت‌شده' : 'قدیمی / ثبت‌نشده'}">${esc(nm)} <button type="button" class="of-sup-chip-x" data-sup-rm="${idx}" aria-label="حذف ${esc(nm)}">×</button></span>`;
+          })
+          .join('');
+        supChipsBox.querySelectorAll('[data-sup-rm]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const i = Number(btn.dataset.supRm);
+            if (Number.isInteger(i) && i >= 0 && i < selectedSuppliers.length) {
+              selectedSuppliers.splice(i, 1);
+              renderSupplierChips();
+              applyDefaultPrices();
+            }
+          });
+        });
+      };
+      renderSupplierChips();
+
+      const addConfirmedNewSupplier = async (rawName) => {
+        const nm = cleanText(rawName, 60);
+        if (!nm) return;
+        if (!selectedSuppliers.some((x) => normalizeProdSearchKey(x) === normalizeProdSearchKey(nm))) {
+          selectedSuppliers.push(nm);
+        }
+        if (!registeredSuppliers.some((r) => normalizeProdSearchKey(r.name) === normalizeProdSearchKey(nm))) {
+          registeredSuppliers.push({ id: '', name: nm });
+          if (supSelect) {
+            const opt = document.createElement('option');
+            opt.value = nm;
+            opt.textContent = nm;
+            const newOpt = supSelect.querySelector('option[value="__new__"]');
+            supSelect.insertBefore(opt, newOpt || null);
+          }
+          ctx.store.update((s) => {
+            if (!s.lists) s.lists = {};
+            if (!Array.isArray(s.lists.suppliers)) s.lists.suppliers = [];
+            if (!s.lists.suppliers.some((x) => normalizeProdSearchKey(x) === normalizeProdSearchKey(nm))) {
+              s.lists.suppliers.push(nm);
+            }
+          }, `افزودن تأمین‌کننده جدید: ${nm}`);
+        }
+        renderSupplierChips();
+        applyDefaultPrices();
+        showToast(`تأمین‌کننده «${nm}» اضافه شد.`, 'ok', 1800);
+      };
+
+      const newSupRow = body.querySelector('#of-new-sup-row');
+      const newSupInp = body.querySelector('#of-new-sup-input');
+      body.querySelector('#of-new-sup-ok')?.addEventListener('click', async () => {
+        const typed = cleanText(newSupInp?.value || '', 60);
+        if (!typed) return;
+        if (newSupInp) newSupInp.value = '';
+        if (newSupRow) newSupRow.hidden = true;
+        await addConfirmedNewSupplier(typed);
+      });
+      body.querySelector('#of-new-sup-cancel')?.addEventListener('click', () => {
+        if (newSupInp) newSupInp.value = '';
+        if (newSupRow) newSupRow.hidden = true;
+      });
+
+      supSelect?.addEventListener('change', async () => {
+        const val = String(supSelect.value || '').trim();
+        supSelect.value = '';
+        if (!val) return;
+        if (val === '__new__') {
+          if (newSupRow) newSupRow.hidden = false;
+          newSupInp?.focus();
+          return;
+        }
+        if (!selectedSuppliers.some((x) => normalizeProdSearchKey(x) === normalizeProdSearchKey(val))) {
+          selectedSuppliers.push(val);
+          renderSupplierChips();
+          applyDefaultPrices();
+        }
+      });
+
+      // --- مرحله ۴: جستجوی هوشمند محصول + پر کردن قیمت خرید (فقط با accounting.view) و فروش ---
       const prodInp = body.querySelector('#of-product');
+      const prodDd = body.querySelector('#of-prod-dd');
       const amtInp = body.querySelector('#of-amount');
+      const amtHint = body.querySelector('#of-amount-hint');
       const buyInp = body.querySelector('#of-buycost');
+      const buyHint = body.querySelector('#of-buycost-hint');
+      const colorSel = body.querySelector('#of-color');
+      const sizeSel = body.querySelector('#of-size');
       let amtTouched = Boolean(existing || (amtInp?.value && Number(toLatinDigits(amtInp.value).replace(/\D/g, '')) > 0));
       let buyTouched = Boolean(existing || (buyInp?.value && Number(toLatinDigits(buyInp.value).replace(/\D/g, '')) > 0));
-      amtInp?.addEventListener('input', () => { amtTouched = true; });
-      buyInp?.addEventListener('input', () => { buyTouched = true; });
-      const applyDefaultPrices = () => {
+      amtInp?.addEventListener('input', () => { amtTouched = true; if (amtHint) amtHint.hidden = true; });
+      buyInp?.addEventListener('input', () => { buyTouched = true; if (buyHint) buyHint.hidden = true; });
+
+      const syncVariantsForProduct = (pName) => {
+        const target = normalizeProdSearchKey(pName);
+        const catHit = catalogList.find((it) => it && it.active !== false && normalizeProdSearchKey(it.name || '') === target);
+        const vars = Array.isArray(catHit?.variants) ? catHit.variants.filter(Boolean) : [];
+        if (!vars.length) return;
+        const varColors = [...new Set(vars.map((v) => cleanText(v.color || '', 40)).filter(Boolean))];
+        const varSizes = [...new Set(vars.map((v) => cleanText(v.size || '', 24)).filter(Boolean))];
+        if (colorSel && varColors.length) {
+          const curC = colorSel.value;
+          const list = curC && !varColors.includes(curC) ? [curC, ...varColors] : varColors;
+          colorSel.innerHTML = list.map((c) => `<option value="${esc(c)}" ${curC === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
+        }
+        if (sizeSel && varSizes.length) {
+          const curS = sizeSel.value;
+          const list = curS && !varSizes.includes(curS) ? [curS, ...varSizes] : varSizes;
+          sizeSel.innerHTML = list.map((sz) => `<option value="${esc(sz)}" ${curS === sz ? 'selected' : ''}>${esc(sz)}</option>`).join('');
+        }
+      };
+
+      const applyDefaultPrices = (pNameOverride = '') => {
         if (existing) return;
-        const pName = String(prodInp?.value || '').trim();
+        const pName = String(pNameOverride || prodInp?.value || '').trim();
         if (!pName) return;
+        syncVariantsForProduct(pName);
+        const primarySup = selectedSuppliers[0] || '';
+        const primarySupObj = registeredSuppliers.find((r) => normalizeProdSearchKey(r.name) === normalizeProdSearchKey(primarySup));
         const defaults = resolveDefaultProductPrices(pName, {
           catalog: catalogList,
           orders: state.orders,
-          orderFinMap: accSnapForm.orderFin || {},
+          orderFinMap: canSeeAccCost ? (accSnapForm.orderFin || {}) : {},
+          supplierName: primarySup,
+          supplierId: primarySupObj?.id || '',
+          includeBuy: canSeeAccCost,
         });
-        if (!buyTouched && defaults.buyPrice !== null && buyInp) {
-          buyInp.value = String(defaults.buyPrice);
-          buyInp.dispatchEvent(new Event('input', { bubbles: true }));
-          buyTouched = false;
+        if (canSeeAccCost && !buyTouched && buyInp) {
+          if (defaults.buyPrice !== null) {
+            buyInp.value = String(defaults.buyPrice);
+            buyInp.dispatchEvent(new Event('input', { bubbles: true }));
+            buyTouched = false;
+            if (buyHint) {
+              const srcLbl =
+                defaults.buySource === 'catalog'
+                  ? 'نرخ کاتالوگ'
+                  : defaults.buySource === 'last_order_supplier'
+                    ? 'آخرین خرید (همین تأمین‌کننده)'
+                    : 'آخرین خرید';
+              buyHint.textContent = `منبع: ${srcLbl}${defaults.buyDate ? ` (${displayJalali(defaults.buyDate)})` : ''}`;
+              buyHint.hidden = false;
+            }
+          } else {
+            buyInp.value = '';
+            if (buyHint) buyHint.hidden = true;
+          }
         }
-        if (!amtTouched && defaults.salePrice !== null && amtInp) {
-          amtInp.value = String(defaults.salePrice);
-          amtInp.dispatchEvent(new Event('input', { bubbles: true }));
-          amtTouched = false;
+        if (!amtTouched && amtInp) {
+          if (defaults.salePrice !== null) {
+            amtInp.value = String(defaults.salePrice);
+            amtInp.dispatchEvent(new Event('input', { bubbles: true }));
+            amtTouched = false;
+            if (amtHint) {
+              const srcLbl = defaults.saleSource === 'catalog' ? 'قیمت کاتالوگ' : 'آخرین فروش';
+              amtHint.textContent = `منبع: ${srcLbl}${defaults.saleDate ? ` (${displayJalali(defaults.saleDate)})` : ''}`;
+              amtHint.hidden = false;
+            }
+          } else {
+            amtInp.value = '';
+            if (amtHint) amtHint.hidden = true;
+          }
         }
       };
-      prodInp?.addEventListener('change', applyDefaultPrices);
-      prodInp?.addEventListener('blur', applyDefaultPrices);
+
+      const renderProductDropdown = () => {
+        if (!prodDd || !prodInp) return;
+        const q = normalizeProdSearchKey(prodInp.value);
+        const matches = q
+          ? productSuggestions.filter((pn) => normalizeProdSearchKey(pn).includes(q)).slice(0, 12)
+          : productSuggestions.slice(0, 10);
+        const exactMatch = q && productSuggestions.some((pn) => normalizeProdSearchKey(pn) === q);
+        const rows = matches.map(
+          (pn) => `<button type="button" class="of-picker-item" data-pick-prod="${esc(pn)}">${esc(pn)}</button>`
+        );
+        if (q && !exactMatch) {
+          rows.push(`<button type="button" class="of-picker-item is-new" data-add-prod="${esc(prodInp.value.trim())}">＋ محصول جدید: «${esc(prodInp.value.trim())}»</button>`);
+        }
+        if (!rows.length) {
+          prodDd.hidden = true;
+          return;
+        }
+        prodDd.innerHTML = rows.join('');
+        prodDd.hidden = false;
+        prodDd.querySelectorAll('[data-pick-prod]').forEach((btn) => {
+          btn.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            const chosen = btn.dataset.pickProd || '';
+            prodInp.value = chosen;
+            prodDd.hidden = true;
+            applyDefaultPrices(chosen);
+          });
+        });
+        prodDd.querySelectorAll('[data-add-prod]').forEach((btn) => {
+          btn.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            const newName = cleanText(btn.dataset.addProd || '', 120);
+            if (!newName) return;
+            prodDd.innerHTML = `<div class="of-picker-confirm">
+              <span class="small">«${esc(newName)}» به کاتالوگ اضافه شود؟</span>
+              <div class="toolbar gap-xs mt-1">
+                <button type="button" class="btn btn-sm btn-gold" data-confirm-add-prod="${esc(newName)}">تأیید و افزودن</button>
+                <button type="button" class="btn btn-sm" data-cancel-add-prod>لغو</button>
+              </div>
+            </div>`;
+            prodDd.querySelector('[data-cancel-add-prod]')?.addEventListener('mousedown', (e2) => {
+              e2.preventDefault();
+              prodDd.hidden = true;
+            });
+            prodDd.querySelector('[data-confirm-add-prod]')?.addEventListener('mousedown', async (e2) => {
+              e2.preventDefault();
+              prodDd.hidden = true;
+              try {
+                const mod = await import('./productsCatalog.js');
+                mod.upsertCatalogItem({ name: newName }, { actor: state.settings?.operatorName || 'کاربر' });
+                if (!productSuggestions.some((p) => normalizeProdSearchKey(p) === normalizeProdSearchKey(newName))) {
+                  productSuggestions.unshift(newName);
+                }
+                prodInp.value = newName;
+                showToast(`محصول «${newName}» به کاتالوگ اضافه شد.`, 'ok', 1800);
+              } catch (err) {
+                showToast(err?.message || 'ثبت محصول جدید انجام نشد.', 'bad');
+              }
+            });
+          });
+        });
+      };
+
+      prodInp?.addEventListener('focus', renderProductDropdown);
+      prodInp?.addEventListener('input', renderProductDropdown);
+      prodInp?.addEventListener('change', () => applyDefaultPrices());
+      prodInp?.addEventListener('blur', () => {
+        setTimeout(() => { if (prodDd) prodDd.hidden = true; }, 160);
+        applyDefaultPrices();
+      });
+
+      // --- مرحله ۶: تکمیل خودکار آفلاین شهرهای ایران (بدون بازنویسی بی‌صدا) ---
+      const cityDd = body.querySelector('#of-city-dd');
+      const cityHint = body.querySelector('#of-city-hint');
+      let iranCitiesList = [];
+      let iranCitiesMod = null;
+      const ensureCitiesLoaded = async () => {
+        if (iranCitiesMod && iranCitiesList.length) return true;
+        try {
+          iranCitiesMod = await import('../core/iranCitiesHelper.js');
+          iranCitiesList = await iranCitiesMod.loadIranCities();
+          return iranCitiesList.length > 0;
+        } catch {
+          return false;
+        }
+      };
+
+      const renderCityWarningOrSuggestion = async () => {
+        if (!cityHint || !cityInp) return;
+        const ok = await ensureCitiesLoaded();
+        if (!ok || !iranCitiesMod) {
+          cityHint.hidden = true;
+          return;
+        }
+        const val = cityInp.value.trim();
+        if (!val) {
+          const addrVal = addressInp?.value?.trim() || '';
+          const suggested = addrVal ? iranCitiesMod.suggestCityFromAddress(addrVal, iranCitiesList) : null;
+          if (suggested) {
+            cityHint.innerHTML = `<span class="muted">پیشنهاد از آدرس:</span> <button type="button" class="btn btn-xs" data-city-pick="${esc(suggested.name)}">${esc(suggested.name)}${suggested.province ? ` (${esc(suggested.province)})` : ''}</button>`;
+            cityHint.hidden = false;
+            cityHint.querySelector('[data-city-pick]')?.addEventListener('click', () => {
+              cityInp.value = suggested.name;
+              cityHint.hidden = true;
+            });
+          } else {
+            cityHint.hidden = true;
+          }
+          return;
+        }
+        if (iranCitiesMod.isKnownIranCity(val, iranCitiesList)) {
+          cityHint.hidden = true;
+          return;
+        }
+        const closest = iranCitiesMod.suggestClosestIranCities(val, iranCitiesList, 4);
+        const suggHtml = closest
+          .map((c) => `<button type="button" class="btn btn-xs" data-city-pick="${esc(c.name)}">${esc(c.name)}</button>`)
+          .join(' ');
+        cityHint.innerHTML = `<span class="warn-text">⚠️ شهر «${esc(val)}» در فهرست نیست (ثبت همچنان مجاز است).</span>${suggHtml ? ` <span class="muted">منظورتان:</span> ${suggHtml}` : ''}`;
+        cityHint.hidden = false;
+        cityHint.querySelectorAll('[data-city-pick]').forEach((b) => {
+          b.addEventListener('click', () => {
+            cityInp.value = b.dataset.cityPick || '';
+            cityHint.hidden = true;
+          });
+        });
+      };
+
+      const renderCityDropdown = async () => {
+        if (!cityDd || !cityInp) return;
+        const ok = await ensureCitiesLoaded();
+        if (!ok || !iranCitiesMod) {
+          cityDd.hidden = true;
+          return;
+        }
+        const q = cityInp.value.trim();
+        const matches = iranCitiesMod.searchIranCities(q, iranCitiesList, 10);
+        if (!matches.length) {
+          cityDd.hidden = true;
+          return;
+        }
+        cityDd.innerHTML = matches
+          .map(
+            (c) => `<button type="button" class="of-picker-item" data-pick-city="${esc(c.name)}">${esc(c.name)}${c.province ? ` <span class="small muted">· ${esc(c.province)}</span>` : ''}</button>`
+          )
+          .join('');
+        cityDd.hidden = false;
+        cityDd.querySelectorAll('[data-pick-city]').forEach((btn) => {
+          btn.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            cityInp.value = btn.dataset.pickCity || '';
+            cityDd.hidden = true;
+            if (cityHint) cityHint.hidden = true;
+          });
+        });
+      };
+
+      cityInp?.addEventListener('focus', renderCityDropdown);
+      cityInp?.addEventListener('input', () => {
+        renderCityDropdown();
+        renderCityWarningOrSuggestion();
+      });
+      cityInp?.addEventListener('blur', () => {
+        setTimeout(() => { if (cityDd) cityDd.hidden = true; }, 160);
+        renderCityWarningOrSuggestion();
+      });
+      addressInp?.addEventListener('blur', () => {
+        if (!cityInp?.value?.trim()) renderCityWarningOrSuggestion();
+      });
 
       // رندر اولیه کارت پروفایل و نشان سطح داخل فرم سفارش
       if (matchedProfile) renderLiveProfileForMatch(matchedProfile, matchedProfile.code);
@@ -1673,9 +2073,16 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
 
         const depositInput = rawDepositStr;
         const deposit = depositInput === '' ? valid.amount : parseAmount(depositInput);
-        const sups = parseSuppliersList(body.querySelector('#of-suppliers').value, state.lists.suppliers[0]);
+        const sups = parseSuppliersList(
+          selectedSuppliers.length ? selectedSuppliers : (body.querySelector('#of-suppliers-val')?.value || body.querySelector('#of-suppliers')?.value || ''),
+          ''
+        );
+        const primarySupObj = sups.length === 1
+          ? registeredSuppliers.find((r) => normalizeProdSearchKey(r.name) === normalizeProdSearchKey(sups[0]))
+          : null;
         const address = cleanText(body.querySelector('#of-address').value, 240);
-        const city = detectCityFromAddress(address, body.querySelector('#of-city').value);
+        // مرحله ۶: مقدار شهر دقیقاً مطابق ورودی کاربر ذخیره می‌شود و از آدرس بی‌صدا بازنویسی نمی‌گردد
+        const city = cleanText(body.querySelector('#of-city').value, 40);
         const buyCost = parseAmount(rawBuyCostStr);
         const shipCost = parseAmount(rawShipCostStr);
         const isExchange = body.querySelector('#of-exchange').checked;
@@ -1725,6 +2132,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           paymentMethod: body.querySelector('#of-payment').value,
           seller: body.querySelector('#of-seller').value,
           supplier: sups[0] || 'نامشخص',
+          supplierId: primarySupObj?.id || existing?.supplierId || '',
           sups,
           carrierId,
           barcode,

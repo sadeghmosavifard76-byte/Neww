@@ -226,10 +226,10 @@ export const workflowApi = Object.freeze({
       method: 'POST',
       body: { approve: Boolean(approve), note },
     }),
-  uploadAttachment: ({ orderId, kind, fileName, dataBase64 }) =>
+  uploadAttachment: ({ orderId, kind, fileName, dataBase64, hideFromPacker = false }) =>
     apiJson('/api/v1/workflow/attachments', {
       method: 'POST',
-      body: { orderId, kind, fileName, dataBase64 },
+      body: { orderId, kind, fileName, dataBase64, hideFromPacker: Boolean(hideFromPacker) },
     }),
   getSettings: () => apiJson('/api/v1/workflow/settings'),
   saveSettings: (sla) =>

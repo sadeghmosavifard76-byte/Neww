@@ -6,6 +6,7 @@ import { esc, cleanText, hasPermission } from '../core/security.js';
 import { faNumber, toFaDigits } from '../core/jalali.js';
 import { accRepo } from '../core/accountingEngine.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { parseNumericInput } from '../ui/numericInput.js';
 import { loadCatalog, upsertCatalogItem } from './productsCatalog.js';
 import {
   DEFAULT_COLORS,
@@ -281,7 +282,7 @@ export function openVariantsAndStockModal(ctx, { item = null, seed = null, onSav
           btn.addEventListener('click', () => {
             const vid = btn.dataset.varDec;
             const inp = wrap.querySelector(`[data-var-stock="${vid}"]`);
-            const next = (Number(inp?.value) || 0) - 1;
+            const next = parseNumericInput(inp?.value, { fallback: 0, allowDecimal: false }) - 1;
             saveStock(vid, next);
           });
         });
@@ -289,7 +290,7 @@ export function openVariantsAndStockModal(ctx, { item = null, seed = null, onSav
           btn.addEventListener('click', () => {
             const vid = btn.dataset.varInc;
             const inp = wrap.querySelector(`[data-var-stock="${vid}"]`);
-            const next = (Number(inp?.value) || 0) + 1;
+            const next = parseNumericInput(inp?.value, { fallback: 0, allowDecimal: false }) + 1;
             saveStock(vid, next);
           });
         });

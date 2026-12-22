@@ -13,6 +13,7 @@
  */
 
 import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can } from '../core/security.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
 import { faNumber, formatCodeFa, formatToman, parseAmount, displayJalali, toJalaliISO, toLatinDigits } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
 import {
@@ -460,7 +461,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                 ? `<div class="toolbar justify-end"><label class="btn btn-sm">＋ افزودن عکس<input type="file" id="od-photo-input" accept="image/jpeg,image/png,image/webp" hidden /></label></div>`
                 : ''
             }
-            <div id="od-photos-area"><p class="muted small inline-busy"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="32" height="32"/> در حال بارگذاری عکس‌ها...</p></div>
+            <div id="od-photos-area"><div class="muted small inline-busy">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال بارگذاری عکس‌ها...' })}</div></div>
           </div>
         </details>
 

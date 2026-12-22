@@ -12,6 +12,7 @@ import { faNumber, formatCodeFa, formatToman, normalizePersian } from '../core/j
 import { downloadBlob } from '../services/importExport.js';
 import { getSupabaseAdapter, applyExtractedSupabaseCustomers } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
 
 export function buildSupabaseCustomersCsv(customers = []) {
   const headers = [
@@ -133,7 +134,7 @@ export function openSupabaseCustomerSyncModal(ctx) {
     }
 
     if (!statusData) {
-      return `<div class="empty-state"><strong>در حال بررسی اتصال سرور به Supabase...</strong></div>`;
+      return `<div class="empty-state" aria-busy="true">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال بررسی اتصال سرور به Supabase...' })}</div>`;
     }
 
     if (!statusData.configured) {

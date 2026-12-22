@@ -73,6 +73,7 @@ import {
   isOrderOwnedByUser,
   hasExplicitOrderOwner,
   stripOrderForPacker,
+  redactCustomerPiiForPacker,
   applyWorkflowTransition,
 } from './workflowEngine.mjs';
 import { createWorkflowAttachmentStore } from './workflowAttachments.mjs';
@@ -2155,14 +2156,26 @@ async function handleLiveApi(req, res, pathname) {
                 },
               };
             }
+            if (meRole === 'packer') {
+              return {
+                ...e,
+                workflow: {
+                  ...wf,
+                  reason: redactCustomerPiiForPacker(wf.reason || ''),
+                  preview: redactCustomerPiiForPacker(wf.preview || ''),
+                },
+              };
+            }
             return e;
           }
           if (e.type !== 'chat') return canSeeCalls ? e : null;
           if (!canSeeChat) return null;
           const ch = e.chat || {};
+          if (meRole === 'packer' && String(ch.channelId || '').toLowerCase() === 'ch_support') return null;
           if (ch.from && operatorMatches(ch.from, meName)) return null;
           if (ch.dmTo && !operatorMatches(ch.dmTo, meName) && !canSupChat) return null;
-          return { ...e, chat: { id: ch.id, from: ch.from, channelId: ch.channelId, preview: ch.preview, toMe: Boolean(ch.dmTo && operatorMatches(ch.dmTo, meName)) } };
+          const safePreview = meRole === 'packer' ? redactCustomerPiiForPacker(ch.preview || '') : ch.preview;
+          return { ...e, chat: { id: ch.id, from: ch.from, channelId: ch.channelId, preview: safePreview, toMe: Boolean(ch.dmTo && operatorMatches(ch.dmTo, meName)) } };
         })
         .filter((e) => e && (e.type === 'chat' || e.type === 'workflow' || scopeCalls([e.call || {}]).length > 0));
     const reply = (items) => sendJson(req, res, 200, { seq: liveSeq, items: scopeEvents(items), active });
@@ -3080,8 +3093,8 @@ async function handleApi(req, res, pathname) {
           color: bc.color || o.color || '',
           size: bc.size || o.size || '',
           qty: bc.qty || 1,
-          reason: bc.reason || '',
-          note: bc.note || '',
+          reason: wfRole === 'packer' ? redactCustomerPiiForPacker(bc.reason || '') : (bc.reason || ''),
+          note: wfRole === 'packer' ? redactCustomerPiiForPacker(bc.note || '') : (bc.note || ''),
           followUpDate: bc.followUpDate || '',
           responsibleSeller: bc.responsibleSeller || o.seller || 'نامشخص',
           photos: Array.isArray(bc.photos) ? bc.photos : [],
@@ -3165,6 +3178,7 @@ async function handleApi(req, res, pathname) {
         dataBase64: body?.dataBase64,
         fileName: body?.fileName,
         kind: body?.kind,
+        hideFromPacker: Boolean(body?.hideFromPacker),
         order,
         user,
       });
@@ -3582,11 +3596,17 @@ async function handleApi(req, res, pathname) {
       res.setHeader('Retry-After', String(Math.ceil(LINK_RATE_WINDOW_MS / 1000)));
       return sendJson(req, res, 429, { error: 'تعداد درخواست‌های ثبت سفارش بیش از حد مجاز است. کمی بعد تلاش کنید.' });
     }
+    const toLatin = (v) => String(v ?? '').replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0)).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+    const parseSrvAmt = (v) => {
+      const c = toLatin(v).replace(/\u066B/g, '.').replace(/\u2212/g, '-').replace(/[\u066C\u060C,\s]+/g, '');
+      const n = Number(c);
+      return c && Number.isFinite(n) ? n : 0;
+    };
     const body = await readJsonBody(req, MAX_LINK_BODY_BYTES);
     const name = cleanStr(body.name, 80);
-    const phone = cleanStr(body.phone, 24);
+    const phone = cleanStr(toLatin(body.phone), 24);
     const product = cleanStr(body.product, 160);
-    const amount = Number(body.amount) || 0;
+    const amount = parseSrvAmt(body.amount);
 
     if (!name || !phone || !product) {
       return sendJson(req, res, 400, { error: 'نام، شماره تماس و محصول الزامی است.' });
@@ -3662,18 +3682,7 @@ async function handleApi(req, res, pathname) {
       : rawLinks;
     const maskOpts = getMaskOptionsForRole(user);
     const safeLinks = packerMode || maskOpts.maskPhone || maskOpts.maskAddress
-      ? scopedLinks.map((item) => {
-          const s = sanitizeLinkOrderForRole(item, user);
-          if (!packerMode) return s;
-          const copy = { ...s };
-          delete copy.amount;
-          delete copy.deposit;
-          delete copy.receipt;
-          delete copy.receiptUrl;
-          delete copy.receiptImg;
-          delete copy.paymentReceipt;
-          return copy;
-        })
+      ? scopedLinks.map((item) => sanitizeLinkOrderForRole(item, user))
       : scopedLinks;
     return sendJson(req, res, 200, {
       ok: true,
@@ -4726,7 +4735,8 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 403, { error: 'این واگذاری منقضی یا لغو شده یا مجوز ثبت این عملیات برای شما فعال نیست.' });
     }
 
-    const amountVal = Math.max(0, Math.round(Number(body.amount || 0)));
+    const rawAmtSrv = String(body.amount ?? '').replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0)).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\u066B/g, '.').replace(/[\u066C\u060C,\s]+/g, '');
+    const amountVal = Math.max(0, Math.round(Number(rawAmtSrv) || 0));
     const noteVal = String(body.note || '').trim().slice(0, 300);
     const receiptTextVal = String(body.receiptText || '').trim().slice(0, 400);
     const receiptImageIdVal = String(body.receiptImageId || '').trim().slice(0, 120);

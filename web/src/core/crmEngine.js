@@ -24,6 +24,9 @@ import { downloadBlob } from '../services/importExport.js';
 import { calculateCustomerTier, getTierRank } from './tiers.js';
 import { APP_CONFIG } from '../../config/app.config.js';
 import { calculateOrderPaymentStatus } from './paymentStatus.js';
+import { resolveCallTargetInfo } from './callTarget.js';
+
+export { resolveCallTargetInfo };
 
 const CRM_KEYS = Object.freeze({
   crm: 'emperor_crm_v4',
@@ -258,14 +261,29 @@ export function reminderCompositeKey(r) {
 /**
  * نمایش استاندارد 09xxxxxxxxx برای خوانایی
  */
+export function isMaskedPhoneValue(raw) {
+  const s = String(raw || '').trim();
+  return Boolean(s && /[*•]/.test(s));
+}
+
 export function formatDisplayPhone(canonOrRaw) {
+  const rawStr = String(canonOrRaw || '').trim();
+  if (isMaskedPhoneValue(rawStr)) return rawStr;
   if (typeof canonOrRaw === 'string' && canonOrRaw.length === 12 && CANON_989_RE.test(canonOrRaw)) {
     return `0${canonOrRaw.slice(2)}`;
   }
   const c = toCanonicalPhone(canonOrRaw);
   if (c) return `0${c.slice(2)}`;
-  const d = toLatinDigits(String(canonOrRaw || '')).replace(/\D/g, '');
+  const d = toLatinDigits(rawStr).replace(/\D/g, '');
   return d || '—';
+}
+
+export function formatCallPhoneDisplay(rawPhone) {
+  const rawStr = String(rawPhone || '').trim();
+  if (!rawStr) return 'شماره دریافت نشد';
+  if (isMaskedPhoneValue(rawStr)) return rawStr;
+  const formatted = formatDisplayPhone(rawStr);
+  return formatted && formatted !== '—' ? formatted : 'شماره دریافت نشد';
 }
 
 /**
@@ -1787,7 +1805,9 @@ function buildAllCustomerProfilesUncached(appState) {
             direction: c.direction || 'inbound',
             durationSec: Number(c.durationSec) || 0,
             missed: Boolean(c.missed),
-            extName: c.operator || 'خط فروش',
+            op: c.op || c.operator || '',
+            extPhone: c.extPhone || c.ext || '',
+            extName: c.extName || c.operator || c.op || '',
           });
         }
       }
@@ -2555,6 +2575,7 @@ export function buildDailyCallQueue(profiles) {
         reason: `تماس قبلی در ${formatJalaliDateTimeFa(lastCall.date)} بی‌پاسخ مانده است`,
         suggestedTopic: lastCall.topic || 'پیگیری سفارش و ارسال',
         sortMs: Number(lastCall.ts) || jalaliDateTimeToTimestamp(lastCall.date, lastCall.time || ''),
+        callTarget: resolveCallTargetInfo(lastCall),
         profile: p,
       });
     }
@@ -2578,6 +2599,7 @@ export function buildDailyCallQueue(profiles) {
           reason: `تماس ورودی بی‌پاسخ خط (${formatJalaliDateTimeFa(latestMissedPbx.date, latestMissedPbx.time || '')})${latestMissedPbx.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
           suggestedTopic: 'سوال درباره محصول',
           sortMs: Number(latestMissedPbx.ts) || jalaliDateTimeToTimestamp(latestMissedPbx.date, latestMissedPbx.time || ''),
+          callTarget: resolveCallTargetInfo(latestMissedPbx),
           profile: p,
         });
       }
@@ -2603,6 +2625,7 @@ export function buildDailyCallQueue(profiles) {
       reason: `ورودی از طریق تلفنچی (${formatJalaliDateTimeFa(lastTf.date, lastTf.time || '')})`,
       suggestedTopic: 'پیگیری تماس ورودی',
       sortMs: Number(lastTf.ts) || jalaliDateTimeToTimestamp(lastTf.date, lastTf.time || ''),
+      callTarget: resolveCallTargetInfo(lastTf),
       profile: p,
     });
   }
@@ -2641,6 +2664,7 @@ export function buildDailyCallQueue(profiles) {
         reason: `تماس ورودی بی‌پاسخ از شماره‌ی ثبت‌نشده (${formatJalaliDateTimeFa(lastMissed.date, lastMissed.time || '')})${lastMissed.via === 'telefonchy' ? ' · ورودی از طریق تلفنچی' : ''}`,
         suggestedTopic: 'سوال درباره محصول',
         sortMs: Number(lastMissed.ts) || jalaliDateTimeToTimestamp(lastMissed.date, lastMissed.time || ''),
+        callTarget: resolveCallTargetInfo(lastMissed),
         profile: null,
       });
     }
@@ -3108,6 +3132,7 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
         hasTodayTask: false,
         priority: 99,
         primaryReason: null,
+        callTarget: null,
         latestEventMs: 0,
       };
       byPhone.set(phone, entry);
@@ -3170,6 +3195,9 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
       const canon = toCanonicalPhone(r.phone) || r.phone;
       if (!canon) continue;
       const entry = ensureEntry(canon, r.profile, r.name || 'شماره ناشناس');
+      if (r.callTarget && (!entry.callTarget || (!entry.callTarget.known && r.callTarget.known))) {
+        entry.callTarget = r.callTarget;
+      }
       if (bucketKey === 'telefonchy_in') {
         entry.isTelefonchy = true;
         entry.vias.add('telefonchy');

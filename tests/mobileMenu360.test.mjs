@@ -14,7 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { chromium } from 'playwright-core';
+let chromium = null;
+try { ({ chromium } = await import('playwright-core')); } catch { chromium = null; }
 
 const CHROMIUM_CANDIDATES = [
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -136,10 +137,15 @@ async function navMobileRoute(page, route) {
 }
 
 const executablePath = findChromiumExecutable();
+const pwSkipReason = !chromium
+  ? 'playwright-core is not installed (run: npm install && npx playwright-core install chromium)'
+  : !executablePath
+    ? 'Chromium binary not found (run: npx playwright-core install chromium)'
+    : false;
 
 test(
   'Mobile 360px UX: navigation, compact pin-able More sheet, Back button, Accounting mobile redesign & CRM/sections',
-  { skip: !executablePath ? 'Chromium binary not found' : false, timeout: 180000 },
+  { skip: pwSkipReason, timeout: 180000 },
   async (t) => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emperor-mob360-'));
     const port = await getFreePort();

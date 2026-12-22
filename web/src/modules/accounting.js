@@ -9,6 +9,8 @@ import { esc, safeImageDataUrl, cleanText, hasPermission } from '../core/securit
 import { faNumber, faOrderCode, toJalaliISO, toFaDigits } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
+import { parseNumericInput } from '../ui/numericInput.js';
 import {
   getSavedViewMode,
   renderViewToggleHtml,
@@ -56,7 +58,7 @@ function renderLazyAccountingTab(key, container, shared) {
     cached(container, shared);
     return Promise.resolve();
   }
-  container.innerHTML = '<div class="empty-state" aria-busy="true"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="44" height="44"/><p>در حال بارگذاری بخش…</p></div>';
+  container.innerHTML = `<div class="empty-state" aria-busy="true">${renderVideoLoaderHtml({ size: 'md' })}<p>در حال بارگذاری بخش…</p></div>`;
   showBusy('در حال بارگذاری بخش…');
   return _accTabLoaders[key]()
     .then((renderFn) => {
@@ -395,7 +397,7 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
           <div class="field"><label for="of-ship">هزینه ارسال (تومان)</label><input class="input ltr" id="of-ship" value="${esc(fin.ship ?? order.accounting?.shipCost ?? 0)}" /></div>
           <div class="field"><label for="of-pack">هزینه بسته‌بندی (تومان)</label><input class="input ltr" id="of-pack" value="${esc(fin.pack ?? order.accounting?.packCost ?? 0)}" /></div>
           <div class="field"><label for="of-other">سایر هزینه‌های سفارش (تومان)</label><input class="input ltr" id="of-other" value="${esc(fin.other ?? order.accounting?.otherCost ?? 0)}" /></div>
-          <div class="field"><label for="of-buydate">تاریخ خرید از تأمین‌کننده</label><input class="input ltr" id="of-buydate" value="${esc(fin.buyDate || order.date)}" /></div>
+          <div class="field"><label for="of-buydate">تاریخ خرید از تأمین‌کننده</label><input class="input ltr" id="of-buydate" value="${esc(fin.buyDate || order.date)}" / data-jalali-date></div>
           <div class="field">
             <label for="of-pay">روش پرداخت</label>
             <select class="select" id="of-pay">
@@ -448,7 +450,7 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
           catalogCtx.itemName = info.item?.name || '';
           catalogCtx.warning = info.warning || '';
           const shouldPrefill = (rawExistingBuy === '' || Number(rawExistingBuy) <= 0) && !fin.isGiftZero;
-          if (info.found && shouldPrefill && buyInp && (!buyInp.value || Number(buyInp.value) <= 0)) {
+          if (info.found && shouldPrefill && buyInp && (!buyInp.value || parseNumericInput(buyInp.value, { fallback: 0 }) <= 0)) {
             buyInp.value = String(info.cost);
             catalogCtx.autoFilled = true;
           }
@@ -786,12 +788,12 @@ export function renderAccountingView(root, ctx) {
         <form id="acc-flt-sheet-form" class="view-container gap-sm">
           <div class="field">
             <label for="acc-sh-month">ماه شمسی (YYYY/MM)</label>
-            <input class="input ltr" id="acc-sh-month" value="${esc(uiState.month)}" placeholder="1405/09" />
+            <input class="input ltr" id="acc-sh-month" value="${esc(uiState.month)}" placeholder="1405/09" / data-jalali-date="month">
           </div>
           <div class="form-grid-2">
             <div class="field">
               <label for="acc-sh-start">از تاریخ</label>
-              <input class="input ltr" id="acc-sh-start" placeholder="YYYY/MM/DD" value="${esc(uiState.startDate)}" />
+              <input class="input ltr" id="acc-sh-start" placeholder="YYYY/MM/DD" value="${esc(uiState.startDate)}" / data-jalali-date>
             </div>
             <div class="field">
               <label for="acc-sh-end">تا تاریخ</label>
@@ -1018,7 +1020,7 @@ export function renderAccountingView(root, ctx) {
         <div class="toolbar justify-between mt-2">
           <div class="toolbar">
             <button type="button" class="btn btn-sm" id="acc-prev-m" aria-label="ماه قبل">➡️</button>
-            <input class="input ltr w-short" id="acc-month-inp" value="${esc(uiState.month)}" aria-label="ماه شمسی" />
+            <input class="input ltr w-short" id="acc-month-inp" value="${esc(uiState.month)}" aria-label="ماه شمسی" / data-jalali-date="month">
             <button type="button" class="btn btn-sm" id="acc-next-m" aria-label="ماه بعد">⬅️</button>
             <span class="small muted">${esc(faMonth(uiState.month))}</span>
           </div>
@@ -2359,7 +2361,7 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
               </select>
             </div>
             <div class="field"><label for="ex-amt">مبلغ (تومان) *</label><input class="input ltr" id="ex-amt" required /></div>
-            <div class="field"><label for="ex-date">تاریخ شمسی *</label><input class="input ltr" id="ex-date" value="${esc(toJalaliISO())}" required /></div>
+            <div class="field"><label for="ex-date">تاریخ شمسی *</label><input class="input ltr" id="ex-date" value="${esc(toJalaliISO())}" required / data-jalali-date></div>
             <div class="field">
               <label for="ex-acc">پرداخت از حساب</label>
               <select class="select" id="ex-acc">
@@ -2698,11 +2700,11 @@ function renderSettingsTab(container, { ctx, state, accData, omMap, summary, rol
           <div class="form-grid-2">
             <div class="field">
               <label for="fr-from">از تاریخ (شمسی) *</label>
-              <input class="input ltr" id="fr-from" value="${esc(editingRange?.fromDate || toJalaliISO())}" placeholder="1405/06/01" required />
+              <input class="input ltr" id="fr-from" value="${esc(editingRange?.fromDate || toJalaliISO())}" placeholder="1405/06/01" required / data-jalali-date>
             </div>
             <div class="field">
               <label for="fr-to">تا تاریخ (شمسی · خالی = باز تا اکنون)</label>
-              <input class="input ltr" id="fr-to" value="${esc(editingRange?.toDate || '')}" placeholder="مثلاً 1405/05/31" />
+              <input class="input ltr" id="fr-to" value="${esc(editingRange?.toDate || '')}" placeholder="مثلاً 1405/05/31" / data-jalali-date>
             </div>
             <div class="field">
               <label for="fr-pct">نرخ کارمزد (درصد، مثلاً 11 یا 9.5) *</label>

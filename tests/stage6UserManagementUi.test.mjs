@@ -73,7 +73,7 @@ test('Stage 6: explicit 8-to-3 role mapping never produces secondary admin and h
   const expected = {
     none: 'viewer',
     viewer: 'viewer',
-    packer: 'staff',
+    packer: 'packer',
     operator: 'staff',
     crm_only: 'staff',
     seller: 'staff',

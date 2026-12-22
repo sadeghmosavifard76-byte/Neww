@@ -9,8 +9,10 @@
  */
 
 import { esc, hasPermission } from '../core/security.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
 import { faNumber, faOrderCode, toJalaliISO } from '../core/jalali.js';
 import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
+import { parseNumericInput } from '../ui/numericInput.js';
 import {
   Money,
   Reports,
@@ -59,7 +61,7 @@ export function openCashReceiptViewerModal(txn, { masked = false } = {}) {
         </div>
         ${txn.note ? `<div class="small">شرح: <strong>${esc(txn.note)}</strong></div>` : ''}
         <div id="cRV-img-box" class="receipt-img-wrap">
-          ${txn.receiptImageId ? '<span class="small muted inline-busy"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="32" height="32"/> در حال بارگذاری تصویر رسید...</span>' : '<span class="small muted">تصویر رسیدی ضمیمه نشده است.</span>'}
+          ${txn.receiptImageId ? `<span class="small muted inline-busy">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال بارگذاری تصویر رسید...' })}</span>` : '<span class="small muted">تصویر رسیدی ضمیمه نشده است.</span>'}
         </div>
         ${
           txn.receiptText
@@ -134,7 +136,7 @@ export function openManualCashTxnModal({
           </div>
           <div class="field">
             <label for="mct-date">تاریخ (شمسی) *</label>
-            <input class="input ltr" id="mct-date" value="${esc(toJalaliISO())}" required />
+            <input class="input ltr" id="mct-date" value="${esc(toJalaliISO())}" required / data-jalali-date>
           </div>
           <div class="field">
             <label for="mct-note">بابت / شرح تراکنش</label>
@@ -318,7 +320,7 @@ export function openSupplierSettlementModal({
           </div>
           <div class="field">
             <label for="sv6-date">تاریخ پرداخت (شمسی) *</label>
-            <input class="input ltr" id="sv6-date" value="${esc(toJalaliISO())}" required />
+            <input class="input ltr" id="sv6-date" value="${esc(toJalaliISO())}" required / data-jalali-date>
           </div>
           <div class="field">
             <label for="sv6-method">روش پرداخت</label>
@@ -651,7 +653,7 @@ export function openSupplierReceiveMoneyModal({
           </div>
           <div class="field">
             <label for="srf-date">تاریخ دریافت (شمسی) *</label>
-            <input class="input ltr" id="srf-date" value="${esc(toJalaliISO())}" required />
+            <input class="input ltr" id="srf-date" value="${esc(toJalaliISO())}" required / data-jalali-date>
           </div>
           <div class="field">
             <label for="srf-method">روش دریافت</label>
@@ -797,7 +799,7 @@ export function openQuickSupplierDeliveryModal({
           </div>
           <div class="field">
             <label for="sdq-date">تاریخ تحویل (شمسی) *</label>
-            <input class="input ltr" id="sdq-date" value="${esc(toJalaliISO())}" required />
+            <input class="input ltr" id="sdq-date" value="${esc(toJalaliISO())}" required / data-jalali-date>
           </div>
           <div class="field">
             <label for="sdq-mode">روش تحویل</label>
@@ -883,7 +885,7 @@ export function openQuickSupplierDeliveryModal({
           const ln = pending[idx];
           if (!ln) return;
           const qtyInput = body.querySelector(`.sdq-line-qty[data-idx="${idx}"]`);
-          const qty = Math.max(1, Math.min(ln.pendingQty, Math.trunc(Number(qtyInput?.value) || ln.pendingQty)));
+          const qty = Math.max(1, Math.min(ln.pendingQty, Math.trunc(parseNumericInput(qtyInput?.value, { fallback: ln.pendingQty, allowDecimal: false }))));
           picked.push({
             orderId: ln.orderId,
             lineId: ln.lineId,
@@ -929,7 +931,7 @@ export function openQuickSupplierDeliveryModal({
                 <input type="checkbox" class="sdq-line-chk" data-idx="${idx}" checked />
                 <span>#${faOrderCode(ln.code, ln.orderId)} · ${esc(ln.product)} <span class="small muted">(منتظر: ${faNumber(ln.pendingQty)} از ${faNumber(ln.orderedQty)})</span></span>
               </label>
-              <input type="number" class="input ltr sdq-line-qty" data-idx="${idx}" min="1" max="${ln.pendingQty}" value="${ln.pendingQty}" aria-label="تعداد تحویلی" />
+              <input type="text" inputmode="numeric" data-numeric="int" class="input ltr sdq-line-qty" data-idx="${idx}" data-min="1" data-max="${ln.pendingQty}" value="${ln.pendingQty}" aria-label="تعداد تحویلی" />
               ${canSeePrices ? `<span class="small toman-amt">${esc(fmtToman(ln.unitBuyPrice, masked))}</span>` : ''}
             </div>`
           )
@@ -1120,7 +1122,7 @@ export function openSupplierChargeModal({
           </div>
           <div class="field">
             <label for="sch-date">تاریخ (شمسی) *</label>
-            <input class="input ltr" id="sch-date" value="${esc(initDate)}" required />
+            <input class="input ltr" id="sch-date" value="${esc(initDate)}" required / data-jalali-date>
           </div>
         </div>
 

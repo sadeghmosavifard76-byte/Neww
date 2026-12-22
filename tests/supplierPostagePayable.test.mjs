@@ -553,3 +553,133 @@ test('پشتیبانی ویس/عکس چت، حفظ چت پشتیبانی در ch
   assert.match(ordersSrc, /<select[^>]*id="of-color"/);
   assert.match(ordersSrc, /<select[^>]*id="of-size"/);
 });
+
+test('مرحله ۱۰: برابری حساب 201 با جمع بدهی تأمین‌کنندگان، بقای پست در مرجوعی، حذف دستی با دلیل اجباری و پیشنهاد غیرخودکار مبلغ پست', async () => {
+  const repo = createFreshRepo();
+  const pp1 = repo.upsertSupplierPostagePayable({
+    parcelId: 'p1',
+    barcode: BC1,
+    supplierId: 'sup_1',
+    amount: 65000,
+    date: '1405/03/10',
+    postagePaidBySupplier: false,
+    orderId: 'ord_r1',
+  }).entry;
+  repo.upsertSupplierPostagePayable({
+    parcelId: 'p2',
+    barcode: BC2,
+    supplierId: 'sup_2',
+    amount: 45000,
+    date: '1405/03/12',
+    postagePaidBySupplier: false,
+  });
+
+  // مرجوعی سفارش بعد از ثبت هزینه پست نباید بدهی پست را حذف کند
+  const returnedOrders = [
+    {
+      id: 'ord_r1',
+      code: '1009',
+      date: '1405/03/10',
+      amount: 900000,
+      buy: 450000,
+      status: 'returned',
+      barcode: BC1,
+      supplierId: 'sup_1',
+      supplier: 'همراه چرم',
+    },
+  ];
+  const ledgers = computeSupplierLedgersV6(returnedOrders, repo.getData());
+  const totalSupplierPayable = ledgers.reduce((acc, s) => acc + Math.round(Number(s.dueBalance) || 0), 0);
+  assert.equal(totalSupplierPayable, 110000);
+  assert.equal(ledgers.find((s) => s.id === 'sup_1').totalPostagePayable, 65000);
+
+  // تطابق دقیق دفتر کل حساب 201 با جمع بدهی همه تأمین‌کنندگان
+  const summary = Calc.calculatePeriodSummary({
+    orders: returnedOrders,
+    accData: repo.getData(),
+    omMap: {},
+    cxMap: {},
+    filters: { startDate: '1405/03/01', endDate: '1405/03/31' },
+  });
+  const journal = Ledger.buildAutoEntries(summary, repo.getData());
+  const tb = Ledger.computeTrialBalance(journal);
+  assert.equal(tb.balanced, true);
+  const acc201 = tb.accounts.find((r) => r.code === '201' || r.key === 'payable_supplier');
+  assert.equal(acc201.credit - acc201.debit, totalSupplierPayable);
+
+  // حذف دستی بدون دلیل در حالت requireReason باید رد شود
+  assert.throws(
+    () => repo.reverseSupplierPostagePayable({ parcelId: 'p1', barcode: BC1, requireReason: true, reason: '   ' }),
+    /دلیل/
+  );
+
+  // حذف دستی با دلیل معتبر ثبت و در audit log ذخیره می‌شود
+  const rev = repo.reverseSupplierPostagePayable(
+    { parcelId: 'p1', barcode: BC1, expectedVersion: pp1.version, reason: 'توافق با تأمین‌کننده بابت کسر پست', requireReason: true },
+    { actor: 'مدیر تست' }
+  );
+  assert.equal(rev.reversed, true);
+  const lastAudit = repo.getData().audit.find((a) => a.entity === 'supplierPostagePayable' && a.action === 'delete' && a.entityId === pp1.id);
+  assert.ok(lastAudit);
+  assert.equal(lastAudit.reason, 'توافق با تأمین‌کننده بابت کسر پست');
+
+  // بررسی UI در parcels.js: عدم پیش‌پر خودکار هزینه پست و وجود کنترل حذف دستی با دلیل
+  const fs = await import('node:fs');
+  const parcelsSrc = fs.readFileSync('web/src/modules/parcels.js', 'utf8');
+  assert.ok(parcelsSrc.includes('data-rcp-apply-sug'), 'مبلغ استخراج‌شده باید فقط به‌عنوان پیشنهاد قابل کلیک نمایش داده شود');
+  assert.ok(parcelsSrc.includes('id="pe-rev-reason"'));
+  assert.ok(parcelsSrc.includes('id="pe-rev-btn"'));
+  assert.ok(parcelsSrc.includes('requireReason: true'));
+});
+
+test('R3 Step B: صورت‌حساب و آمار تأمین‌کننده (buildSupplierStatementData) بارکدها و مبلغ پست را شامل می‌شود', () => {
+  const repo = createFreshRepo();
+  repo.upsertSupplierPostagePayable({
+    parcelId: 'p_stat_1',
+    barcode: BC1,
+    supplierId: 'sup_1',
+    amount: 72000,
+    date: '1405/04/05',
+    postagePaidBySupplier: false,
+    orderId: 'ord_stat_1',
+  });
+  repo.upsertSupplierPostagePayable({
+    parcelId: 'p_stat_2',
+    barcode: BC2,
+    supplierId: 'sup_1',
+    amount: 58000,
+    date: '1405/04/06',
+    postagePaidBySupplier: false,
+  });
+  const orders = [
+    {
+      id: 'ord_stat_1',
+      code: '1050',
+      date: '1405/04/05',
+      amount: 1200000,
+      buy: 600000,
+      status: 'shipped',
+      barcode: BC1,
+      supplierId: 'sup_1',
+      supplier: 'همراه چرم',
+    },
+  ];
+  const ledgers = computeSupplierLedgersV6(orders, repo.getData());
+  const sup1 = ledgers.find((s) => s.id === 'sup_1');
+  assert.ok(sup1, 'sup_1 ledger must exist');
+  const stmt = buildSupplierStatementData(sup1, repo.getData());
+  assert.equal(stmt.postageParcelsCount, 2);
+  assert.equal(stmt.totalPostagePayable, 130000);
+  assert.ok(stmt.postageEntries.some((e) => e.barcode === BC1 && e.amount === 72000));
+  assert.ok(stmt.postageEntries.some((e) => e.barcode === BC2 && e.amount === 58000));
+});
+
+test('R2 Step B: راهنمای ساده فارسی تفاوت priv.view و orders.contact و قفل سخت بسته‌بند در تنظیمات نقش‌ها نمایش داده می‌شود', async () => {
+  const fs = await import('node:fs');
+  const toolsSrc = fs.readFileSync('web/src/modules/tools.js', 'utf8');
+  assert.match(toolsSrc, /priv\.view/);
+  assert.match(toolsSrc, /orders\.contact/);
+  assert.match(toolsSrc, /قفل سخت/);
+  assert.match(toolsSrc, /بسته‌بند/);
+});
+

@@ -325,8 +325,8 @@ export function renderBankChequeTab(container, shared) {
 
       <div class="form-grid-2 mb-2">
         <div class="toolbar gap-xs">
-          <input class="input ltr flex-1" id="cl-from" value="${esc(clFromDate)}" placeholder="از تاریخ (۱۴۰۴/۰۱/۰۱)" aria-label="از تاریخ" />
-          <input class="input ltr flex-1" id="cl-to" value="${esc(clToDate)}" placeholder="تا تاریخ (۱۴۰۴/۱۲/۲۹)" aria-label="تا تاریخ" />
+          <input class="input ltr flex-1" id="cl-from" value="${esc(clFromDate)}" placeholder="از تاریخ (۱۴۰۴/۰۱/۰۱)" aria-label="از تاریخ" / data-jalali-date>
+          <input class="input ltr flex-1" id="cl-to" value="${esc(clToDate)}" placeholder="تا تاریخ (۱۴۰۴/۱۲/۲۹)" aria-label="تا تاریخ" / data-jalali-date>
         </div>
         <input type="search" class="input" id="cl-search" value="${esc(clSearchQuery)}" placeholder="جستجو در شرح، متن رسید یا کد..." aria-label="جستجوی تراکنش" />
       </div>
@@ -657,11 +657,11 @@ export function renderBankChequeTab(container, shared) {
             </div>
             <div class="field">
               <label for="na-open-date">تاریخ مانده اولیه (شمسی)</label>
-              <input class="input ltr" id="na-open-date" value="${esc(existingAcc?.openingDate || toJalaliISO())}" />
+              <input class="input ltr" id="na-open-date" value="${esc(existingAcc?.openingDate || toJalaliISO())}" / data-jalali-date>
             </div>
             <div class="field">
               <label for="na-sort">ترتیب نمایش</label>
-              <input class="input ltr" id="na-sort" type="number" value="${existingAcc?.sortOrder ?? ((accData.accounts?.length || 0) + 1) * 10}" />
+              <input class="input ltr" id="na-sort" type="text" inputmode="numeric" data-numeric="int" value="${existingAcc?.sortOrder ?? ((accData.accounts?.length || 0) + 1) * 10}" />
             </div>
           </div>
           <div class="field">
@@ -840,7 +840,7 @@ export function renderBankChequeTab(container, shared) {
               <label for="mv-to">حساب مقصد</label>
               <select class="select" id="mv-to">${accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>
             </div>
-            <div class="field"><label for="mv-date">تاریخ (شمسی)</label><input class="input ltr" id="mv-date" value="${esc(today)}" required /></div>
+            <div class="field"><label for="mv-date">تاریخ (شمسی)</label><input class="input ltr" id="mv-date" value="${esc(today)}" required / data-jalali-date></div>
             <div class="field"><label for="mv-note">توضیح</label><input class="input" id="mv-note" /></div>
           </div>
           <div class="toolbar justify-end"><button type="submit" class="btn btn-primary">ثبت تراکنش</button></div>
@@ -890,7 +890,7 @@ export function renderBankChequeTab(container, shared) {
             <div class="field"><label for="cq-no">شماره چک / صیادی *</label><input class="input ltr" id="cq-no" required /></div>
             <div class="field"><label for="cq-bank">نام بانک *</label><input class="input" id="cq-bank" required /></div>
             <div class="field"><label for="cq-amt">مبلغ (تومان) *</label><input class="input ltr" id="cq-amt" required /></div>
-            <div class="field"><label for="cq-due">تاریخ سررسید (شمسی) *</label><input class="input ltr" id="cq-due" value="${esc(today)}" required /></div>
+            <div class="field"><label for="cq-due">تاریخ سررسید (شمسی) *</label><input class="input ltr" id="cq-due" value="${esc(today)}" required / data-jalali-date></div>
             <div class="field"><label for="cq-party">طرف حساب *</label><input class="input" id="cq-party" required /></div>
             <div class="field">
               <label for="cq-acc">حساب مرتبط برای زمان وصول</label>

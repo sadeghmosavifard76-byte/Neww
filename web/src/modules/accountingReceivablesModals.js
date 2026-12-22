@@ -414,7 +414,7 @@ export function openSettlementEntryModal({
           </div>
           <div class="field">
             <label for="ps-date">تاریخ واریز (شمسی) *</label>
-            <input class="input ltr" id="ps-date" value="${esc(editingSettlement?.receivedDate || toJalaliISO())}" required />
+            <input class="input ltr" id="ps-date" value="${esc(editingSettlement?.receivedDate || toJalaliISO())}" required / data-jalali-date>
           </div>
           <div class="field">
             <label for="ps-amount">مبلغ واریزی واقعی (تومان) *</label>

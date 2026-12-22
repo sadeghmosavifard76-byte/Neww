@@ -44,12 +44,24 @@ test('Stage 1: Brand logo assets, FAB + menu (all 8 actions), More sheet, and Fl
     const sz = fs.statSync(p).size;
     assert.ok(sz > 0 && sz < 51200, `Logo asset ${name} must be < 50KB (got ${sz}B)`);
   }
+  const loaderAssets = ['loading-poster.jpg', 'loading-poster.webp', 'loading.mp4', 'loading.webm'];
+  for (const name of loaderAssets) {
+    const p = path.join('web/assets', name);
+    assert.ok(fs.existsSync(p), `Missing loader asset: ${p}`);
+    const sz = fs.statSync(p).size;
+    const maxSz = name.endsWith('.webm') ? 614400 : name.endsWith('.mp4') ? 153600 : 51200;
+    assert.ok(sz > 0 && sz < maxSz, `Loader asset ${name} must be < ${maxSz}B (got ${sz}B)`);
+  }
   const actualAssetFiles = fs
     .readdirSync('web/assets', { withFileTypes: true })
     .filter((d) => d.isFile())
     .map((d) => d.name)
     .sort();
-  assert.deepEqual(actualAssetFiles, [...requiredLogos].sort(), 'Unexpected or leftover image assets in web/assets/');
+  assert.deepEqual(
+    actualAssetFiles,
+    [...requiredLogos, ...loaderAssets].sort(),
+    'Unexpected or leftover image assets in web/assets/'
+  );
 
   assert.ok(indexHtml.includes('./assets/emperor-logo.webp'));
   assert.ok(indexHtml.includes('./assets/emperor-logo-192.webp'));

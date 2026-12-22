@@ -374,9 +374,9 @@ export function renderListTab(allProfiles, canEdit, canExportCsv, canImportData 
             <option value="name" ${ui.sortBy === 'name' ? 'selected' : ''}>نام الفبایی (فارسی)</option>
           </select>
           <div class="toolbar">
-            <input class="input ltr w-date" id="cus-dfrom" placeholder="آخرین خرید از" value="${esc(ui.dateFrom)}" />
+            <input class="input ltr w-date" id="cus-dfrom" placeholder="آخرین خرید از" value="${esc(ui.dateFrom)}" / data-jalali-date>
             <button type="button" class="btn btn-sm" data-jalali-trigger="cus-dfrom" aria-label="تقویم شروع">📅</button>
-            <input class="input ltr w-date" id="cus-dto" placeholder="تا تاریخ" value="${esc(ui.dateTo)}" />
+            <input class="input ltr w-date" id="cus-dto" placeholder="تا تاریخ" value="${esc(ui.dateTo)}" / data-jalali-date>
             <button type="button" class="btn btn-sm" data-jalali-trigger="cus-dto" aria-label="تقویم پایان">📅</button>
           </div>
         </div>

@@ -487,7 +487,7 @@ export function openDispatchReceiveCheckModal({
         <div class="form-grid-2">
           <div class="field">
             <label for="drc-date">تاریخ دریافت در انبار (شمسی)</label>
-            <input class="input ltr" id="drc-date" value="${esc(toJalaliISO())}" required />
+            <input class="input ltr" id="drc-date" value="${esc(toJalaliISO())}" required / data-jalali-date>
           </div>
           <div class="field">
             <label for="drc-ok">نتیجه کنترل کالا و تعداد</label>

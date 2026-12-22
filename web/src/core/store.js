@@ -789,22 +789,26 @@ export class AppStore {
 
   getRoleState() {
     if (sessionStore.isAuthenticated()) {
-      const serverRole = String(sessionStore.getUser()?.role || 'staff').toLowerCase();
+      const authUser = sessionStore.getUser() || {};
+      const serverRole = String(authUser.role || 'staff').trim().toLowerCase();
+      const rawRoleKey = String(authUser.roleKey || '').trim().toLowerCase();
       const mappedKey =
         serverRole === 'admin'
           ? 'admin'
           : serverRole === 'accountant'
             ? 'accountant'
-            : serverRole === 'viewer'
-              ? 'viewer'
-              : 'operator';
-      const authUser = sessionStore.getUser() || {};
+            : serverRole === 'packer' || rawRoleKey === 'packer'
+              ? 'packer'
+              : serverRole === 'viewer'
+                ? 'viewer'
+                : 'operator';
       const customKey = ROLE_PRESETS[authUser.roleKey] ? authUser.roleKey : mappedKey;
       const authPreset = ROLE_PRESETS[customKey] || ROLE_PRESETS[mappedKey] || ROLE_PRESETS.operator;
       const hasCustom = mappedKey !== 'admin' && Array.isArray(authUser.permissions);
       return {
         key: hasCustom ? customKey : mappedKey,
         role: mappedKey,
+        roleKey: mappedKey === 'packer' ? 'packer' : (rawRoleKey || customKey),
         label: authPreset.label,
         isAdmin: mappedKey === 'admin',
         sections: hasCustom && Array.isArray(authUser.sections) && authUser.sections.length
@@ -826,6 +830,7 @@ export class AppStore {
     return {
       key: effKey,
       role: effKey,
+      roleKey: effKey,
       label: effPreset.label,
       isAdmin: effKey === 'admin',
       sections: matchedUser?.sections || matchedUser?.customSections || effPreset.sections || [],

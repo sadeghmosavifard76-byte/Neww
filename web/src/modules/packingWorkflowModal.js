@@ -63,7 +63,7 @@ export async function loadAuthImageInto(imgEl, url, objectUrlsBag) {
   }
 }
 
-async function uploadSelectedFiles(inputEl, { orderId, kind }) {
+async function uploadSelectedFiles(inputEl, { orderId, kind, hideFromPacker = false }) {
   const files = Array.from(inputEl?.files || []);
   if (!files.length) return [];
   const uploadedIds = [];
@@ -74,6 +74,7 @@ async function uploadSelectedFiles(inputEl, { orderId, kind }) {
       kind,
       fileName: f.name,
       dataBase64,
+      hideFromPacker: Boolean(hideFromPacker),
     });
     if (!res.ok || !res.data?.attachment?.id) {
       throw new Error(res.data?.error || `آپلود ${f.name} ناموفق بود.`);
@@ -161,8 +162,9 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated } = {}) {
             <span><strong>محصول:</strong> ${esc(ord.product || '—')}</span>
             <span><strong>رنگ / سایز:</strong> ${esc(ord.color || '—')} / ${esc(ord.size || '—')}</span>
             <span><strong>تعداد:</strong> ${faNumber(ord.qty || ord.quantity || 1)}</span>
-            ${!isPacker ? `<span><strong>مشتری:</strong> ${esc(ord.customerName || '—')}</span>` : ''}
-            ${!isPacker && (ord.amountToman || ord.amount) ? `<span><strong>مبلغ:</strong> ${formatToman(ord.amountToman || ord.amount || 0)}</span>` : ''}
+            <span><strong>مشتری:</strong> ${esc(ord.customerName || '—')}</span>
+            <span><strong>شهر:</strong> ${esc(ord.city || '—')}</span>
+            ${(ord.amountToman || ord.amount) ? `<span><strong>مبلغ:</strong> ${formatToman(ord.amountToman || ord.amount || 0)}</span>` : ''}
           </div>
           ${wf.rejectReason ? `<div class="wf-alert-line mt-1">⚠️ <strong>علت ارجاع:</strong> ${esc(wf.rejectReason)}</div>` : ''}
           ${wf.followUpDate ? `<div class="wf-alert-line mt-1">📅 <strong>تاریخ پیگیری:</strong> ${esc(wf.followUpDate)}</div>` : ''}
@@ -187,7 +189,7 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated } = {}) {
               : `<div class="order-meta small">
                    <span><strong>مدل جدید:</strong> ${esc(wf.proposedChange.product || ord.product)}</span>
                    <span><strong>رنگ/سایز:</strong> ${esc(wf.proposedChange.color || '—')} / ${esc(wf.proposedChange.size || '—')}</span>
-                   ${!isPacker ? `<span><strong>اختلاف قیمت:</strong> ${formatToman(wf.proposedChange.priceDiff || 0)}</span>` : ''}
+                   ${!isPacker ? `<span><strong>${wf.proposedChange.diffKind === 'refund' || Number(wf.proposedChange.priceDiff) < 0 ? 'استرداد به مشتری' : wf.proposedChange.diffKind === 'extra' || Number(wf.proposedChange.priceDiff) > 0 ? 'مابه‌التفاوت (دریافت)' : 'اختلاف قیمت'}:</strong> ${formatToman(Math.abs(wf.proposedChange.priceDiff || 0))}</span>` : ''}
                  </div>
                  ${!isPacker && wf.proposedChange.note ? `<p class="small muted">${esc(wf.proposedChange.note)}</p>` : ''}`
             }
@@ -206,7 +208,7 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated } = {}) {
               </div>
               <div class="field">
                 <label for="wf-wh-followup">تاریخ پیگیری (اختیاری - شمسی)</label>
-                <input class="input ltr" id="wf-wh-followup" placeholder="مثلاً 1405/10/15" />
+                <input class="input ltr" id="wf-wh-followup" placeholder="مثلاً 1405/10/15" / data-jalali-date>
               </div>
             </div>
             <div class="field">
@@ -248,9 +250,15 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated } = {}) {
                 <input class="input ltr mono" id="wf-dp-waybill" placeholder="شماره بارنامه" />
               </div>
             </div>
-            <div class="field">
-              <label for="wf-dp-receipt">تصویر رسید بارنامه / تحویل (اختیاری)</label>
-              <input class="input" type="file" id="wf-dp-receipt" accept="image/jpeg,image/png,image/webp,application/pdf" />
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="wf-dp-receipt">تصویر رسید بارنامه / تحویل (اختیاری)</label>
+                <input class="input" type="file" id="wf-dp-receipt" accept="image/jpeg,image/png,image/webp,application/pdf" multiple />
+              </div>
+              <div class="field">
+                <label for="wf-dp-invoice">فاکتور فروش و خرید (اختیاری)</label>
+                <input class="input" type="file" id="wf-dp-invoice" accept="image/jpeg,image/png,image/webp,application/pdf" multiple />
+              </div>
             </div>
             <div class="toolbar justify-end">
               <button type="button" class="btn btn-sm btn-primary" data-wf-act="dispatch_ship">📮 ثبت نهایی ارسال</button>
@@ -283,12 +291,25 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated } = {}) {
                 <input class="input" id="wf-sel-color" placeholder="مثلاً مشکی / ۴۲" value="${esc([ord.color, ord.size].filter(Boolean).join(' / '))}" />
               </div>
               <div class="field">
-                <label for="wf-sel-diff">اختلاف قیمت (تومان، مثبت یا منفی)</label>
+                <label for="wf-sel-diff-kind">نوع اختلاف مالی</label>
+                <select class="select" id="wf-sel-diff-kind">
+                  <option value="none">بدون تغییر مبلغ</option>
+                  <option value="extra">مابه‌التفاوت (دریافت از مشتری)</option>
+                  <option value="refund">استرداد وجه (پرداخت به مشتری)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="wf-sel-diff">مبلغ اختلاف (تومان)</label>
                 <input class="input ltr" id="wf-sel-diff" value="0" />
               </div>
               <div class="field">
-                <label for="wf-sel-receipt">رسید پرداخت مابه‌التفاوت (اختیاری)</label>
-                <input class="input" type="file" id="wf-sel-receipt" accept="image/jpeg,image/png,image/webp,application/pdf" />
+                <label for="wf-sel-receipt">رسید پرداخت مشتری (اختیاری)</label>
+                <input class="input" type="file" id="wf-sel-receipt" accept="image/jpeg,image/png,image/webp,application/pdf" multiple />
+              </div>
+              <div class="field">
+                <label for="wf-sel-invoice">فاکتور اصلاح‌شده (اختیاری)</label>
+                <input class="input" type="file" id="wf-sel-invoice" accept="image/jpeg,image/png,image/webp,application/pdf" multiple />
+                <label class="small toolbar gap-xs mt-1"><input type="checkbox" id="wf-sel-hide-packer" /> <span>مخفی از بسته‌بند (اطلاعات بانکی/نام کارت)</span></label>
               </div>
             </div>
             <div class="toolbar gap-xs wrap">
@@ -302,9 +323,16 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated } = {}) {
         ${isAdminOrAcc ? `
           <div class="panel pad-sm stack gap-sm">
             <strong>🧾 نظارت مدیر / حسابدار</strong>
-            <div class="field">
-              <label for="wf-acc-note">توضیح حسابدار / مدیر</label>
-              <input class="input" id="wf-acc-note" placeholder="دلیل برگشت یا یادداشت نظارت..." />
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="wf-acc-note">توضیح حسابدار / مدیر</label>
+                <input class="input" id="wf-acc-note" placeholder="دلیل برگشت یا یادداشت نظارت..." />
+              </div>
+              <div class="field">
+                <label for="wf-acc-receipt">رسید استرداد / مدرک حسابدار (اختیاری)</label>
+                <input class="input" type="file" id="wf-acc-receipt" accept="image/jpeg,image/png,image/webp,application/pdf" multiple />
+                <label class="small toolbar gap-xs mt-1"><input type="checkbox" id="wf-acc-hide-packer" checked /> <span>مخفی از بسته‌بند</span></label>
+              </div>
             </div>
             <div class="toolbar gap-xs wrap">
               ${canAccApprove ? '<button type="button" class="btn btn-sm btn-primary" data-wf-act="accountant_approve">✓ تأیید مالی / تغییر مدل</button>' : ''}
@@ -346,10 +374,12 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated } = {}) {
                 ${ev.followUpDate ? `<div class="small">📅 پیگیری: ${esc(ev.followUpDate)}</div>` : ''}
                 ${Array.isArray(ev.attachments) && ev.attachments.length ? `
                   <div class="wf-att-grid mt-1">
-                    ${ev.attachments.map((att) => att.mime?.startsWith('image/')
-                      ? `<figure class="wf-att-thumb"><img data-wf-img="${esc(att.url)}" alt="${esc(att.fileName || 'پیوست')}" /><figcaption class="small muted">${esc(ATTACHMENT_KIND_LABELS[att.kind] || att.kind)}</figcaption></figure>`
-                      : `<button type="button" class="btn btn-sm" data-wf-dl="${esc(att.url)}" data-wf-fn="${esc(att.fileName || 'file.pdf')}">📄 ${esc(ATTACHMENT_KIND_LABELS[att.kind] || 'فایل')} (${esc(att.fileName || '')})</button>`
-                    ).join('')}
+                    ${ev.attachments.map((att) => {
+                      const hideBadge = !isPacker && att.hideFromPacker ? ' <span class="pill pill-warn">🔒 مخفی از بسته‌بند</span>' : '';
+                      return att.mime?.startsWith('image/')
+                        ? `<figure class="wf-att-thumb"><img data-wf-img="${esc(att.url)}" alt="${esc(att.fileName || 'پیوست')}" /><figcaption class="small muted">${esc(ATTACHMENT_KIND_LABELS[att.kind] || att.kind)}${hideBadge}</figcaption></figure>`
+                        : `<button type="button" class="btn btn-sm" data-wf-dl="${esc(att.url)}" data-wf-fn="${esc(att.fileName || 'file.pdf')}">📄 ${esc(ATTACHMENT_KIND_LABELS[att.kind] || 'فایل')} (${esc(att.fileName || '')})${att.hideFromPacker && !isPacker ? ' 🔒' : ''}</button>`;
+                    }).join('')}
                   </div>
                 ` : ''}
               </div>
@@ -454,25 +484,40 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated } = {}) {
               payload.freightName = body.querySelector('#wf-dp-freight')?.value?.trim() || '';
               payload.freightWaybill = body.querySelector('#wf-dp-waybill')?.value?.trim() || '';
               const ids = await uploadSelectedFiles(body.querySelector('#wf-dp-receipt'), { orderId: ord.id, kind: 'freight_receipt' });
-              attachmentIds.push(...ids);
+              const invIds = await uploadSelectedFiles(body.querySelector('#wf-dp-invoice'), { orderId: ord.id, kind: 'invoice' });
+              attachmentIds.push(...ids, ...invIds);
             } else if (action === 'seller_reply' || action === 'seller_propose_change' || action === 'seller_request_cancel') {
               payload.note = body.querySelector('#wf-sel-note')?.value?.trim() || '';
               if (action === 'seller_propose_change') {
                 const rawColorSize = String(body.querySelector('#wf-sel-color')?.value || '').trim();
                 const [nextColor = '', nextSize = ''] = rawColorSize.split('/').map((x) => x.trim());
+                const diffKind = body.querySelector('#wf-sel-diff-kind')?.value || 'none';
                 const rawDiff = String(body.querySelector('#wf-sel-diff')?.value || '0').trim();
-                const sign = rawDiff.startsWith('-') || rawDiff.startsWith('−') ? -1 : 1;
+                const absDiff = parseAmount(rawDiff.replace(/^[-−+]/, ''));
+                const explicitSign = rawDiff.startsWith('-') || rawDiff.startsWith('−') ? -1 : 1;
+                const priceDiff =
+                  diffKind === 'refund'
+                    ? -absDiff
+                    : diffKind === 'extra'
+                      ? absDiff
+                      : explicitSign * absDiff;
                 payload.proposedChange = {
                   product: body.querySelector('#wf-sel-prod')?.value?.trim() || ord.product,
                   color: nextColor,
                   size: nextSize,
-                  priceDiff: sign * parseAmount(rawDiff.replace(/^[-−]/, '')),
+                  diffKind: diffKind === 'none' && absDiff > 0 ? (explicitSign < 0 ? 'refund' : 'extra') : diffKind,
+                  priceDiff,
                 };
-                const ids = await uploadSelectedFiles(body.querySelector('#wf-sel-receipt'), { orderId: ord.id, kind: 'payment_receipt' });
-                attachmentIds.push(...ids);
+                const hideFromPacker = Boolean(body.querySelector('#wf-sel-hide-packer')?.checked);
+                const ids = await uploadSelectedFiles(body.querySelector('#wf-sel-receipt'), { orderId: ord.id, kind: 'payment_receipt', hideFromPacker });
+                const invIds = await uploadSelectedFiles(body.querySelector('#wf-sel-invoice'), { orderId: ord.id, kind: 'invoice', hideFromPacker });
+                attachmentIds.push(...ids, ...invIds);
               }
             } else if (action === 'accountant_approve' || action === 'accountant_return' || action === 'accountant_close') {
               payload.note = body.querySelector('#wf-acc-note')?.value?.trim() || '';
+              const accHide = Boolean(body.querySelector('#wf-acc-hide-packer')?.checked);
+              const accRecIds = await uploadSelectedFiles(body.querySelector('#wf-acc-receipt'), { orderId: ord.id, kind: 'payment_receipt', hideFromPacker: accHide });
+              attachmentIds.push(...accRecIds);
             } else if (action === 'reassign_owner') {
               payload.seller = body.querySelector('#wf-reassign-name')?.value?.trim() || '';
             } else if (action === 'add_note') {
@@ -526,7 +571,7 @@ export async function openWorkflowSlaSettingsModal(ctx, { onSaved } = {}) {
           ${Object.entries(SLA_LABELS).map(([k, lbl]) => `
             <div class="field">
               <label for="wf-sla-${esc(k)}">${esc(lbl)}</label>
-              <input class="input ltr" type="number" min="1" max="720" id="wf-sla-${esc(k)}" value="${esc(sla[k] ?? DEFAULT_SLA_CONFIG[k])}" required />
+              <input class="input ltr" type="text" inputmode="numeric" data-numeric="int" data-min="1" data-max="720" id="wf-sla-${esc(k)}" value="${esc(sla[k] ?? DEFAULT_SLA_CONFIG[k])}" required />
             </div>
           `).join('')}
         </div>

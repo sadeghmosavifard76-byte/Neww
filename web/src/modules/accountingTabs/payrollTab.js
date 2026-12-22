@@ -43,20 +43,20 @@ function openStaffModal(payrollState, existing, actor, onDone) {
       <label class="field"><span>روش پرداخت</span>
         <select id="pr-method">${PAYROLL_PAY_METHODS.map((m) => `<option value="${esc(m.key)}" ${s.payMethod === m.key ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>
       </label>
-      <label class="field"><span>تاریخ شروع همکاری</span><input id="pr-start" type="text" placeholder="1405/01/01" value="${esc(s.startDate || toJalaliISO())}" /></label>
+      <label class="field"><span>تاریخ شروع همکاری</span><input id="pr-start" type="text" placeholder="1405/01/01" value="${esc(s.startDate || toJalaliISO())}" / data-jalali-date></label>
       <label class="field"><span>تاریخ پایان (اختیاری)</span><input id="pr-end" type="text" placeholder="YYYY/MM/DD" value="${esc(s.endDate || '')}" /></label>
-      <label class="field"><span>روز پرداخت ماهانه (۳۱ = آخر ماه)</span><input id="pr-payday" type="number" min="1" max="31" value="${esc(s.payday ?? 31)}" /></label>
+      <label class="field"><span>روز پرداخت ماهانه (۳۱ = آخر ماه)</span><input id="pr-payday" type="text" inputmode="numeric" data-numeric="int" data-min="1" data-max="31" value="${esc(s.payday ?? 31)}" /></label>
       <label class="field"><span>انتقال در جمعه/تعطیل</span>
         <select id="pr-shift">
           <option value="prev" ${s.holidayShift !== 'next' ? 'selected' : ''}>روز کاری قبل</option>
           <option value="next" ${s.holidayShift === 'next' ? 'selected' : ''}>روز کاری بعد</option>
         </select>
       </label>
-      <label class="field"><span>تعداد فرزند</span><input id="pr-children" type="number" min="0" max="15" value="${esc(s.childCount ?? 0)}" /></label>
+      <label class="field"><span>تعداد فرزند</span><input id="pr-children" type="text" inputmode="numeric" data-numeric="int" data-min="0" data-max="15" value="${esc(s.childCount ?? 0)}" /></label>
       <label class="field"><span>نام بانک / صاحب حساب</span><input id="pr-bank" type="text" value="${esc(s.bankLabel || '')}" /></label>
       <label class="field"><span>۴ رقم آخر کارت/حساب</span><input id="pr-last4" type="text" maxlength="4" value="${esc(s.bankLast4 || '')}" /></label>
-      <label class="field"><span>مانده مساعده (تومان)</span><input id="pr-adv" type="number" min="0" value="${esc(s.advanceBalance ?? 0)}" /></label>
-      <label class="field"><span>مانده وام (تومان)</span><input id="pr-loan" type="number" min="0" value="${esc(s.loanRemaining ?? 0)}" /></label>
+      <label class="field"><span>مانده مساعده (تومان)</span><input id="pr-adv" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(s.advanceBalance ?? 0)}" /></label>
+      <label class="field"><span>مانده وام (تومان)</span><input id="pr-loan" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(s.loanRemaining ?? 0)}" /></label>
       <label class="field"><span>وضعیت</span>
         <select id="pr-status">
           <option value="active" ${s.status !== 'inactive' ? 'selected' : ''}>فعال</option>
@@ -112,14 +112,14 @@ function openSalaryRevisionModal(payrollState, staff, actor, onDone) {
     bodyHtml: `
       <p class="small muted">تغییر حقوق فقط با تاریخ اعمال جدید ثبت می‌شود و سوابق قبلی هرگز پاک نمی‌شوند.</p>
       <div class="form-grid">
-        <label class="field"><span>از تاریخ (YYYY/MM/DD) *</span><input id="sr-from" type="text" value="${esc(toJalaliISO())}" /></label>
-        <label class="field"><span>حقوق پایه ماهانه (تومان)</span><input id="sr-base" type="number" min="0" value="${esc(cur.baseSalary ?? 0)}" /></label>
-        <label class="field"><span>نرخ ساعتی (تومان، برای ساعتی)</span><input id="sr-hour" type="number" min="0" value="${esc(cur.hourlyRate ?? 0)}" /></label>
-        <label class="field"><span>حق مسکن (تومان)</span><input id="sr-house" type="number" min="0" value="${esc(cur.housingAllowance ?? payrollState.config?.housingAllowance ?? 0)}" /></label>
-        <label class="field"><span>بن کارگری (تومان)</span><input id="sr-groc" type="number" min="0" value="${esc(cur.groceryBonus ?? payrollState.config?.groceryBonus ?? 0)}" /></label>
-        <label class="field"><span>حق اولاد کل (خالی = از نرخ تنظیمات)</span><input id="sr-child" type="number" min="0" value="${esc(cur.childAllowance ?? '')}" /></label>
-        <label class="field"><span>پاداش ثابت (تومان)</span><input id="sr-bonus" type="number" min="0" value="${esc(cur.bonus ?? 0)}" /></label>
-        <label class="field"><span>درصد بیمه کارگر اختصاصی (اختیاری)</span><input id="sr-ins" type="number" min="0" max="100" step="0.1" value="${esc(cur.workerInsurancePctOverride ?? '')}" /></label>
+        <label class="field"><span>از تاریخ (YYYY/MM/DD) *</span><input id="sr-from" type="text" value="${esc(toJalaliISO())}" / data-jalali-date></label>
+        <label class="field"><span>حقوق پایه ماهانه (تومان)</span><input id="sr-base" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cur.baseSalary ?? 0)}" /></label>
+        <label class="field"><span>نرخ ساعتی (تومان، برای ساعتی)</span><input id="sr-hour" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cur.hourlyRate ?? 0)}" /></label>
+        <label class="field"><span>حق مسکن (تومان)</span><input id="sr-house" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cur.housingAllowance ?? payrollState.config?.housingAllowance ?? 0)}" /></label>
+        <label class="field"><span>بن کارگری (تومان)</span><input id="sr-groc" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cur.groceryBonus ?? payrollState.config?.groceryBonus ?? 0)}" /></label>
+        <label class="field"><span>حق اولاد کل (خالی = از نرخ تنظیمات)</span><input id="sr-child" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cur.childAllowance ?? '')}" /></label>
+        <label class="field"><span>پاداش ثابت (تومان)</span><input id="sr-bonus" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cur.bonus ?? 0)}" /></label>
+        <label class="field"><span>درصد بیمه کارگر اختصاصی (اختیاری)</span><input id="sr-ins" type="text" inputmode="decimal" data-numeric="decimal" data-min="0" data-max="100" data-step="0.1" value="${esc(cur.workerInsurancePctOverride ?? '')}" /></label>
         <label class="field"><span>توضیح حکم</span><input id="sr-note" type="text" value="" /></label>
       </div>
     `,
@@ -159,14 +159,14 @@ function openCreateSlipModal(payrollState, staff, ymDefault, actor, onDone) {
     bodyHtml: `
       <div class="form-grid">
         <label class="field"><span>ماه (YYYY/MM)</span><input id="ps-ym" type="text" value="${esc(ymDefault)}" /></label>
-        <label class="field"><span>ساعات کارکرد (برای ساعتی)</span><input id="ps-hrs" type="number" min="0" value="0" /></label>
-        <label class="field"><span>پورسانت (تومان)</span><input id="ps-comm" type="number" min="0" value="0" /></label>
-        <label class="field"><span>اضافه‌کار (تومان)</span><input id="ps-ot" type="number" min="0" value="0" /></label>
-        <label class="field"><span>پاداش این ماه (تومان)</span><input id="ps-bonus" type="number" min="0" value="0" /></label>
-        <label class="field"><span>کسر مساعده (مانده: ${faNumber(staff.advanceBalance || 0)})</span><input id="ps-adv" type="number" min="0" value="0" /></label>
-        <label class="field"><span>کسر قسط وام (مانده: ${faNumber(staff.loanRemaining || 0)})</span><input id="ps-loan" type="number" min="0" value="${esc(staff.loanInstallment || 0)}" /></label>
-        <label class="field"><span>سایر کسورات (تومان)</span><input id="ps-oth" type="number" min="0" value="0" /></label>
-        <label class="field"><span>مالیات دستی (خالی = از پله‌های مالیاتی)</span><input id="ps-tax" type="number" min="0" value="" /></label>
+        <label class="field"><span>ساعات کارکرد (برای ساعتی)</span><input id="ps-hrs" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="0" /></label>
+        <label class="field"><span>پورسانت (تومان)</span><input id="ps-comm" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="0" /></label>
+        <label class="field"><span>اضافه‌کار (تومان)</span><input id="ps-ot" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="0" /></label>
+        <label class="field"><span>پاداش این ماه (تومان)</span><input id="ps-bonus" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="0" /></label>
+        <label class="field"><span>کسر مساعده (مانده: ${faNumber(staff.advanceBalance || 0)})</span><input id="ps-adv" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="0" /></label>
+        <label class="field"><span>کسر قسط وام (مانده: ${faNumber(staff.loanRemaining || 0)})</span><input id="ps-loan" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(staff.loanInstallment || 0)}" /></label>
+        <label class="field"><span>سایر کسورات (تومان)</span><input id="ps-oth" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="0" /></label>
+        <label class="field"><span>مالیات دستی (خالی = از پله‌های مالیاتی)</span><input id="ps-tax" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="" /></label>
         <label class="field"><span>یادداشت</span><input id="ps-note" type="text" value="" /></label>
       </div>
     `,
@@ -216,9 +216,9 @@ function openPaySlipModal(slip, accData, actor, onDone) {
     bodyHtml: `
       <p class="small muted">پرداخت به‌صورت خودکار یک ردیف هزینه در دسته‌ی «حقوق و دستمزد (pay)» و یک تراکنش بانکی می‌سازد و با هزینه دستی دوبار شمرده نمی‌شود.</p>
       <div class="form-grid">
-        <label class="field"><span>مبلغ پرداخت (مانده: ${faNumber(remaining)} تومان)</span><input id="pp-amt" type="number" min="1" max="${remaining}" value="${remaining}" /></label>
+        <label class="field"><span>مبلغ پرداخت (مانده: ${faNumber(remaining)} تومان)</span><input id="pp-amt" type="text" inputmode="numeric" data-numeric="int" data-min="1" data-max="${remaining}" value="${remaining}" /></label>
         <label class="field"><span>حساب پرداخت</span><select id="pp-acc">${accOpts}</select></label>
-        <label class="field"><span>تاریخ پرداخت (YYYY/MM/DD)</span><input id="pp-date" type="text" value="${esc(toJalaliISO())}" /></label>
+        <label class="field"><span>تاریخ پرداخت (YYYY/MM/DD)</span><input id="pp-date" type="text" value="${esc(toJalaliISO())}" / data-jalali-date></label>
         <label class="field"><span>یادداشت</span><input id="pp-note" type="text" value="" /></label>
       </div>
     `,
@@ -341,14 +341,14 @@ export function renderPayrollTab(container, shared) {
       <p class="small muted">${esc(cfg.note || '')}</p>
       ${cfg.updatedAt ? `<p class="small">آخرین به‌روزرسانی: <strong>${esc(cfg.updatedAt)}</strong></p>` : '<p class="small warn-text">هنوز تاریخ به‌روزرسانی ثبت نشده است.</p>'}
       <div class="form-grid mt-2">
-        <label class="field"><span>حداقل حقوق ماهانه (تومان)</span><input id="cfg-min" type="number" min="0" value="${esc(cfg.minimumWage ?? '')}" /></label>
-        <label class="field"><span>حق مسکن مصوب (تومان)</span><input id="cfg-house" type="number" min="0" value="${esc(cfg.housingAllowance ?? '')}" /></label>
-        <label class="field"><span>بن کارگری مصوب (تومان)</span><input id="cfg-groc" type="number" min="0" value="${esc(cfg.groceryBonus ?? '')}" /></label>
-        <label class="field"><span>حق اولاد هر فرزند (تومان)</span><input id="cfg-child" type="number" min="0" value="${esc(cfg.childAllowancePerChild ?? '')}" /></label>
-        <label class="field"><span>سهم بیمه کارگر (٪)</span><input id="cfg-wins" type="number" min="0" max="100" step="0.1" value="${esc(cfg.workerInsurancePct ?? '')}" /></label>
-        <label class="field"><span>سهم بیمه کارفرما (٪)</span><input id="cfg-eins" type="number" min="0" max="100" step="0.1" value="${esc(cfg.employerInsurancePct ?? '')}" /></label>
-        <label class="field"><span>ضریب اضافه‌کار</span><input id="cfg-ot" type="number" min="1" step="0.05" value="${esc(cfg.overtimeMultiplier ?? 1.4)}" /></label>
-        <label class="field"><span>هشدار چند روز قبل سررسید</span><input id="cfg-warn" type="number" min="1" max="30" value="${esc(cfg.warnDaysBeforeDue ?? 5)}" /></label>
+        <label class="field"><span>حداقل حقوق ماهانه (تومان)</span><input id="cfg-min" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cfg.minimumWage ?? '')}" /></label>
+        <label class="field"><span>حق مسکن مصوب (تومان)</span><input id="cfg-house" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cfg.housingAllowance ?? '')}" /></label>
+        <label class="field"><span>بن کارگری مصوب (تومان)</span><input id="cfg-groc" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cfg.groceryBonus ?? '')}" /></label>
+        <label class="field"><span>حق اولاد هر فرزند (تومان)</span><input id="cfg-child" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(cfg.childAllowancePerChild ?? '')}" /></label>
+        <label class="field"><span>سهم بیمه کارگر (٪)</span><input id="cfg-wins" type="text" inputmode="decimal" data-numeric="decimal" data-min="0" data-max="100" data-step="0.1" value="${esc(cfg.workerInsurancePct ?? '')}" /></label>
+        <label class="field"><span>سهم بیمه کارفرما (٪)</span><input id="cfg-eins" type="text" inputmode="decimal" data-numeric="decimal" data-min="0" data-max="100" data-step="0.1" value="${esc(cfg.employerInsurancePct ?? '')}" /></label>
+        <label class="field"><span>ضریب اضافه‌کار</span><input id="cfg-ot" type="text" inputmode="decimal" data-numeric="decimal" data-min="1" data-step="0.05" value="${esc(cfg.overtimeMultiplier ?? 1.4)}" /></label>
+        <label class="field"><span>هشدار چند روز قبل سررسید</span><input id="cfg-warn" type="text" inputmode="numeric" data-numeric="int" data-min="1" data-max="30" value="${esc(cfg.warnDaysBeforeDue ?? 5)}" /></label>
         <label class="field"><span>تاریخ‌های تعطیل رسمی (با ویرگول)</span><input id="cfg-hol" type="text" placeholder="1405/01/01, 1405/01/02" value="${esc((cfg.holidays || []).join(', '))}" /></label>
       </div>
       ${canManage ? '<div class="btn-row mt-2"><button type="button" class="btn btn-gold" id="pr-save-cfg">ذخیره نرخ‌ها و قوانین</button></div>' : ''}

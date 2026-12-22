@@ -36,7 +36,8 @@ test('تب تلفنچی: ساعت‌های شلوغ، بی‌پاسخ بدون �
   const rendered = renderTelefonchyTabHtml(pbxCalls, { calls: [] }, profiles, {}, { isAdmin: true });
   assert.ok(rendered.html.includes('ساعت‌های شلوغ'));
   assert.ok(rendered.html.includes('بدون پیگیری'));
-  assert.ok(rendered.html.includes('شماره ناشناس'));
+  assert.ok(rendered.html.includes('ناشناس'));
+  assert.ok(rendered.html.includes('شماره دریافت نشد'));
   assert.ok(rendered.html.includes('data-tf-add-customer="989120000011"'));
   assert.ok(!rendered.html.includes('data-tf-add-customer="989120000022"'));
 

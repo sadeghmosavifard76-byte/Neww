@@ -13,7 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { chromium } from 'playwright-core';
+let chromium = null;
+try { ({ chromium } = await import('playwright-core')); } catch { chromium = null; }
 
 const CHROMIUM_CANDIDATES = [
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -152,8 +153,13 @@ async function clearToasts(page) {
 }
 
 const executablePath = findChromiumExecutable();
+const pwSkipReason = !chromium
+  ? 'playwright-core is not installed (run: npm install && npx playwright-core install chromium)'
+  : !executablePath
+    ? 'Chromium binary not found (run: npx playwright-core install chromium)'
+    : false;
 
-test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-role RBAC', { skip: !executablePath ? 'Chromium binary not found' : false, timeout: 180000 }, async (t) => {
+test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-role RBAC', { skip: pwSkipReason, timeout: 180000 }, async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emperor-e2e-'));
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -242,15 +248,15 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
         await page.waitForSelector('dialog[open]', { timeout: 5000 });
         await closeAllDialogs(page);
       }
-      // Separated Team Chat (#btn-chat-hub) and Support Chat (#btn-support-hub) minimal modals
+      // Stage 8: both Chat and Support entry points expose the unified 4-tab Chats menu
       await closeAllDialogs(page);
       await page.click('#btn-chat-hub');
       await page.waitForSelector('[data-chathub="1"][data-chathub-mode="team"]', { timeout: 5000 });
-      assert.equal(await page.locator('[data-chathub="1"] .chathub-tabs').count(), 0, 'Team chat must open in minimal separated mode');
+      assert.equal(await page.locator('[data-chathub="1"] .chathub-tabs.is-quad .chathub-tab').count(), 4, 'Team chat must show 4-tab menu including Customer Support');
       await closeAllDialogs(page);
       await page.click('#btn-support-hub');
       await page.waitForSelector('[data-chathub="1"][data-chathub-mode="support"]', { timeout: 5000 });
-      assert.equal(await page.locator('[data-chathub="1"] .chathub-tabs').count(), 0, 'Support chat must open in minimal separated mode');
+      assert.equal(await page.locator('[data-chathub="1"] .chathub-tabs.is-quad .chathub-tab').count(), 4, 'Support chat must show 4-tab menu including Team Chat');
       await closeAllDialogs(page);
 
       // Theme toggle

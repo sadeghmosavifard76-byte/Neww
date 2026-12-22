@@ -248,7 +248,7 @@ function ensureChannelsList(rawChannels) {
 export function mountTeamChatInto(
   hostEl,
   ctx,
-  { initialTab = '', initialChannelId = '', initialPeer = '', close = () => {}, embedded = false, onStatsChange = null, onTabChange = null } = {}
+  { initialTab = '', initialChannelId = '', initialPeer = '', close = () => {}, embedded = false, hideTopTabs = false, onStatsChange = null, onTabChange = null } = {}
 ) {
   const roleCheck = ctx?.store?.getRoleState?.();
   if (roleCheck && !can(roleCheck, 'chat.use')) {
@@ -1003,7 +1003,7 @@ export function mountTeamChatInto(
       <div class="fs-chat-shell tc-minimal-shell ${embedded ? 'is-embedded' : ''}">
         ${teamHeaderHtml}
 
-        <nav class="fs-mode-bar tc-slim-tabs" aria-label="بخش‌های ارتباط تیمی">
+        ${hideTopTabs ? '' : `<nav class="fs-mode-bar tc-slim-tabs" aria-label="بخش‌های ارتباط تیمی">
           <button type="button" class="fs-mode-btn ${activeTab === 'channels' ? 'active' : ''}" data-tc-tab="channels">
             گروه‌ها
           </button>
@@ -1013,7 +1013,7 @@ export function mountTeamChatInto(
           <button type="button" class="fs-mode-btn ${activeTab === 'tasks' ? 'active' : ''}" data-tc-tab="tasks">
             وظایف (${faNumber(openTasksCount)})
           </button>
-        </nav>
+        </nav>`}
 
         ${contentHtml}
       </div>

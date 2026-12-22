@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { dmThreadIdFor, isUserParticipantInThreadId, canSuperviseChats } from './chatSecurity.mjs';
+import { isPackerUser } from './workflowEngine.mjs';
 
 export const CHAT_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const CHAT_MAX_AUDIO_BYTES = 5 * 1024 * 1024;
@@ -276,6 +277,12 @@ export function createChatAttachmentStore({ dataDir }) {
     const rec = meta[cleanId];
     if (!rec) return { ok: false, status: 404, error: 'پیوست یافت نشد.' };
 
+    if (isPackerUser(user)) {
+      const chId = String(rec.channelId || '').toLowerCase();
+      if (rec.hideFromPacker === true || chId === 'ch_support' || rec.scope === 'support') {
+        return { ok: false, status: 403, error: 'نقش بسته‌بندی اجازه دانلود پیوست پشتیبانی را ندارد.' };
+      }
+    }
     let requiresAudit = false;
     if (rec.scope === 'dm') {
       const isMember = isUserParticipantInThreadId(rec.dmThreadId, user);

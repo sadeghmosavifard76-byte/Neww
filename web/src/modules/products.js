@@ -217,7 +217,7 @@ export function openQuickProductPriceModal(ctx, { initialKey = '', initialName =
         </div>
         <div class="field">
           <label for="qp-from">از تاریخ</label>
-          <input class="input ltr" id="qp-from" value="${esc(today)}" placeholder="1405/09/13" />
+          <input class="input ltr" id="qp-from" value="${esc(today)}" placeholder="1405/09/13" / data-jalali-date>
         </div>
         <details class="prod-more-details">
           <summary>جزئیات بیشتر ▾</summary>
@@ -356,7 +356,7 @@ function openProductDrawer(ctx, prod, { canViewMoney, canEdit, onChanged }) {
       ${canEdit ? `
         <form id="dr-cost-form" class="prod-inline-form">
           <input class="input ltr" id="dr-cost-val" inputmode="numeric" placeholder="قیمت خرید جدید (تومان)" required />
-          <input class="input ltr" id="dr-cost-date" value="${esc(today)}" placeholder="1405/09/13" />
+          <input class="input ltr" id="dr-cost-date" value="${esc(today)}" placeholder="1405/09/13" / data-jalali-date>
           <button type="submit" class="btn btn-primary btn-sm">ثبت قیمت</button>
           <div class="small muted prod-prev-line" id="dr-cost-preview"></div>
         </form>` : ''}

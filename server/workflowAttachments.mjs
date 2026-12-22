@@ -14,12 +14,15 @@ import crypto from 'node:crypto';
 import {
   ALL_ATTACHMENT_KINDS,
   PACKER_ALLOWED_ATTACHMENT_KINDS,
+  PACKER_VIEW_ATTACHMENT_KINDS,
   resolveEffectiveWorkflowRole,
   isOrderOwnedByUser,
 } from './workflowEngine.mjs';
 
 export const WF_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const WF_MAX_DOC_BYTES = 8 * 1024 * 1024;
+export const WF_MAX_PER_ORDER_ATTACHMENTS = 40;
+export const WF_MAX_STORE_BYTES = 500 * 1024 * 1024;
 
 const DANGEROUS_EXT_RE = /\.(svg|svgz|html?|xhtml|js|mjs|cjs|ts|jsx|tsx|php\d?|phtml|exe|dll|bat|cmd|sh|bash|zsh|ps1|py|rb|pl|jar|war|apk|msi|scr|com|vbs|hta)$/i;
 
@@ -142,7 +145,7 @@ export function canUploadWorkflowAttachment(user, order, kind) {
   }
   if (wfRole === 'seller') {
     if (!order || !isOrderOwnedByUser(order, user)) return false;
-    return kind === 'product_photo' || kind === 'payment_receipt';
+    return kind === 'product_photo' || kind === 'payment_receipt' || kind === 'invoice';
   }
   return false;
 }
@@ -151,7 +154,8 @@ export function canDownloadWorkflowAttachment(user, record, order) {
   const wfRole = resolveEffectiveWorkflowRole(user);
   if (wfRole === 'admin' || wfRole === 'accountant') return true;
   if (wfRole === 'packer') {
-    return PACKER_ALLOWED_ATTACHMENT_KINDS.has(record.kind);
+    if (record.hideFromPacker === true) return false;
+    return PACKER_VIEW_ATTACHMENT_KINDS.has(record.kind);
   }
   if (wfRole === 'seller') {
     if (order && isOrderOwnedByUser(order, user)) return true;
@@ -198,7 +202,38 @@ export function createWorkflowAttachmentStore({ dataDir }) {
     return full;
   }
 
-  function saveAttachment({ dataBase64, fileName, kind, order, user }) {
+  const lockDir = path.resolve(baseDir, '.meta.lock');
+
+  function acquireMetaLock() {
+    const start = Date.now();
+    while (true) {
+      try {
+        fs.mkdirSync(lockDir, { mode: 0o700 });
+        return true;
+      } catch (err) {
+        if (err && err.code === 'EEXIST') {
+          try {
+            const st = fs.statSync(lockDir);
+            if (Date.now() - st.mtimeMs > 10_000) {
+              fs.rmdirSync(lockDir);
+              continue;
+            }
+          } catch { /* ignore stale stat race */ }
+          if (Date.now() - start > 3000) return false;
+          const waitUntil = Date.now() + 10;
+          while (Date.now() < waitUntil) { /* brief spin wait */ }
+          continue;
+        }
+        return false;
+      }
+    }
+  }
+
+  function releaseMetaLock() {
+    try { fs.rmdirSync(lockDir); } catch { /* ignore */ }
+  }
+
+  function saveAttachment({ dataBase64, fileName, kind, hideFromPacker = false, order, user }) {
     const decoded = decodeWorkflowAttachmentInput({ dataBase64, fileName, kind });
     if (!decoded.ok) return decoded;
     if (!order || !order.id) return { ok: false, status: 404, error: 'سفارش یافت نشد.' };
@@ -206,40 +241,84 @@ export function createWorkflowAttachmentStore({ dataDir }) {
       return { ok: false, status: 403, error: 'اجازه بارگذاری این نوع پیوست روی این سفارش را ندارید.' };
     }
 
+    const wfRole = resolveEffectiveWorkflowRole(user);
     const id = `wfa_${crypto.randomBytes(12).toString('hex')}`;
     const storedName = `${crypto.randomUUID()}${decoded.ext}`;
     const targetPath = resolveStoredFile(storedName);
     if (!targetPath) return { ok: false, status: 500, error: 'خطا در مسیر ذخیره‌سازی پیوست.' };
 
-    fs.writeFileSync(targetPath, decoded.buffer, { mode: 0o600 });
-    const meta = readMeta();
-    const record = {
-      id,
-      storedName,
-      fileName: decoded.displayName,
-      kind: decoded.kind,
-      mime: decoded.mime,
-      size: decoded.size,
-      orderId: String(order.id),
-      uploadedBy: String(user?.name || user?.email || '').slice(0, 80),
-      uploadedById: String(user?.uid || user?.id || '').slice(0, 80),
-      uploadedByEmail: String(user?.email || '').slice(0, 120),
-      uploadedAt: Date.now(),
-    };
-    meta[id] = record;
-    writeMeta(meta);
-    return {
-      ok: true,
-      attachment: {
-        id: record.id,
-        kind: record.kind,
-        mime: record.mime,
-        fileName: record.fileName,
-        size: record.size,
-        orderId: record.orderId,
-        url: `/api/v1/workflow/attachments/${record.id}`,
-      },
-    };
+    const isHideableDoc = decoded.kind === 'payment_receipt' || decoded.kind === 'invoice';
+    const hideFlag = isHideableDoc && wfRole !== 'packer' ? Boolean(hideFromPacker) : false;
+
+    const locked = acquireMetaLock();
+    if (!locked) {
+      return { ok: false, status: 503, error: 'سرور در حال ذخیره فایل دیگری است؛ لحظه‌ای بعد دوباره تلاش کنید.' };
+    }
+    let fileWritten = false;
+    try {
+      const meta = readMeta();
+      const orderIdStr = String(order.id);
+      let orderCount = 0;
+      let totalBytes = 0;
+      for (const rec of Object.values(meta)) {
+        if (!rec || typeof rec !== 'object') continue;
+        if (String(rec.orderId) === orderIdStr) orderCount += 1;
+        totalBytes += Number(rec.size) || 0;
+      }
+      if (orderCount >= WF_MAX_PER_ORDER_ATTACHMENTS) {
+        return {
+          ok: false,
+          status: 429,
+          error: `سقف مجاز تعداد پیوست برای هر سفارش (${WF_MAX_PER_ORDER_ATTACHMENTS} فایل) تکمیل شده است.`,
+        };
+      }
+      if (totalBytes + decoded.size > WF_MAX_STORE_BYTES) {
+        return {
+          ok: false,
+          status: 507,
+          error: 'فضای ذخیره‌سازی پیوست‌های گردش‌کار تکمیل شده است.',
+        };
+      }
+
+      fs.writeFileSync(targetPath, decoded.buffer, { mode: 0o600 });
+      fileWritten = true;
+      const record = {
+        id,
+        storedName,
+        fileName: decoded.displayName,
+        kind: decoded.kind,
+        mime: decoded.mime,
+        size: decoded.size,
+        hideFromPacker: hideFlag,
+        orderId: orderIdStr,
+        uploadedBy: String(user?.name || user?.email || '').slice(0, 80),
+        uploadedById: String(user?.uid || user?.id || '').slice(0, 80),
+        uploadedByEmail: String(user?.email || '').slice(0, 120),
+        uploadedAt: Date.now(),
+      };
+      meta[id] = record;
+      writeMeta(meta);
+      return {
+        ok: true,
+        attachment: {
+          id: record.id,
+          kind: record.kind,
+          mime: record.mime,
+          fileName: record.fileName,
+          size: record.size,
+          hideFromPacker: record.hideFromPacker,
+          orderId: record.orderId,
+          url: `/api/v1/workflow/attachments/${record.id}`,
+        },
+      };
+    } catch {
+      if (fileWritten) {
+        try { fs.unlinkSync(targetPath); } catch { /* ignore */ }
+      }
+      return { ok: false, status: 500, error: 'ذخیره‌سازی فایل پیوست ناموفق بود.' };
+    } finally {
+      releaseMetaLock();
+    }
   }
 
   function resolveMetaByIds(ids, orderId) {
@@ -257,6 +336,7 @@ export function createWorkflowAttachmentStore({ dataDir }) {
         fileName: rec.fileName,
         mime: rec.mime,
         size: rec.size,
+        hideFromPacker: Boolean(rec.hideFromPacker),
         url: `/api/v1/workflow/attachments/${rec.id}`,
       });
     }

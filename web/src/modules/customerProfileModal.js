@@ -743,7 +743,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             <button type="button" class="btn btn-sm" data-rem-quick="30">ماه</button>
           </div>
           <form id="prof-rem-form" class="toolbar">
-            <input class="input ltr w-date" id="pr-date" value="${esc(addDaysToJalali(today, 1))}" required />
+            <input class="input ltr w-date" id="pr-date" value="${esc(addDaysToJalali(today, 1))}" required / data-jalali-date>
             <button type="button" class="btn btn-sm" data-jalali-trigger="pr-date" aria-label="تقویم">📅</button>
             <input class="input flex-1" id="pr-text" placeholder="موضوع یادآوری تماس..." required />
             <button type="submit" class="btn btn-primary btn-sm">＋ ثبت یادآوری</button>
@@ -807,7 +807,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
             canEditCustomer
               ? `<form id="prof-exp-form" class="toolbar">
             <input class="input flex-1" id="pe-title" placeholder="شرح هزینه (مثلاً ارسال هدیه، پیک اختصاصی...)" required />
-            <input class="input ltr w-date" id="pe-date" value="${esc(today)}" />
+            <input class="input ltr w-date" id="pe-date" value="${esc(today)}" / data-jalali-date>
             <input class="input ltr w-date" id="pe-amt" data-toman-input placeholder="مبلغ (تومان)" required />
             <button type="submit" class="btn btn-primary btn-sm">＋ افزودن</button>
           </form>`

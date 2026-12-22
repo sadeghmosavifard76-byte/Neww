@@ -6,6 +6,7 @@
 import { esc, can } from '../core/security.js';
 import { faNumber, formatToman } from '../core/jalali.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { parseNumericInput } from '../ui/numericInput.js';
 
 const FOOT_SIZE_TABLE = Object.freeze([
   { eu: 36, minCm: 22.0, maxCm: 22.8, insoleMm: 233 },
@@ -199,7 +200,7 @@ export function openFootPricingModal(ctx, initialTab = 'foot') {
               <label for="fp-len-range">طول کف پا (از پاشنه تا بلندترین انگشت — سانتی‌متر)</label>
               <div class="fp-stepper-row">
                 <button type="button" class="btn btn-sm" id="fp-len-minus" aria-label="کاهش طول پا">−</button>
-                <input type="number" class="input ltr fp-len-num" id="fp-len-num" min="21.5" max="31" step="0.1" value="${esc(toolState.foot.lengthCm)}" />
+                <input type="text" inputmode="decimal" data-numeric="decimal" class="input ltr fp-len-num" id="fp-len-num" data-min="21.5" data-max="31" data-step="0.1" value="${esc(toolState.foot.lengthCm)}" />
                 <button type="button" class="btn btn-sm" id="fp-len-plus" aria-label="افزایش طول پا">＋</button>
               </div>
               <input type="range" class="fp-range" id="fp-len-range" min="21.5" max="31" step="0.1" value="${esc(toolState.foot.lengthCm)}" />
@@ -279,38 +280,38 @@ export function openFootPricingModal(ctx, initialTab = 'foot') {
             <div class="fp-grid-2">
               <div class="field">
                 <label for="fp-buy">قیمت خرید / تولید (تومان)</label>
-                <input type="number" class="input ltr" id="fp-buy" min="0" step="10000" value="${esc(toolState.pricing.buyCost)}" />
+                <input type="text" inputmode="numeric" data-numeric="int" class="input ltr" id="fp-buy" data-min="0" data-step="10000" value="${esc(toolState.pricing.buyCost)}" />
               </div>
               ${
                 toolState.pricing.mode === 'margin'
                   ? `<div class="field">
                       <label for="fp-margin">حاشیه سود هدف (٪)</label>
-                      <input type="number" class="input ltr" id="fp-margin" min="0" max="85" step="1" value="${esc(toolState.pricing.targetMarginPct)}" />
+                      <input type="text" inputmode="numeric" data-numeric="int" class="input ltr" id="fp-margin" data-min="0" data-max="85" data-step="1" value="${esc(toolState.pricing.targetMarginPct)}" />
                     </div>`
                   : `<div class="field">
                       <label for="fp-sell">قیمت فروش مدنظر (تومان)</label>
-                      <input type="number" class="input ltr" id="fp-sell" min="0" step="10000" value="${esc(toolState.pricing.manualSellPrice)}" />
+                      <input type="text" inputmode="numeric" data-numeric="int" class="input ltr" id="fp-sell" data-min="0" data-step="10000" value="${esc(toolState.pricing.manualSellPrice)}" />
                     </div>`
               }
               <div class="field">
                 <label for="fp-pack">بسته‌بندی و جعبه (تومان)</label>
-                <input type="number" class="input ltr" id="fp-pack" min="0" step="5000" value="${esc(toolState.pricing.packagingCost)}" />
+                <input type="text" inputmode="numeric" data-numeric="int" class="input ltr" id="fp-pack" data-min="0" data-step="5000" value="${esc(toolState.pricing.packagingCost)}" />
               </div>
               <div class="field">
                 <label for="fp-ship">هزینه ارسال / پست (تومان)</label>
-                <input type="number" class="input ltr" id="fp-ship" min="0" step="5000" value="${esc(toolState.pricing.shippingCost)}" />
+                <input type="text" inputmode="numeric" data-numeric="int" class="input ltr" id="fp-ship" data-min="0" data-step="5000" value="${esc(toolState.pricing.shippingCost)}" />
               </div>
               <div class="field">
                 <label for="fp-comm">پورسانت فروشنده (٪)</label>
-                <input type="number" class="input ltr" id="fp-comm" min="0" max="40" step="0.5" value="${esc(toolState.pricing.commissionPct)}" />
+                <input type="text" inputmode="decimal" data-numeric="decimal" class="input ltr" id="fp-comm" data-min="0" data-max="40" data-step="0.5" value="${esc(toolState.pricing.commissionPct)}" />
               </div>
               <div class="field">
                 <label for="fp-gw">کارمزد درگاه/پلتفرم (٪)</label>
-                <input type="number" class="input ltr" id="fp-gw" min="0" max="30" step="0.5" value="${esc(toolState.pricing.gatewayPct)}" />
+                <input type="text" inputmode="decimal" data-numeric="decimal" class="input ltr" id="fp-gw" data-min="0" data-max="30" data-step="0.5" value="${esc(toolState.pricing.gatewayPct)}" />
               </div>
               <div class="field fp-span-2">
                 <label for="fp-disc">تخفیف مشتری (تومان)</label>
-                <input type="number" class="input ltr" id="fp-disc" min="0" step="10000" value="${esc(toolState.pricing.discountAmt)}" />
+                <input type="text" inputmode="numeric" data-numeric="int" class="input ltr" id="fp-disc" data-min="0" data-step="10000" value="${esc(toolState.pricing.discountAmt)}" />
               </div>
             </div>
 
@@ -368,7 +369,7 @@ export function openFootPricingModal(ctx, initialTab = 'foot') {
         body.querySelector('#fp-len-minus')?.addEventListener('click', () => syncFootLen(toolState.foot.lengthCm - 0.2));
         body.querySelector('#fp-len-plus')?.addEventListener('click', () => syncFootLen(toolState.foot.lengthCm + 0.2));
         body.querySelector('#fp-len-num')?.addEventListener('input', (e) => {
-          const v = Number(e.target.value);
+          const v = parseNumericInput(e.target.value, { fallback: NaN });
           if (!Number.isFinite(v) || v < 21.5 || v > 31.0) return;
           toolState.foot.lengthCm = Number(v.toFixed(1));
           const rangeEl = body.querySelector('#fp-len-range');
@@ -376,7 +377,7 @@ export function openFootPricingModal(ctx, initialTab = 'foot') {
           updateFootLive();
         });
         body.querySelector('#fp-len-range')?.addEventListener('input', (e) => {
-          toolState.foot.lengthCm = Number(Number(e.target.value).toFixed(1));
+          toolState.foot.lengthCm = Number(parseNumericInput(e.target.value, { fallback: 25 }).toFixed(1));
           const numEl = body.querySelector('#fp-len-num');
           if (numEl) numEl.value = String(toolState.foot.lengthCm);
           updateFootLive();
@@ -414,7 +415,7 @@ export function openFootPricingModal(ctx, initialTab = 'foot') {
         });
         const bindNum = (sel, key) => {
           body.querySelector(sel)?.addEventListener('change', (e) => {
-            toolState.pricing[key] = Number(e.target.value) || 0;
+            toolState.pricing[key] = parseNumericInput(e.target.value, { fallback: 0 });
             rerender();
           });
         };

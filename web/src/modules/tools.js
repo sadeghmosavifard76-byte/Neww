@@ -311,7 +311,7 @@ export const SIMPLE_ROLE_CARDS = Object.freeze([
     id: 'packer',
     icon: '📦',
     label: 'بسته‌بندی و ارسال',
-    serverRole: 'staff',
+    serverRole: 'packer',
     desc: 'فقط صف بسته‌بندی و ارسال. شماره و آدرس مشتری را نمی‌بیند.',
     points: [
       { ok: true, text: 'صف بسته‌بندی و ارسال' },
@@ -371,6 +371,7 @@ export function detectMatchingPreset(roleOrKey, permSet = null, serverRole = '')
   if (SIMPLE_ROLE_CARDS.some((c) => c.id === raw)) return raw;
   const sRole = String(serverRole || '').trim().toLowerCase();
   if (raw === 'accountant' || sRole === 'accountant') return 'accountant';
+  if (raw === 'packer' || sRole === 'packer') return 'packer';
   if (raw === 'viewer' || raw === 'none' || sRole === 'viewer') return 'viewer';
   if (permSet && permSet.size) {
     let bestId = 'operator';
@@ -1199,8 +1200,8 @@ export function buildMemberEditorHtml({
 
                   <div class="perm-priv-card ${draftPriv ? 'is-on' : ''}">
                     <div class="perm-priv-copy">
-                      <strong>🔒 اطلاعات خصوصی</strong>
-                      <p>مشتریان، تماس‌ها و حسابداری. خاموش = همه بسته است.</p>
+                      <strong>🔓 اجازهٔ دیدن بخش‌های خصوصی</strong>
+                      <p>روشن = مشتریان، تماس‌ها و حسابداری باز می‌شود (<code>priv.view</code>). نمایش شماره/آدرس مشتری در سفارش‌ها با مجوز جداگانهٔ تماس (<code>orders.contact</code>) کنترل می‌شود و این گزینه آن را باز نمی‌کند. برای نقش «بسته‌بند»، سرور به‌صورت قفل سخت هر دو مجوز را همیشه نادیده می‌گیرد.</p>
                     </div>
                     <button
                       type="button"
@@ -2225,7 +2226,7 @@ export async function renderToolsView(root, ctx) {
             </div>
             <div class="field">
               <label for="lapsed-days-in">فاصله روز «خریدار قدیمی»</label>
-              <input type="number" class="input ltr" id="lapsed-days-in" min="7" max="730" value="${esc(state.settings.lapsedBuyerDays || 60)}" />
+              <input type="text" inputmode="numeric" data-numeric="int" class="input ltr" id="lapsed-days-in" data-min="7" data-max="730" value="${esc(state.settings.lapsedBuyerDays || 60)}" />
             </div>
           </div>
           <div class="tool-btn-grid-2">

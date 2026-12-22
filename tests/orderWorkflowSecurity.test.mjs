@@ -128,14 +128,20 @@ test('workflowEngine: legacy order compatibility and SLA calculation', () => {
   assert.equal(isOrderVisibleToUser(shared, { role: 'staff', name: 'بهار' }), true);
   assert.equal(isOrderVisibleToUser(shared, { role: 'staff', name: 'بنفشه' }), false);
 
-  // حذف کامل مالی برای packer
+  // حذف کامل فیلدهای ممنوع برای packer (مبلغ سفارش و رسید غیرمخفی مجاز؛ رسید hideFromPacker و روش پرداخت/پلتفرم/خالص طلب ممنوع)
   const stripped = stripOrderForPacker({
     id: 'o_fin',
+    customerName: 'مشتری نمونه',
+    city: 'تهران',
     amount: 5000000,
     amountToman: 5000000,
     deposit: 1000000,
     paidAmount: 1000000,
     remaining: 4000000,
+    netClaim: 4000000,
+    paymentMethod: 'snapppay',
+    platform: 'اسنپ‌پی',
+    hideReceiptsFromPacker: true,
     paymentReceipt: 'data:image/png;base64,xxx',
     invoice: 'INV-100',
     accounting: { buyCost: 2000000 },
@@ -143,19 +149,33 @@ test('workflowEngine: legacy order compatibility and SLA calculation', () => {
     workflow: {
       stage: 'with_seller',
       wfVersion: 2,
-      events: [{ id: 'e1', action: 'seller_propose_change', note: 'مبلغ تغییر کرد', attachments: [{ id: 'wfa_1', kind: 'payment_receipt' }, { id: 'wfa_2', kind: 'product_photo' }] }],
+      events: [{
+        id: 'e1',
+        action: 'seller_propose_change',
+        note: 'مبلغ تغییر کرد',
+        attachments: [
+          { id: 'wfa_1', kind: 'payment_receipt', hideFromPacker: true },
+          { id: 'wfa_2', kind: 'product_photo', hideFromPacker: false },
+          { id: 'wfa_3', kind: 'payment_receipt', hideFromPacker: false },
+        ],
+      }],
     },
   });
-  assert.equal(stripped.amount, undefined);
-  assert.equal(stripped.amountToman, undefined);
+  assert.equal(stripped.customerName, 'مشتری نمونه');
+  assert.equal(stripped.city, 'تهران');
+  assert.equal(stripped.amount, 5000000);
+  assert.equal(stripped.amountToman, 5000000);
   assert.equal(stripped.deposit, undefined);
   assert.equal(stripped.remaining, undefined);
+  assert.equal(stripped.netClaim, undefined);
+  assert.equal(stripped.paymentMethod, undefined);
+  assert.equal(stripped.platform, undefined);
   assert.equal(stripped.paymentReceipt, undefined);
   assert.equal(stripped.invoice, undefined);
   assert.equal(stripped.accounting, undefined);
   assert.equal(stripped.workflow.events[0].note, '');
-  assert.equal(stripped.workflow.events[0].attachments.length, 1);
-  assert.equal(stripped.workflow.events[0].attachments[0].kind, 'product_photo');
+  assert.equal(stripped.workflow.events[0].attachments.length, 2);
+  assert.ok(stripped.workflow.events[0].attachments.every((a) => a.hideFromPacker !== true));
 
   // رد پرش غیرمجاز در state machine
   const badJump = applyWorkflowTransition(
@@ -236,22 +256,21 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
     assert.equal(pOrd.phone, '***');
     assert.equal(pOrd.address, '***');
     assert.equal(pOrd.postalCode, '***');
-    assert.equal(pOrd.amount, undefined);
-    assert.equal(pOrd.amountToman, undefined);
+    assert.equal(pOrd.amount, 4500000);
+    assert.equal(pOrd.amountToman, 4500000);
+    assert.equal(pOrd.customerName, 'مشتری محرمانه فرشته');
     assert.equal(pOrd.deposit, undefined);
     assert.equal(pOrd.paidAmount, undefined);
     assert.equal(pOrd.remaining, undefined);
-    assert.equal(pOrd.paymentReceipt, undefined);
-    assert.equal(pOrd.invoice, undefined);
     assert.equal(pOrd.accounting, undefined);
     assert.equal(pSnap.json.publicPart.parcels[0].postageCost, undefined);
     assert.equal(pSnap.json.privatePart.customers, undefined);
     assert.equal(pSnap.json.privatePart.accData, undefined);
+    assert.equal(pSnap.json.privatePart.supportChat, undefined);
 
     const pLinks = await s.call('GET', '/api/v1/link-orders', { token: packer.token });
     assert.equal(pLinks.status, 200);
-    assert.equal(pLinks.json.linkOrders[0].amount, undefined);
-    assert.equal(pLinks.json.linkOrders[0].receipt, undefined);
+    assert.equal(pLinks.json.linkOrders[0].amount, 4500000);
     assert.equal(pLinks.json.linkOrders[0].phone, '***');
 
     // ۲) تفکیک مالکیت فروشنده‌ها در sync/snapshot (فرشته فقط سفارش خودش را می‌بیند، بهار فقط خودش را)
@@ -350,10 +369,10 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
     const fAfter = await s.call('GET', '/api/v1/workflow/orders/ord_f1', { token: fereshte.token });
     assert.equal(fAfter.status, 403);
 
-    // ۶) بهار رسید پرداخت آپلود می‌کند و پیشنهاد تعویض می‌دهد → packer در دانلود رسید 403 می‌گیرد!
+    // ۶) بهار رسید پرداخت (مخفی از بسته‌بند و معمولی) آپلود می‌کند → packer مخفی را 403 و معمولی را 200 می‌گیرد!
     const recUp = await s.call('POST', '/api/v1/workflow/attachments', {
       token: bahar.token,
-      body: { orderId: 'ord_f1', kind: 'payment_receipt', fileName: 'diff-receipt.png', dataBase64: TINY_PNG_B64 },
+      body: { orderId: 'ord_f1', kind: 'payment_receipt', fileName: 'diff-receipt.png', dataBase64: TINY_PNG_B64, hideFromPacker: true },
     });
     assert.equal(recUp.status, 201);
     const recId = recUp.json.attachment.id;
@@ -362,6 +381,16 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
       headers: { Authorization: `Bearer ${packer.token}` },
     });
     assert.equal(pDownloadRec.status, 403);
+
+    const recPubUp = await s.call('POST', '/api/v1/workflow/attachments', {
+      token: bahar.token,
+      body: { orderId: 'ord_f1', kind: 'payment_receipt', fileName: 'open-receipt.png', dataBase64: TINY_PNG_B64, hideFromPacker: false },
+    });
+    assert.equal(recPubUp.status, 201);
+    const pDownloadPubRec = await fetch(`${s.base}/api/v1/workflow/attachments/${recPubUp.json.attachment.id}`, {
+      headers: { Authorization: `Bearer ${packer.token}` },
+    });
+    assert.equal(pDownloadPubRec.status, 200);
 
     const bOrder = await s.call('GET', '/api/v1/workflow/orders/ord_f1', { token: bahar.token });
     const prop = await s.call('POST', '/api/v1/workflow/orders/ord_f1/transition', {
@@ -431,6 +460,114 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
     assert.equal(tamper.status, 200);
     const admVerify = await s.call('GET', '/api/v1/workflow/orders/ord_f1', { token: admin.accessToken });
     assert.ok(admVerify.json.workflow.events.length >= 7, 'فروشنده نتوانست تاریخچه گردش‌کار را دستکاری کند');
+
+    // ۱۰) مرحله ۹: آپلود فاکتور توسط فروشنده مالک (201) و مخفی‌ماندن از بسته‌بند، آپلود فاکتور ارسال توسط بسته‌بند (201) با مسدودماندن رسید پرداخت (403)
+    const seed2 = await s.call('PUT', '/api/v1/sync/snapshot', {
+      token: admin.accessToken,
+      body: {
+        expectedRev: admVerify.json.rev || (await s.call('GET', '/api/v1/sync/snapshot', { token: admin.accessToken })).json.rev,
+        delta: true,
+        publicPart: {
+          orders: [
+            {
+              id: 'ord_s9',
+              oc: 2009,
+              customerName: 'مشتری تست مرحله نه',
+              phone: '09123334444',
+              address: 'تهران',
+              product: 'کفش چرم',
+              color: 'قهوه‌ای',
+              size: '43',
+              amount: 3000000,
+              amountToman: 3000000,
+              seller: 'فرشته',
+              sellerUserId: fereshte.id,
+              status: 'pending',
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(seed2.status, 200);
+
+    const selInv = await s.call('POST', '/api/v1/workflow/attachments', {
+      token: fereshte.token,
+      body: { orderId: 'ord_s9', kind: 'invoice', fileName: 'seller-inv.png', dataBase64: TINY_PNG_B64, hideFromPacker: true },
+    });
+    assert.equal(selInv.status, 201);
+    const pHiddenInv = await fetch(`${s.base}/api/v1/workflow/attachments/${selInv.json.attachment.id}`, {
+      headers: { Authorization: `Bearer ${packer.token}` },
+    });
+    assert.equal(pHiddenInv.status, 403);
+
+    // بسته‌بند می‌تواند فاکتور خرید/فروش ارسال را بارگذاری کند اما رسید پرداخت همچنان 403 است
+    const pkInv = await s.call('POST', '/api/v1/workflow/attachments', {
+      token: packer.token,
+      body: { orderId: 'ord_s9', kind: 'invoice', fileName: 'dispatch-inv.png', dataBase64: TINY_PNG_B64, hideFromPacker: true },
+    });
+    assert.equal(pkInv.status, 201);
+    assert.equal(pkInv.json.attachment.hideFromPacker, false);
+    const pkRecBlocked = await s.call('POST', '/api/v1/workflow/attachments', {
+      token: packer.token,
+      body: { orderId: 'ord_s9', kind: 'payment_receipt', fileName: 'blocked.png', dataBase64: TINY_PNG_B64 },
+    });
+    assert.equal(pkRecBlocked.status, 403);
+
+    // چرخه استرداد وجه با رسید حسابدار و ثبت invoiceIds در ارسال
+    const wRej9 = await s.call('POST', '/api/v1/workflow/orders/ord_s9/transition', {
+      token: packer.token,
+      body: { action: 'warehouse_reject', reason: 'ناموجود در انبار', note: 'تعویض با مدل ارزان‌تر', expectedWfVersion: 1 },
+    });
+    assert.equal(wRej9.status, 200);
+    const sProp9 = await s.call('POST', '/api/v1/workflow/orders/ord_s9/transition', {
+      token: fereshte.token,
+      body: {
+        action: 'seller_propose_change',
+        note: 'تعویض با مدل ارزان‌تر و استرداد مابه‌التفاوت',
+        proposedChange: { product: 'کفش سبک', color: 'مشکی', size: '43', diffKind: 'refund', priceDiff: 300000 },
+        attachmentIds: [selInv.json.attachment.id],
+        expectedWfVersion: wRej9.json.workflow.wfVersion,
+      },
+    });
+    assert.equal(sProp9.status, 200);
+    assert.equal(sProp9.json.workflow.proposedChange.diffKind, 'refund');
+    assert.equal(sProp9.json.workflow.proposedChange.priceDiff, -300000);
+    assert.deepEqual(sProp9.json.workflow.proposedChange.invoiceIds, [selInv.json.attachment.id]);
+
+    const accRec = await s.call('POST', '/api/v1/workflow/attachments', {
+      token: acc.accessToken,
+      body: { orderId: 'ord_s9', kind: 'payment_receipt', fileName: 'refund-paid.png', dataBase64: TINY_PNG_B64, hideFromPacker: true },
+    });
+    assert.equal(accRec.status, 201);
+    const aApp9 = await s.call('POST', '/api/v1/workflow/orders/ord_s9/transition', {
+      token: acc.accessToken,
+      body: {
+        action: 'accountant_approve',
+        note: 'استرداد ۳۰۰ هزار انجام شد',
+        attachmentIds: [accRec.json.attachment.id],
+        expectedWfVersion: sProp9.json.workflow.wfVersion,
+      },
+    });
+    assert.equal(aApp9.status, 200);
+    assert.equal(aApp9.json.order.amountToman, 2700000);
+
+    const wApp9 = await s.call('POST', '/api/v1/workflow/orders/ord_s9/transition', {
+      token: packer.token,
+      body: { action: 'warehouse_approve', expectedWfVersion: aApp9.json.workflow.wfVersion },
+    });
+    assert.equal(wApp9.status, 200);
+    const disp9 = await s.call('POST', '/api/v1/workflow/orders/ord_s9/transition', {
+      token: packer.token,
+      body: {
+        action: 'dispatch_ship',
+        carrierId: 'post',
+        barcode: '554433221100998877665544',
+        attachmentIds: [pkInv.json.attachment.id],
+        expectedWfVersion: wApp9.json.workflow.wfVersion,
+      },
+    });
+    assert.equal(disp9.status, 200);
+    assert.deepEqual(disp9.json.workflow.freightInfo.invoiceIds, [pkInv.json.attachment.id]);
   } finally {
     await s.stop();
   }

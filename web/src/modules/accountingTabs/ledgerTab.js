@@ -220,7 +220,7 @@ export function renderLedgerTab(container, shared) {
       html: `
         <form id="manual-jrn-form" class="view-container gap-sm">
           <div class="form-grid-2">
-            <div class="field"><label for="mj-date">تاریخ شمسی *</label><input class="input ltr" id="mj-date" value="${esc(toJalaliISO())}" required /></div>
+            <div class="field"><label for="mj-date">تاریخ شمسی *</label><input class="input ltr" id="mj-date" value="${esc(toJalaliISO())}" required / data-jalali-date></div>
             <div class="field"><label for="mj-desc">شرح سند *</label><input class="input" id="mj-desc" required /></div>
             <div class="field"><label for="mj-d-acc">حساب بدهکار</label><select class="select" id="mj-d-acc">${accOpts}</select></div>
             <div class="field"><label for="mj-d-amt">مبلغ بدهکار (تومان)</label><input class="input ltr" id="mj-d-amt" required /></div>

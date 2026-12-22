@@ -161,7 +161,7 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
       } else if (!isPacker && qDigits && qDigits.length >= 4 && phD.includes(qDigits)) {
         reason = 'شماره';
         score = 92;
-      } else if (!isPacker && qNorm && nm.includes(qNorm)) {
+      } else if (qNorm && nm.includes(qNorm)) {
         reason = 'نام مشتری';
         score = 84;
       } else if (qNorm && pr.includes(qNorm)) {
@@ -176,12 +176,8 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
         type: 'order',
         id: `ord_${o.id}`,
         icon: '🛍️',
-        title: isPacker
-          ? `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.product || 'محصول'}`
-          : `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.customerName || 'مشتری'}`,
-        subtitle: isPacker
-          ? [o.color || '', o.size || ''].filter(Boolean).join(' / ')
-          : [o.product || '', o.amount ? formatToman(o.amount) : ''].filter(Boolean).join(' · '),
+        title: `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.customerName || o.product || 'سفارش'}`,
+        subtitle: [o.product || '', (o.amountToman || o.amount) ? formatToman(o.amountToman || o.amount) : ''].filter(Boolean).join(' · '),
         parentTitle: o.city ? `شهر: ${o.city}` : 'سفارش',
         reason,
         score,
@@ -235,7 +231,7 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
         id: `prc_${p.id || p.barcode}`,
         icon: '📮',
         title: `${p.name || 'مرسوله'} · ${p.barcode || ''}`,
-        subtitle: [p.city || '', p.date || '', Number(p.postageCost) > 0 ? `پست: ${formatToman(p.postageCost)}` : ''].filter(Boolean).join(' · '),
+        subtitle: [p.city || '', p.date || '', !isPacker && Number(p.postageCost) > 0 ? `پست: ${formatToman(p.postageCost)}` : ''].filter(Boolean).join(' · '),
         parentTitle: `مالک: ${owner}`,
         reason,
         score,
@@ -328,7 +324,7 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
         added += 1;
       }
     }
-    if (canOrd) {
+    if (canOrd && !isPacker) {
       for (const o of state.orders || []) {
         if (added >= maxPerType) break;
         if (!o || o.archived) continue;

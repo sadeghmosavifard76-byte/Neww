@@ -5,6 +5,7 @@
 import { esc, sessionStore } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 import { resolveServerApiBase } from '../ui/invitePage.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
 
 function trendBadgeHtml(pct) {
   const n = Number(pct) || 0;
@@ -27,7 +28,7 @@ function alertLabel(sev) {
 
 export async function mountStaffReportPanel(hostEl, ctx) {
   if (!hostEl) return;
-  hostEl.innerHTML = '<div class="panel pad-sm"><p class="small muted">در حال دریافت گزارش مدیریتی از سرور...</p></div>';
+  hostEl.innerHTML = `<div class="panel pad-sm empty-state" aria-busy="true">${renderVideoLoaderHtml({ size: 'md', label: 'در حال دریافت گزارش مدیریتی از سرور...' })}</div>`;
 
   const token = sessionStore.getToken?.() || '';
   if (!sessionStore.isAuthenticated?.() || !token) {

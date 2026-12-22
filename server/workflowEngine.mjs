@@ -98,19 +98,14 @@ const SELLER_CODE_MAP = Object.freeze({
 const UNASSIGNED_NAMES = new Set(['', 'نامشخص', 'unknown', '-', '—', 'null', 'undefined']);
 
 const PACKER_HIDDEN_FINANCIAL_KEYS = Object.freeze([
-  'amount',
-  'amountToman',
-  'total',
-  'totalAmount',
-  'price',
-  'unitPrice',
-  'salePrice',
   'deposit',
   'depositAmount',
   'paid',
   'paidAmount',
   'remaining',
   'balance',
+  'netClaim',
+  'net_claim',
   'discount',
   'discountAmount',
   'shippingCost',
@@ -119,16 +114,11 @@ const PACKER_HIDDEN_FINANCIAL_KEYS = Object.freeze([
   'paymentMethod',
   'paymentStatus',
   'payStatus',
-  'receipt',
-  'receiptUrl',
-  'receiptImg',
-  'receiptImage',
-  'paymentReceipt',
-  'snap',
-  'snapUrl',
-  'invoice',
-  'invoiceUrl',
-  'invoiceNumber',
+  'payMethod',
+  'platform',
+  'platformName',
+  'paymentPlatform',
+  'snappPay',
   'accounting',
   'buyCost',
   'buy',
@@ -145,10 +135,52 @@ const PACKER_HIDDEN_FINANCIAL_KEYS = Object.freeze([
   'platformReceivable',
 ]);
 
+const PACKER_HIDDEN_INLINE_DOC_KEYS = Object.freeze([
+  'receipt',
+  'receiptUrl',
+  'receiptImg',
+  'receiptImage',
+  'paymentReceipt',
+  'snap',
+  'snapUrl',
+  'invoice',
+  'invoiceUrl',
+  'invoiceNumber',
+]);
+
+const PACKER_HIDDEN_HISTORY_FIELD_RE =
+  /تلفن|شماره|موبایل|تلفن همراه|آدرس|کد\s*پستی|پستی|بیعانه|پرداخت|روش\s*پرداخت|پلتفرم|اسنپ|خالص\s*طلب|مانده|تخفیف|سود|خرید|هزینه\s*پست|پست/i;
+
+const PHONE_PII_RE = /(?:\+?[9۹٩][8۸٨][\s\-]*|[0۰٠])[9۹٩][\d۰-۹٠-٩][\d۰-۹٠-٩\s\-]{8,12}/g;
+const LANDLINE_PII_RE = /(?:\+?[9۹٩][8۸٨][\s\-]*|[0۰٠])[1-8۱-۸١-٨][\d۰-۹٠-٩][\s\-]?[\d۰-۹٠-٩]{7,8}/g;
+const POSTAL_PII_RE = /(?:^|[^\d۰-۹٠-٩])([\d۰-۹٠-٩]{5}[\s\-]?[\d۰-۹٠-٩]{5})(?=[^\d۰-۹٠-٩]|$)/g;
+const PLATFORM_PII_RE = /اسنپ[\s‌\-]*پی|snapp\s*pay|دیجی[\s‌\-]*پی|digi\s*pay|تارا|ازکی[\s‌\-]*وام/gi;
+
+/** پالایش الگوهای شماره تماس، کد پستی و نام پلتفرم پرداخت از متن‌های آزاد برای بسته‌بند */
+export function redactCustomerPiiForPacker(raw) {
+  if (raw === null || raw === undefined) return raw;
+  if (typeof raw !== 'string') return raw;
+  if (!raw.trim()) return raw;
+  return raw
+    .replace(PHONE_PII_RE, '***')
+    .replace(LANDLINE_PII_RE, '***')
+    .replace(POSTAL_PII_RE, (m, g1) => m.replace(g1, '***'))
+    .replace(PLATFORM_PII_RE, '***');
+}
+
 export const PACKER_ALLOWED_ATTACHMENT_KINDS = new Set([
   'product_photo',
   'freight_receipt',
   'delivery_proof',
+  'invoice',
+]);
+
+export const PACKER_VIEW_ATTACHMENT_KINDS = new Set([
+  'product_photo',
+  'freight_receipt',
+  'delivery_proof',
+  'payment_receipt',
+  'invoice',
 ]);
 
 export const ALL_ATTACHMENT_KINDS = Object.freeze([
@@ -459,6 +491,7 @@ function sanitizeAttachmentsInput(list, allowedKinds = ALL_ATTACHMENT_KINDS) {
       fileName: cleanStr(a.fileName || 'file', 120),
       mime: cleanStr(a.mime || '', 80),
       size: Math.max(0, Number(a.size) || 0),
+      hideFromPacker: Boolean(a.hideFromPacker),
       url: `/api/v1/workflow/attachments/${a.id}`,
     }));
 }
@@ -466,7 +499,9 @@ function sanitizeAttachmentsInput(list, allowedKinds = ALL_ATTACHMENT_KINDS) {
 function sanitizeWorkflowForPacker(wf) {
   if (!wf || typeof wf !== 'object') return undefined;
   const filterAtts = (arr) =>
-    (Array.isArray(arr) ? arr : []).filter((a) => a && PACKER_ALLOWED_ATTACHMENT_KINDS.has(a.kind));
+    (Array.isArray(arr) ? arr : []).filter(
+      (a) => a && PACKER_VIEW_ATTACHMENT_KINDS.has(a.kind) && a.hideFromPacker !== true
+    );
 
   const cleanEvents = (Array.isArray(wf.events) ? wf.events : []).map((ev) => ({
     id: ev.id,
@@ -476,8 +511,11 @@ function sanitizeWorkflowForPacker(wf) {
     action: ev.action,
     fromStage: ev.fromStage,
     toStage: ev.toStage,
-    reason: ev.reason || '',
-    note: ev.action === 'seller_propose_change' || ev.action === 'accountant_approve' ? '' : ev.note || '',
+    reason: redactCustomerPiiForPacker(ev.reason || ''),
+    note:
+      ev.action === 'seller_propose_change' || ev.action === 'accountant_approve'
+        ? ''
+        : redactCustomerPiiForPacker(ev.note || ''),
     followUpDate: ev.followUpDate || '',
     attachments: filterAtts(ev.attachments),
   }));
@@ -491,33 +529,65 @@ function sanitizeWorkflowForPacker(wf) {
       }
     : null;
 
+  const cleanBroadcast = wf.broadcast && typeof wf.broadcast === 'object'
+    ? {
+        ...wf.broadcast,
+        reason: redactCustomerPiiForPacker(wf.broadcast.reason || ''),
+        note: redactCustomerPiiForPacker(wf.broadcast.note || ''),
+      }
+    : null;
+
+  const cleanFreight = wf.freightInfo && typeof wf.freightInfo === 'object'
+    ? Object.fromEntries(
+        Object.entries(wf.freightInfo).map(([k, v]) => [
+          k,
+          typeof v === 'string' ? redactCustomerPiiForPacker(v) : v,
+        ])
+      )
+    : null;
+
   return {
     stage: wf.stage,
     wfVersion: wf.wfVersion,
     stageEnteredAt: wf.stageEnteredAt,
     followUpDate: wf.followUpDate || '',
-    rejectReason: wf.rejectReason || '',
+    rejectReason: redactCustomerPiiForPacker(wf.rejectReason || ''),
     proposedChange: cleanProposed,
-    freightInfo: wf.freightInfo || null,
-    broadcast: wf.broadcast || null,
+    freightInfo: cleanFreight,
+    broadcast: cleanBroadcast,
     events: cleanEvents,
   };
 }
 
-/** حذف کامل اطلاعات مالی، رسید پرداخت، فاکتور و اطلاعات تماس مشتری برای نقش مسئول بسته‌بندی */
+/** حذف کامل اطلاعات ممنوع مالی/پلتفرم/تماس مشتری برای نقش بسته‌بندی (مبلغ سفارش، نام مشتری، شهر و رسیدهای غیرمخفی مجازند) */
 export function stripOrderForPacker(order) {
   if (!order || typeof order !== 'object') return order;
   const copy = { ...order };
   for (const k of PACKER_HIDDEN_FINANCIAL_KEYS) {
     if (k in copy) delete copy[k];
   }
+  if (copy.hideReceiptsFromPacker === true) {
+    for (const k of PACKER_HIDDEN_INLINE_DOC_KEYS) {
+      if (k in copy) delete copy[k];
+    }
+  }
+  if (typeof copy.note === 'string') copy.note = redactCustomerPiiForPacker(copy.note);
+  if (typeof copy.notes === 'string') copy.notes = redactCustomerPiiForPacker(copy.notes);
+  if (copy.manualNote && typeof copy.manualNote === 'object' && typeof copy.manualNote.t === 'string') {
+    copy.manualNote = { ...copy.manualNote, t: redactCustomerPiiForPacker(copy.manualNote.t) };
+  }
   if (copy.workflow) {
     copy.workflow = sanitizeWorkflowForPacker(copy.workflow);
   }
   if (Array.isArray(copy.history)) {
     copy.history = copy.history
-      .filter((h) => h && !/مبلغ|پرداخت|بیعانه|فاکتور|رسید|تخفیف|سود|خرید/i.test(String(h.field || '')))
-      .map((h) => ({ ...h }));
+      .filter((h) => h && !PACKER_HIDDEN_HISTORY_FIELD_RE.test(String(h.field || '')))
+      .map((h) => ({
+        ...h,
+        field: redactCustomerPiiForPacker(h.field),
+        from: typeof h.from === 'string' ? redactCustomerPiiForPacker(h.from) : h.from,
+        to: typeof h.to === 'string' ? redactCustomerPiiForPacker(h.to) : h.to,
+      }));
   }
   return copy;
 }
@@ -667,7 +737,22 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
       const nextProd = cleanStr(ch.product || order.product, 160);
       const nextColor = cleanStr(ch.color ?? order.color, 60);
       const nextSize = cleanStr(ch.size ?? order.size, 40);
-      const priceDiff = Number.isFinite(Number(ch.priceDiff)) ? Math.round(Number(ch.priceDiff)) : 0;
+      const rawDiff = Number.isFinite(Number(ch.priceDiff)) ? Math.round(Number(ch.priceDiff)) : 0;
+      const rawKind = cleanStr(ch.diffKind || '', 20);
+      const diffKind =
+        rawKind === 'refund' || rawKind === 'extra' || rawKind === 'none'
+          ? rawKind
+          : rawDiff < 0
+            ? 'refund'
+            : rawDiff > 0
+              ? 'extra'
+              : 'none';
+      const priceDiff =
+        diffKind === 'refund'
+          ? -Math.abs(rawDiff)
+          : diffKind === 'extra'
+            ? Math.abs(rawDiff)
+            : 0;
       if (!note && !nextProd) {
         return { ok: false, status: 400, error: 'مشخصات مدل جایگزین یا توضیح الزامی است.' };
       }
@@ -676,11 +761,13 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
         color: nextColor,
         size: nextSize,
         priceDiff,
+        diffKind,
         note,
         cancelRequested: false,
         proposedBy: cleanStr(user.name || user.email, 80),
         proposedAt: now,
-        receiptIds: safeAtts.filter((a) => a.kind === 'payment_receipt' || a.kind === 'invoice').map((a) => a.id),
+        receiptIds: safeAtts.filter((a) => a.kind === 'payment_receipt').map((a) => a.id),
+        invoiceIds: safeAtts.filter((a) => a.kind === 'invoice').map((a) => a.id),
       };
       toStage = 'pending_accounting_approval';
       nextFollowUp = '';
@@ -785,6 +872,7 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
         freightWaybill,
         shipDate,
         receiptIds: safeAtts.filter((a) => a.kind === 'freight_receipt' || a.kind === 'delivery_proof').map((a) => a.id),
+        invoiceIds: safeAtts.filter((a) => a.kind === 'invoice').map((a) => a.id),
         dispatchedAt: now,
         dispatchedBy: cleanStr(user.name || user.email, 80),
       };

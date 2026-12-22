@@ -6,6 +6,7 @@ import { esc, cleanText, hasPermission } from '../core/security.js';
 import { faNumber, toFaDigits, toJalaliISO } from '../core/jalali.js';
 import { accRepo, Money } from '../core/accountingEngine.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { parseNumericInput } from '../ui/numericInput.js';
 import { fmtShortMoney, normalizeJalaliDate } from './productsEngine.js';
 import {
   loadCatalog,
@@ -228,7 +229,7 @@ export function openBulkPriceUpdateModal(ctx, { onSaved = null } = {}) {
         </div>
         <div class="field">
           <label for="bk-from">تاریخ شروع اعمال</label>
-          <input class="input ltr" id="bk-from" value="${esc(today)}" placeholder="1405/09/13" />
+          <input class="input ltr" id="bk-from" value="${esc(today)}" placeholder="1405/09/13" / data-jalali-date>
         </div>
         <div id="bk-preview" class="prod-preview-box small muted">برای مشاهده پیش‌نمایش تغییر، تنظیمات را انتخاب کنید.</div>
         <div class="prod-modal-actions">
@@ -253,7 +254,7 @@ export function openBulkPriceUpdateModal(ctx, { onSaved = null } = {}) {
       const readOpts = () => {
         const parsedRaw = modeEl.value === 'fixed'
           ? Money.parseToman(valEl.value, { allowNegative: true })
-          : { ok: true, value: Number(String(valEl.value || '').replace(/[^\d.-]/g, '')) };
+          : { ok: true, value: parseNumericInput(valEl.value, { fallback: NaN }) };
         const productIds = [...body.querySelectorAll('.bk-prod-cb:checked')].map((cb) => cb.value);
         return {
           scope: scopeEl.value,

@@ -44,9 +44,9 @@ function openCommitmentModal(commitState, existing, actor, onDone) {
         <label class="field"><span>نوع تعهد</span>
           <select id="cm-type">${COMMITMENT_TYPES.map((t) => `<option value="${esc(t.key)}" ${c.type === t.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>
         </label>
-        <label class="field"><span>تاریخ معامله (YYYY/MM/DD)</span><input id="cm-date" type="text" value="${esc(c.dealDate || toJalaliISO())}" /></label>
-        <label class="field"><span>مبلغ کل (تومان) *</span><input id="cm-total" type="number" min="1" value="${esc(c.totalAmount || '')}" /></label>
-        <label class="field"><span>سررسید پرداخت (یا قسط اول)</span><input id="cm-due" type="text" value="${esc(firstDue)}" /></label>
+        <label class="field"><span>تاریخ معامله (YYYY/MM/DD)</span><input id="cm-date" type="text" value="${esc(c.dealDate || toJalaliISO())}" / data-jalali-date></label>
+        <label class="field"><span>مبلغ کل (تومان) *</span><input id="cm-total" type="text" inputmode="numeric" data-numeric="int" data-min="1" value="${esc(c.totalAmount || '')}" /></label>
+        <label class="field"><span>سررسید پرداخت (یا قسط اول)</span><input id="cm-due" type="text" value="${esc(firstDue)}" / data-jalali-date></label>
         <label class="field"><span>وضعیت</span>
           <select id="cm-status">${Object.entries(COMMITMENT_STATUSES).map(([k, lbl]) => `<option value="${esc(k)}" ${c.status === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}</select>
         </label>
@@ -115,9 +115,9 @@ function openPayCommitmentModal(item, accData, actor, onDone) {
     title: `ثبت پرداخت — ${item.title}`,
     bodyHtml: `
       <div class="form-grid">
-        <label class="field"><span>مبلغ پرداخت (مانده: ${faNumber(rem)} تومان)</span><input id="cp-amt" type="number" min="1" max="${rem}" value="${rem}" /></label>
+        <label class="field"><span>مبلغ پرداخت (مانده: ${faNumber(rem)} تومان)</span><input id="cp-amt" type="text" inputmode="numeric" data-numeric="int" data-min="1" data-max="${rem}" value="${rem}" /></label>
         <label class="field"><span>حساب پرداخت</span><select id="cp-acc">${accOpts}</select></label>
-        <label class="field"><span>تاریخ پرداخت (YYYY/MM/DD)</span><input id="cp-date" type="text" value="${esc(toJalaliISO())}" /></label>
+        <label class="field"><span>تاریخ پرداخت (YYYY/MM/DD)</span><input id="cp-date" type="text" value="${esc(toJalaliISO())}" / data-jalali-date></label>
         <label class="field"><span>یادداشت</span><input id="cp-note" type="text" value="" /></label>
       </div>
     `,

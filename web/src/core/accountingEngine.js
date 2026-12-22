@@ -3685,7 +3685,8 @@ export class AccountingRepository {
     return this.#data.audit.map((x) => Object.freeze({ ...x }));
   }
 
-  #appendAudit({ by, action, entity, entityId, before, after }) {
+  #appendAudit({ by, action, entity, entityId, before, after, reason }) {
+    const cleanReason = reason ? cleanText(reason, 200) : '';
     this.#data.audit.unshift({
       id: newUuid(),
       at: Date.now(),
@@ -3695,6 +3696,7 @@ export class AccountingRepository {
       entityId: String(entityId || ''),
       before: before ? JSON.parse(JSON.stringify(before)) : null,
       after: after ? JSON.parse(JSON.stringify(after)) : null,
+      ...(cleanReason ? { reason: cleanReason } : {}),
     });
   }
 
@@ -6222,13 +6224,17 @@ export class AccountingRepository {
     return { entry: rec, action: 'created' };
   }
 
-  /** برگشت/حذف نرم بدهی هزینه ارسال یک مرسوله (با بررسی قفل دوره و تسویه‌نشدن) */
+  /** برگشت/حذف نرم بدهی هزینه ارسال یک مرسوله (با بررسی قفل دوره، تسویه‌نشدن و دلیل اختیاری/اجباری) */
   reverseSupplierPostagePayable(
-    { parcelId = '', barcode = '', expectedVersion = null, reason = '' } = {},
+    { parcelId = '', barcode = '', expectedVersion = null, reason = '', requireReason = false } = {},
     { actor = 'کاربر' } = {}
   ) {
     if (!Array.isArray(this.#data.supplierPostagePayables)) {
       return { reversed: false, entry: null };
+    }
+    const cleanReason = cleanText(reason || '', 200);
+    if (requireReason && !cleanReason) {
+      throw new Error('ثبت دلیل برای حذف دستی بدهی هزینه ارسال الزامی است.');
     }
     const cleanBc = this.#normalizePostageBarcode(barcode);
     const cleanParcelId = cleanText(parcelId || '', 80);
@@ -6255,7 +6261,10 @@ export class AccountingRepository {
     entry.updatedAt = now;
     entry.updatedBy = cleanText(actor, 60);
     entry.version = (entry.version || 1) + 1;
-    if (reason) entry.note = cleanText(`${entry.note ? `${entry.note} · ` : ''}${reason}`, 200);
+    if (cleanReason) {
+      entry.reversalReason = cleanReason;
+      entry.note = cleanText(`${entry.note ? `${entry.note} · ` : ''}${cleanReason}`, 200);
+    }
     const after = JSON.parse(JSON.stringify(entry));
 
     this.#pushUndo('حذف بدهی هزینه ارسال پستی', () => {
@@ -6268,6 +6277,7 @@ export class AccountingRepository {
       entityId: entry.id,
       before,
       after,
+      ...(cleanReason ? { reason: cleanReason } : {}),
     });
     this.#persist(this.#data);
     this.#emit();

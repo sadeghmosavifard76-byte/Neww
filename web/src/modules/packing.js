@@ -9,17 +9,18 @@
  *
  * امکانات حفظ‌شده: اسکن بارکد/QR با دوربین، برچسب QR (فقط برای نقش دارای دسترسی تماس)،
  * گروه‌بندی تاشو، جستجو، فیلتر تاریخ، نمایش کارتی/جدولی.
- * امنیت: نقش مسئول بسته‌بندی هیچ اطلاعات تماس، مبلغ یا رسید پرداخت نمی‌بیند.
+ * امنیت: نقش بسته‌بند نام مشتری، شهر، مبلغ سفارش و رسیدهای غیرمخفی را می‌بیند؛ تلفن، آدرس، کد پستی، روش پرداخت، پلتفرم، خالص طلب و داده‌های CRM برای او مسدود است.
  */
 
 import { esc, can, sessionStore } from '../core/security.js';
-import { faNumber, formatCodeFa, displayJalali, normalizePersian, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, displayJalali, normalizePersian, toJalaliISO } from '../core/jalali.js';
 import { ordersMetaRepo, computeOrderDelayDays } from '../core/ordersEngine.js';
 import { crmRepo } from '../core/crmEngine.js';
 import { accRepo } from '../core/accountingEngine.js';
 import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../core/paymentStatus.js';
 import {
   WORKFLOW_STAGES,
+  WORKFLOW_REJECT_REASONS,
   DEFAULT_SLA_CONFIG,
   resolveClientWorkflowRole,
   isClientPackerRole,
@@ -28,10 +29,11 @@ import {
   computeClientOverdueInfo,
   formatDurationHoursFa,
   workflowApi,
+  fileToBase64,
 } from '../core/orderWorkflow.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
 import { openPrintableQrLabelDialog } from '../services/qrSvg.js';
-import { openDialog, showToast, pushOverlayHistory } from '../ui/feedback.js';
+import { openDialog, showToast, showBusy, hideBusy, pushOverlayHistory } from '../ui/feedback.js';
 import {
   getSavedViewMode,
   renderViewToggleHtml,
@@ -68,6 +70,142 @@ function openOrderWorkflowLazy(ctx, orderId, root) {
       })
     )
     .catch(() => showToast('بارگذاری فرم گردش‌کار ناموفق بود.', 'bad'));
+}
+
+const WAREHOUSE_QUICK_STAGES = new Set(['awaiting_warehouse', 'awaiting_warehouse_recheck']);
+
+function syncQuickOrderToStore(ctx, serverOrder) {
+  if (!serverOrder || !serverOrder.id) return;
+  ctx.store.update((s) => {
+    const idx = s.orders.findIndex((x) => x.id === serverOrder.id);
+    if (idx >= 0) s.orders[idx] = { ...s.orders[idx], ...serverOrder };
+  }, '', { skipSync: true });
+}
+
+async function submitQuickWarehouseAction(ctx, order, payload, root) {
+  if (!sessionStore.isAuthenticated()) {
+    showToast('برای ثبت اقدام انبار، ابتدا وارد حساب سرور شوید.', 'warn');
+    return { ok: false };
+  }
+  showBusy('در حال ثبت...');
+  try {
+    const res = await workflowApi.transition(order.id, {
+      expectedWfVersion: order.workflow?.wfVersion || 1,
+      ...payload,
+    });
+    if (!res.ok) {
+      if (res.status === 409) {
+        pkLastFetchAt = 0;
+        if (root?.isConnected) renderPackingView(root, ctx);
+      }
+      showToast(res.data?.error || 'ثبت اقدام انبار ناموفق بود.', 'bad');
+      return res;
+    }
+    syncQuickOrderToStore(ctx, res.data?.order);
+    pkLastFetchAt = 0;
+    if (root?.isConnected) renderPackingView(root, ctx);
+    return res;
+  } catch {
+    showToast('خطا در ارتباط با سرور.', 'bad');
+    return { ok: false };
+  } finally {
+    hideBusy();
+  }
+}
+
+function openQuickWarehouseReasonDialog(ctx, order, action, root) {
+  const isReject = action === 'warehouse_reject';
+  const title = isReject
+    ? `✕ رد سفارش #${formatCodeFa(order.oc || order.code)}`
+    : `📝 یادداشت / تأخیر سفارش #${formatCodeFa(order.oc || order.code)}`;
+  const reasonsList = WORKFLOW_REJECT_REASONS.includes('موجود نیست')
+    ? WORKFLOW_REJECT_REASONS
+    : [...WORKFLOW_REJECT_REASONS];
+  openDialog({
+    title,
+    bottomSheet: true,
+    html: `
+      <form class="stack gap-sm" id="pk-qw-form">
+        <div class="field">
+          <label for="pk-qw-reason">${isReject ? 'دلیل رد (الزامی)' : 'موضوع یادداشت / تأخیر'}</label>
+          <select class="select" id="pk-qw-reason">
+            ${isReject ? '<option value="">— انتخاب دلیل —</option>' : ''}
+            ${reasonsList.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="pk-qw-note">${isReject ? 'توضیح تکمیلی برای فروشنده' : 'متن یادداشت / علت تأخیر (الزامی)'}</label>
+          <textarea class="textarea" id="pk-qw-note" rows="2" placeholder="شرح وضعیت کالا یا زمان تقریبی آماده‌سازی..."></textarea>
+        </div>
+        <div class="field">
+          <label for="pk-qw-followup">تاریخ پیگیری (اختیاری - شمسی)</label>
+          <input class="input ltr" id="pk-qw-followup" placeholder="مثلاً 1405/10/15" / data-jalali-date>
+        </div>
+        <div class="field">
+          <label for="pk-qw-photo">عکس محصول (اختیاری)</label>
+          <input class="input" type="file" id="pk-qw-photo" accept="image/jpeg,image/png,image/webp" multiple />
+        </div>
+        <div class="toolbar justify-end gap-xs">
+          <button type="button" class="btn btn-sm" id="pk-qw-cancel">انصراف</button>
+          <button type="submit" class="btn btn-sm ${isReject ? 'btn-danger' : 'btn-gold'}" id="pk-qw-submit">
+            ${isReject ? '✕ ثبت رد و ارسال به فروشنده' : '📝 ثبت یادداشت / تأخیر'}
+          </button>
+        </div>
+      </form>
+    `,
+    onMount(body, close) {
+      body.querySelector('#pk-qw-cancel')?.addEventListener('click', () => close());
+      body.querySelector('#pk-qw-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const reason = String(body.querySelector('#pk-qw-reason')?.value || '').trim();
+        const note = String(body.querySelector('#pk-qw-note')?.value || '').trim();
+        const followUpDate = String(body.querySelector('#pk-qw-followup')?.value || '').trim();
+        if (isReject && !reason && !note) {
+          showToast('برای رد سفارش، انتخاب دلیل یا نوشتن توضیح الزامی است.', 'warn');
+          return;
+        }
+        if (!isReject && !note && !reason) {
+          showToast('لطفاً متن یادداشت یا موضوع را وارد کنید.', 'warn');
+          return;
+        }
+        const submitBtn = body.querySelector('#pk-qw-submit');
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const attachmentIds = [];
+          const files = Array.from(body.querySelector('#pk-qw-photo')?.files || []);
+          for (const f of files.slice(0, 5)) {
+            const dataBase64 = await fileToBase64(f);
+            const up = await workflowApi.uploadAttachment({
+              orderId: order.id,
+              kind: 'product_photo',
+              fileName: f.name,
+              dataBase64,
+              hideFromPacker: false,
+            });
+            if (!up.ok || !up.data?.attachment?.id) {
+              throw new Error(up.data?.error || `آپلود ${f.name} ناموفق بود.`);
+            }
+            attachmentIds.push(up.data.attachment.id);
+          }
+          const res = await submitQuickWarehouseAction(
+            ctx,
+            order,
+            { action, reason, note, followUpDate, attachmentIds },
+            root
+          );
+          if (res.ok) {
+            close();
+            showToast(isReject ? 'سفارش رد شد و برای فروشنده ارسال شد ✔' : 'یادداشت / تأخیر ثبت شد ✔', 'ok');
+          } else if (submitBtn) {
+            submitBtn.disabled = false;
+          }
+        } catch (err) {
+          showToast(err?.message || 'خطا در ارسال اطلاعات.', 'bad');
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      });
+    },
+  });
 }
 
 function openSlaModalLazy(ctx, root) {
@@ -217,6 +355,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
   const wfRole = resolveClientWorkflowRole(role);
   const isPacker = isClientPackerRole(role);
   const isAdminOrAcc = wfRole === 'admin' || wfRole === 'accountant';
+  const canWarehouseQuickAct = wfRole === 'packer' || wfRole === 'admin';
   const canPack = can(role, 'w.pack') || can(role, 'packing.update');
   const canPrintLabel = !isPacker && can(role, 'o.print');
   const { enriched } = ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev);
@@ -252,7 +391,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
         const safePhone = isPacker || isMaskedField(o.phone) ? '' : o.phone || '';
         const safeDispPhone = isPacker || isMaskedField(o.displayPhone) ? '' : o.displayPhone || '';
         const safeAddr = isPacker || isMaskedField(o.address) ? '' : o.address || '';
-        const safeName = isPacker ? '' : o.customerName || '';
+        const safeName = o.customerName || '';
         hay = normalizePersian(
           `${o.oc} ${o.cc} ${safeName} ${safePhone} ${safeDispPhone} ${o.city || ''} ${safeAddr} ${o.product || ''} ${o.parcel?.barcode || o.barcode || ''} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
         );
@@ -282,7 +421,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
         ? displayJalali(o.date)
         : pkBy === 'product'
           ? o.product || 'نامشخص'
-          : pkBy === 'name' && !isPacker
+          : pkBy === 'name'
             ? o.customerName || 'نامشخص'
             : detectedCity;
     if (!groups.has(key)) groups.set(key, []);
@@ -343,7 +482,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
 
       <div class="toolbar pk-search-row">
         <input type="search" class="input search-grow" id="pk-search" placeholder="جستجو (محصول، کد سفارش، شهر${isPacker ? '' : '، مشتری'})..." value="${esc(pkQuery)}" />
-        <input type="text" class="input ltr pk-date-filter" id="pk-date-filter" placeholder="تاریخ (مثلاً 1405/09)" value="${esc(pkDateFilter)}" aria-label="فیلتر تاریخ" />
+        <input type="text" class="input ltr pk-date-filter" id="pk-date-filter" placeholder="تاریخ (مثلاً 1405/09)" value="${esc(pkDateFilter)}" aria-label="فیلتر تاریخ" / data-jalali-date="month">
         <div class="chip-bar mob-scroll-chips">
           <button type="button" class="chip ${pkBy === 'date' ? 'active' : ''}" data-pkby="date">📅 تاریخ</button>
           <button type="button" class="chip ${pkBy === 'product' ? 'active' : ''}" data-pkby="product">👞 محصول</button>
@@ -447,7 +586,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
                           classes: o._wfOv?.overdue ? 'wf-card-overdue' : '',
                           leadingHtml: `<label class="pk-done-chk"><input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="تیک بسته شد سفارش ${formatCodeFa(o.oc || o.code)}" /><span>بسته شد</span></label>`,
                           codeHtml: `<span class="u-code-pill">#${formatCodeFa(o.oc || o.code)}</span>`,
-                          titleHtml: isPacker ? esc(o.product) : esc(o.customerName),
+                          titleHtml: esc(o.customerName || o.product || 'سفارش'),
                           statusHtml: `<span class="pill pill-${esc(stageMeta.tone)}">${esc(stageMeta.label)}</span>${o._wfOv?.overdue ? ` <span class="pill pill-bad">⏰ تأخیر</span>` : ''}`,
                           metaItems: [
                             `<span>📍 ${esc(o.detectedCity)}</span>`,
@@ -455,7 +594,8 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
                             `<span>مسئول: ${esc(o.seller || 'نامشخص')}</span>`,
                             `<span>مدت: ${formatDurationHoursFa(o._wfOv?.ageHours || 0)}</span>`,
                             `<span>تعداد: ${faNumber(qty)}</span>`,
-                          ],
+                            (o.amountToman || o.amount) ? `<span>مبلغ: ${formatToman(o.amountToman || o.amount || 0)}</span>` : '',
+                          ].filter(Boolean),
                           highlightHtml: `<span>👞 ${esc(o.product)} <span class="small muted">(${esc(o.color || '—')} / ${esc(o.size || '—')})</span></span>`,
                           financeHtml:
                             !isPacker && pay && (pay.hasRemaining || pay.status === 'platform_pending')
@@ -464,9 +604,14 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
                           stripHtml: stripParts.join(''),
                           actionsHtml: `
                             <div class="toolbar gap-xs wrap">
-                              <button type="button" class="btn btn-sm btn-primary" data-pk-wf="${esc(o.id)}">📋 پرونده</button>
+                              ${canWarehouseQuickAct && WAREHOUSE_QUICK_STAGES.has(o._wfStage)
+                                ? `<button type="button" class="btn btn-sm btn-primary" data-pk-qact="warehouse_approve" data-pk-oid="${esc(o.id)}">✓ تأیید</button>
+                                   <button type="button" class="btn btn-sm btn-danger" data-pk-qact="warehouse_reject" data-pk-oid="${esc(o.id)}">✕ رد</button>
+                                   <button type="button" class="btn btn-sm btn-gold" data-pk-qact="warehouse_note" data-pk-oid="${esc(o.id)}">📝 یادداشت/تأخیر</button>`
+                                : ''}
+                              <button type="button" class="btn btn-sm" data-pk-wf="${esc(o.id)}">📋 پرونده</button>
                               ${!isPacker ? `<button type="button" class="btn btn-sm btn-gold" data-pk-barcode="${esc(o.id)}">📮 جزئیات / بارکد</button>` : ''}
-                              ${canPrintLabel && !addrMasked ? `<button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">🖨️ برچسب QR</button>` : ''}
+                              ${!isPacker && canPrintLabel && !addrMasked ? `<button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">🖨️ برچسب QR</button>` : ''}
                             </div>
                           `,
                         });
@@ -495,7 +640,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
                               <td><input type="checkbox" data-pk="${esc(o.id)}" ${o.packed ? 'checked' : ''} ${canPack ? '' : 'disabled'} aria-label="بسته‌بندی" /></td>
                               <td>
                                 <strong class="u-code-pill">#${formatCodeFa(o.oc || o.code)}</strong>
-                                <strong>${esc(isPacker ? o.product : o.customerName)}</strong>
+                                <strong>${esc(o.customerName || o.product || 'سفارش')}</strong>
                                 <div class="small muted show-sm-only">${esc(stageMeta.label)} · ${esc(o.detectedCity)}</div>
                               </td>
                               <td class="col-hide-sm">
@@ -504,9 +649,14 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
                               </td>
                               <td>${isPacker ? esc(o.seller || 'نامشخص') : renderPaymentStatusPillsHtml(pay, { compact: true, showWhenSettled: true })}</td>
                               <td>
-                                <div class="toolbar gap-xs">
-                                  <button type="button" class="btn btn-sm btn-primary" data-pk-wf="${esc(o.id)}">📋 پرونده</button>
-                                  ${canPrintLabel && !isMaskedField(o.address) ? `<button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">QR</button>` : ''}
+                                <div class="toolbar gap-xs wrap">
+                                  ${canWarehouseQuickAct && WAREHOUSE_QUICK_STAGES.has(o._wfStage)
+                                    ? `<button type="button" class="btn btn-sm btn-primary" data-pk-qact="warehouse_approve" data-pk-oid="${esc(o.id)}">✓ تأیید</button>
+                                       <button type="button" class="btn btn-sm btn-danger" data-pk-qact="warehouse_reject" data-pk-oid="${esc(o.id)}">✕ رد</button>
+                                       <button type="button" class="btn btn-sm btn-gold" data-pk-qact="warehouse_note" data-pk-oid="${esc(o.id)}">📝 یادداشت/تأخیر</button>`
+                                    : ''}
+                                  <button type="button" class="btn btn-sm" data-pk-wf="${esc(o.id)}">📋 پرونده</button>
+                                  ${!isPacker && canPrintLabel && !isMaskedField(o.address) ? `<button type="button" class="btn btn-sm" data-pk-qr="${esc(o.id)}">QR</button>` : ''}
                                 </div>
                               </td>
                             </tr>`;
@@ -665,6 +815,27 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
 
   root.querySelectorAll('[data-pk-wf]').forEach((btn) => {
     btn.addEventListener('click', () => openOrderWorkflowLazy(ctx, btn.dataset.pkWf, root));
+  });
+
+  root.querySelectorAll('[data-pk-qact]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!canWarehouseQuickAct) {
+        showToast('نقش شما مجاز به انجام اقدام انبار نیست.', 'warn');
+        return;
+      }
+      const oid = btn.dataset.pkOid;
+      const action = btn.dataset.pkQact;
+      const ord = queue.find((x) => x.id === oid);
+      if (!ord) return;
+      if (action === 'warehouse_approve') {
+        btn.disabled = true;
+        const res = await submitQuickWarehouseAction(ctx, ord, { action: 'warehouse_approve' }, root);
+        if (res.ok) showToast('کالا تأیید شد و به صف بسته‌بندی رفت ✔', 'ok');
+        else btn.disabled = false;
+      } else if (action === 'warehouse_reject' || action === 'warehouse_note') {
+        openQuickWarehouseReasonDialog(ctx, ord, action, root);
+      }
+    });
   });
 
   root.querySelectorAll('[data-pk-takeover]').forEach((btn) => {

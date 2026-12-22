@@ -5,6 +5,7 @@
 import { esc } from '../core/security.js';
 import { faNumber, toFaDigits } from '../core/jalali.js';
 import { showToast } from '../ui/feedback.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
 import { renderLoadMoreFooter, bindProgressiveList } from '../ui/lazyList.js';
 import { getCatalogVersion } from './productsCatalog.js';
 import {
@@ -69,7 +70,7 @@ function renderFindingCard(f) {
 function renderLoadingMarkup() {
   return `
     <div class="panel audit-loading" role="status" aria-live="polite">
-      <img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="44" height="44" />
+      ${renderVideoLoaderHtml({ size: 'md' })}
       <span class="small muted">در حال بررسی ۱۲ قانون روی سفارش‌ها و کاتالوگ...</span>
     </div>`;
 }

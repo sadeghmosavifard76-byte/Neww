@@ -1283,7 +1283,6 @@ button.kpi-card:hover {
   .brand-copy h1 { white-space: nowrap; font-size: 0.94rem; }
   .topbar { gap: 6px; }
   .brand-badge { width: 32px; height: 32px; border-radius: 10px; }
-  #conn-label { display: inline; white-space: nowrap; }
 
   /* Eliminate hidden horizontal scroll on urgent banner, chips, and subtabs */
   .urgent-banner { flex-wrap: wrap; padding: 8px 10px; gap: 6px; margin-bottom: 10px; }
@@ -2302,9 +2301,20 @@ button.kpi-card:hover {
 }
 
 .hc-dial.is-idle {
-  opacity: max(0.76, calc(var(--hc-op) * 0.84));
+  opacity: 0.42;
+  transform: scale(0.84);
 }
 
+.hc-dial.is-edge.is-right.is-idle {
+  transform-origin: right center;
+}
+
+.hc-dial.is-edge.is-left.is-idle {
+  transform-origin: left center;
+}
+
+.hc-dial:hover,
+.hc-dial:focus-visible,
 .hc-dial.is-open {
   opacity: 1;
   transform: scale(1.03);
@@ -4323,7 +4333,8 @@ button.kpi-card:hover {
 
 .u-card-head {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
@@ -4331,11 +4342,11 @@ button.kpi-card:hover {
 
 .u-card-head-main {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 180px;
 }
 
 .u-code-pill {
@@ -4372,6 +4383,7 @@ button.kpi-card:hover {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
+  flex: 1 1 120px;
   gap: 5px;
   min-width: 0;
 }
@@ -4380,7 +4392,10 @@ button.kpi-card:hover {
   font-size: 0.94rem;
   font-weight: 800;
   color: var(--ink);
-  word-break: break-word;
+  min-width: min(100%, 84px);
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.4;
 }
 
 .u-card-status {
@@ -9558,8 +9573,15 @@ input[type="search"].input::placeholder,
   border-bottom: 1px solid var(--border);
 }
 
+.chathub-tabs.is-quad {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px 8px;
+}
+
 .chathub-tab {
   min-height: 44px;
+  min-width: 0;
   padding: 8px 12px;
   border-radius: 12px;
   border: 1px solid var(--border);
@@ -9570,8 +9592,22 @@ input[type="search"].input::placeholder,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 5px;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.chathub-tabs.is-quad .chathub-tab {
+  min-height: 40px;
+  padding: 6px 4px;
+  font-size: 0.72rem;
+  border-radius: 10px;
+  gap: 3px;
+}
+
+.chathub-tab-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chathub-tab.active {
@@ -9581,16 +9617,17 @@ input[type="search"].input::placeholder,
 }
 
 .chathub-badge {
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
   border-radius: var(--radius-pill);
   background: var(--bad);
   color: #fffcf8;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 800;
   display: inline-grid;
   place-items: center;
+  flex: 0 0 auto;
 }
 
 .chathub-badge[hidden] {
@@ -9600,6 +9637,41 @@ input[type="search"].input::placeholder,
 .chathub-badge.is-gold {
   background: linear-gradient(135deg, var(--gold-bright), var(--gold-deep));
   color: var(--ink-on-gold, #27180e);
+}
+
+.bn-edit-picked {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bn-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-tint);
+}
+
+.bn-edit-idx {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: var(--gold);
+  color: #27180e;
+  flex: 0 0 auto;
+}
+
+.bn-edit-lbl {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.86rem;
 }
 
 .chathub-body {
@@ -14151,8 +14223,9 @@ tr.is-next-turn-row td {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(24, 6, 12, 0.34);
-  backdrop-filter: blur(3px);
+  background: rgba(16, 8, 12, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 .app-busy-overlay[hidden] {
   display: none;
@@ -14162,14 +14235,15 @@ tr.is-next-turn-row td {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 18px 24px;
-  border-radius: 18px;
-  background: var(--surface, #fff);
-  border: 1px solid rgba(212, 175, 55, 0.45);
-  box-shadow: 0 18px 42px rgba(45, 10, 18, 0.28);
-  color: var(--ink, #23181a);
-  font-size: 0.86rem;
+  padding: 8px 16px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: #fff6e0;
+  font-size: 0.9rem;
   font-weight: 700;
+  text-align: center;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.72);
 }
 .app-busy-logo {
   width: 52px;
@@ -14699,3 +14773,178 @@ tr.is-next-turn-row td {
   gap: 10px;
 }
 
+/* Order Form Smart Pickers (Stages 4 & 5) */
+.of-picker-wrap {
+  position: relative;
+}
+.of-picker-dd {
+  position: absolute;
+  top: calc(100% + 2px);
+  inset-inline: 0;
+  z-index: 45;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--card, #fff);
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.16));
+  border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
+}
+.of-picker-dd[hidden] {
+  display: none;
+}
+.of-picker-item {
+  width: 100%;
+  text-align: right;
+  border: none;
+  background: transparent;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  color: inherit;
+  cursor: pointer;
+}
+.of-picker-item:hover,
+.of-picker-item:focus-visible {
+  background: color-mix(in srgb, var(--gold) 18%, transparent);
+}
+.of-picker-item.is-new {
+  font-weight: 700;
+  color: var(--burgundy, #500719);
+  border-top: 1px dashed var(--border, rgba(0, 0, 0, 0.14));
+}
+.of-picker-confirm {
+  padding: 8px 10px;
+}
+.of-sup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 24px;
+  align-items: center;
+}
+.of-sup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--burgundy) 10%, var(--card, #fff));
+  border: 1px solid color-mix(in srgb, var(--burgundy) 28%, transparent);
+}
+.of-sup-chip.is-legacy {
+  border-style: dashed;
+  opacity: 0.85;
+}
+.of-sup-chip-x {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  cursor: pointer;
+  font-size: 0.92rem;
+  line-height: 1;
+  color: inherit;
+}
+.of-side-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.of-side-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.of-price-hint {
+  font-size: 0.72rem;
+  margin-top: 2px;
+}
+
+/* Reusable Transparent Video Loader */
+.emp-vloader {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: transparent;
+}
+.emp-vloader.is-inline {
+  flex-direction: row;
+  gap: 8px;
+}
+.emp-vloader-media {
+  display: block;
+  object-fit: contain;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.34));
+  pointer-events: none;
+}
+.emp-vloader-media.is-mp4-fallback {
+  mix-blend-mode: screen;
+  filter: contrast(1.06) brightness(1.04);
+}
+.emp-vloader.is-sm .emp-vloader-media {
+  width: 96px;
+  height: 38px;
+}
+.emp-vloader.is-md .emp-vloader-media {
+  width: 210px;
+  height: 84px;
+}
+.emp-vloader.is-lg .emp-vloader-media {
+  width: 280px;
+  height: 112px;
+}
+.emp-vloader-lbl {
+  font-size: 0.84rem;
+  color: var(--muted, #66584b);
+}
+@media (prefers-reduced-motion: reduce) {
+  .emp-vloader-media {
+    animation: none;
+  }
+}
+
+/* Automatic Jalali date input wrapper (R4) */
+.jalali-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.jalali-input-wrap > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.jalali-auto-btn {
+  flex: 0 0 auto;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 8px;
+  line-height: 1;
+}
+.picker-dialog {
+  max-width: min(360px, calc(100vw - 16px));
+  z-index: 1200;
+}
+.cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0;
+}
+.cal-month-btn {
+  min-height: 40px;
+  padding: 6px 4px;
+  font-size: 0.85rem;
+}

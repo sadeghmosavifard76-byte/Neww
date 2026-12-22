@@ -10,6 +10,7 @@ import { store } from '../core/store.js';
 import { sessionStore, esc, uid, hasPermission } from '../core/security.js';
 import { faNumber, formatToman, toJalaliISO } from '../core/jalali.js';
 import { resolveServerApiBase } from '../ui/invitePage.js';
+import { resolveCallTargetInfo } from '../core/callTarget.js';
 
 const TIER_LABEL = { vip: '👑 ویژه', repeat: '🔁 مشتری تکراری', buyer: '🛍️ خریدار', lead: '🎯 سرنخ', new: '🆕 جدید' };
 const STATE_LABEL = { ringing: '📞 در حال زنگ خوردن', answered: '🟢 در حال مکالمه', ended: '✅ تماس تمام شد', missed: '📵 از دست رفته' };
@@ -68,7 +69,6 @@ function renderBanner() {
     return;
   }
   const { call, info } = current;
-  const name = info?.name || 'مشتری ناشناس';
   const tier = TIER_LABEL[info?.tier] || '';
   const lo = info?.lastOrder;
   const rows = [];
@@ -80,20 +80,29 @@ function renderBanner() {
   } else {
     rows.push('<span class="muted">این شماره هنوز در سامانه ثبت نشده است.</span>');
   }
+  const rawPhone = String(call.localPhone || call.phone || '').trim();
+  const isMasked = /[*•]/.test(rawPhone);
+  const phoneLabel = rawPhone || 'شماره دریافت نشد';
+  const target = resolveCallTargetInfo(call);
+  const isUnknown = !info?.name;
+  const whoHtml = isUnknown
+    ? `<strong>ناشناس · <bdi dir="ltr" class="bidi-phone">${esc(phoneLabel)}</bdi></strong>`
+    : `<strong>${esc(info.name)}</strong> <bdi dir="ltr" class="bidi-phone">${esc(phoneLabel)}</bdi>`;
   el.innerHTML = `
     <div class="lcb-head">
       <span class="lcb-state lcb-${esc(call.state)}">${esc(STATE_LABEL[call.state] || '')}</span>
       <button type="button" class="lcb-x" data-lcb="close" aria-label="بستن">✕</button>
     </div>
     <div class="lcb-who">
-      <strong>${esc(name)}</strong>
-      <span class="ltr">${esc(call.localPhone || call.phone)}</span>
+      ${whoHtml}
       ${tier ? `<span class="lcb-tier">${esc(tier)}</span>` : ''}
     </div>
+    <div class="lcb-target small muted">📞 ${esc(target.label)}</div>
     <div class="lcb-rows">${rows.join('')}</div>
     <div class="lcb-actions">
       <button type="button" class="btn btn-primary btn-sm" data-lcb="report">📝 ثبت گزارش</button>
       <button type="button" class="btn btn-sm" data-lcb="profile">👤 پروفایل</button>
+      ${isUnknown && !isMasked && rawPhone ? '<button type="button" class="btn btn-sm" data-lcb="add-cus">👤 ثبت مشتری</button>' : ''}
     </div>`;
   el.hidden = false;
 }
@@ -110,6 +119,9 @@ async function onBannerClick(e) {
   } else if (act === 'profile') {
     const mod = await import('../modules/customerProfileModal.js');
     mod.openCustomerProfileModal(ctxRef, phone);
+  } else if (act === 'add-cus') {
+    const mod = await import('../modules/crm.js');
+    mod.openQuickCustomerFromTelefonchy(document.body, ctxRef, phone, () => {});
   }
 }
 
@@ -169,7 +181,7 @@ export async function ingestPendingLiveReports() {
       if (s.calls.some((c) => c && c.liveReportId === r.id)) return;
       s.calls.unshift({
         id: uid('call'), liveReportId: r.id, date: dateStr, time: timeStr, ts: r.at || Date.now(),
-        direction: r.direction || 'inbound', operator: r.by || s.settings.operatorName || 'اپراتور',
+        direction: r.direction || 'inbound', operator: r.operator || r.by || '',
         customerName: r.name || 'مخاطب جدید', phone: formatDisplayPhone(canon), topic: r.topic || 'پیگیری',
         productAsked: '', orderId: '', result, durationSec: r.durationSec || 0,
         followUpDate: r.followUpDays > 0 ? addDaysToJalali(today, r.followUpDays) : '',

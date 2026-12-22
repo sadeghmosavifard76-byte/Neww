@@ -2,6 +2,7 @@ import { esc, safeJsonParse, sessionStore } from '../core/security.js';
 import { displayJalali, faNumber, toJalaliISO } from '../core/jalali.js';
 import { resolveServerApiBase } from '../ui/invitePage.js';
 import { closeDialog, openDialog, showToast } from '../ui/feedback.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
 
 const AREA_META = Object.freeze({
   orders: { label: 'سفارش‌ها', route: 'orders' },
@@ -488,7 +489,7 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
   }
 
   function renderToday() {
-    if (!overview) return `<p class="small muted">در حال دریافت وضعیت…</p>`;
+    if (!overview) return `<div class="empty-state" aria-busy="true">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال دریافت وضعیت…' })}</div>`;
     const c = overview.counts;
     const lr = overview.lastRun;
     const nar = lr?.narrative;
@@ -568,7 +569,7 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
                       isExp
                         ? `<div class="aisup-items-box">${
                             !det
-                              ? `<p class="small muted">در حال دریافت…</p>`
+                              ? `<div class="inline-busy">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال دریافت…' })}</div>`
                               : !det.items.length
                                 ? `<p class="small muted">مورد جزئی ثبت نشده است.</p>`
                                 : det.items
@@ -647,7 +648,7 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
   }
 
   function renderSettings() {
-    if (!settings) return `<p class="small muted">در حال دریافت تنظیمات…</p>`;
+    if (!settings) return `<div class="empty-state" aria-busy="true">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال دریافت تنظیمات…' })}</div>`;
     const sc = secrets || { geminiKey: { set: false, hint: '' }, baleToken: { set: false, hint: '' }, baleChatIds: '', baleListen: false, monitorKey: { set: false, createdAt: 0 } };
     const maxRun = historyRuns.reduce((m, r) => Math.max(m, asNum(r.counts?.open)), 1);
     return `
@@ -657,15 +658,15 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
         <label class="aisup-check"><input type="checkbox" id="aisup-s-llm" ${settings.llmEnabled ? 'checked' : ''} /><span>تحلیل هوش مصنوعی</span></label>
         <p class="small muted">خاموش = هیچ داده‌ای به هوش مصنوعی بیرونی نمی‌رود</p>
         <div class="aisup-grid-2">
-          <div class="field"><label for="aisup-s-hour">ساعت گزارش روزانه</label><input class="input" type="number" min="0" max="23" id="aisup-s-hour" value="${esc(settings.dailyHour)}" /></div>
-          <div class="field"><label for="aisup-s-min">فاصله بررسی سریع (دقیقه)</label><input class="input" type="number" min="15" max="1440" id="aisup-s-min" value="${esc(settings.quickEveryMin)}" /></div>
+          <div class="field"><label for="aisup-s-hour">ساعت گزارش روزانه</label><input class="input" type="text" inputmode="numeric" data-numeric="int" data-min="0" data-max="23" id="aisup-s-hour" value="${esc(settings.dailyHour)}" /></div>
+          <div class="field"><label for="aisup-s-min">فاصله بررسی سریع (دقیقه)</label><input class="input" type="text" inputmode="numeric" data-numeric="int" data-min="15" data-max="1440" id="aisup-s-min" value="${esc(settings.quickEveryMin)}" /></div>
           <div class="field"><label for="aisup-s-sev">حداقل شدت اعلان</label><select class="select" id="aisup-s-sev">${Object.entries(SEV_META).map(([k, v]) => `<option value="${esc(k)}" ${settings.notifyMinSeverity === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></div>
         </div>
         <div class="aisup-grid-2">
           ${Object.entries(THRESHOLD_LABELS)
             .map(
               ([k, lbl]) =>
-                `<div class="field"><label for="aisup-th-${esc(k)}">${esc(lbl)}</label><input class="input" type="number" id="aisup-th-${esc(k)}" value="${esc(settings.thresholds[k])}" /></div>`
+                `<div class="field"><label for="aisup-th-${esc(k)}">${esc(lbl)}</label><input class="input" type="text" inputmode="numeric" data-numeric="int" id="aisup-th-${esc(k)}" value="${esc(settings.thresholds[k])}" /></div>`
             )
             .join('')}
         </div>
@@ -735,7 +736,7 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
       <div class="aisup-root">
         ${renderTabs()}
         ${statusMsg ? `<div class="aisup-err">${esc(statusMsg)}</div>` : ''}
-        ${loading ? `<p class="small muted">در حال دریافت…</p>` : ''}
+        ${loading ? `<div class="inline-busy">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال دریافت…' })}</div>` : ''}
         <div class="aisup-body">
           ${tab === 'today' ? renderToday() : tab === 'findings' ? renderFindings() : tab === 'fixes' ? renderFixes() : renderSettings()}
         </div>

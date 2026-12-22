@@ -8,10 +8,18 @@
 import { esc, hasPermission } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 import { openDialog, showBusy, hideBusy } from '../ui/feedback.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
 
 export const CHAT_HUB_TABS = Object.freeze([
   { id: 'support', icon: '🎧', label: 'مشتری / پشتیبانی' },
   { id: 'team', icon: '👥', label: 'تیم و وظایف' },
+]);
+
+export const CHAT_HUB_MENU_TABS = Object.freeze([
+  { id: 'dms', hub: 'team', teamTab: 'dms', icon: '💬', label: 'چت تیمی' },
+  { id: 'channels', hub: 'team', teamTab: 'channels', icon: '👥', label: 'گروه‌ها' },
+  { id: 'tasks', hub: 'team', teamTab: 'tasks', icon: '✅', label: 'وظایف' },
+  { id: 'support', hub: 'support', teamTab: '', icon: '🎧', label: 'پشتیبانی مشتری' },
 ]);
 
 export function getChatHubCounts(state, metaCounts = null) {
@@ -36,11 +44,11 @@ export async function mountChatHubInto(
     return () => {};
   }
 
-  const neededSections = standalone
-    ? [initialTab === 'team' ? 'teamChat' : 'supportChat']
-    : ['supportChat', 'teamChat'];
+  const neededSections = ['supportChat', 'teamChat'];
   if (ctx?.store?.ensureSectionsLoaded) {
-    await ctx.store.ensureSectionsLoaded(neededSections);
+    await ctx.store.ensureSectionsLoaded(
+      standalone ? [initialTab === 'team' ? 'teamChat' : 'supportChat'] : neededSections
+    );
   }
 
   let supMod = deps?.supportChat || null;
@@ -55,6 +63,9 @@ export async function mountChatHubInto(
   const ensureTabMod = async (tab) => {
     if (tab === 'team' && !teamMod) teamMod = await import('./teamChat.js');
     if (tab === 'support' && !supMod) supMod = await import('./supportChat.js');
+    if (ctx?.store?.ensureSectionsLoaded) {
+      await ctx.store.ensureSectionsLoaded([tab === 'team' ? 'teamChat' : 'supportChat']);
+    }
   };
 
   const renderHub = () => {
@@ -62,16 +73,35 @@ export async function mountChatHubInto(
     const mc = ctx?.store?.getMetaCounts?.() || null;
     const { openSupport, openTasks } = getChatHubCounts(state, mc);
     const isSup = activeHubTab === 'support';
+    const curNavId = isSup ? 'support' : (['dms', 'channels', 'tasks'].includes(activeTeamTab) ? activeTeamTab : 'channels');
 
-    const headerTitle = standalone ? (isSup ? 'پشتیبانی مشتریان' : 'چت تیمی') : 'گفتگو و پشتیبانی';
-    const counterText = standalone
-      ? (isSup ? `${faNumber(openSupport)} گفتگوی باز` : `${faNumber(openTasks)} کار باز`)
-      : (isSup
-          ? `${faNumber(openSupport)} گفتگوی باز پشتیبانی · ${faNumber(openTasks)} کار باز تیم`
-          : `${faNumber(openTasks)} کار باز تیم · ${faNumber(openSupport)} گفتگوی باز پشتیبانی`);
+    const headerTitle = isSup ? 'پشتیبانی مشتریان' : 'گفتگو و تیم';
+    const counterText = isSup
+      ? `${faNumber(openSupport)} گفتگوی باز`
+      : `${faNumber(openTasks)} کار باز · ${faNumber(openSupport)} پشتیبانی`;
+
+    const tabsHtml = CHAT_HUB_MENU_TABS.map((t) => {
+      const active = t.id === curNavId;
+      const badgeHtml = t.id === 'support'
+        ? `<span class="chathub-badge" id="chathub-badge-support" ${openSupport > 0 ? '' : 'hidden'}>${faNumber(openSupport)}</span>`
+        : t.id === 'tasks'
+          ? `<span class="chathub-badge is-gold" id="chathub-badge-team" ${openTasks > 0 ? '' : 'hidden'}>${faNumber(openTasks)}</span>`
+          : '';
+      return `<button
+        type="button"
+        role="tab"
+        aria-selected="${active ? 'true' : 'false'}"
+        class="chathub-tab ${active ? 'active' : ''}"
+        data-chathub-nav="${esc(t.id)}"
+        data-chathub-tab="${esc(t.hub)}"
+      >
+        <span class="chathub-tab-lbl">${esc(t.label)}</span>
+        ${badgeHtml}
+      </button>`;
+    }).join('');
 
     hostEl.innerHTML = `
-      <div class="fs-chat-shell${standalone ? ' is-minimal' : ''}" data-chathub="1" data-chathub-mode="${standalone ? activeHubTab : 'hub'}">
+      <div class="fs-chat-shell" data-chathub="1" data-chathub-mode="${standalone ? activeHubTab : 'hub'}">
         <header class="fs-chat-header">
           <div class="fs-chat-brand">
             <span class="fs-chat-icon">
@@ -88,28 +118,9 @@ export async function mountChatHubInto(
           </div>
         </header>
 
-        ${standalone ? '' : `<nav class="chathub-tabs" role="tablist" aria-label="بخش‌های گفتگو و تیم">
-          <button
-            type="button"
-            role="tab"
-            aria-selected="${isSup ? 'true' : 'false'}"
-            class="chathub-tab ${isSup ? 'active' : ''}"
-            data-chathub-tab="support"
-          >
-            <span>🎧 مشتری / پشتیبانی</span>
-            ${openSupport > 0 ? `<span class="chathub-badge" id="chathub-badge-support">${faNumber(openSupport)}</span>` : '<span class="chathub-badge" id="chathub-badge-support" hidden>0</span>'}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected="${!isSup ? 'true' : 'false'}"
-            class="chathub-tab ${!isSup ? 'active' : ''}"
-            data-chathub-tab="team"
-          >
-            <span>👥 تیم و وظایف</span>
-            ${openTasks > 0 ? `<span class="chathub-badge is-gold" id="chathub-badge-team">${faNumber(openTasks)}</span>` : '<span class="chathub-badge is-gold" id="chathub-badge-team" hidden>0</span>'}
-          </button>
-        </nav>`}
+        <nav class="chathub-tabs is-quad" role="tablist" aria-label="بخش‌های گفتگو و پشتیبانی">
+          ${tabsHtml}
+        </nav>
 
         <div class="chathub-body" id="chathub-body"></div>
       </div>
@@ -120,11 +131,9 @@ export async function mountChatHubInto(
       const cNow = getChatHubCounts(sNow, null);
       const cntEl = hostEl.querySelector('#chathub-counter');
       if (cntEl) {
-        cntEl.textContent = standalone
-          ? (activeHubTab === 'support' ? `${faNumber(cNow.openSupport)} گفتگوی باز` : `${faNumber(cNow.openTasks)} کار باز`)
-          : (activeHubTab === 'support'
-              ? `${faNumber(cNow.openSupport)} گفتگوی باز پشتیبانی · ${faNumber(cNow.openTasks)} کار باز تیم`
-              : `${faNumber(cNow.openTasks)} کار باز تیم · ${faNumber(cNow.openSupport)} گفتگوی باز پشتیبانی`);
+        cntEl.textContent = activeHubTab === 'support'
+          ? `${faNumber(cNow.openSupport)} گفتگوی باز`
+          : `${faNumber(cNow.openTasks)} کار باز · ${faNumber(cNow.openSupport)} پشتیبانی`;
       }
       const supBadge = hostEl.querySelector('#chathub-badge-support');
       if (supBadge) {
@@ -154,6 +163,7 @@ export async function mountChatHubInto(
           initialPeer,
           close,
           embedded: true,
+          hideTopTabs: true,
           onStatsChange: syncCounters,
           onTabChange: (t) => {
             if (t) activeTeamTab = t;
@@ -166,12 +176,16 @@ export async function mountChatHubInto(
     hostEl.querySelector('#chathub-new-support')?.addEventListener('click', () => {
       supController?.openNewThread?.();
     });
-    hostEl.querySelectorAll('[data-chathub-tab]').forEach((btn) => {
+    hostEl.querySelectorAll('[data-chathub-nav]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const next = btn.dataset.chathubTab;
-        if (!next || next === activeHubTab) return;
-        await ensureTabMod(next);
-        activeHubTab = next;
+        const navId = btn.dataset.chathubNav;
+        const spec = CHAT_HUB_MENU_TABS.find((t) => t.id === navId);
+        if (!spec) return;
+        const cur = activeHubTab === 'support' ? 'support' : activeTeamTab;
+        if (spec.id === cur) return;
+        await ensureTabMod(spec.hub);
+        activeHubTab = spec.hub;
+        if (spec.teamTab) activeTeamTab = spec.teamTab;
         renderHub();
       });
     });
@@ -211,7 +225,7 @@ export function openChatHubModal(
     hideDefaultHeader: true,
     onMount: (bodyEl, close) => {
       const loadingMsg = standalone ? (isTeam ? 'در حال بارگذاری چت تیمی...' : 'در حال بارگذاری پشتیبانی...') : 'در حال بارگذاری گفتگوها...';
-      bodyEl.innerHTML = `<div class="fs-chat-shell"><div class="empty-state" aria-busy="true"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="48" height="48"/><strong>${loadingMsg}</strong></div></div>`;
+      bodyEl.innerHTML = `<div class="fs-chat-shell"><div class="empty-state" aria-busy="true">${renderVideoLoaderHtml({ size: 'md' })}<strong>${loadingMsg}</strong></div></div>`;
       showBusy(loadingMsg);
       mountChatHubInto(bodyEl, ctx, { initialTab, initialTeamTab, initialChannelId, initialPeer, standalone, close })
         .catch(() => {

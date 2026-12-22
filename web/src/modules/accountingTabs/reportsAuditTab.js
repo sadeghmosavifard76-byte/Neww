@@ -2,6 +2,7 @@ import { esc, hasPermission } from '../../core/security.js';
 import { faNumber, faOrderCode, toJalaliISO, toFaDigits } from '../../core/jalali.js';
 import { downloadBlob } from '../../services/importExport.js';
 import { openDialog, showToast, showBusy, hideBusy } from '../../ui/feedback.js';
+import { renderVideoLoaderHtml } from '../../ui/loader.js';
 import { renderEntityCard } from '../../ui/listCards.js';
 import { renderLoadMoreFooter, bindProgressiveList } from '../../ui/lazyList.js';
 import {
@@ -363,7 +364,7 @@ export function renderReportsAuditTab(container, shared) {
       </div>
       ${
         _repCacheVal.commLoading
-          ? '<div class="empty-state" aria-busy="true"><img src="./assets/emperor-logo-192.webp" alt="" class="app-busy-logo" width="44" height="44"/><p class="small muted">در حال محاسبه پورسانت فروشندگان…</p></div>'
+          ? `<div class="empty-state" aria-busy="true">${renderVideoLoaderHtml({ size: 'md' })}<p class="small muted">در حال محاسبه پورسانت فروشندگان…</p></div>`
           : ''
       }
       ${

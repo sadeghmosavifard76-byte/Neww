@@ -11,7 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { chromium } from 'playwright-core';
+let chromium = null;
+try { ({ chromium } = await import('playwright-core')); } catch { chromium = null; }
 
 const CHROMIUM_CANDIDATES = [
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -148,10 +149,15 @@ test('Phase 1 CSS & structural invariants: no absolute card actions, min-width:0
 });
 
 const executablePath = findChromiumExecutable();
+const pwSkipReason = !chromium
+  ? 'playwright-core is not installed (run: npm install && npx playwright-core install chromium)'
+  : !executablePath
+    ? 'Chromium binary not found (run: npx playwright-core install chromium)'
+    : false;
 
 test(
   'Phase 1 Playwright checks across 360, 390, and 412px (light & dark themes): edge dial <=14px, non-overlapping order buttons, CRM kebab/chips, Club cards & local banner',
-  { skip: !executablePath ? 'Chromium binary not found' : false, timeout: 120000 },
+  { skip: pwSkipReason, timeout: 120000 },
   async () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'emperor-phase1-'));
     const port = await getFreePort();

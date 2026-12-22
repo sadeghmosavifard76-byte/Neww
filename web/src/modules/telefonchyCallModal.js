@@ -6,6 +6,7 @@ import { esc, sessionStore } from '../core/security.js';
 import { faNumber, displayJalali } from '../core/jalali.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { renderVideoLoaderHtml } from '../ui/loader.js';
 
 function apiBase() {
   const adapter = getActiveAdapter();
@@ -107,7 +108,7 @@ export function openTelefonchyCallModal(callId, { title = 'جزئیات تماس
     title,
     html: `
       <div class="view-container gap-sm">
-        <div class="small muted" id="tf-state">در حال دریافت از تلفنچی…</div>
+        <div class="small muted inline-busy" id="tf-state">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال دریافت از تلفنچی…' })}</div>
         <div id="tf-audio" class="stack"></div>
         <div id="tf-details" class="stack"></div>
         ${

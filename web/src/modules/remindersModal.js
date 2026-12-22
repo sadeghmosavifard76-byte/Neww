@@ -187,7 +187,7 @@ export function openInstallmentPlanModal({
             <div class="form-grid-4">
               <div class="field">
                 <label for="ipg-count">تعداد قسط</label>
-                <input type="number" class="input ltr" id="ipg-count" min="1" max="24" value="${Math.max(2, rows.length || 2)}" />
+                <input type="text" inputmode="numeric" data-numeric="int" class="input ltr" id="ipg-count" data-min="1" data-max="24" value="${Math.max(2, rows.length || 2)}" />
               </div>
               <div class="field">
                 <label for="ipg-unit">فاصله زمانی</label>
@@ -198,7 +198,7 @@ export function openInstallmentPlanModal({
               </div>
               <div class="field">
                 <label for="ipg-step">بازه (روز یا ماه)</label>
-                <input type="number" class="input ltr" id="ipg-step" min="1" max="365" value="1" />
+                <input type="text" inputmode="numeric" data-numeric="int" class="input ltr" id="ipg-step" data-min="1" data-max="365" value="1" />
               </div>
               <div class="field">
                 <label for="ipg-start">شروع اولین قسط</label>

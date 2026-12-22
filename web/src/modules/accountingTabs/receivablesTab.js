@@ -737,7 +737,7 @@ export function renderReceivablesTab(container, shared) {
             </div>
             <div class="field">
               <label for="st-date">تاریخ واریز (شمسی)</label>
-              <input class="input ltr" id="st-date" value="${esc(toJalaliISO())}" required />
+              <input class="input ltr" id="st-date" value="${esc(toJalaliISO())}" required / data-jalali-date>
             </div>
           </div>
           <div class="toolbar justify-end">

@@ -2,9 +2,9 @@
  * شیت پایینی فشرده و پین‌پذیر «بیشتر» (۳ ستونه + پرکاربردها + گروه‌های آکاردئونی)
  * و بنر هشدارهای فوری — بارگذاری تنبل (Lazy) برای حفظ حجم جاوااسکریپت شروع برنامه زیر ۱۸۰KB
  */
-import { esc, hasPermission, can, resolveUserDisplayName } from '../core/security.js';
+import { esc, hasPermission, can, resolveUserDisplayName, sessionStore } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
-import { NAV_ROUTES, DIAL_PERMS, getVisibleBottomNavSlots, getAllowedBottomNavSlots, BNAV_PREF_KEY, BNAV_MAX } from '../core/navMap.js';
+import { NAV_ROUTES, DIAL_PERMS, getVisibleBottomNavSlots, getAllowedBottomNavSlots, bnavKey, BNAV_MAX } from '../core/navMap.js';
 import { openDialog, showToast } from './feedback.js';
 
 const MORE_PINS_KEY = 'emperor_more_pins_v1';
@@ -48,7 +48,8 @@ export function openMobileMoreSheetFromApp({ store, ctx, navigate, currentRoute 
   const role = store.getRoleState();
   const isDark = (state.settings.theme || 'light') === 'dark';
   const vw = typeof window !== 'undefined' ? window.innerWidth : 360;
-  const bottomRoutes = new Set(getVisibleBottomNavSlots(role, hasPermission, vw).map((s) => s.targetRoute));
+  const userKey = sessionStore.getUser()?.id || sessionStore.getUser()?.email || '';
+  const bottomRoutes = new Set(getVisibleBottomNavSlots(role, hasPermission, vw, userKey).map((s) => s.targetRoute));
   const hasRoute = (r) => NAV_ROUTES[r] && hasPermission(role, NAV_ROUTES[r].permission);
   const canDial = (act) => !DIAL_PERMS[act] || hasPermission(role, DIAL_PERMS[act]);
   const canLinks = hasPermission(role, 'o.review') || hasPermission(role, 'orders.create');
@@ -573,37 +574,67 @@ function fillVersionInfo(el) {
 
 export function openBottomNavEditor({ store, navigate, currentRoute = 'today' }) {
   const role = store.getRoleState();
+  const userKey = sessionStore.getUser()?.id || sessionStore.getUser()?.email || '';
   const all = getAllowedBottomNavSlots(role, hasPermission);
-  const picked = getVisibleBottomNavSlots(role, hasPermission).map((s) => s.id);
-  const draw = () =>
-    all
-      .map((s) => {
-        const on = picked.includes(s.id);
-        return `<button type="button" class="acc-ov-item" data-bn-pick="${esc(s.id)}" aria-pressed="${on}"><span>${on ? '✅' : '⬜'}</span><span>${esc(s.label)}</span></button>`;
-      })
-      .join('');
+  const byId = new Map(all.map((s) => [s.id, s]));
+  const picked = getVisibleBottomNavSlots(role, hasPermission, 360, userKey).map((s) => s.id).filter((id) => byId.has(id));
+  const draw = () => {
+    const selHtml = picked.map((id, i) => {
+      const s = byId.get(id);
+      if (!s) return '';
+      return `<div class="bn-edit-row is-on" data-bn-id="${esc(id)}">
+        <span class="bn-edit-idx">${faNumber(i + 1)}</span>
+        <strong class="bn-edit-lbl">${esc(s.label)}</strong>
+        <button type="button" class="btn btn-xs btn-ghost" data-bn-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="بالا">▲</button>
+        <button type="button" class="btn btn-xs btn-ghost" data-bn-down="${i}" ${i === picked.length - 1 ? 'disabled' : ''} aria-label="پایین">▼</button>
+        <button type="button" class="btn btn-xs btn-ghost" data-bn-rm="${esc(id)}" aria-label="حذف">✕</button>
+      </div>`;
+    }).join('');
+    const availHtml = all.filter((s) => !picked.includes(s.id)).map((s) =>
+      `<button type="button" class="acc-ov-item" data-bn-add="${esc(s.id)}"><span>＋</span><span>${esc(s.label)}</span></button>`
+    ).join('');
+    return `<div class="bn-edit-picked">${selHtml || '<p class="small muted">موردی انتخاب نشده است.</p>'}</div>
+      ${availHtml ? `<p class="small muted mt-1">بخش‌های مجاز دیگر:</p><div class="acc-overflow-list">${availHtml}</div>` : ''}`;
+  };
   openDialog({
     title: '🧩 ویرایش نوار پایین',
     bottomSheet: true,
-    html: `<p class="small muted" id="bn-hint"></p><div class="acc-overflow-list" id="bn-list">${draw()}</div>
+    html: `<p class="small muted" id="bn-hint"></p><div id="bn-list">${draw()}</div>
       <div class="toolbar mt-1 gap-xs"><button type="button" class="btn btn-primary" id="bn-save">ذخیره</button><button type="button" class="btn" id="bn-reset">پیش‌فرض</button></div>`,
     onMount(body, close) {
       const hint = body.querySelector('#bn-hint');
       const list = body.querySelector('#bn-list');
       const upd = () => {
         list.innerHTML = draw();
-        hint.textContent = `تا ${faNumber(BNAV_MAX)} مورد انتخاب کن (الان ${faNumber(picked.length)} تا). «بیشتر» همیشه هست.`;
+        hint.textContent = `تا ${faNumber(BNAV_MAX)} مورد انتخاب و مرتب کنید (الان ${faNumber(picked.length)} تا). فقط بخش‌های مجاز شما نمایش داده می‌شوند.`;
       };
       upd();
       list.addEventListener('click', (e) => {
-        const b = e.target.closest('[data-bn-pick]');
-        if (!b) return;
-        const id = b.dataset.bnPick;
-        const i = picked.indexOf(id);
-        if (i >= 0) picked.splice(i, 1);
-        else if (picked.length >= BNAV_MAX) { showToast(`حداکثر ${faNumber(BNAV_MAX)} مورد`, 'warn'); return; }
-        else picked.push(id);
-        upd();
+        const up = e.target.closest('[data-bn-up]');
+        if (up) {
+          const i = Number(up.dataset.bnUp);
+          if (i > 0) { [picked[i - 1], picked[i]] = [picked[i], picked[i - 1]]; upd(); }
+          return;
+        }
+        const dn = e.target.closest('[data-bn-down]');
+        if (dn) {
+          const i = Number(dn.dataset.bnDown);
+          if (i < picked.length - 1) { [picked[i + 1], picked[i]] = [picked[i], picked[i + 1]]; upd(); }
+          return;
+        }
+        const rm = e.target.closest('[data-bn-rm]');
+        if (rm) {
+          const i = picked.indexOf(rm.dataset.bnRm);
+          if (i >= 0) { picked.splice(i, 1); upd(); }
+          return;
+        }
+        const add = e.target.closest('[data-bn-add]');
+        if (add) {
+          const id = add.dataset.bnAdd;
+          if (!byId.has(id)) return;
+          if (picked.length >= BNAV_MAX) { showToast(`حداکثر ${faNumber(BNAV_MAX)} مورد`, 'warn'); return; }
+          if (!picked.includes(id)) { picked.push(id); upd(); }
+        }
       });
       const apply = () => {
         close();
@@ -613,18 +644,19 @@ export function openBottomNavEditor({ store, navigate, currentRoute = 'today' })
       };
       body.querySelector('#bn-save')?.addEventListener('click', () => {
         if (!picked.length) { showToast('حداقل یک مورد انتخاب کن', 'warn'); return; }
-        saveBnavPref(picked);
+        saveBnavPref(picked.filter((id) => byId.has(id)), userKey);
         apply();
       });
-      body.querySelector('#bn-reset')?.addEventListener('click', () => { saveBnavPref(null); apply(); });
+      body.querySelector('#bn-reset')?.addEventListener('click', () => { saveBnavPref(null, userKey); apply(); });
     },
   });
 }
 
-export function saveBnavPref(ids) {
+export function saveBnavPref(ids, userKey = '') {
   try {
-    if (ids) window.localStorage.setItem(BNAV_PREF_KEY, JSON.stringify(ids.slice(0, BNAV_MAX)));
-    else window.localStorage.removeItem(BNAV_PREF_KEY);
+    const key = bnavKey(userKey);
+    if (ids) window.localStorage.setItem(key, JSON.stringify(ids.slice(0, BNAV_MAX)));
+    else window.localStorage.removeItem(key);
   } catch {
   }
 }

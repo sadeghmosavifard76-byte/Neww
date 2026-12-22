@@ -152,6 +152,15 @@
   border-color: color-mix(in srgb, var(--gold) 65%, transparent);
 }
 
+.topbar .conn-time {
+  display: none;
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .topbar .btn-primary {
   background: linear-gradient(135deg, var(--gold), var(--gold-bright));
   border-color: rgba(255, 252, 248, 0.35);
@@ -986,6 +995,15 @@ body.hc-edge-left .main-content {
       0 -10px 30px color-mix(in srgb, var(--burgundy) 32%, rgba(0, 0, 0, 0.42));
     padding: 7px 8px calc(7px + env(safe-area-inset-bottom, 0px));
   }
+  .bottom-nav[data-bnav-cols="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bottom-nav[data-bnav-cols="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bottom-nav[data-bnav-cols="3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   .bottom-nav[data-bnav-cols="4"] {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -994,9 +1012,21 @@ body.hc-edge-left .main-content {
   }
   .bottom-nav[data-bnav-cols="6"] {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 2px;
+    padding-inline: 4px;
   }
   .bottom-nav[data-bnav-cols="7"] {
     grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 1px;
+    padding-inline: 2px;
+  }
+  .bottom-nav[data-bnav-cols="6"] .bnav-item small,
+  .bottom-nav[data-bnav-cols="7"] .bnav-item small {
+    font-size: 9px;
+    letter-spacing: -0.01em;
+  }
+  .bottom-nav[data-bnav-cols="7"] .bnav-item {
+    padding-inline: 0;
   }
   .bnav-emo { font-size: 19px; line-height: 21px; display: block; }
   .bnav-item {
@@ -1194,10 +1224,11 @@ body.hc-edge-left .main-content {
   }
 }
 
+/* Unified mobile topbar & narrow-screen cascade (Stage 3: no clipped brand or overlap at 360px) */
 @media (max-width: 600px) {
   .topbar {
     min-height: calc(44px + env(safe-area-inset-top, 0px));
-    padding: calc(1px + env(safe-area-inset-top, 0px)) 8px 1px;
+    padding: calc(2px + env(safe-area-inset-top, 0px)) 8px 2px;
     border-bottom-width: 1px;
     border-bottom-left-radius: 14px;
     border-bottom-right-radius: 14px;
@@ -1242,24 +1273,22 @@ body.hc-edge-left .main-content {
   .topbar .icon-btn,
   .topbar .conn-pill,
   .topbar .user-menu-btn {
-    min-height: 44px;
-    height: 44px;
+    min-height: 40px;
+    height: 40px;
   }
-  .topbar .icon-btn {
-    width: 44px;
-    min-width: 44px;
+  .topbar .icon-btn,
+  .topbar .user-menu-btn {
+    width: 40px;
+    min-width: 40px;
+    padding: 0;
     border-radius: 50%;
   }
   .topbar .conn-pill {
-    padding: 4px 10px;
-    gap: 5px;
+    padding: 0 8px;
+    gap: 4px;
     font-size: 0.72rem;
     border-radius: 999px;
-  }
-  .topbar .user-menu-btn {
-    min-width: 44px;
-    width: 44px;
-    padding: 0;
+    white-space: nowrap;
   }
   .main-content {
     padding: 6px 8px calc(92px + env(safe-area-inset-bottom, 0px));
@@ -1284,30 +1313,15 @@ body.hc-edge-left .main-content {
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 460px) {
   .topbar {
-    padding: calc(1px + env(safe-area-inset-top, 0px)) 6px 2px;
+    padding: calc(2px + env(safe-area-inset-top, 0px)) 6px 2px;
     gap: 4px;
   }
   .topbar-start {
-    gap: 5px;
-  }
-  .topbar-end {
     gap: 4px;
-  }
-  .topbar .icon-btn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-    font-size: clamp(14px, 0.94rem, 17px);
-  }
-  .topbar .conn-pill {
-    min-height: 44px;
-    height: 44px;
-    padding: 4px 7px;
-    gap: 4px;
-    font-size: clamp(10.5px, 0.72rem, 12.5px);
+    flex: 0 0 auto;
+    min-width: max-content;
   }
   .brand-title-full {
     display: none;
@@ -1315,11 +1329,54 @@ body.hc-edge-left .main-content {
   .brand-title-short {
     display: inline;
   }
+  .brand-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
   .brand-copy h1 {
-    font-size: clamp(13px, 0.9rem, 16px);
+    font-size: 0.82rem;
     white-space: nowrap;
     overflow: visible;
     text-overflow: clip;
+  }
+  .topbar-end {
+    gap: 3px;
+    flex: 0 1 auto;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+  .topbar .icon-btn,
+  .topbar .user-menu-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    font-size: 0.88rem;
+  }
+  .topbar .icon-btn.gs-header-btn {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+  .topbar .conn-pill {
+    min-height: 28px;
+    height: 28px;
+    min-width: 28px;
+    padding: 0 6px;
+    gap: 4px;
+    justify-content: center;
+  }
+  #conn-label {
+    display: none;
+  }
+  .topbar .conn-time {
+    display: inline;
+  }
+  .topbar .conn-time:empty,
+  .topbar .conn-time[hidden] {
+    display: none;
   }
   .dialog-header {
     padding: 12px 14px;
@@ -1336,21 +1393,38 @@ body.hc-edge-left .main-content {
 }
 
 @media (max-width: 380px) {
+  .topbar {
+    padding: calc(2px + env(safe-area-inset-top, 0px)) 5px 2px;
+    gap: 3px;
+  }
   .brand-badge {
-    width: 34px;
-    height: 34px;
+    width: 26px;
+    height: 26px;
   }
   .brand-copy h1 {
-    font-size: clamp(12px, 0.82rem, 14.5px);
+    font-size: 0.78rem;
+  }
+  .topbar-end {
+    gap: 2px;
+  }
+  .topbar .icon-btn,
+  .topbar .user-menu-btn,
+  .topbar .icon-btn.gs-header-btn {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    font-size: 0.84rem;
   }
   .topbar .conn-pill {
-    min-width: 34px;
-    width: 34px;
-    padding: 0;
-    justify-content: center;
+    min-height: 26px;
+    height: 26px;
+    min-width: 24px;
+    padding: 0 5px;
+    gap: 3px;
   }
-  #conn-label {
-    display: none;
+  .topbar .conn-time {
+    font-size: 0.6rem;
   }
 }
 

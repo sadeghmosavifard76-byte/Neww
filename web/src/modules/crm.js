@@ -8,6 +8,7 @@
  */
 
 import { esc, cleanText, uid, safeUrl, hasPermission, sessionStore } from '../core/security.js';
+import { parseNumericInput } from '../ui/numericInput.js';
 import {
   faNumber,
   formatCodeFa,
@@ -194,12 +195,23 @@ export function renderCrmView(root, ctx) {
 
 export function renderRecentCallCardHtml(c, { canCus = true } = {}) {
   const isTf = c?.via === 'telefonchy' || String(c?.topic || '').includes('تلفنچی');
+  const rawPh = String(c?.phone || '').trim();
+  const isMasked = /[*•]/.test(rawPh);
+  const displayPh = !rawPh ? 'شماره دریافت نشد' : isMasked ? rawPh : formatDisplayPhone(rawPh);
+  const safePh = displayPh === '—' ? 'شماره دریافت نشد' : displayPh;
+  const rawName = String(c?.customerName || '').trim();
+  const isUnknown = !rawName || rawName === 'شماره ناشناس' || rawName === 'ناشناس' || rawName === 'مخاطب خط تلفن';
+  const titleHtml = isUnknown
+    ? rawPh
+      ? `ناشناس · <bdi dir="ltr" class="bidi-phone">${esc(safePh)}</bdi>`
+      : 'ناشناس · شماره دریافت نشد'
+    : esc(rawName);
   return `
     <article class="order-card">
       <div class="order-card-top">
         <div>
-          <strong>${c.direction === 'inbound' ? '📲' : '📞'} ${esc(c.customerName)}</strong>
-          <div class="small muted"><span class="ltr">${esc(formatDisplayPhone(c.phone))}</span> · اپراتور: ${esc(c.operator)} · ${displayJalali(c.date)} ${esc(c.time || '')}</div>
+          <strong>${c.direction === 'inbound' ? '📲' : '📞'} ${titleHtml}</strong>
+          <div class="small muted"><bdi dir="ltr" class="bidi-phone">${esc(safePh)}</bdi> · اپراتور: ${esc(c.operator)} · ${displayJalali(c.date)} ${esc(c.time || '')}</div>
         </div>
         <div class="toolbar gap-xs">
           ${isTf ? '<span class="pill pill-info">📞 ورودی تلفنچی</span>' : ''}
@@ -810,8 +822,8 @@ export function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCt
             missed: Boolean(c.missed),
             result: c.result || (c.missed ? 'بی‌پاسخ' : 'پاسخ داده شد'),
             topic: c.topic || 'تماس خط تلفن (PBX)',
-            operator: c.operator || 'خط فروش',
-            extName: c.operator || 'خط فروش',
+            operator: c.operator || '',
+            extName: c.operator || '',
           });
         }
       });
@@ -958,7 +970,7 @@ export function openCallFormModal(ctx, preset = {}) {
               </div>
               <div class="field">
                 <label for="cf2-dur">مدت مکالمه (ثانیه)</label>
-                <input class="input ltr" id="cf2-dur" type="number" min="0" value="${esc(String(initDur))}" />
+                <input class="input ltr" id="cf2-dur" type="text" inputmode="numeric" data-numeric="int" data-min="0" value="${esc(String(initDur))}" />
               </div>
               <div class="field">
                 <label for="cf2-topic">موضوع تماس</label>
@@ -1152,7 +1164,7 @@ export function openCallFormModal(ctx, preset = {}) {
         const customerName = cleanText(nameEl.value, 80) || 'مخاطب جدید';
         const topic = topicSel.value;
         const result = resSel.value;
-        const remDays = Number(remSel.value) || 0;
+        const remDays = parseNumericInput(remSel.value, { fallback: 0, allowDecimal: false });
         const qsProd = cleanText(body.querySelector('#cf2-qs-prod')?.value, 100);
         const qsAmtRaw = cleanText(body.querySelector('#cf2-qs-amt')?.value, 30).replace(/[^\d۰-۹٠-٩]/g, '');
         const rawSummary = cleanText(body.querySelector('#cf2-sum').value, 500);
