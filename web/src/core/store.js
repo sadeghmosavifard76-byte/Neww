@@ -287,7 +287,6 @@ export function migrateStateToV5(rawState) {
     s.legacyArchive = { importedAt: 0, sources: [], buckets: {} };
   }
 
-  // در نسخه ۵ اگر شماره‌گذاری مشتریان و سفارش‌ها از قبل معتبر باشد، از مرتب‌سازی سنگین صرف‌نظر کن
   let needsNumbering = !alreadyV5 || !(s.counters?.nextOrderCode >= 1001 && s.counters?.nextCustomerCode >= 1001);
   if (!needsNumbering) {
     const custs = Array.isArray(s.customers) ? s.customers : [];
@@ -333,7 +332,6 @@ export function migrateNumberingState(s) {
   let nextCust = Math.max(1001, Number(prevCounters.nextCustomerCode) || 1001);
   let nextOrd = Math.max(1001, Number(prevCounters.nextOrderCode) || 1001);
 
-  // ۱) یکتاسازی و مهاجرت کد مشتریان از ۱۰۰۱
   const usedCustCodes = new Set();
   const phoneToCust = new Map();
 
@@ -361,7 +359,6 @@ export function migrateNumberingState(s) {
     }
   }
 
-  // ۲) یکتاسازی و مهاجرت کد سفارش‌ها از ۱۰۰۱ (مرتب بر اساس تاریخ برای حفظ ترتیب زمانی)
   const usedOrdCodes = new Set();
   for (const o of s.orders) {
     if (!o || typeof o !== 'object') continue;
@@ -392,7 +389,6 @@ export function migrateNumberingState(s) {
     nextOrd += 1;
   }
 
-  // ۳) اتصال شماره مشتری (customerCode) روی تمام سفارش‌ها و ساخت رکورد مشتری برای سفارش‌های بدون رکورد در customers
   const byCustCode = new Map(s.customers.filter((c) => c?.code >= 1001).map((c) => [Number(c.code), c]));
   const ordersChrono = [...s.orders]
     .filter((o) => o && typeof o === 'object')
@@ -491,7 +487,6 @@ function mergeHydratedState(parsed) {
   });
 }
 
-// ادغام داده‌ی دیسک با تغییرات درون‌حافظه‌ای پیش از پایان بارگذاری تنبل (بر پایه‌ی id؛ موارد درون‌حافظه جلو می‌مانند)
 function unionById(mem, disk) {
   if (!Array.isArray(disk) || !disk.length) return { list: Array.isArray(mem) ? mem : [], merged: false };
   if (!Array.isArray(mem) || !mem.length) return { list: disk, merged: false };
@@ -804,7 +799,6 @@ export class AppStore {
               ? 'viewer'
               : 'operator';
       const authUser = sessionStore.getUser() || {};
-      // دسترسی دقیقی که مدیر برای همین حساب در سرور ذخیره کرده بر الگوی ثابت نقش اولویت دارد
       const customKey = ROLE_PRESETS[authUser.roleKey] ? authUser.roleKey : mappedKey;
       const authPreset = ROLE_PRESETS[customKey] || ROLE_PRESETS[mappedKey] || ROLE_PRESETS.operator;
       const hasCustom = mappedKey !== 'admin' && Array.isArray(authUser.permissions);
@@ -855,14 +849,12 @@ export class AppStore {
       try {
         fn(message, err);
       } catch {
-        // ignore listener errors
       }
     }
     if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {
       try {
         globalThis.dispatchEvent(new CustomEvent('emperor:storage-error', { detail: { message, error: err?.message || '' } }));
       } catch {
-        // ignore event dispatch errors
       }
     }
   }
@@ -889,7 +881,6 @@ export class AppStore {
     this.#pendingPersist = this.#pendingPersist
       .catch(() => false)
       .then(async () => {
-        // هرگز قبل از پایان بارگذاری اولیه چیزی ننویس (وضعیت ناقص نباید جای داده‌ی کامل را بگیرد)
         if (this.#hydratePromise && !this.#hydrateDone) {
           try { await this.#hydratePromise; } catch { /* ignore */ }
         }
@@ -906,7 +897,6 @@ export class AppStore {
     const stamp = this.#state.updatedAt || Date.now();
     const rev = this.#state.rev || 1;
 
-    // مسیر سریع و تکه‌ای در IndexedDB برای داده‌های بزرگ (فقط بخش‌های تغییرکرده ذخیره می‌شوند، نه کل ۱۰ مگابایت)
     if (globalThis.indexedDB && (this.#chunkedMode || this.#isLargeState())) {
       try {
         const [db, mod] = await Promise.all([openBackupDb(), loadChunkedMod()]);
@@ -928,11 +918,9 @@ export class AppStore {
             JSON.stringify({ updatedAt: stamp, rev, storage: 'indexeddb-chunked', key: LIVE_STATE_KV_KEY })
           );
         } catch {
-          // نشانگر اختیاری
         }
         return true;
       } catch (chunkErr) {
-        // در صورت شکست مسیر تکه‌ای، به مسیر استاندارد fallback می‌کنیم
         this.#lastPersistError = chunkErr?.message || '';
       }
     }
@@ -945,7 +933,6 @@ export class AppStore {
       return false;
     }
 
-    // مسیر استاندارد برای داده‌های کوچک و سازگاری با کلید emperor_leather_big
     if (globalThis.indexedDB) {
       const idbResult = await writeKvRecord(LIVE_STATE_KV_KEY, { updatedAt: stamp, rev, payload: serialized });
       if (idbResult.ok) {
@@ -959,7 +946,6 @@ export class AppStore {
             JSON.stringify({ updatedAt: stamp, rev, storage: 'indexeddb', key: LIVE_STATE_KV_KEY })
           );
         } catch {
-          // نشانگر اختیاری
         }
         return true;
       }
@@ -1041,8 +1027,6 @@ export class AppStore {
     if (!globalThis.indexedDB) return Promise.resolve(false);
     if (this.#hydratePromise) return this.#hydratePromise;
     this.#hydrated = true;
-    // تغییرهایی که قبل از پایان بارگذاری انجام می‌شوند در صف می‌مانند و بعد از آن دوباره اعمال می‌شوند
-    // (تا هیچ‌وقت وضعیت ناقص روی داده‌ی کامل نوشته نشود)
     this.#hydratePromise = this.#doHydrateFromIndexedDb().then(
       (r) => this.#finishHydrate(r),
       (e) => { this.#finishHydrate(false); throw e; }
@@ -1058,7 +1042,6 @@ export class AppStore {
       try {
         this.update(q.mutator, q.auditAction, q.sectionHints);
       } catch {
-        // ignore
       }
     }
     return result;
@@ -1070,7 +1053,6 @@ export class AppStore {
       const chunkMeta = await readKvRecordFromDb(db, 'chunk:meta');
       const localUpdatedAt = this.#hadLegacyLocalStorage ? this.#legacyUpdatedAt : 0;
 
-      // ۱) مسیر فوق‌سریع تکه‌ای: فقط متادیتا + سفارش‌های ارسال‌نشده + لینک‌های خرید خوانده می‌شود
       if (chunkMeta && chunkMeta.chunkVersion === 2 && (Number(chunkMeta.updatedAt) || 0) >= localUpdatedAt) {
         const mod = await loadChunkedMod();
         const chunked = await mod.readChunkedStartup(db, KV_STORE_NAME);
@@ -1119,7 +1101,6 @@ export class AppStore {
         }
       }
 
-      // ۲) مسیر خواندن از کلید یکپارچه قدیمی emperor_leather_big (با JSON.parse سریع بومی بدون reviver)
       let rec = await readKvRecordFromDb(db, LIVE_STATE_KV_KEY);
       let migratedLegacyKey = false;
       if (!rec || !rec.payload) {
@@ -1148,7 +1129,6 @@ export class AppStore {
         }
       }
 
-      // مهاجرت یک‌باره از localStorage یا کلید قدیمی
       if (this.#hadLegacyLocalStorage || migratedLegacyKey) {
         this.#pendingIdbSections.add('*');
         const migratedOk = await this.#writeNow();
@@ -1157,14 +1137,12 @@ export class AppStore {
           try {
             globalThis.localStorage?.removeItem(STORAGE_KEY);
           } catch {
-            // ignore
           }
           if (migratedLegacyKey) {
             await deleteKvRecord(LEGACY_LIVE_STATE_KV_KEY);
           }
         }
       } else if (loadedFromIdb && this.#isLargeState()) {
-        // تبدیل غیرمسدودکننده داده بزرگ به ساختار تکه‌ای در زمان بی‌کاری تا شروع‌های بعدی زیر ۱ ثانیه شوند
         const migrateInIdle = () => {
           if (this.#chunkedMode) return;
           loadChunkedMod()
@@ -1255,8 +1233,6 @@ export class AppStore {
         detectedAny = true;
       }
     }
-    // اثر انگشت فقط طول و اولین/آخرین عنصر را می‌بیند؛ ویرایش وسط لیست را نمی‌بیند.
-    // پس بدون راهنمای بخش، هر تغییری (حتی اگر بخش دیگری تشخیص داده شد یا auditLog عوض شد) همه‌ی تکه‌ها را می‌نویسد.
     if (!hasSectionHints) {
       this.#dirtySections.add('*');
       this.#pendingIdbSections.add('*');
@@ -1439,7 +1415,6 @@ export class AppStore {
           tx.onerror = () => reject(tx.error);
         });
       } catch {
-        // fallback kept in memorySnapshots
       }
     }
     await this.pruneSnapshots(MAX_SNAPSHOTS);
@@ -1548,7 +1523,6 @@ export class AppStore {
           if (item?.key) byKey.set(item.key, item);
         }
       } catch {
-        // fallback to memory snapshots
       }
     }
     return Array.from(byKey.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -1583,7 +1557,6 @@ export class AppStore {
         try {
           onExtra(parsedExtra);
         } catch {
-          // ignore extra restore errors
         }
       }
     }

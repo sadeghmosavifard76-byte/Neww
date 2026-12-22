@@ -1,9 +1,7 @@
-// Backend Adapter: LocalAdapter (offline IndexedDB) & DockerRestAdapter (/api/v1 delta/section sync + gzip + 409 merge).
 
 import { sessionStore, safeJsonParse } from '../core/security.js';
 import { store } from '../core/store.js';
 
-// بارگذاری تنبل موتورهای سنگین (تا در شروع برنامه ۲۷۰ کیلوبایت جاوااسکریپت اضافه لود نشود)
 let cachedCrmMod = null;
 let cachedAccMod = null;
 let cachedOrdersMod = null;
@@ -23,7 +21,6 @@ async function getOrdersMetaRepo() {
   return cachedOrdersMod.ordersMetaRepo;
 }
 
-// آخرین نسخه‌ای که این دستگاه با هر سرور همگام کرده؛ بعد از بستن برنامه هم می‌ماند
 const REV_KEY = 'emperor_sync_rev:';
 const SYNC_TS_KEY = 'emperor_sync_ts:';
 const revMemory = new Map();
@@ -88,7 +85,6 @@ function writeRev(base, rev) {
   try {
     globalThis.localStorage?.setItem(REV_KEY + base, String(rev));
   } catch {
-    // ignore storage quota errors
   }
 }
 
@@ -122,7 +118,6 @@ function writeSyncTs(base, ts) {
     globalThis.localStorage?.setItem('emperor_last_sync_at', String(Date.now()));
     globalThis.dispatchEvent?.(new Event('emperor:synced'));
   } catch {
-    // ignore
   }
 }
 
@@ -133,7 +128,6 @@ function getRepoWatermarks(base) {
   return repoVersionWatermarks.get(base);
 }
 
-// Merge records by id & updatedAt without resurrecting archived/soft-deleted items.
 export function mergeById(localArr = [], remoteArr = []) {
   if (!Array.isArray(remoteArr) || !remoteArr.length) {
     return Array.isArray(localArr) ? localArr : [];
@@ -157,7 +151,6 @@ export function mergeById(localArr = [], remoteArr = []) {
     const localTime = Number(prev.updatedAt || 0);
     const remoteTime = Number(item.updatedAt || 0);
     const winner = localTime >= remoteTime ? { ...prev } : { ...item };
-    // محافظت از بایگانی و حذف نرم (archive/del) در تداخل دو دستگاه
     if (prev.archived || item.archived) {
       const restoredExplicitly =
         (prev.restoredAt && prev.restoredAt > Math.max(item.archivedAt || 0, remoteTime)) ||
@@ -220,7 +213,6 @@ async function buildDeltaPayload(state, baseUrl, dirtySections) {
       const ts = Number(item.updatedAt || item.createdAt || item.at || 0);
       return ts === 0 || ts >= sinceTs;
     });
-    // اگر هیچ آیتمی timestamp جدیدتر نداشت ولی خود بخش dirty شده، تمام بخش را ایمن بفرست
     return changed.length > 0 ? changed : arr;
   };
 
@@ -277,7 +269,6 @@ async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 
   if (priv.legacyArchive && typeof priv.legacyArchive === 'object') touchedSections.push('legacyArchive');
 
   if (touchedSections.length) {
-    // جلوگیری از علامت‌گذاری اشتباه داده‌های دریافت‌شده از سرور به‌عنوان تغییر محلی
     const prevDirty = new Set(store.getDirtySections ? store.getDirtySections() : []);
     await store.ensureSectionsLoaded?.(touchedSections);
     store.update(
@@ -362,7 +353,6 @@ class LocalAdapter {
   }
 }
 
-// Docker REST API v1 adapter (/health, /auth/login, /sync/snapshot, /link-orders, /backups)
 export class DockerRestAdapter {
   name = 'متصل به سرور';
   constructor(baseUrl) {
@@ -396,7 +386,6 @@ export class DockerRestAdapter {
     const timer = setTimeout(() => controller.abort(), String(path).startsWith('/sync') ? 300000 : 12000);
     try {
       let body = options.body;
-      // بدنه‌های بزرگ همگام‌سازی فشرده می‌شوند تا روی اینترنت موبایل قطع نشوند
       if (
         typeof body === 'string' &&
         body.length > 200000 &&
@@ -478,7 +467,6 @@ export class DockerRestAdapter {
     try {
       await this.#request('/auth/logout', { method: 'POST', keepalive: true });
     } catch {
-      // ignore network failure during logout
     } finally {
       sessionStore.clear('logout');
     }
@@ -771,7 +759,6 @@ export function applyExtractedSupabaseCustomers(res) {
 
   store.update(
     (s) => {
-      // ۱) ادغام سفارش‌ها و خریدهای استخراج‌شده بدون بازگردانی بایگانی‌ها
       const incomingOrders = Array.isArray(res.backupPayload?.orders)
         ? res.backupPayload.orders
         : Array.isArray(res.orders)
@@ -810,12 +797,10 @@ export function applyExtractedSupabaseCustomers(res) {
         s.orders = curOrders;
       }
 
-      // ۲) ادغام سفارش‌های لینکی
       if (Array.isArray(res.linkOrders) && res.linkOrders.length) {
         s.linkOrders = mergeById(s.linkOrders, res.linkOrders);
       }
 
-      // ۳) ادغام مشتریان یکتا
       const current = Array.isArray(s.customers) ? [...s.customers] : [];
       const byPhone = new Map();
       const byId = new Map();

@@ -5,7 +5,7 @@ import { esc, hasPermission, can, sessionStore, resolveUserDisplayName } from '.
 import { faNumber, todayLongPersian, daysUntilJalaliBirthday, toJalaliISO } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
 import { showToast, closeDialog, pushOverlayHistory } from './ui/feedback.js';
-import { NAV_ROUTES, DIAL_PERMS, resolveRouteKey, buildPrimaryNavHtml, buildBottomNavHtml } from './core/navMap.js';
+import { NAV_ROUTES, DIAL_PERMS, resolveRouteKey, buildPrimaryNavHtml, buildBottomNavHtml, loadBnavPref } from './core/navMap.js';
 
 const moduleCache = new Map();
 const pendingLoads = new Map();
@@ -428,6 +428,7 @@ function renderUrgentBanner() {
   });
 }
 
+let chatAlertsMod = null;
 function updateHeaderAndBadges() {
   const state = store.getState();
   const role = store.getRoleState();
@@ -490,9 +491,17 @@ function updateHeaderAndBadges() {
 
   const tN = Number(openTasks || 0), sN = Number(openSupport || 0);
   const setB = (id, n) => { const el = document.getElementById(id); if (el) { el.textContent = n > 99 ? '۹۹+' : faNumber(n); el.hidden = !n; } };
-  setB('chat-hub-unread-badge', tN);
+  setB('chat-hub-unread-badge', tN + (chatAlertsMod ? chatAlertsMod.countUnreadFromState(store.getState()) : 0));
   setB('support-hub-unread-badge', sN);
   setB('bnav-badge-support', sN);
+  setB('bnav-badge-team', tN + (chatAlertsMod ? chatAlertsMod.countUnreadFromState(store.getState()) : 0));
+  const tcard = document.getElementById('today-open-team-chat');
+  if (tcard) {
+    const n = tN + (chatAlertsMod ? chatAlertsMod.countUnreadFromState(store.getState()) : 0);
+    let b = tcard.querySelector('.today-chat-badge');
+    if (n && !b) { b = document.createElement('span'); b.className = 'today-chat-badge is-gold'; tcard.querySelector('.today-chat-arrow')?.remove(); tcard.appendChild(b); }
+    if (b) { b.textContent = faNumber(n); b.hidden = !n; }
+  }
 
   const setHidden = (id, hide) => {
     const el = document.getElementById(id);
@@ -609,7 +618,7 @@ function syncNavFromMap(role, queueCount = 0) {
   if (bNav) {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
     const res = buildBottomNavHtml(role, hasPermission, vw, currentRoute);
-    const sig = `${role.role}:${vw <= 360 ? 'xs' : 'sm'}`;
+    const sig = `${role.role}:${vw <= 360 ? 'xs' : 'sm'}:${(loadBnavPref() || []).join(',')}`;
     if (bNav.dataset.sig !== sig) {
       bNav.innerHTML = res.html;
       bNav.dataset.sig = sig;
@@ -727,6 +736,7 @@ function bindGlobalEvents() {
   const handleNavTap = (e) => {
     const moreBtn = e.target.closest('#bnav-more-btn');
     if (moreBtn) { openMobileMoreSheet(); return; }
+    if (e.target.closest('[data-bnav-action="team-chat"]')) { if (hasPermission(store.getRoleState(), 'chat.use')) ctx.actions.openTeamChat(); return; }
     if (e.target.closest('[data-bnav-action="support-chat"]')) { if (hasPermission(store.getRoleState(), 'chat.use')) ctx.actions.openSupportChat(); return; }
     const routeBtn = e.target.closest('[data-route]');
     if (routeBtn) navigate(routeBtn.dataset.route);
@@ -1102,7 +1112,7 @@ async function bootstrap() {
     import('./services/liveSync.js').then((m) => m.startLiveSync()).catch(() => {});
     import('./ui/deviceApproval.js').then((m)=>m.startDeviceApprovalWatcher()).catch(()=>{});
     import('./services/liveCalls.js').then((m)=>m.startLiveCalls(ctx)).catch(()=>{});
-    import('./ui/chatAlerts.js').then((m)=>m.startChatAlerts(ctx)).catch(()=>{});
+    import('./ui/chatAlerts.js').then((m)=>{ chatAlertsMod = m; updateHeaderAndBadges(); return m.startChatAlerts(ctx); }).catch(()=>{});
     import('./core/tiers.js').then((m) => m.bindGlobalTierBadgeHandler()).catch(() => {});
     loadFloatingWidgetMod()
       .then((m) => m.initFloatingWidget(ctx))

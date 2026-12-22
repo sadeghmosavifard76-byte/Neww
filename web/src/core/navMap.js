@@ -41,6 +41,8 @@ const ico = (b, c = 'stroke-linecap="round"') => `<svg viewBox="0 0 24 24" width
 const icoF = (b) => `<svg viewBox="0 0 24 24" width="21" height="21" fill="none">${b}</svg>`;
 const rc = (x, y, h) => `<rect x="${x}" y="${y}" width="4" height="${h}" rx="1.4" fill="currentColor"/>`;
 
+const em = (e) => `<span class="bnav-emo">${e}</span>`;
+
 export const BOTTOM_NAV_SLOTS = Object.freeze([
   { id: 'today', route: 'today', label: 'امروز', perm: 'today.view', svg: ico('<circle cx="12" cy="12" r="4.2" fill="currentColor" stroke="none"/><path d="M12 2.4v2.1M12 19.5v2.1M4.9 4.9l1.5 1.5M17.6 17.6l1.5 1.5M2.4 12h2.1M19.5 12h2.1M4.9 19.1l1.5-1.5M17.6 6.4l1.5-1.5"/>') },
   { id: 'orders', route: 'orders', label: 'سفارش‌ها', perm: 'orders.view', svg: icoF('<path fill="currentColor" d="M6.2 7.5A1.8 1.8 0 0 1 8 5.8h8a1.8 1.8 0 0 1 1.8 1.7l.9 11.1A2.1 2.1 0 0 1 16.6 21H7.4a2.1 2.1 0 0 1-2.1-2.4l.9-11.1Z"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M9 6.5V5.2a3 3 0 0 1 6 0v1.3"/>') },
@@ -49,9 +51,24 @@ export const BOTTOM_NAV_SLOTS = Object.freeze([
   { id: 'products', route: 'products', label: 'محصولات', perm: 'accounting.view', svg: ico('<path d="M4 9l8-5 8 5-8 5-8-5Z"/><path d="M4 9v6l8 5 8-5V9M12 14v6"/>', 'stroke-linejoin="round"') },
   { id: 'accounting', route: 'accounting', label: 'حسابداری', perm: 'accounting.view', svg: ico('<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 7.5h8M8 12h2M14 12h2M8 16h2M14 16h2"/>') },
   { id: 'analytics', route: 'analytics', label: 'تحلیل', perm: 'analytics.view', svg: icoF(rc(4, 13, 7) + rc(10, 9, 11) + rc(16, 4.5, 15.5)) },
+  { id: 'packing', route: 'packing', label: 'صف ارسال', perm: 'packing.view', badgeId: 'bnav-badge-packing', badgeCls: 'bnav-badge-bad', svg: em('📦') },
+  { id: 'parcels', route: 'parcels', label: 'پست', perm: 'parcels.view', svg: em('📮') },
+  { id: 'customers', route: 'customers', label: 'مشتری‌ها', perm: 'customers.view', svg: em('👥') },
+  { id: 'team', action: 'team-chat', label: 'چت تیم', perm: 'chat.use', badgeId: 'bnav-badge-team', badgeCls: 'bnav-badge-bad', svg: em('💬') },
 ]);
 
-export function getVisibleBottomNavSlots(role, canFn) {
+export const BNAV_PREF_KEY = 'emperor_bnav_v1';
+export const BNAV_MAX = 6;
+export function loadBnavPref() {
+  try {
+    const arr = JSON.parse(window.localStorage.getItem(BNAV_PREF_KEY) || 'null');
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string').slice(0, BNAV_MAX) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getAllowedBottomNavSlots(role, canFn) {
   const out = [];
   for (const s of BOTTOM_NAV_SLOTS) {
     if (s.action) { if (canFn(role, s.perm)) out.push({ ...s, targetRoute: '' }); continue; }
@@ -60,7 +77,17 @@ export function getVisibleBottomNavSlots(role, canFn) {
     else if (canFn(role, s.perm)) t = s.route;
     if (t) out.push({ ...s, targetRoute: t });
   }
-  return out.slice(0, 4);
+  return out;
+}
+
+export function getVisibleBottomNavSlots(role, canFn) {
+  const all = getAllowedBottomNavSlots(role, canFn);
+  const pref = loadBnavPref();
+  if (pref && pref.length) {
+    const chosen = pref.map((id) => all.find((s) => s.id === id)).filter(Boolean);
+    if (chosen.length) return chosen;
+  }
+  return all.slice(0, 4);
 }
 
 export function buildPrimaryNavHtml() {

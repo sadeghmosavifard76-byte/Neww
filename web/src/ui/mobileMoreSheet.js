@@ -4,7 +4,7 @@
  */
 import { esc, hasPermission, can, resolveUserDisplayName } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
-import { NAV_ROUTES, DIAL_PERMS, getVisibleBottomNavSlots } from '../core/navMap.js';
+import { NAV_ROUTES, DIAL_PERMS, getVisibleBottomNavSlots, getAllowedBottomNavSlots, BNAV_PREF_KEY, BNAV_MAX } from '../core/navMap.js';
 import { openDialog, showToast } from './feedback.js';
 
 const MORE_PINS_KEY = 'emperor_more_pins_v1';
@@ -81,6 +81,7 @@ export function openMobileMoreSheetFromApp({ store, ctx, navigate, currentRoute 
     { key: 'tools', grp: 'settings', route: 'tools', ok: hasRoute('tools'), ...rt('tools', '⚙️', 'تیم و تنظیمات'), attr: 'data-more-go="tools"' },
     { key: 'widget-cfg', grp: 'settings', ok: true, icon: '✨', title: 'ویجت من', id: 'more-widget-cfg', sel: '#more-widget-cfg' },
     { key: 'telefonchy', grp: 'settings', ok: hasPermission(role, 'admin.roles'), icon: '📞', title: 'تنظیمات تلفنچی', id: 'more-telefonchy', sel: '#more-telefonchy' },
+    { key: 'bnav-edit', grp: 'settings', ok: true, icon: '🧩', title: 'ویرایش نوار پایین', id: 'more-bnav-edit', sel: '#more-bnav-edit' },
     { key: 'appearance', grp: 'settings', ok: true, icon: '🎨', title: 'رنگ و تم برنامه', id: 'more-appearance', sel: '#more-appearance' },
     ...(typeof window !== 'undefined' && typeof window.EmperorAndroid?.openServerSettings === 'function'
       ? [{ key: 'android-server', grp: 'settings', ok: true, icon: '📡', title: 'تنظیمات سرور اپ', id: 'more-android-server', sel: '#more-android-server' }]
@@ -342,6 +343,10 @@ export function renderMobileMoreSheet(
         close();
         ctx.actions.openTelefonchySettings?.();
       });
+      body.querySelector('#more-bnav-edit')?.addEventListener('click', () => {
+        close();
+        openBottomNavEditor({ store, navigate, currentRoute });
+      });
       body.querySelector('#more-appearance')?.addEventListener('click', () => {
         close();
         ctx.actions.openAppearanceModal?.();
@@ -563,4 +568,63 @@ function fillVersionInfo(el) {
     .then((r) => (r.ok ? r.json() : null))
     .then((j) => render(Number(j?.builtAt) || 0))
     .catch(() => {});
+}
+
+
+export function openBottomNavEditor({ store, navigate, currentRoute = 'today' }) {
+  const role = store.getRoleState();
+  const all = getAllowedBottomNavSlots(role, hasPermission);
+  const picked = getVisibleBottomNavSlots(role, hasPermission).map((s) => s.id);
+  const draw = () =>
+    all
+      .map((s) => {
+        const on = picked.includes(s.id);
+        return `<button type="button" class="acc-ov-item" data-bn-pick="${esc(s.id)}" aria-pressed="${on}"><span>${on ? '✅' : '⬜'}</span><span>${esc(s.label)}</span></button>`;
+      })
+      .join('');
+  openDialog({
+    title: '🧩 ویرایش نوار پایین',
+    bottomSheet: true,
+    html: `<p class="small muted" id="bn-hint"></p><div class="acc-overflow-list" id="bn-list">${draw()}</div>
+      <div class="toolbar mt-1 gap-xs"><button type="button" class="btn btn-primary" id="bn-save">ذخیره</button><button type="button" class="btn" id="bn-reset">پیش‌فرض</button></div>`,
+    onMount(body, close) {
+      const hint = body.querySelector('#bn-hint');
+      const list = body.querySelector('#bn-list');
+      const upd = () => {
+        list.innerHTML = draw();
+        hint.textContent = `تا ${faNumber(BNAV_MAX)} مورد انتخاب کن (الان ${faNumber(picked.length)} تا). «بیشتر» همیشه هست.`;
+      };
+      upd();
+      list.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-bn-pick]');
+        if (!b) return;
+        const id = b.dataset.bnPick;
+        const i = picked.indexOf(id);
+        if (i >= 0) picked.splice(i, 1);
+        else if (picked.length >= BNAV_MAX) { showToast(`حداکثر ${faNumber(BNAV_MAX)} مورد`, 'warn'); return; }
+        else picked.push(id);
+        upd();
+      });
+      const apply = () => {
+        close();
+        const nav = document.getElementById('bottom-nav');
+        if (nav) nav.dataset.sig = '';
+        navigate(currentRoute || 'today');
+      };
+      body.querySelector('#bn-save')?.addEventListener('click', () => {
+        if (!picked.length) { showToast('حداقل یک مورد انتخاب کن', 'warn'); return; }
+        saveBnavPref(picked);
+        apply();
+      });
+      body.querySelector('#bn-reset')?.addEventListener('click', () => { saveBnavPref(null); apply(); });
+    },
+  });
+}
+
+export function saveBnavPref(ids) {
+  try {
+    if (ids) window.localStorage.setItem(BNAV_PREF_KEY, JSON.stringify(ids.slice(0, BNAV_MAX)));
+    else window.localStorage.removeItem(BNAV_PREF_KEY);
+  } catch {
+  }
 }

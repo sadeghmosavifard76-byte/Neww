@@ -248,6 +248,29 @@ export function getUnreadCountForScope(scopeKey) {
   return Number(unreadCounts[scopeKey] || 0);
 }
 
+export function countUnreadFromState(state) {
+  try {
+    const tc = state?.teamChat || {};
+    const me = normalizeChatAccountName(resolveUserDisplayName(state, sessionStore.getUser()));
+    if (!me) return 0;
+    const map = readJsonMap(getStorageKey(READ_PREFIX));
+    let n = 0;
+    for (const m of Array.isArray(tc.messages) ? tc.messages : []) {
+      if (!m || normalizeChatAccountName(m.sender) === me) continue;
+      if (Number(m.createdAt || 0) > Number(map[`ch:${m.channelId}`] || 0)) n += 1;
+    }
+    for (const d of Array.isArray(tc.dms) ? tc.dms : []) {
+      if (!d || normalizeChatAccountName(d.peer) !== me) continue;
+      const snd = normalizeChatAccountName(d.sender);
+      if (!snd || snd === me) continue;
+      if (Number(d.createdAt || 0) > Number(map[`dm:${snd}`] || 0)) n += 1;
+    }
+    return n;
+  } catch {
+    return 0;
+  }
+}
+
 export function getTotalUnreadChatCount() {
   let sum = 0;
   for (const k of Object.keys(unreadCounts)) {

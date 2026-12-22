@@ -2568,7 +2568,7 @@ export function buildDailyCallQueue(profiles) {
     if (latestMissedPbx && String(p.phone || '').replace(/\D/g, '').length >= 10) {
       const stamp = `${latestMissedPbx.date || ''} ${latestMissedPbx.time || ''}`;
       const answeredLater =
-        p.pbxCalls.some((c) => !c.missed && `${c.date || ''} ${c.time || ''}` > stamp) ||
+        p.pbxCalls.some((c) => (!c.missed || c.direction === 'outbound') && `${c.date || ''} ${c.time || ''}` > stamp) ||
         p.calls.some((c) => c.topic !== 'تماس خط تلفن (PBX)' && `${c.date || ''} ${c.time || ''}` >= stamp);
       if (!answeredLater) {
         buckets.pbx_missed.push({
@@ -2633,7 +2633,7 @@ export function buildDailyCallQueue(profiles) {
       });
       if (!lastMissed) continue;
       const stamp = `${lastMissed.date || ''} ${lastMissed.time || ''}`;
-      if (sorted.some((c) => !c.missed && `${c.date || ''} ${c.time || ''}` > stamp)) continue;
+      if (sorted.some((c) => (!c.missed || c.direction === 'outbound') && `${c.date || ''} ${c.time || ''}` > stamp)) continue;
       buckets.pbx_missed.push({
         type: 'pbx_missed',
         phone: canon,
@@ -2750,10 +2750,10 @@ const UNIFIED_REASON_META = Object.freeze({
   promise_today: { key: 'promise_today', bucket: 'reminder', label: '🤝 وعده امروز', tone: 'warn', priority: 3, isTodayTask: true },
   unanswered_msg: { key: 'unanswered_msg', bucket: 'reminder', label: '💬 پیام بی‌جواب', tone: 'bad', priority: 2, isTodayTask: true },
   reminder: { key: 'reminder', bucket: 'reminder', label: '🔔 یادآوری', tone: 'warn', priority: 3, isTodayTask: true },
-  pbx_missed: { key: 'pbx_missed', bucket: 'pbx_missed', label: '📵 جواب نداده', tone: 'bad', priority: 4, isTodayTask: true },
+  pbx_missed: { key: 'pbx_missed', bucket: 'pbx_missed', label: '📵 تماس از دست رفته (مشتری زنگ زد)', tone: 'bad', priority: 4, isTodayTask: true },
   birthday: { key: 'birthday', bucket: 'birthday', label: '🎂 تولد', tone: 'gold', priority: 5, isTodayTask: false },
   unshipped: { key: 'unshipped', bucket: 'unshipped', label: '📦 ارسال‌نشده دیرکرده', tone: 'info', priority: 6, isTodayTask: false },
-  retry: { key: 'retry', bucket: 'retry', label: '🔁 جواب نداده (تلاش مجدد)', tone: 'warn', priority: 7, isTodayTask: false },
+  retry: { key: 'retry', bucket: 'retry', label: '🔁 مشتری جواب نداد (دوباره زنگ بزن)', tone: 'warn', priority: 7, isTodayTask: false },
   balance_due: { key: 'balance_due', bucket: 'unshipped', label: '💳 بیعانه / مانده', tone: 'warn', priority: 8, isTodayTask: false },
   post_purchase: { key: 'post_purchase', bucket: 'post_purchase', label: '✨ پس از خرید', tone: 'ok', priority: 9, isTodayTask: false },
   feedback: { key: 'feedback', bucket: 'post_purchase', label: '💡 پیشنهاد و انتقاد', tone: 'info', priority: 10, isTodayTask: false },
@@ -2821,8 +2821,8 @@ export const CALL_ORDER_CATEGORIES = Object.freeze([
   Object.freeze({ key: 'unanswered_msg', label: 'پیام بی‌جواب', defaultSort: 'oldest', defaultEnabled: true }),
   Object.freeze({ key: 'promise_today', label: 'وعده امروز', defaultSort: 'oldest', defaultEnabled: true }),
   Object.freeze({ key: 'reminder', label: 'یادآوری امروز', defaultSort: 'oldest', defaultEnabled: true }),
-  Object.freeze({ key: 'pbx_missed', label: 'تماس بی‌پاسخ (ورودی)', defaultSort: 'oldest', defaultEnabled: true }),
-  Object.freeze({ key: 'retry', label: 'تلاش مجدد (جواب نداده)', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'pbx_missed', label: 'تماس از دست رفته (مشتری زنگ زد)', defaultSort: 'oldest', defaultEnabled: true }),
+  Object.freeze({ key: 'retry', label: 'مشتری جواب نداد (دوباره زنگ بزن)', defaultSort: 'oldest', defaultEnabled: true }),
   Object.freeze({ key: 'birthday', label: 'تولد', defaultSort: 'oldest', defaultEnabled: true }),
   Object.freeze({ key: 'unshipped', label: 'ارسال‌نشده دیرکرده', defaultSort: 'oldest', defaultEnabled: true }),
   Object.freeze({ key: 'balance_due', label: 'بیعانه / مانده', defaultSort: 'spent', defaultEnabled: true }),
