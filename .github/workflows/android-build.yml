@@ -68,12 +68,12 @@ jobs:
             STORE_PW="$SECRET_STORE_PASSWORD"
             KEY_PW="$SECRET_KEY_PASSWORD"
           else
-            STORE_PW="${SECRET_STORE_PASSWORD:-emperor_leather_ci_store}"
-            KEY_PW="${SECRET_KEY_PASSWORD:-$STORE_PW}"
-            keytool -genkeypair -v -keystore "$RELEASE_KS" \
-              -storepass "$STORE_PW" -alias upload -keypass "$KEY_PW" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=EmperorLeather,O=EmperorLeather,C=IR"
+            echo "::error::RELEASE_KEYSTORE_BASE64 is missing. Add the permanent signing key to GitHub Secrets. The build is stopped on purpose so that no random key is created."
+            exit 1
+          fi
+          if [ -z "$STORE_PW" ] || [ -z "$KEY_PW" ]; then
+            echo "::error::STORE_PASSWORD or KEY_PASSWORD secret is missing."
+            exit 1
           fi
           echo "KEYSTORE_PATH=$RELEASE_KS" >> "$GITHUB_ENV"
           echo "STORE_PASSWORD=$STORE_PW" >> "$GITHUB_ENV"
