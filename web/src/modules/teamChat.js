@@ -1457,6 +1457,7 @@ export function mountTeamChatInto(
             peer: activePeer,
           });
           pushRichChatMessage({ text: '', attachment: att });
+          renderInto(bodyEl, close);
         } catch (err) {
           showToast(err?.message || 'ارسال پیام صوتی ناموفق بود.', 'bad');
           renderInto(bodyEl, close);

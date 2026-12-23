@@ -13,11 +13,12 @@ const DEFAULT_PENDING_MSG = 'این حساب روی دو دستگاه وارد �
 
 export async function serverIsReachable() {
   const host = window.location.hostname || '';
-  if (!host || host === 'appassets.androidplatform.net' || host.endsWith('.github.io')) return false;
+  const external = !host || host === 'appassets.androidplatform.net' || host.endsWith('.github.io');
+  const url = external ? 'https://emperor-leather.weblines.ir/api/v1/health' : '/api/v1/health';
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller ? window.setTimeout(() => controller.abort(), 4500) : 0;
   try {
-    const res = await fetch('/api/v1/health', {
+    const res = await fetch(url, {
       cache: 'no-store',
       ...(controller ? { signal: controller.signal } : {}),
     });
