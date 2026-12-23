@@ -321,16 +321,33 @@ export function isOrderVisibleToUser(order, user) {
   return false;
 }
 
+function isOrderFullyCoveredByParcels(order) {
+  if (!order || typeof order !== 'object') return false;
+  const lines = Array.isArray(order.lines) ? order.lines.filter((l) => l && l.lineId) : [];
+  const parcels = Array.isArray(order.parcels) ? order.parcels.filter((p) => p && p.barcode) : [];
+  if (lines.length > 1) {
+    if (!parcels.length) return false;
+    const covered = new Set();
+    for (const p of parcels) {
+      for (const lid of Array.isArray(p.lineIds) ? p.lineIds : []) covered.add(String(lid));
+    }
+    if (!covered.size) return false;
+    return lines.every((ln) => covered.has(String(ln.lineId)));
+  }
+  return (
+    order.shipStatus === 'shipped' ||
+    order.status === 'shipped' ||
+    Boolean(order.barcode || order.parcel?.barcode || parcels.length > 0)
+  );
+}
+
 export function deriveWorkflowStage(order) {
   if (!order || typeof order !== 'object') return 'awaiting_warehouse';
   const cur = order.workflow?.stage;
   if (cur && WORKFLOW_STAGES[cur]) return cur;
   if (order.archived || order.status === 'cancelled' || order.status === 'delivered') return 'closed';
-  if (
-    order.shipStatus === 'shipped' ||
-    order.status === 'shipped' ||
-    Boolean(order.barcode || order.parcel?.barcode)
-  ) {
+  if (order.shipStatus === 'partial') return 'ready_to_pack';
+  if (isOrderFullyCoveredByParcels(order)) {
     return 'shipped_awaiting_close';
   }
   if (order.packed || order.status === 'packing') return 'ready_to_pack';
@@ -578,6 +595,49 @@ export function stripOrderForPacker(order) {
   }
   if (copy.workflow) {
     copy.workflow = sanitizeWorkflowForPacker(copy.workflow);
+  }
+  if (copy.parcel && typeof copy.parcel === 'object') {
+    const pCopy = { ...copy.parcel };
+    delete pCopy.postageCost;
+    delete pCopy.postagePaidBySupplier;
+    delete pCopy.phone;
+    delete pCopy.address;
+    delete pCopy.postalCode;
+    delete pCopy.postal_code;
+    delete pCopy.supplierId;
+    copy.parcel = pCopy;
+  }
+  if (Array.isArray(copy.lines)) {
+    copy.lines = copy.lines.map((ln) => {
+      if (!ln || typeof ln !== 'object') return ln;
+      const lCopy = { ...ln };
+      delete lCopy.buyPrice;
+      delete lCopy.unitBuyPrice;
+      delete lCopy.supplierId;
+      delete lCopy.supplier;
+      delete lCopy.payableStatus;
+      delete lCopy.dueBarcode;
+      delete lCopy.dueAt;
+      delete lCopy.dueCarrierId;
+      return lCopy;
+    });
+  }
+  if (Array.isArray(copy.parcels)) {
+    copy.parcels = copy.parcels.map((prc) => {
+      if (!prc || typeof prc !== 'object') return prc;
+      const pCopy = { ...prc };
+      delete pCopy.postageCost;
+      delete pCopy.postagePaidBySupplier;
+      delete pCopy.phone;
+      delete pCopy.displayPhone;
+      delete pCopy.address;
+      delete pCopy.postalCode;
+      delete pCopy.postal_code;
+      delete pCopy.supplierId;
+      if (typeof pCopy.note === 'string') pCopy.note = redactCustomerPiiForPacker(pCopy.note);
+      if (typeof pCopy.receiver === 'string') pCopy.receiver = redactCustomerPiiForPacker(pCopy.receiver);
+      return pCopy;
+    });
   }
   if (Array.isArray(copy.history)) {
     copy.history = copy.history
@@ -864,7 +924,40 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
       if (!barcode && !freightWaybill && !hasReceipt) {
         return { ok: false, status: 400, error: 'کد رهگیری، شماره بارنامه یا تصویر رسید ارسال الزامی است.' };
       }
-      toStage = 'shipped_awaiting_close';
+      const lineIdsInput = Array.isArray(payload.lineIds) ? payload.lineIds.map((x) => String(x)).filter(Boolean) : [];
+      const orderLines = Array.isArray(order.lines) ? order.lines.filter((l) => l && l.lineId) : [];
+      let nextParcels = Array.isArray(order.parcels) ? order.parcels.map((p) => ({ ...p })) : [];
+      if (barcode && orderLines.length > 0 && lineIdsInput.length > 0) {
+        const existingIdx = nextParcels.findIndex((p) => p && String(p.barcode || '') === barcode);
+        if (existingIdx >= 0) {
+          const prevIds = Array.isArray(nextParcels[existingIdx].lineIds) ? nextParcels[existingIdx].lineIds.map(String) : [];
+          nextParcels[existingIdx].lineIds = [...new Set([...prevIds, ...lineIdsInput])];
+          nextParcels[existingIdx].date = shipDate || nextParcels[existingIdx].date || '';
+          nextParcels[existingIdx].carrierId = carrierId;
+        } else {
+          nextParcels.push({
+            id: cleanStr(payload.parcelId || `${order.id}_prc_${now}_${Math.random().toString(36).slice(2, 6)}`, 80),
+            barcode,
+            carrierId,
+            date: shipDate || '',
+            lineIds: [...new Set(lineIdsInput)],
+          });
+        }
+        orderPatch.parcels = nextParcels;
+      }
+      const simulatedOrder = {
+        ...order,
+        ...orderPatch,
+        parcels: nextParcels,
+        barcode: barcode || order.barcode || '',
+      };
+      const isFullShip =
+        payload.isPartial === true
+          ? false
+          : orderLines.length > 1
+            ? isOrderFullyCoveredByParcels(simulatedOrder)
+            : true;
+      toStage = isFullShip ? 'shipped_awaiting_close' : 'ready_to_pack';
       freightInfo = {
         carrierId,
         barcode,
@@ -888,10 +981,10 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
           carrierId,
         };
       }
-      orderPatch.status = 'shipped';
-      orderPatch.shipStatus = 'shipped';
-      orderPatch.packed = true;
-      if (broadcast) broadcast = { ...broadcast, active: false };
+      orderPatch.status = isFullShip ? 'shipped' : 'packing';
+      orderPatch.shipStatus = isFullShip ? 'shipped' : 'partial';
+      orderPatch.packed = isFullShip;
+      if (isFullShip && broadcast) broadcast = { ...broadcast, active: false };
       meta.carrierId = carrierId;
       meta.barcode = barcode;
       meta.freightWaybill = freightWaybill;

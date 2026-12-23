@@ -36,6 +36,7 @@ import {
 import { ORDER_STATUSES } from '../core/store.js';
 import { resolveCallTargetInfo } from '../core/callTarget.js';
 import { renderTierBadgeButton } from '../core/tiers.js';
+import { computeOrderShipmentCoverage, deriveOrderParcels } from '../core/orderLines.js';
 import { openDialog, showToast } from './feedback.js';
 import { contactActionsHtml } from './contactActions.js';
 import {
@@ -61,8 +62,14 @@ const VIA_BADGE_MAP = Object.freeze({
 function formatShipStatusLabel(order) {
   if (!order) return 'ثبت‌نشده';
   if (order.om?.cancelled || order.status === 'cancelled') return 'کنسل‌شده';
-  if (order.parcel?.barcode || order.barcode) {
-    return `ارسال‌شده (${order.parcel?.barcode || order.barcode})`;
+  const cov = computeOrderShipmentCoverage(order);
+  const parcels = deriveOrderParcels(order);
+  const latestBc = parcels[parcels.length - 1]?.barcode || order.parcel?.barcode || order.barcode || '';
+  if (cov.status === 'partial') {
+    return `ارسال جزئی (${faNumber(cov.shippedLines)} از ${faNumber(cov.totalLines)})${latestBc ? ` · ${latestBc}` : ''}`;
+  }
+  if (cov.status === 'shipped' && latestBc) {
+    return `ارسال‌شده (${latestBc})`;
   }
   return ORDER_STATUSES[order.status]?.label || 'در حال آماده‌سازی';
 }
@@ -87,9 +94,14 @@ export function buildOrderStatusPresetText(profile) {
     return `سلام ${name} عزیز 🌹\nاز تیم امپراطور چرم مزاحم می‌شویم. برای پیگیری سفارش یا مشاوره پاسخگوی شما هستیم.`;
   }
   const code = latest.stableCode || latest.code || '';
-  const barcode = latest.parcel?.barcode || latest.barcode || '';
-  if (barcode) {
-    return `سلام ${name} عزیز 🌹\nسفارش #${formatCodeFa(code)} (${latest.product || 'محصول چرم'}) ارسال شد.\nکد رهگیری مرسوله: ${barcode}\nسپاس از خرید شما از امپراطور چرم`;
+  const cov = computeOrderShipmentCoverage(latest);
+  const parcels = deriveOrderParcels(latest);
+  const latestBc = parcels[parcels.length - 1]?.barcode || latest.parcel?.barcode || latest.barcode || '';
+  if (cov.status === 'partial' && latestBc) {
+    return `سلام ${name} عزیز 🌹\nبخشی از سفارش #${formatCodeFa(code)} (${faNumber(cov.shippedLines)} از ${faNumber(cov.totalLines)} محصول) ارسال شد.\nکد رهگیری این بسته: ${latestBc}\nباقی محصولات در حال آماده‌سازی است.\nسپاس از خرید شما از امپراطور چرم`;
+  }
+  if (latestBc) {
+    return `سلام ${name} عزیز 🌹\nسفارش #${formatCodeFa(code)} (${latest.product || 'محصول چرم'}) ارسال شد.\nکد رهگیری مرسوله: ${latestBc}\nسپاس از خرید شما از امپراطور چرم`;
   }
   const statusLabel = formatShipStatusLabel(latest);
   return `سلام ${name} عزیز 🌹\nسفارش #${formatCodeFa(code)} (${latest.product || 'محصول چرم'}) در وضعیت «${statusLabel}» قرار دارد و پس از آماده شدن ارسال اطلاع‌رسانی می‌کنیم.`;
@@ -104,13 +116,17 @@ export function openOrderStatusMessage(ctx, profile) {
     return;
   }
   if (latest) {
-    const barcode = latest.parcel?.barcode || latest.barcode || '';
+    const cov = computeOrderShipmentCoverage(latest);
+    const parcels = deriveOrderParcels(latest);
+    const latestBc = parcels[parcels.length - 1]?.barcode || latest.parcel?.barcode || latest.barcode || '';
+    const tplId = cov.status === 'partial' ? 'tpl_partial' : latestBc ? 'tpl_barcode' : 'tpl_waiting';
     ctx.actions.openMessageCenter({
       order: latest,
       phone,
       name,
-      templateId: barcode ? 'tpl_barcode' : 'tpl_waiting',
+      templateId: tplId,
       extraContext: {
+        barcode: latestBc,
         status: formatShipStatusLabel(latest),
       },
     });
@@ -494,6 +510,20 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
 
   const latestOrder = p?.orders?.[0] || null;
   const shipText = formatShipStatusLabel(latestOrder);
+  const allProfOrders = Array.isArray(p?.orders) ? p.orders : [];
+  let openOrdersCnt = 0;
+  let partialOrdersCnt = 0;
+  for (let i = 0; i < allProfOrders.length; i += 1) {
+    const oo = allProfOrders[i];
+    if (!oo || oo.om?.cancelled || oo.status === 'cancelled' || oo.archived) continue;
+    const cov = computeOrderShipmentCoverage(oo);
+    if (cov.status === 'partial') {
+      openOrdersCnt += 1;
+      partialOrdersCnt += 1;
+    } else if (cov.status === 'unshipped') {
+      openOrdersCnt += 1;
+    }
+  }
   const tasteSummary = [p?.taste?.favProduct, p?.taste?.color, p?.taste?.budget].filter(Boolean).join(' · ');
   const bdayText = p?.birthday?.mmdd
     ? p.daysToBirthday === 0
@@ -529,7 +559,7 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
       : 'ثبت‌نشده';
   const hasBalanceFact = Boolean(p && !compactMode);
   const hasExpandableDetails = Boolean(
-    latestOrder || lastCall || openPromises.length > 0 || hasBalanceFact || tasteSummary || p?.birthday?.mmdd
+    latestOrder || lastCall || openPromises.length > 0 || hasBalanceFact || tasteSummary || p?.birthday?.mmdd || openOrdersCnt > 0
   );
 
   return `
@@ -587,6 +617,14 @@ export function renderOperatorCardHtml(itemOrProfile, opts = {}) {
               ${renderDetailsSummaryHtml('نمایش جزئیات ▾', 'بستن جزئیات ▴')}
               <div class="op-details-body">
                 <div class="op-line-3 small muted">آخرین سفارش: ${latestOrderHtml} · آخرین تماس: ${lastCallHtml}</div>
+                ${
+                  openOrdersCnt > 0 || partialOrdersCnt > 0
+                    ? `<div class="toolbar gap-xs mt-1">
+                        ${openOrdersCnt > 0 ? `<span class="pill pill-warn">📦 سفارش‌های باز: ${faNumber(openOrdersCnt)}</span>` : ''}
+                        ${partialOrdersCnt > 0 ? `<span class="pill pill-gold">🚚 ارسال جزئی: ${faNumber(partialOrdersCnt)}</span>` : ''}
+                      </div>`
+                    : ''
+                }
                 ${
                   !compactMode && p
                     ? `<div class="op-facts-grid small">

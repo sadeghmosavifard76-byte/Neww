@@ -72,6 +72,7 @@ import {
 } from './customers.js';
 
 const CONTACTS_QUEUE_PAGE_SIZE = CRM_PAGE_SIZE; // 40
+let queueSearchTimer = null;
 
 const VIA_FILTER_PILLS = Object.freeze([
   { key: 'all', label: 'همه منابع' },
@@ -915,20 +916,6 @@ export function renderContactsView(root, ctx, { mode = 'crm', initialTab } = {})
       });
       return;
     }
-    if (e.target.closest('button, a, summary, details.op-details-acc')) return;
-    if (!canCus) return;
-    const profEl = e.target.closest('[data-open-profile]');
-    if (profEl) ctx.actions.openCustomerProfile?.(profEl.dataset.openProfile);
-  });
-
-  // دکمه‌های صریح پروفایل یا پیام تولد حتی داخل button
-  tabBodyEl?.addEventListener('click', (e) => {
-    const profBtn = e.target.closest('button[data-open-profile], tr[data-open-profile]');
-    if (profBtn && !e.target.closest('a, .oc-mini-btn')) {
-      if (!canCus) return;
-      ctx.actions.openCustomerProfile?.(profBtn.dataset.openProfile);
-      return;
-    }
     const bdayMsgBtn = e.target.closest('[data-bday-msg]');
     if (bdayMsgBtn) {
       e.stopPropagation();
@@ -941,7 +928,18 @@ export function renderContactsView(root, ctx, { mode = 'crm', initialTab } = {})
     if (addCusBtn) {
       e.stopPropagation();
       openQuickCustomerFromTelefonchy(root, ctx, addCusBtn.dataset.opAddCustomer || '', rerender);
+      return;
     }
+    const explicitProfBtn = e.target.closest('button[data-open-profile], tr[data-open-profile]');
+    if (explicitProfBtn && !e.target.closest('a, .oc-mini-btn')) {
+      if (!canCus) return;
+      ctx.actions.openCustomerProfile?.(explicitProfBtn.dataset.openProfile);
+      return;
+    }
+    if (e.target.closest('button, a, summary, details.op-details-acc')) return;
+    if (!canCus) return;
+    const profEl = e.target.closest('[data-open-profile]');
+    if (profEl) ctx.actions.openCustomerProfile?.(profEl.dataset.openProfile);
   });
 
   if (activeTab === 'calls' && crmListCtx) {
@@ -1001,8 +999,8 @@ export function renderContactsView(root, ctx, { mode = 'crm', initialTab } = {})
     searchIn?.addEventListener('input', (e) => {
       queueSearchQuery = e.target.value || '';
       crmUi.queueLimit = CONTACTS_QUEUE_PAGE_SIZE;
-      clearTimeout(searchIn._qTimer);
-      searchIn._qTimer = setTimeout(() => {
+      clearTimeout(queueSearchTimer);
+      queueSearchTimer = setTimeout(() => {
         const pos = searchIn.selectionStart || queueSearchQuery.length;
         rerender();
         const next = root.querySelector('#crm-queue-search');

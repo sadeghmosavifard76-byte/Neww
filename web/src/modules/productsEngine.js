@@ -5,6 +5,7 @@
 import { toLatinDigits, toFaDigits, faNumber, toJalaliISO } from '../core/jalali.js';
 import { Calc, Money, detectProductCategory } from '../core/accountingEngine.js';
 import { normalizeSupplierName } from '../core/crmEngine.js';
+import { deriveOrderLines } from '../core/orderLines.js';
 
 export const DEFAULT_COLORS = Object.freeze([
   'مشکی', 'طوسی', 'عسلی', 'قهوه‌ای', 'قهوه ای', 'شکلاتی', 'کرم', 'سفید',
@@ -1281,16 +1282,31 @@ export function buildProductStats(orders, {
     else if (o.status === 'shipped' || o.shipStatus === 'shipped') entry.shippedCount += 1;
     else if (isPending) entry.pendingCount += 1;
 
-    const vColor = p.color || o.color || 'نامشخص';
-    const vSize = p.size || o.size || 'نامشخص';
-    bumpMap(entry.byColor, vColor);
-    bumpMap(entry.bySize, vSize);
-    bumpMap(entry.byVariant, `${vColor}|${vSize}`);
+    const ordLines = deriveOrderLines(o, accData?.orderFin?.[o.id] || null);
+    if (ordLines.length > 1) {
+      for (const ln of ordLines) {
+        const lnQty = Math.max(1, Math.trunc(Number(ln.qty) || 1));
+        const vColor = ln.color || 'نامشخص';
+        const vSize = ln.size || 'نامشخص';
+        bumpMap(entry.byColor, vColor, lnQty);
+        bumpMap(entry.bySize, vSize, lnQty);
+        bumpMap(entry.byVariant, `${vColor}|${vSize}`, lnQty);
+        bumpMap(entry.bySupplier, normalizeSupplierName(ln.supplier || res.catalogItem?.supplier || '') || 'نامشخص', lnQty);
+      }
+    } else {
+      const ln0 = ordLines[0];
+      const lnQty = Math.max(1, Math.trunc(Number(ln0?.qty) || 1));
+      const vColor = ln0?.color || p.color || o.color || 'نامشخص';
+      const vSize = ln0?.size || p.size || o.size || 'نامشخص';
+      bumpMap(entry.byColor, vColor, lnQty);
+      bumpMap(entry.bySize, vSize, lnQty);
+      bumpMap(entry.byVariant, `${vColor}|${vSize}`, lnQty);
+      bumpMap(entry.bySupplier, normalizeSupplierName(ln0?.supplier || o.supplier || res.catalogItem?.supplier || '') || 'نامشخص', lnQty);
+    }
     if (res.effectiveSale >= UNIT_PRICE_MIN_TOMAN && splitMultiProductText(o.product).length === 1) {
       entry.unitPricesRaw.push(res.effectiveSale);
     }
     bumpMap(entry.bySeller, o.seller || 'نامشخص');
-    bumpMap(entry.bySupplier, normalizeSupplierName(o.supplier || res.catalogItem?.supplier || '') || 'نامشخص');
     bumpMap(entry.byCity, o.city || 'نامشخص');
     bumpMap(entry.byMonth, ym);
 

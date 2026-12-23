@@ -5,6 +5,7 @@
  */
 import { esc, can } from '../core/security.js';
 import { faNumber, formatCodeFa, formatToman, normalizePersian, toLatinDigits } from '../core/jalali.js';
+import { deriveOrderLines } from '../core/orderLines.js';
 import { openDialog, closeDialog, showToast } from './feedback.js';
 import {
   SEARCH_RECENT_KEY,
@@ -146,7 +147,18 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
       const o = orders[i];
       if (!o || o.archived) continue;
       const codeD = digitsOnly(o.oc || o.code || '');
-      const bcD = digitsOnly(o.barcode || o.trackingCode || '');
+      const bcList = [
+        o.barcode || '',
+        o.parcel?.barcode || '',
+        o.trackingCode || '',
+        ...(Array.isArray(o.parcels) ? o.parcels.map((p) => p?.barcode || '') : []),
+      ]
+        .map((x) => digitsOnly(x))
+        .filter(Boolean);
+      const derivedLines = deriveOrderLines(o);
+      const lineSearchTexts = derivedLines
+        .map((l) => normalizePersian(`${l?.name || ''} ${l?.color || ''} ${l?.size || ''} ${isPacker ? '' : (l?.supplier || '')}`))
+        .filter(Boolean);
       const nm = normalizePersian(o.customerName || '');
       const pr = normalizePersian(o.product || '');
       const phD = isPacker ? '' : digitsOnly(o.phone || o.displayPhone || '');
@@ -155,8 +167,8 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
       if (qDigits && codeD && codeD === qDigits) {
         reason = 'کد سفارش';
         score = 115;
-      } else if (qDigits && qDigits.length >= 4 && bcD && bcD.includes(qDigits)) {
-        reason = 'کد رهگیری';
+      } else if (qDigits && qDigits.length >= 4 && bcList.some((b) => b.includes(qDigits))) {
+        reason = bcList.length > 1 ? 'کد رهگیری بسته' : 'کد رهگیری';
         score = 112;
       } else if (!isPacker && qDigits && qDigits.length >= 4 && phD.includes(qDigits)) {
         reason = 'شماره';
@@ -167,17 +179,30 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
       } else if (qNorm && pr.includes(qNorm)) {
         reason = 'محصول';
         score = 72;
+      } else if (qNorm && lineSearchTexts.some((ln) => ln.includes(qNorm))) {
+        reason = 'محصول خط سفارش';
+        score = 70;
       } else if (qDigits && codeD && codeD.includes(qDigits)) {
         reason = 'کد سفارش';
         score = 80;
       }
       if (!reason) continue;
+      const lineSummary =
+        derivedLines.length > 1
+          ? derivedLines
+              .map((l) => {
+                const cs = [l.color || '', l.size ? `سایز ${l.size}` : ''].filter(Boolean).join('/');
+                return `${l.name}${cs ? ` (${cs})` : ''}`;
+              })
+              .filter(Boolean)
+              .join('، ')
+          : (o.product || '');
       out.push({
         type: 'order',
         id: `ord_${o.id}`,
         icon: '🛍️',
         title: `سفارش #${formatCodeFa(o.oc || o.code)} · ${o.customerName || o.product || 'سفارش'}`,
-        subtitle: [o.product || '', (o.amountToman || o.amount) ? formatToman(o.amountToman || o.amount) : ''].filter(Boolean).join(' · '),
+        subtitle: [lineSummary, (o.amountToman || o.amount) ? formatToman(o.amountToman || o.amount) : ''].filter(Boolean).join(' · '),
         parentTitle: o.city ? `شهر: ${o.city}` : 'سفارش',
         reason,
         score,

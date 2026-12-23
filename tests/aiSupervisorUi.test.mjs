@@ -69,7 +69,7 @@ test('aiSupervisor UI: defensive parsers handle empty, missing, and unknown fiel
   assert.equal(det.items[0].fixable, true);
 
   assert.deepEqual(parseGrants({}), []);
-  assert.deepEqual(parseInbox({}), { unread: 0, items: [] });
+  assert.deepEqual(parseInbox({}), { unread: 0, unreadByCategory: {}, items: [] });
   assert.equal(parseSettings({ dailyHour: 9 }).dailyHour, 9);
 
   const sc = parseSecrets({ secrets: { geminiKey: { set: true, hint: '••••1234', rawValue: 'LEAK' } } });

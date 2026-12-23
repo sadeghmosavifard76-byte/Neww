@@ -39,7 +39,31 @@ import {
   computeOrderDelayDays,
   lateMatchOrder,
 } from '../core/ordersEngine.js';
-import { accRepo } from '../core/accountingEngine.js';
+import {
+  accRepo,
+  computeSharedDiscountBreakdown,
+  computeOrderAdjustmentDelta,
+} from '../core/accountingEngine.js';
+import {
+  WAREHOUSE_SUPPLIER_LABEL,
+  isWarehouseSupplier,
+  allocateNextLineId,
+  deriveOrderLines,
+  computeOrderAmountFromLines,
+  computeOrderBuyFromLines,
+  summarizeOrderProductTitle,
+  summarizeOrderSuppliers,
+  summarizeOrderUniformColorSize,
+  formatOrderColorSizeSummary,
+  validateOrderLinesInput,
+  lineHasProtectedLinks,
+  syncOrderFinFromOrderLines,
+  computeOrderShipmentCoverage,
+  renderOrderProductsListHtml,
+  canViewOrderBuyPrice,
+  getUnnotifiedParcels,
+  markParcelBarcodeNotified,
+} from '../core/orderLines.js';
 import {
   exportOrdersToCsv,
   copyOrdersForExcel,
@@ -52,7 +76,16 @@ import {
   downloadSampleOrdersTemplate,
 } from '../services/xlsxService.js';
 import { listPromoPhotos, copyDataUrlImageToClipboard } from '../services/photoStore.js';
-import { MESSENGERS, renderTemplate, buildMessengerUrl, copyToClipboard, logOutgoingMessage } from '../services/messaging.js';
+import {
+  MESSENGERS,
+  PARTIAL_SHIPMENT_TEMPLATE_ID,
+  PARTIAL_SHIPMENT_TEMPLATE_BODY,
+  buildPartialShipmentContext,
+  renderTemplate,
+  buildMessengerUrl,
+  copyToClipboard,
+  logOutgoingMessage,
+} from '../services/messaging.js';
 import { openCameraScannerModal } from '../services/cameraScanner.js';
 import { crmRepo, toCanonicalPhone, buildAllCustomerProfiles } from '../core/crmEngine.js';
 import { calculateCustomerTier, getTierRank, renderTierBadgeButton } from '../core/tiers.js';
@@ -218,11 +251,30 @@ function getFilteredOrders(enriched) {
     if (dateFrom && (o.date || '') < dateFrom) continue;
     if (dateTo && (o.date || '') > dateTo) continue;
     if (seller && o.seller !== seller) continue;
-    if (supplier && !o.sups.includes(supplier) && o.supplier !== supplier) continue;
+    const ordLines = supplier || color || size || q ? deriveOrderLines(o) : null;
+    if (supplier) {
+      const supMatch =
+        o.sups.includes(supplier) ||
+        o.supplier === supplier ||
+        ordLines.some((ln) => ln.supplier === supplier);
+      if (!supMatch) continue;
+    }
     if (tag && !o.tags.includes(tag)) continue;
     if (followup && (o.manualNote?.s || '') !== followup) continue;
-    if (color && o.color !== color) continue;
-    if (size && String(o.size || '') !== size) continue;
+    if (color) {
+      const colorMatch =
+        ordLines.length > 1
+          ? ordLines.some((ln) => String(ln.color || '') === color)
+          : (o.color === color || ordLines.some((ln) => String(ln.color || '') === color));
+      if (!colorMatch) continue;
+    }
+    if (size) {
+      const sizeMatch =
+        ordLines.length > 1
+          ? ordLines.some((ln) => String(ln.size || '') === size)
+          : (String(o.size || '') === size || ordLines.some((ln) => String(ln.size || '') === size));
+      if (!sizeMatch) continue;
+    }
     if (payment && o.paymentMethod !== payment) continue;
     if (
       onlyDeposit &&
@@ -238,8 +290,11 @@ function getFilteredOrders(enriched) {
     if (q) {
       let hay = o._searchHay;
       if (hay === undefined) {
+        const lineHay = (ordLines || deriveOrderLines(o))
+          .map((ln) => `${ln.name || ''} ${ln.color || ''} ${ln.size || ''} ${ln.supplier || ''}`)
+          .join(' ');
         hay = normalizePersian(
-          `${o.oc} ${o.cc} ${o.customerName || ''} ${o.phone || ''} ${o.displayPhone || ''} ${o.city || ''} ${o.address || ''} ${o.product || ''} ${o.parcel?.barcode || o.barcode || ''} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
+          `${o.oc} ${o.cc} ${o.customerName || ''} ${o.phone || ''} ${o.displayPhone || ''} ${o.city || ''} ${o.address || ''} ${o.product || ''} ${lineHay} ${o.parcel?.barcode || o.barcode || ''} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
         );
         o._searchHay = hay;
       }
@@ -955,12 +1010,23 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carrier
         ? 'warn'
         : 'info';
 
-  const prodParts = [
-    o.product || 'محصول ثبت‌نشده',
-    o.color ? String(o.color).trim() : '',
-    o.size ? faNumber(o.size) : '',
-  ].filter(Boolean);
-  const prodLine = prodParts.join(' ');
+  const cardLines = deriveOrderLines(o);
+  const prodLine =
+    cardLines.length > 1
+      ? cardLines
+          .map((ln) => {
+            const cs = [ln.color ? String(ln.color).trim() : '', ln.size ? faNumber(ln.size) : ''].filter(Boolean).join(' ');
+            const q = Number(ln.qty) > 1 ? `×${faNumber(ln.qty)}` : '';
+            return [ln.name || 'محصول', cs, q].filter(Boolean).join(' ');
+          })
+          .join(' + ')
+      : [
+          o.product || 'محصول ثبت‌نشده',
+          (cardLines[0]?.color || o.color) ? String(cardLines[0]?.color || o.color).trim() : '',
+          (cardLines[0]?.size || o.size) ? faNumber(cardLines[0]?.size || o.size) : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
 
   const rawPhone = String(o.displayPhone || o.phone || '').trim();
   const showPhone = rawPhone && rawPhone !== '***' ? rawPhone : '';
@@ -979,11 +1045,18 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carrier
         </div>`
       : '';
 
+  const linesCardView = renderOrderProductsListHtml(o, {
+    compact: true,
+    showSummaryHeader: true,
+    showBarcode: false,
+    wrapperClass: 'oc-lines-list',
+  });
   const productPriceHtml = `
     <div class="oc-prod-row">
       <span class="oc-prod-title">${esc(prodLine)}</span>
       <strong class="oc-prod-price">${formatToman(pay.gross)}</strong>
     </div>
+    ${linesCardView.fullHtml}
   `;
 
   const ordCarrier = bc ? getCarrierById(resolveOrderCarrierId(o), carriersList) : null;
@@ -1261,7 +1334,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
   const existingRaw = editId ? state.orders.find((o) => o.id === editId) : null;
   const existing = existingRaw ? ordersMetaRepo.enrichOrder(existingRaw) : null;
   const roleState = ctx.store.getRoleState?.() || null;
-  const canSeeAccCost = Boolean(roleState?.isAdmin || can(roleState, 'accounting.view') || can(roleState, 'acc.view'));
+  const canSeeAccCost = canViewOrderBuyPrice(roleState);
   const accSnapForm = accRepo.getData() || {};
   const accFin = existing ? accSnapForm.orderFin?.[existing.id] : null;
   const catalogList = Array.isArray(accSnapForm.productCatalog) ? accSnapForm.productCatalog : [];
@@ -1310,8 +1383,8 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
     customerName: linkOrder?.name || prefill?.customerName || '',
     phone: linkOrder?.phone || prefill?.phone || '',
     city: linkOrder?.city || prefill?.city || '',
-    postal_code: linkOrder?.postal_code || '',
-    address: linkOrder?.address || '',
+    postal_code: linkOrder?.postal_code || prefill?.postal_code || '',
+    address: linkOrder?.address || prefill?.address || '',
     product: linkOrder?.product || '',
     color: prefill?.color || state.lists.colors[0] || '',
     size: prefill?.size || state.lists.sizes[4] || '',
@@ -1375,10 +1448,13 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             <label for="of-postal">کدپستی ۱۰ رقمی (اختیاری)</label>
             <input class="input ltr mono" id="of-postal" maxlength="10" value="${esc(o.postal_code || '')}" />
           </div>
-          <div class="field of-picker-wrap">
+          <div class="field of-picker-wrap" id="of-single-prod-wrap">
             <label for="of-product">نام محصول *</label>
             <input class="input" id="of-product" autocomplete="off" required placeholder="جستجو یا انتخاب از کاتالوگ..." value="${esc(o.product)}" />
             <div class="of-picker-dd" id="of-prod-dd" hidden role="listbox" aria-label="انتخاب محصول"></div>
+            <div class="toolbar mt-1">
+              <button type="button" class="btn btn-xs btn-soft" id="of-add-line-btn">＋ افزودن محصول دیگر</button>
+            </div>
           </div>
           <div class="field">
             <label for="of-carrier">شرکت ارسال</label>
@@ -1401,6 +1477,18 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
               </label>
               <span class="small muted" id="of-barcode-status" hidden></span>
             </div>
+          </div>
+        </div>
+
+        <div id="of-multi-lines-wrap" class="card stack gap-xs" hidden>
+          <div class="toolbar justify-between">
+            <strong class="small">🛍️ محصولات سفارش (چندمحصولی)</strong>
+            <button type="button" class="btn btn-xs btn-gold" id="of-add-line-multi-btn">＋ افزودن محصول</button>
+          </div>
+          <div id="of-lines-list" class="stack gap-xs"></div>
+          <div class="toolbar justify-between small muted">
+            <span id="of-lines-summary"></span>
+            <span id="of-lines-buy-summary"${canSeeAccCost ? '' : ' hidden'}></span>
           </div>
         </div>
 
@@ -1430,6 +1518,26 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             </select>
           </div>
           <div class="field">
+            <label for="of-discount-amount">تخفیف اشتراکی / نقدی (تومان)</label>
+            <input class="input ltr" id="of-discount-amount" data-toman-input inputmode="numeric" placeholder="۰" value="${esc(o.discountAmount ?? '')}" />
+          </div>
+          <div class="field">
+            <label for="of-discount-mode">نوع / طرح تخفیف</label>
+            <select class="select" id="of-discount-mode">
+              <option value="cash" ${!o.discountPlanId || o.discountMode === 'cash' ? 'selected' : ''}>نقدی عادی (سهم پلتفرم ۰٪)</option>
+              ${accRepo
+                .listSharedDiscountPlans()
+                .map((p) => `<option value="${esc(p.id)}" data-share-bp="${p.platformShareBp}" data-plat="${esc(p.platform)}" ${o.discountPlanId === p.id ? 'selected' : ''}>${esc(p.name)} (${faNumber(p.platformShareBp / 100)}٪)</option>`)
+                .join('')}
+              ${
+                o.discountPlanId && !accRepo.listSharedDiscountPlans().some((p) => p.id === o.discountPlanId)
+                  ? `<option value="${esc(o.discountPlanId)}" data-share-bp="${Number(o.platformDiscountShareBp) || 0}" selected>طرح ذخیره‌شده (${faNumber((Number(o.platformDiscountShareBp) || 0) / 100)}٪)</option>`
+                  : ''
+              }
+            </select>
+          </div>
+          <div class="field full-row" id="of-discount-preview" hidden></div>
+          <div class="field">
             <label for="of-seller">فروشنده</label>
             <select class="select" id="of-seller">
               ${state.lists.sellers
@@ -1437,7 +1545,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
                 .join('')}
             </select>
           </div>
-          <div class="field">
+          <div class="field" id="of-suppliers-wrap">
             <label for="of-suppliers">تأمین‌کننده (چندتایی مجاز)</label>
             <div class="of-sup-chips" id="of-suppliers-chips" aria-label="تأمین‌کننده‌های انتخاب‌شده"></div>
             <div class="toolbar gap-xs mt-1">
@@ -1454,25 +1562,27 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             </div>
             <input type="hidden" id="of-suppliers-val" value="${esc((o.sups || [o.supplier]).filter(Boolean).join(' + '))}" />
           </div>
-          <div class="field of-side-pair">
+          <div class="field of-side-pair" id="of-color-size-wrap">
             <div class="of-side-col">
               <label for="of-color">رنگ</label>
               <select class="select" id="of-color">
+                <option value="">—</option>
                 ${state.lists.colors.map((c) => `<option value="${esc(c)}" ${o.color === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
               </select>
             </div>
             <div class="of-side-col">
               <label for="of-size">سایز</label>
               <select class="select" id="of-size">
+                <option value="">—</option>
                 ${state.lists.sizes.map((sz) => `<option value="${esc(sz)}" ${String(o.size) === sz ? 'selected' : ''}>${esc(sz)}</option>`).join('')}
               </select>
             </div>
           </div>
-          <div class="field">
+          ${canSeeAccCost ? `<div class="field" id="of-buycost-wrap">
             <label for="of-buycost">قیمت خرید کالا (حسابداری · تومان)</label>
             <input class="input ltr" id="of-buycost" data-toman-input inputmode="numeric" value="${esc(accFin?.buy ?? o.accounting?.buyCost ?? '')}" placeholder="خالی در صورت نبود سابقه" />
             <div class="small muted of-price-hint" id="of-buycost-hint" hidden></div>
-          </div>
+          </div>` : ''}
           <div class="field">
             <label for="of-shipcost">هزینه ارسال (تومان)</label>
             <input class="input ltr" id="of-shipcost" data-toman-input inputmode="numeric" value="${esc(accFin?.ship ?? o.accounting?.shipCost ?? 85000)}" />
@@ -1621,14 +1731,12 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
       };
       renderSupplierChips();
 
-      const addConfirmedNewSupplier = async (rawName) => {
+      const addConfirmedNewSupplier = async (rawName, { lineIdx = null } = {}) => {
         const nm = cleanText(rawName, 60);
-        if (!nm) return;
-        if (!selectedSuppliers.some((x) => normalizeProdSearchKey(x) === normalizeProdSearchKey(nm))) {
-          selectedSuppliers.push(nm);
-        }
+        if (!nm) return '';
         if (!registeredSuppliers.some((r) => normalizeProdSearchKey(r.name) === normalizeProdSearchKey(nm))) {
           registeredSuppliers.push({ id: '', name: nm });
+          allSupplierOptions.push(nm);
           if (supSelect) {
             const opt = document.createElement('option');
             opt.value = nm;
@@ -1644,9 +1752,15 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
             }
           }, `افزودن تأمین‌کننده جدید: ${nm}`);
         }
-        renderSupplierChips();
-        applyDefaultPrices();
+        if (lineIdx === null) {
+          if (!selectedSuppliers.some((x) => normalizeProdSearchKey(x) === normalizeProdSearchKey(nm))) {
+            selectedSuppliers.push(nm);
+          }
+          renderSupplierChips();
+          applyDefaultPrices();
+        }
         showToast(`تأمین‌کننده «${nm}» اضافه شد.`, 'ok', 1800);
+        return nm;
       };
 
       const newSupRow = body.querySelector('#of-new-sup-row');
@@ -1682,16 +1796,567 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
       // --- مرحله ۴: جستجوی هوشمند محصول + پر کردن قیمت خرید (فقط با accounting.view) و فروش ---
       const prodInp = body.querySelector('#of-product');
       const prodDd = body.querySelector('#of-prod-dd');
+      const singleProdWrap = body.querySelector('#of-single-prod-wrap');
+      const multiLinesWrap = body.querySelector('#of-multi-lines-wrap');
+      const linesListEl = body.querySelector('#of-lines-list');
+      const linesSummaryEl = body.querySelector('#of-lines-summary');
+      const linesBuySummaryEl = body.querySelector('#of-lines-buy-summary');
       const amtInp = body.querySelector('#of-amount');
       const amtHint = body.querySelector('#of-amount-hint');
+      const discAmtInp = body.querySelector('#of-discount-amount');
+      const discModeSel = body.querySelector('#of-discount-mode');
+      const discPrevEl = body.querySelector('#of-discount-preview');
+      const paySelEl = body.querySelector('#of-payment');
+      const updateSharedDiscountPreview = () => {
+        if (!discPrevEl) return;
+        const grossP = Math.max(0, parseAmount(amtInp?.value || 0));
+        const discD = Math.max(0, parseAmount(discAmtInp?.value || 0));
+        if (discD <= 0) {
+          discPrevEl.hidden = true;
+          discPrevEl.innerHTML = '';
+          return;
+        }
+        const opt = discModeSel?.selectedOptions?.[0];
+        const shareBp = discModeSel?.value === 'cash' ? 0 : Math.max(0, Math.min(10000, Math.trunc(Number(opt?.dataset?.shareBp) || 0)));
+        const b = computeSharedDiscountBreakdown({
+          grossPrice: grossP,
+          discountAmount: discD,
+          platformShareBp: shareBp,
+        });
+        discPrevEl.hidden = false;
+        discPrevEl.innerHTML = `<div class="notice notice-info small">قیمت اصلی کالا: <strong>${formatToman(b.grossPrice)}</strong> · پرداخت مشتری: <strong>${formatToman(b.customerPays)}</strong> · سهم پلتفرم (${faNumber(b.platformShareBp / 100)}٪): <strong>${formatToman(b.platformShare)}</strong> · مبنای تسویه و کارمزد: <strong>${formatToman(b.settlementBase)}</strong></div>`;
+      };
+      const filterDiscountPlansByPlatform = () => {
+        if (!discModeSel) return;
+        const plat = String(paySelEl?.value || '').trim();
+        const ordD = String(body.querySelector('#of-date')?.value || '').trim();
+        const activeIds = new Set(accRepo.getActiveSharedDiscountPlansForOrder(plat, ordD).map((p) => p.id));
+        Array.from(discModeSel.options).forEach((opt) => {
+          if (opt.value === 'cash') return;
+          const isCurrentSaved = existing?.discountPlanId && opt.value === existing.discountPlanId;
+          opt.hidden = !(activeIds.has(opt.value) || isCurrentSaved);
+        });
+        const selOpt = discModeSel.selectedOptions?.[0];
+        if (selOpt?.hidden) discModeSel.value = 'cash';
+        updateSharedDiscountPreview();
+      };
+      discAmtInp?.addEventListener('input', updateSharedDiscountPreview);
+      discModeSel?.addEventListener('change', updateSharedDiscountPreview);
+      amtInp?.addEventListener('input', updateSharedDiscountPreview);
+      paySelEl?.addEventListener('change', filterDiscountPlansByPlatform);
+      body.querySelector('#of-date')?.addEventListener('change', filterDiscountPlansByPlatform);
+      filterDiscountPlansByPlatform();
       const buyInp = body.querySelector('#of-buycost');
       const buyHint = body.querySelector('#of-buycost-hint');
+      const singleSupWrap = body.querySelector('#of-suppliers-wrap');
+      const singleColorSizeWrap = body.querySelector('#of-color-size-wrap');
       const colorSel = body.querySelector('#of-color');
       const sizeSel = body.querySelector('#of-size');
+      const removedProtectedLogs = [];
+      const modifiedProtectedLogs = [];
+
+      const findSupIdByName = (supName) => {
+        const key = normalizeProdSearchKey(supName);
+        if (!key || isWarehouseSupplier(supName)) return '';
+        const hit = registeredSuppliers.find((r) => normalizeProdSearchKey(r.name) === key);
+        return hit?.id || '';
+      };
+
+      const initialDerivedLines = existing
+        ? deriveOrderLines(existing, accFin)
+        : [
+            {
+              lineId: '',
+              name: cleanText(o.product || '', 140),
+              qty: 1,
+              unitPrice: parseAmount(o.amountToman ?? o.amount ?? ''),
+              supplierId: '',
+              supplier: selectedSuppliers[0] || '',
+              sourcing: isWarehouseSupplier(selectedSuppliers[0] || '') ? 'warehouse' : 'supplier',
+              buyPrice: parseAmount(accFin?.buy ?? o.accounting?.buyCost ?? ''),
+              color: cleanText(o.color || '', 40),
+              size: cleanText(String(o.size || ''), 24),
+            },
+          ];
+      let formLines = initialDerivedLines.map((ln) => ({ ...ln }));
+
+      const isMultiMode = () => formLines.length > 1 || (formLines.length === 1 && Number(formLines[0].qty || 1) > 1);
+
+      const updateMultiTotalsUI = () => {
+        const multi = isMultiMode();
+        if (!multi) return;
+        const totalAmt = computeOrderAmountFromLines(formLines);
+        const totalQty = formLines.reduce((s, l) => s + Math.max(1, Math.trunc(Number(l.qty) || 1)), 0);
+        if (amtInp) {
+          amtInp.value = totalAmt ? String(totalAmt) : '0';
+          amtInp.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (amtHint) {
+          amtHint.textContent = `جمع خودکار ${faNumber(formLines.length)} ردیف (${faNumber(totalQty)} عدد)`;
+          amtHint.hidden = false;
+        }
+        if (linesSummaryEl) {
+          linesSummaryEl.textContent = `جمع فروش: ${formatToman(totalAmt)} (${faNumber(totalQty)} عدد)`;
+        }
+        if (canSeeAccCost) {
+          const totalBuy = computeOrderBuyFromLines(formLines);
+          if (buyInp) {
+            buyInp.value = totalBuy ? String(totalBuy) : '';
+            buyInp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          if (linesBuySummaryEl) {
+            linesBuySummaryEl.textContent = `جمع خرید: ${formatToman(totalBuy)}`;
+          }
+        }
+      };
+
+      const confirmProtectedLineRemoval = (ln, reasons) =>
+        new Promise((resolve) => {
+          openDialog({
+            title: 'هشدار حذف محصول دارای سابقه',
+            html: `
+              <div class="stack gap-sm">
+                <p class="small">محصول «<strong>${esc(ln.name || 'بی‌نام')}</strong>» قابل حذف بی‌صدا نیست:</p>
+                <ul class="small bad">
+                  ${reasons.map((r) => `<li>${esc(r)}</li>`).join('')}
+                </ul>
+                <p class="small muted">در صورت تأیید، این حذف با هشدار در تاریخچه سفارش ثبت می‌شود.</p>
+                <div class="toolbar justify-end gap-xs">
+                  <button type="button" class="btn btn-sm" data-ln-del-no>انصراف</button>
+                  <button type="button" class="btn btn-sm btn-danger" data-ln-del-yes>تأیید و حذف</button>
+                </div>
+              </div>
+            `,
+            onMount(dBody, dClose) {
+              dBody.querySelector('[data-ln-del-no]')?.addEventListener('click', () => {
+                dClose();
+                resolve(false);
+              });
+              dBody.querySelector('[data-ln-del-yes]')?.addEventListener('click', () => {
+                dClose();
+                resolve(true);
+              });
+            },
+          });
+        });
+
+      const confirmProtectedLineChange = (ln, fieldLabel, fromVal, toVal, reasons) =>
+        new Promise((resolve) => {
+          openDialog({
+            title: 'هشدار تغییر محصول دارای سابقه',
+            html: `
+              <div class="stack gap-sm">
+                <p class="small">تغییر <strong>${esc(fieldLabel)}</strong> محصول «<strong>${esc(ln.name || 'بی‌نام')}</strong>» از «${esc(fromVal || '—')}» به «${esc(toVal || '—')}» دارای سابقه متصل است:</p>
+                <ul class="small bad">
+                  ${reasons.map((r) => `<li>${esc(r)}</li>`).join('')}
+                </ul>
+                <p class="small muted">در صورت تأیید، این تغییر در تاریخچه سفارش ثبت می‌شود و سند مالی قبلی بی‌صدا بازنویسی نخواهد شد.</p>
+                <div class="toolbar justify-end gap-xs">
+                  <button type="button" class="btn btn-sm" data-ln-chg-no>انصراف</button>
+                  <button type="button" class="btn btn-sm btn-gold" data-ln-chg-yes>تأیید تغییر</button>
+                </div>
+              </div>
+            `,
+            onMount(dBody, dClose) {
+              dBody.querySelector('[data-ln-chg-no]')?.addEventListener('click', () => {
+                dClose();
+                resolve(false);
+              });
+              dBody.querySelector('[data-ln-chg-yes]')?.addEventListener('click', () => {
+                dClose();
+                resolve(true);
+              });
+            },
+          });
+        });
+
+      const snapshotSingleToLine0 = () => {
+        const supName = selectedSuppliers[0] || '';
+        const prev = formLines[0] || {};
+        formLines[0] = {
+          ...prev,
+          lineId: prev.lineId || '',
+          name: cleanText(prodInp?.value || prev.name || '', 140),
+          qty: Math.max(1, Math.trunc(Number(prev.qty) || 1)),
+          unitPrice: parseAmount(amtInp?.value || 0),
+          supplier: supName,
+          supplierId: findSupIdByName(supName) || prev.supplierId || '',
+          sourcing: isWarehouseSupplier(supName) ? 'warehouse' : 'supplier',
+          buyPrice: canSeeAccCost ? parseAmount(buyInp?.value || 0) : Math.max(0, Number(prev.buyPrice || 0)),
+          color: cleanText(colorSel?.value ?? prev.color ?? '', 40),
+          size: cleanText(String(sizeSel?.value ?? prev.size ?? ''), 24),
+        };
+      };
+
+      const renderOrderLinesUI = () => {
+        const multi = isMultiMode();
+        if (singleProdWrap) singleProdWrap.hidden = multi;
+        if (multiLinesWrap) multiLinesWrap.hidden = !multi;
+        if (singleSupWrap) singleSupWrap.hidden = multi;
+        if (singleColorSizeWrap) singleColorSizeWrap.hidden = multi;
+        if (prodInp) prodInp.required = !multi;
+        if (amtInp) amtInp.readOnly = multi;
+        if (buyInp) buyInp.readOnly = multi;
+
+        if (!multi) {
+          const single = formLines[0];
+          if (single) {
+            if (prodInp && single.name !== undefined) prodInp.value = single.name;
+            if (amtInp && single.unitPrice !== undefined) {
+              amtInp.value = single.unitPrice ? String(single.unitPrice) : '';
+              amtInp.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (canSeeAccCost && buyInp && single.buyPrice !== undefined) {
+              buyInp.value = single.buyPrice ? String(single.buyPrice) : '';
+              buyInp.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (colorSel) {
+              const cVal = cleanText(single.color || '', 40);
+              if (cVal && !Array.from(colorSel.options).some((op) => op.value === cVal)) {
+                const op = document.createElement('option');
+                op.value = cVal;
+                op.textContent = cVal;
+                colorSel.appendChild(op);
+              }
+              colorSel.value = cVal;
+            }
+            if (sizeSel) {
+              const sVal = cleanText(String(single.size || ''), 24);
+              if (sVal && !Array.from(sizeSel.options).some((op) => op.value === sVal)) {
+                const op = document.createElement('option');
+                op.value = sVal;
+                op.textContent = sVal;
+                sizeSel.appendChild(op);
+              }
+              sizeSel.value = sVal;
+            }
+            const nextSup = cleanText(single.sourcing === 'warehouse' ? (single.supplier || WAREHOUSE_SUPPLIER_LABEL) : (single.supplier || ''), 60);
+            selectedSuppliers.length = 0;
+            if (nextSup) selectedSuppliers.push(nextSup);
+            renderSupplierChips();
+            if (amtHint) amtHint.hidden = true;
+          }
+          return;
+        }
+
+        if (!linesListEl) return;
+        const supOptsList = [WAREHOUSE_SUPPLIER_LABEL, ...allSupplierOptions.filter((s) => !isWarehouseSupplier(s))];
+        const colorOptionsBase = Array.isArray(state.lists?.colors) ? state.lists.colors : [];
+        const sizeOptionsBase = Array.isArray(state.lists?.sizes) ? state.lists.sizes : [];
+        linesListEl.innerHTML = formLines
+          .map((ln, idx) => {
+            const sub = Math.max(1, Math.trunc(Number(ln.qty) || 1)) * Math.max(0, Math.round(Number(ln.unitPrice || 0)));
+            const activeSup = ln.sourcing === 'warehouse' ? (ln.supplier || WAREHOUSE_SUPPLIER_LABEL) : (ln.supplier || '');
+            const activeColor = cleanText(ln.color || '', 40);
+            const activeSize = cleanText(String(ln.size || ''), 24);
+            const prot = existing && ln.lineId ? lineHasProtectedLinks(ln.lineId, existing, accFin, accSnapForm) : { protected: false };
+            return `
+              <div class="card stack gap-xs" data-ln-row="${idx}">
+                <div class="toolbar justify-between">
+                  <strong class="small">محصول ${faNumber(idx + 1)}${prot.protected ? ' <span class="pill pill-warn">متصل</span>' : ''}</strong>
+                  <button type="button" class="btn btn-xs btn-danger" data-ln-rm="${idx}" ${formLines.length <= 1 ? 'disabled' : ''}>× حذف</button>
+                </div>
+                <div class="field of-picker-wrap">
+                  <label class="small">نام محصول *</label>
+                  <input class="input" data-ln-name="${idx}" autocomplete="off" placeholder="جستجو یا نام محصول..." value="${esc(ln.name || '')}" />
+                  <div class="of-picker-dd" data-ln-dd="${idx}" hidden role="listbox"></div>
+                </div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label class="small">تعداد</label>
+                    <input class="input ltr mono" data-ln-qty="${idx}" inputmode="numeric" value="${esc(String(ln.qty || 1))}" />
+                  </div>
+                  <div class="field">
+                    <label class="small">قیمت فروش واحد (تومان)</label>
+                    <input class="input ltr" data-ln-price="${idx}" data-toman-input inputmode="numeric" value="${esc(ln.unitPrice ? String(ln.unitPrice) : '')}" />
+                  </div>
+                  <div class="field">
+                    <label class="small">رنگ</label>
+                    <select class="select" data-ln-color="${idx}">
+                      <option value="">—</option>
+                      ${colorOptionsBase.map((c) => `<option value="${esc(c)}" ${activeColor === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+                      ${activeColor && !colorOptionsBase.includes(activeColor) ? `<option value="${esc(activeColor)}" selected>${esc(activeColor)}</option>` : ''}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="small">سایز</label>
+                    <select class="select" data-ln-size="${idx}">
+                      <option value="">—</option>
+                      ${sizeOptionsBase.map((sz) => `<option value="${esc(sz)}" ${activeSize === String(sz) ? 'selected' : ''}>${esc(sz)}</option>`).join('')}
+                      ${activeSize && !sizeOptionsBase.map(String).includes(activeSize) ? `<option value="${esc(activeSize)}" selected>${esc(activeSize)}</option>` : ''}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="small">تأمین‌کننده / انبار</label>
+                    <select class="select" data-ln-sup="${idx}">
+                      <option value="">انتخاب کنید...</option>
+                      ${supOptsList
+                        .map((sn) => `<option value="${esc(sn)}" ${normalizeProdSearchKey(activeSup) === normalizeProdSearchKey(sn) ? 'selected' : ''}>${esc(sn)}</option>`)
+                        .join('')}
+                      ${activeSup && !supOptsList.some((sn) => normalizeProdSearchKey(sn) === normalizeProdSearchKey(activeSup))
+                        ? `<option value="${esc(activeSup)}" selected>${esc(activeSup)} (قدیمی)</option>`
+                        : ''}
+                      <option value="__new__">＋ تأمین‌کننده جدید...</option>
+                    </select>
+                    <div class="toolbar gap-xs mt-1" data-ln-new-sup-row="${idx}" hidden>
+                      <input type="text" class="input flex-1" data-ln-new-sup-input="${idx}" placeholder="نام تأمین‌کننده جدید..." maxlength="60" />
+                      <button type="button" class="btn btn-sm btn-gold" data-ln-new-sup-ok="${idx}">تأیید</button>
+                      <button type="button" class="btn btn-sm" data-ln-new-sup-cancel="${idx}">لغو</button>
+                    </div>
+                  </div>
+                  ${canSeeAccCost ? `<div class="field">
+                    <label class="small">قیمت خرید واحد (تومان)</label>
+                    <input class="input ltr" data-ln-buy="${idx}" data-toman-input inputmode="numeric" value="${esc(ln.buyPrice ? String(ln.buyPrice) : '')}" placeholder="۰" />
+                  </div>` : ''}
+                </div>
+                <div class="small muted" data-ln-sub="${idx}">جمع خط: ${formatToman(sub)}</div>
+              </div>
+            `;
+          })
+          .join('');
+
+        attachTomanFormatter(linesListEl);
+
+        linesListEl.querySelectorAll('[data-ln-row]').forEach((row) => {
+          const idx = Number(row.dataset.lnRow);
+          const nameEl = row.querySelector(`[data-ln-name="${idx}"]`);
+          const ddEl = row.querySelector(`[data-ln-dd="${idx}"]`);
+          const qtyEl = row.querySelector(`[data-ln-qty="${idx}"]`);
+          const priceEl = row.querySelector(`[data-ln-price="${idx}"]`);
+          const buyEl = row.querySelector(`[data-ln-buy="${idx}"]`);
+          const colorEl = row.querySelector(`[data-ln-color="${idx}"]`);
+          const sizeEl = row.querySelector(`[data-ln-size="${idx}"]`);
+          const supEl = row.querySelector(`[data-ln-sup="${idx}"]`);
+          const lnNewSupRow = row.querySelector(`[data-ln-new-sup-row="${idx}"]`);
+          const lnNewSupInp = row.querySelector(`[data-ln-new-sup-input="${idx}"]`);
+          const subEl = row.querySelector(`[data-ln-sub="${idx}"]`);
+          const rmBtn = row.querySelector(`[data-ln-rm="${idx}"]`);
+
+          const refreshLineSub = () => {
+            const ln = formLines[idx];
+            if (!ln) return;
+            const sub = Math.max(1, Math.trunc(Number(ln.qty) || 1)) * Math.max(0, Math.round(Number(ln.unitPrice || 0)));
+            if (subEl) subEl.textContent = `جمع خط: ${formatToman(sub)}`;
+            updateMultiTotalsUI();
+          };
+
+          const fillLineDefaults = (pName) => {
+            const ln = formLines[idx];
+            if (!ln || !pName) return;
+            const defs = resolveDefaultProductPrices(pName, {
+              catalog: catalogList,
+              orders: state.orders,
+              orderFinMap: canSeeAccCost ? (accSnapForm.orderFin || {}) : {},
+              supplierName: ln.supplier || '',
+              supplierId: ln.supplierId || '',
+              includeBuy: canSeeAccCost,
+            });
+            if (!ln.unitPrice && defs.salePrice !== null) {
+              ln.unitPrice = defs.salePrice;
+              if (priceEl) {
+                priceEl.value = String(defs.salePrice);
+                priceEl.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+            }
+            if (canSeeAccCost && !ln.buyPrice && defs.buyPrice !== null) {
+              ln.buyPrice = defs.buyPrice;
+              if (buyEl) {
+                buyEl.value = String(defs.buyPrice);
+                buyEl.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+            }
+            refreshLineSub();
+          };
+
+          const showLineDd = () => {
+            if (!ddEl || !nameEl) return;
+            const q = normalizeProdSearchKey(nameEl.value);
+            const hits = q
+              ? productSuggestions.filter((pn) => normalizeProdSearchKey(pn).includes(q)).slice(0, 10)
+              : productSuggestions.slice(0, 8);
+            if (!hits.length) {
+              ddEl.hidden = true;
+              return;
+            }
+            ddEl.innerHTML = hits.map((pn) => `<button type="button" class="of-picker-item" data-ln-pick="${esc(pn)}">${esc(pn)}</button>`).join('');
+            ddEl.hidden = false;
+            ddEl.querySelectorAll('[data-ln-pick]').forEach((b) => {
+              b.addEventListener('mousedown', (ev) => {
+                ev.preventDefault();
+                const chosen = b.dataset.lnPick || '';
+                nameEl.value = chosen;
+                formLines[idx].name = cleanText(chosen, 140);
+                ddEl.hidden = true;
+                fillLineDefaults(chosen);
+              });
+            });
+          };
+
+          nameEl?.addEventListener('focus', showLineDd);
+          nameEl?.addEventListener('input', () => {
+            formLines[idx].name = cleanText(nameEl.value, 140);
+            showLineDd();
+          });
+          nameEl?.addEventListener('blur', () => {
+            setTimeout(() => { if (ddEl) ddEl.hidden = true; }, 160);
+            fillLineDefaults(nameEl.value.trim());
+          });
+
+          qtyEl?.addEventListener('input', () => {
+            const raw = toLatinDigits(qtyEl.value).replace(/\D/g, '');
+            formLines[idx].qty = raw ? Math.max(1, Math.min(10000, Number(raw))) : 1;
+            refreshLineSub();
+          });
+
+          priceEl?.addEventListener('input', () => {
+            formLines[idx].unitPrice = parseAmount(priceEl.value);
+            refreshLineSub();
+          });
+
+          buyEl?.addEventListener('input', () => {
+            formLines[idx].buyPrice = parseAmount(buyEl.value);
+            updateMultiTotalsUI();
+          });
+
+          const guardProtectedFieldChange = async (fieldLabel, prevVal, nextVal, el, applyFn) => {
+            const targetLn = formLines[idx];
+            if (prevVal === nextVal) return;
+            if (existing && targetLn?.lineId) {
+              const prot = lineHasProtectedLinks(targetLn.lineId, existing, accFin, accSnapForm);
+              if (prot.protected) {
+                const ok = await confirmProtectedLineChange(targetLn, fieldLabel, prevVal, nextVal, prot.reasons);
+                if (!ok) {
+                  if (el) el.value = prevVal;
+                  return;
+                }
+                modifiedProtectedLogs.push({
+                  name: targetLn.name || targetLn.lineId,
+                  lineId: targetLn.lineId,
+                  field: fieldLabel,
+                  from: prevVal,
+                  to: nextVal,
+                  reasons: prot.reasons,
+                });
+              }
+            }
+            applyFn();
+          };
+
+          colorEl?.addEventListener('change', async () => {
+            const prevVal = cleanText(formLines[idx].color || '', 40);
+            const nextVal = cleanText(colorEl.value || '', 40);
+            await guardProtectedFieldChange('رنگ خط سفارش', prevVal, nextVal, colorEl, () => {
+              formLines[idx].color = nextVal;
+            });
+          });
+
+          sizeEl?.addEventListener('change', async () => {
+            const prevVal = cleanText(String(formLines[idx].size || ''), 24);
+            const nextVal = cleanText(String(sizeEl.value || ''), 24);
+            await guardProtectedFieldChange('سایز خط سفارش', prevVal, nextVal, sizeEl, () => {
+              formLines[idx].size = nextVal;
+            });
+          });
+
+          const applyLineSupplier = (sn) => {
+            formLines[idx].supplier = sn;
+            formLines[idx].sourcing = isWarehouseSupplier(sn) ? 'warehouse' : 'supplier';
+            formLines[idx].supplierId = findSupIdByName(sn);
+          };
+
+          supEl?.addEventListener('change', async () => {
+            const rawVal = String(supEl.value || '').trim();
+            const prevSup = cleanText(formLines[idx].sourcing === 'warehouse' ? (formLines[idx].supplier || WAREHOUSE_SUPPLIER_LABEL) : (formLines[idx].supplier || ''), 60);
+            if (rawVal === '__new__') {
+              supEl.value = prevSup;
+              if (lnNewSupRow) lnNewSupRow.hidden = false;
+              lnNewSupInp?.focus();
+              return;
+            }
+            const sn = cleanText(rawVal, 60);
+            await guardProtectedFieldChange('تأمین‌کننده خط سفارش', prevSup, sn, supEl, () => {
+              applyLineSupplier(sn);
+            });
+          });
+
+          row.querySelector(`[data-ln-new-sup-ok="${idx}"]`)?.addEventListener('click', async () => {
+            const typed = cleanText(lnNewSupInp?.value || '', 60);
+            if (!typed) return;
+            if (lnNewSupInp) lnNewSupInp.value = '';
+            if (lnNewSupRow) lnNewSupRow.hidden = true;
+            const prevSup = cleanText(formLines[idx].supplier || '', 60);
+            const added = await addConfirmedNewSupplier(typed, { lineIdx: idx });
+            if (!added) return;
+            await guardProtectedFieldChange('تأمین‌کننده خط سفارش', prevSup, added, supEl, () => {
+              applyLineSupplier(added);
+              renderOrderLinesUI();
+            });
+          });
+          row.querySelector(`[data-ln-new-sup-cancel="${idx}"]`)?.addEventListener('click', () => {
+            if (lnNewSupInp) lnNewSupInp.value = '';
+            if (lnNewSupRow) lnNewSupRow.hidden = true;
+          });
+
+          rmBtn?.addEventListener('click', async () => {
+            if (formLines.length <= 1) return;
+            const targetLn = formLines[idx];
+            if (existing && targetLn?.lineId) {
+              const prot = lineHasProtectedLinks(targetLn.lineId, existing, accFin, accSnapForm);
+              if (prot.protected) {
+                const ok = await confirmProtectedLineRemoval(targetLn, prot.reasons);
+                if (!ok) return;
+                removedProtectedLogs.push({
+                  name: targetLn.name || targetLn.lineId,
+                  lineId: targetLn.lineId,
+                  reasons: prot.reasons,
+                });
+              }
+            }
+            formLines.splice(idx, 1);
+            renderOrderLinesUI();
+          });
+        });
+
+        updateMultiTotalsUI();
+      };
+
+      const addAnotherProductLine = () => {
+        if (!isMultiMode()) snapshotSingleToLine0();
+        const defSup = formLines[0]?.supplier || selectedSuppliers[0] || '';
+        formLines.push({
+          lineId: '',
+          name: '',
+          qty: 1,
+          unitPrice: 0,
+          supplierId: findSupIdByName(defSup),
+          supplier: defSup,
+          sourcing: isWarehouseSupplier(defSup) ? 'warehouse' : 'supplier',
+          buyPrice: 0,
+          color: '',
+          size: '',
+        });
+        renderOrderLinesUI();
+        const lastIdx = formLines.length - 1;
+        linesListEl?.querySelector(`[data-ln-name="${lastIdx}"]`)?.focus();
+      };
+
+      body.querySelector('#of-add-line-btn')?.addEventListener('click', addAnotherProductLine);
+      body.querySelector('#of-add-line-multi-btn')?.addEventListener('click', addAnotherProductLine);
+
       let amtTouched = Boolean(existing || (amtInp?.value && Number(toLatinDigits(amtInp.value).replace(/\D/g, '')) > 0));
       let buyTouched = Boolean(existing || (buyInp?.value && Number(toLatinDigits(buyInp.value).replace(/\D/g, '')) > 0));
-      amtInp?.addEventListener('input', () => { amtTouched = true; if (amtHint) amtHint.hidden = true; });
-      buyInp?.addEventListener('input', () => { buyTouched = true; if (buyHint) buyHint.hidden = true; });
+      amtInp?.addEventListener('input', () => {
+        if (isMultiMode()) return;
+        amtTouched = true;
+        if (amtHint) amtHint.hidden = true;
+      });
+      buyInp?.addEventListener('input', () => {
+        if (isMultiMode()) return;
+        buyTouched = true;
+        if (buyHint) buyHint.hidden = true;
+      });
+
+      if (isMultiMode()) renderOrderLinesUI();
 
       const syncVariantsForProduct = (pName) => {
         const target = normalizeProdSearchKey(pName);
@@ -2041,29 +2706,84 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           return;
         }
 
+        const multi = isMultiMode();
         const rawDate = body.querySelector('#of-date').value.trim();
         const customerName = cleanText(body.querySelector('#of-name').value, 80);
-        const product = cleanText(body.querySelector('#of-product').value, 140);
-        const rawAmountStr = body.querySelector('#of-amount').value;
         const rawDepositStr = body.querySelector('#of-deposit').value.trim();
-        const rawBuyCostStr = body.querySelector('#of-buycost').value;
+        const rawBuyCostStr = buyInp ? buyInp.value : '';
         const rawShipCostStr = body.querySelector('#of-shipcost').value;
-        if (isNegativeInput(rawAmountStr)) {
-          showToast('مبلغ سفارش نمی‌تواند منفی باشد.', 'bad');
-          body.querySelector('#of-amount')?.focus();
-          return;
+        const postalCode = body.querySelector('#of-postal').value.trim();
+        const rawOrderIdForLines = existing?.id || uid('ord');
+
+        let product = cleanText(body.querySelector('#of-product').value, 140);
+        let amount = parseAmount(body.querySelector('#of-amount').value);
+        let buyCost = canSeeAccCost ? parseAmount(rawBuyCostStr) : Math.max(0, Number(accFin?.buy ?? o.accounting?.buyCost ?? 0));
+        let sups = parseSuppliersList(
+          selectedSuppliers.length ? selectedSuppliers : (body.querySelector('#of-suppliers-val')?.value || body.querySelector('#of-suppliers')?.value || ''),
+          ''
+        );
+        let finalLines = [];
+        let primarySupObj = null;
+
+        if (multi) {
+          const lineCheck = validateOrderLinesInput(formLines, rawOrderIdForLines, {
+            existingLines: existing?.lines || [],
+          });
+          if (!lineCheck.ok) {
+            showToast(lineCheck.error, 'bad');
+            return;
+          }
+          finalLines = lineCheck.lines;
+          amount = lineCheck.amount;
+          product = summarizeOrderProductTitle(finalLines);
+          if (canSeeAccCost) buyCost = lineCheck.buyTotal;
+          const supSum = summarizeOrderSuppliers(finalLines, sups);
+          sups = supSum.sups;
+          primarySupObj = supSum.primarySupplierId ? { id: supSum.primarySupplierId } : null;
+        } else {
+          const rawAmountStr = body.querySelector('#of-amount').value;
+          if (isNegativeInput(rawAmountStr)) {
+            showToast('مبلغ سفارش نمی‌تواند منفی باشد.', 'bad');
+            body.querySelector('#of-amount')?.focus();
+            return;
+          }
+          if (canSeeAccCost && isNegativeInput(rawBuyCostStr)) {
+            showToast('هزینه خرید یا ارسال نمی‌تواند منفی باشد.', 'bad');
+            return;
+          }
+          primarySupObj = sups.length === 1
+            ? registeredSuppliers.find((r) => normalizeProdSearchKey(r.name) === normalizeProdSearchKey(sups[0]))
+            : null;
+          const singleLineId = formLines[0]?.lineId || allocateNextLineId(rawOrderIdForLines, existing?.lines || []);
+          const singleSupName = sups[0] || '';
+          const singleSourcing = isWarehouseSupplier(singleSupName) ? 'warehouse' : 'supplier';
+          const singleColor = cleanText(body.querySelector('#of-color')?.value || '', 40);
+          const singleSize = cleanText(String(body.querySelector('#of-size')?.value || ''), 24);
+          finalLines = [
+            {
+              lineId: singleLineId,
+              name: product,
+              qty: 1,
+              unitPrice: amount,
+              supplierId: singleSourcing === 'warehouse' ? '' : (primarySupObj?.id || formLines[0]?.supplierId || ''),
+              supplier: singleSupName,
+              sourcing: singleSourcing,
+              buyPrice: canSeeAccCost ? buyCost : Math.max(0, Number(formLines[0]?.buyPrice ?? accFin?.buy ?? 0)),
+              ...(singleColor ? { color: singleColor } : {}),
+              ...(singleSize ? { size: singleSize } : {}),
+            },
+          ];
         }
+
         if (rawDepositStr && isNegativeInput(rawDepositStr)) {
           showToast('مبلغ بیعانه نمی‌تواند منفی باشد.', 'bad');
           body.querySelector('#of-deposit')?.focus();
           return;
         }
-        if (isNegativeInput(rawBuyCostStr) || isNegativeInput(rawShipCostStr)) {
+        if (isNegativeInput(rawShipCostStr)) {
           showToast('هزینه خرید یا ارسال نمی‌تواند منفی باشد.', 'bad');
           return;
         }
-        const amount = parseAmount(rawAmountStr);
-        const postalCode = body.querySelector('#of-postal').value.trim();
 
         const valid = validateOrderInput({ date: rawDate, customerName, product, amount, postalCode });
         if (!valid.ok) {
@@ -2073,17 +2793,9 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
 
         const depositInput = rawDepositStr;
         const deposit = depositInput === '' ? valid.amount : parseAmount(depositInput);
-        const sups = parseSuppliersList(
-          selectedSuppliers.length ? selectedSuppliers : (body.querySelector('#of-suppliers-val')?.value || body.querySelector('#of-suppliers')?.value || ''),
-          ''
-        );
-        const primarySupObj = sups.length === 1
-          ? registeredSuppliers.find((r) => normalizeProdSearchKey(r.name) === normalizeProdSearchKey(sups[0]))
-          : null;
         const address = cleanText(body.querySelector('#of-address').value, 240);
         // مرحله ۶: مقدار شهر دقیقاً مطابق ورودی کاربر ذخیره می‌شود و از آدرس بی‌صدا بازنویسی نمی‌گردد
         const city = cleanText(body.querySelector('#of-city').value, 40);
-        const buyCost = parseAmount(rawBuyCostStr);
         const shipCost = parseAmount(rawShipCostStr);
         const isExchange = body.querySelector('#of-exchange').checked;
         const isDepositOnly = body.querySelector('#of-dpo').checked;
@@ -2115,6 +2827,21 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         });
         const tierBefore = calculateCustomerTier(ordersForCustomerBefore);
 
+        const uniformCs = multi
+          ? summarizeOrderUniformColorSize(finalLines)
+          : {
+              color: cleanText(body.querySelector('#of-color')?.value || '', 40),
+              size: cleanText(String(body.querySelector('#of-size')?.value || ''), 24),
+            };
+        const discAmountRaw = Math.max(0, parseAmount(body.querySelector('#of-discount-amount')?.value || 0));
+        const discModeVal = body.querySelector('#of-discount-mode')?.value || 'cash';
+        const discSelOpt = body.querySelector('#of-discount-mode')?.selectedOptions?.[0];
+        const discPlanId = discModeVal !== 'cash' ? discModeVal : '';
+        const discShareBp = discPlanId
+          ? Math.max(0, Math.min(10000, Math.trunc(Number(discSelOpt?.dataset?.shareBp) || 0)))
+          : 0;
+        const discBounded = Math.min(valid.amount, discAmountRaw);
+        const resolvedSupplierId = sups.length === 1 ? (primarySupObj?.id || '') : '';
         const payload = {
           date: valid.normalizedDate,
           customerCode,
@@ -2124,15 +2851,21 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           postal_code: valid.postalCode,
           address,
           product,
-          color: cleanText(body.querySelector('#of-color').value, 40),
-          size: cleanText(body.querySelector('#of-size').value, 24),
+          lines: finalLines,
+          color: uniformCs.color,
+          size: uniformCs.size,
+          grossPrice: valid.amount,
           amount: valid.amount,
           amountRial: valid.amount * 10,
+          discountAmount: discBounded,
+          discountMode: discPlanId ? 'plan' : 'cash',
+          discountPlanId: discPlanId,
+          platformDiscountShareBp: discShareBp,
           deposit,
           paymentMethod: body.querySelector('#of-payment').value,
           seller: body.querySelector('#of-seller').value,
           supplier: sups[0] || 'نامشخص',
-          supplierId: primarySupObj?.id || existing?.supplierId || '',
+          supplierId: resolvedSupplierId,
           sups,
           carrierId,
           barcode,
@@ -2145,7 +2878,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
           },
         };
 
-        let savedOrderId = existing?.id || uid('ord');
+        let savedOrderId = rawOrderIdForLines;
         let resolvedCustomerCode = customerCode;
         let lateMatchedBarcode = '';
 
@@ -2189,6 +2922,26 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
                     to: String(toVal || '—'),
                   });
                 }
+              }
+              for (const rmLog of removedProtectedLogs) {
+                target.history.unshift({
+                  at: nowTs,
+                  date: todayJ,
+                  by: actor,
+                  field: 'حذف محصول دارای سابقه',
+                  from: `${rmLog.name} (${rmLog.lineId})`,
+                  to: `حذف با تأیید هشدار: ${rmLog.reasons.join('، ')}`,
+                });
+              }
+              for (const modLog of modifiedProtectedLogs) {
+                target.history.unshift({
+                  at: nowTs,
+                  date: todayJ,
+                  by: actor,
+                  field: `${modLog.field} (دارای سابقه)`,
+                  from: `${modLog.name}: ${modLog.from || '—'}`,
+                  to: `${modLog.to || '—'} (تأیید هشدار: ${modLog.reasons.join('، ')})`,
+                });
               }
               if (target.history.length > 80) target.history = target.history.slice(0, 80);
 
@@ -2312,13 +3065,97 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         if (notes) ordersMetaRepo.setNote(savedOrderId, { s: ordersMetaRepo.getNote(savedOrderId).s, t: notes });
         ordersMetaRepo.recordEdit(savedOrderId, actor, existing ? 'ویرایش کامل فیلدهای سفارش' : 'ثبت سفارش جدید');
 
-        // همگام‌سازی اعداد مالی با ماژول حسابداری (اگر ماه باز باشد)
-        try {
-          if (!accRepo.isPeriodClosed(valid.normalizedDate)) {
-            accRepo.saveOrderFin(savedOrderId, valid.normalizedDate, { buy: buyCost, ship: shipCost }, { actor });
+        // همگام‌سازی واحد خطوط و اعداد مالی با ماژول حسابداری (با بررسی صریح ماه بسته و سند تعدیل)
+        const savedOrderRef = ctx.store.getState().orders.find((x) => x.id === savedOrderId) || { id: savedOrderId, ...payload };
+        if (accRepo.isPeriodClosed(valid.normalizedDate)) {
+          const calcEffSales = (ordObj) => {
+            const p = Number(ordObj?.grossPrice ?? ordObj?.amountToman ?? ordObj?.amount ?? 0);
+            const d = Math.max(0, Math.min(p, Number(ordObj?.discountAmount || 0)));
+            if (d <= 0) return p;
+            const sBp = Math.max(0, Math.min(10000, Math.trunc(Number(ordObj?.platformDiscountShareBp) || 0)));
+            return p - d + Math.round((d * sBp) / 10000);
+          };
+          const prevTot = existing
+            ? {
+                sales: calcEffSales(existing),
+                commission: 0,
+                buy: Number(existing.accounting?.buyCost ?? 0),
+                ship: Number(existing.accounting?.shipCost ?? 0),
+                refund: 0,
+              }
+            : { sales: 0, commission: 0, buy: 0, ship: 0, refund: 0 };
+          const nextTot = {
+            sales: calcEffSales(savedOrderRef),
+            commission: 0,
+            buy: Number(savedOrderRef.accounting?.buyCost ?? 0),
+            ship: Number(savedOrderRef.accounting?.shipCost ?? 0),
+            refund: 0,
+          };
+          const adjDelta = computeOrderAdjustmentDelta(prevTot, nextTot);
+          if (adjDelta.hasChange) {
+            window.setTimeout(() => {
+              openDialog({
+                title: '📌 ثبت سند تعدیل برای ماه مالی بسته',
+                html: `
+                  <form id="ppadj-form" class="stack gap-sm">
+                    <p class="small">سفارش متعلق به ماه بسته (<strong>${esc(valid.normalizedDate.slice(0, 7))}</strong>) است. اعداد ماه بسته تغییر نمی‌کنند و فقط اختلاف زیر در ماه باز فعلی ثبت می‌شود:</p>
+                    <table class="data-table small">
+                      <thead><tr><th>ردیف</th><th>اختلاف (تومان)</th></tr></thead>
+                      <tbody>
+                        <tr><td>فروش</td><td class="ltr">${formatToman(adjDelta.deltaSales)}</td></tr>
+                        <tr><td>خرید</td><td class="ltr">${formatToman(adjDelta.deltaBuy)}</td></tr>
+                        <tr><td>ارسال</td><td class="ltr">${formatToman(adjDelta.deltaShip)}</td></tr>
+                        <tr><td><strong>اثر بر سود</strong></td><td class="ltr"><strong>${formatToman(adjDelta.deltaProfit)}</strong></td></tr>
+                      </tbody>
+                    </table>
+                    <div class="field">
+                      <label for="ppadj-reason">دلیل / توضیح تعدیل *</label>
+                      <input class="input" id="ppadj-reason" required placeholder="مثال: اصلاح مبلغ پس از بستن ماه" />
+                    </div>
+                    <div class="toolbar justify-end gap-xs">
+                      <button type="submit" class="btn btn-primary btn-sm">ثبت سند تعدیل در ماه باز</button>
+                    </div>
+                  </form>
+                `,
+                onMount(dlgBody, dlgClose) {
+                  dlgBody.querySelector('#ppadj-form')?.addEventListener('submit', (ev) => {
+                    ev.preventDefault();
+                    const reason = cleanText(dlgBody.querySelector('#ppadj-reason')?.value || '', 240);
+                    if (!reason) {
+                      showToast('دلیل تعدیل الزامی است.', 'warn');
+                      return;
+                    }
+                    try {
+                      accRepo.recordOrderPeriodAdjustment({
+                        orderId: savedOrderId,
+                        orderDate: valid.normalizedDate,
+                        reason,
+                        ...adjDelta,
+                        actor,
+                      });
+                      dlgClose();
+                      showToast('سند تعدیل در ماه باز جاری ثبت شد ✔', 'ok');
+                    } catch (err) {
+                      showToast(err?.message || 'خطا در ثبت سند تعدیل', 'bad');
+                    }
+                  });
+                },
+              });
+            }, 120);
           }
-        } catch {
-          // ignore if period closed
+        } else {
+          try {
+            syncOrderFinFromOrderLines({
+              order: savedOrderRef,
+              accRepo,
+              orderDate: valid.normalizedDate,
+              shipCost,
+              preserveBuyWhenHidden: !canSeeAccCost,
+              actor,
+            });
+          } catch (err) {
+            showToast(err?.message || 'خطا در همگام‌سازی حسابداری سفارش', 'bad');
+          }
         }
 
         // محاسبه خودکار سطح جدید مشتری و اعلان تبریک به مدیر در صورت ارتقا
@@ -2360,14 +3197,23 @@ export function openLinkOrdersModal(ctx) {
 }
 
 export function openMessageCenterModal(ctx, { order = null, phone = '', name = '', templateId = '', extraContext = {} } = {}) {
-  const templates = ctx.store.getState().templates;
+  const baseTemplates = Array.isArray(ctx.store.getState().templates) ? ctx.store.getState().templates : [];
+  const templates = baseTemplates.some((t) => t.id === PARTIAL_SHIPMENT_TEMPLATE_ID)
+    ? baseTemplates
+    : [
+        ...baseTemplates,
+        { id: PARTIAL_SHIPMENT_TEMPLATE_ID, title: 'ارسال جزئی (بسته)', body: PARTIAL_SHIPMENT_TEMPLATE_BODY },
+      ];
   const targetPhone = order?.displayPhone || order?.phone || phone;
   const targetName = order?.customerName || name || 'مشتری';
+  const cov = order ? computeOrderShipmentCoverage(order) : null;
+  const partialCtx = order ? buildPartialShipmentContext(order) : { isPartial: false, barcode: '' };
 
-  // انتخاب هوشمند قالب بر اساس وضعیت سفارش (ارسال‌شده / در انتظار / بیعانه / تأخیر)
+  // انتخاب هوشمند قالب بر اساس وضعیت سفارش (ارسال جزئی / ارسال‌شده / در انتظار / بیعانه)
   let autoTplId = templateId;
   if (!autoTplId && order) {
-    if (order.parcel?.barcode || order.barcode) autoTplId = 'tpl_barcode';
+    if (cov?.status === 'partial' && partialCtx.barcode) autoTplId = PARTIAL_SHIPMENT_TEMPLATE_ID;
+    else if (order.parcel?.barcode || order.barcode) autoTplId = 'tpl_barcode';
     else if (order.paymentMethod === 'deposit' || ((order.deposit || 0) > 0 && (order.deposit || 0) < (order.amountToman || order.amount || 0))) {
       autoTplId = 'tpl_confirm';
     } else autoTplId = 'tpl_waiting';
@@ -2376,7 +3222,9 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
   const mergedCtx = {
     ...(order || { name: targetName }),
     code: order?.oc || order?.code || '',
-    barcode: order?.parcel?.barcode || order?.barcode || '',
+    barcode: partialCtx.barcode || order?.parcel?.barcode || order?.barcode || '',
+    shippedItems: partialCtx.shippedItems,
+    remainingItems: partialCtx.remainingItems,
     carriers: ctx.store.getState()?.settings?.carriers || [],
     ...extraContext,
   };
@@ -2464,12 +3312,19 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
               at: Date.now(),
               by: actor,
             });
-            if (order && (templateId === 'tpl_barcode' || autoTplId === 'tpl_barcode' || tplSel?.value === 'tpl_barcode')) {
-              const target = s.orders.find((x) => x.id === order.id);
-              if (target) {
-                target.barcodeNotified = true;
-                target.barcodeNotifiedAt = Date.now();
-                target.barcodeNotifiedBy = actor;
+            const activeTplId = tplSel?.value || autoTplId || templateId;
+            if (order && (activeTplId === 'tpl_barcode' || activeTplId === PARTIAL_SHIPMENT_TEMPLATE_ID)) {
+              const targetIdx = s.orders.findIndex((x) => x.id === order.id);
+              if (targetIdx >= 0) {
+                const target = s.orders[targetIdx];
+                const targetBc = partialCtx.barcode || target.parcel?.barcode || target.barcode || '';
+                if (Array.isArray(target.parcels) && target.parcels.length && targetBc) {
+                  s.orders[targetIdx] = markParcelBarcodeNotified(target, targetBc, { actor, at: Date.now() });
+                } else {
+                  target.barcodeNotified = true;
+                  target.barcodeNotifiedAt = Date.now();
+                  target.barcodeNotifiedBy = actor;
+                }
               }
             }
           }, `ارسال پیام (${ch}) به ${targetName}`);
@@ -2513,6 +3368,8 @@ export function openExcelImportModal(ctx) {
     }
     const approvedCount = drafts.filter((d) => d.approved).length;
     const dupCount = drafts.filter((d) => d.importKind === 'duplicate').length;
+    const missingPayCount = drafts.filter((d) => d.approved && !d.paymentMethod).length;
+    const payEntries = Object.entries(PAYMENT_METHODS);
 
     area.innerHTML = `
       <div class="toolbar justify-between mb-2">
@@ -2523,6 +3380,20 @@ export function openExcelImportModal(ctx) {
           <button type="button" class="btn btn-primary btn-sm" id="imp-commit">✅ ثبت نهایی (${faNumber(approvedCount)})</button>
         </div>
       </div>
+      ${
+        missingPayCount > 0
+          ? `<div class="notice notice-warn small mb-2 toolbar justify-between wrap gap-xs">
+              <span>⚠️ ${faNumber(missingPayCount)} ردیف بدون روش پرداخت است. پیش از ثبت روش پرداخت را انتخاب کنید:</span>
+              <div class="toolbar gap-xs">
+                <select class="select select-sm" id="imp-bulk-pay">
+                  <option value="">انتخاب یکجا...</option>
+                  ${payEntries.map(([k, lbl]) => `<option value="${esc(k)}">${esc(lbl)}</option>`).join('')}
+                </select>
+                <button type="button" class="btn btn-sm btn-gold" id="imp-apply-bulk-pay">اعمال روی بدون‌روش‌ها</button>
+              </div>
+            </div>`
+          : ''
+      }
       <div class="scroll-y-md stack">
         ${drafts
           .map(
@@ -2534,7 +3405,13 @@ export function openExcelImportModal(ctx) {
                 ${esc(d.customerName)} · <span class="mono">${esc(d.phone || 'بدون شماره')}</span>
                 <span class="pill ${d.importKind === 'duplicate' ? 'pill-warn' : 'pill-ok'}">${d.importKind === 'duplicate' ? 'احتمال تکراری' : 'جدید'}</span>
               </label>
-              ${canDelRow ? `<button type="button" class="btn btn-sm btn-danger" data-imp-del="${idx}">رد / حذف</button>` : ''}
+              <div class="toolbar gap-xs">
+                <select class="select select-sm" data-imp-pay="${idx}" aria-label="روش پرداخت ردیف">
+                  <option value="">روش پرداخت *</option>
+                  ${payEntries.map(([k, lbl]) => `<option value="${esc(k)}" ${d.paymentMethod === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
+                </select>
+                ${canDelRow ? `<button type="button" class="btn btn-sm btn-danger" data-imp-del="${idx}">رد / حذف</button>` : ''}
+              </div>
             </div>
             <div class="small muted">
               ${esc(d.product)} (${esc(d.color || '—')} / ${esc(d.size || '—')}) · ${esc(d.city || '—')} · ${formatToman(d.amount)}
@@ -2546,6 +3423,23 @@ export function openExcelImportModal(ctx) {
       </div>
     `;
 
+    area.querySelector('#imp-apply-bulk-pay')?.addEventListener('click', () => {
+      const val = area.querySelector('#imp-bulk-pay')?.value || '';
+      if (!val) {
+        showToast('ابتدا یک روش پرداخت از لیست یکجا انتخاب کنید.', 'warn');
+        return;
+      }
+      drafts.forEach((d) => {
+        if (!d.paymentMethod) d.paymentMethod = val;
+      });
+      renderStaging(body, close);
+    });
+    area.querySelectorAll('[data-imp-pay]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        drafts[Number(sel.dataset.impPay)].paymentMethod = sel.value || '';
+        renderStaging(body, close);
+      });
+    });
     area.querySelectorAll('[data-imp-chk]').forEach((chk) => {
       chk.addEventListener('change', () => {
         drafts[Number(chk.dataset.impChk)].approved = chk.checked;
@@ -2576,11 +3470,19 @@ export function openExcelImportModal(ctx) {
         showToast('حداقل یک ردیف را برای ثبت انتخاب کنید.', 'warn');
         return;
       }
+      const noPay = selected.filter((d) => !d.paymentMethod);
+      if (noPay.length) {
+        showToast(`روش پرداخت ${faNumber(noPay.length)} ردیف انتخاب نشده است.`, 'warn');
+        return;
+      }
+      const createdOrders = [];
       ctx.store.update((s) => {
         for (const d of selected) {
           const sups = parseSuppliersList(d.supplier, s.lists.suppliers[0]);
+          const ordId = uid('ord');
+          const lineId = `${ordId}_ln_1`;
           const created = {
-            id: uid('ord'),
+            id: ordId,
             code: ctx.store.nextOrderCode(),
             date: d.date || toJalaliISO(),
             customerName: d.customerName,
@@ -2594,10 +3496,23 @@ export function openExcelImportModal(ctx) {
             amount: d.amount || 0,
             amountRial: (d.amount || 0) * 10,
             deposit: d.deposit || 0,
-            paymentMethod: 'card',
+            paymentMethod: d.paymentMethod,
             seller: d.seller || s.lists.sellers[0] || '',
             supplier: sups[0] || 'نامشخص',
             sups,
+            lines: [
+              {
+                lineId,
+                name: d.product,
+                qty: 1,
+                unitPrice: d.amount || 0,
+                buyPrice: 0,
+                color: d.color || s.lists.colors[0] || '',
+                size: String(d.size || ''),
+                supplier: sups[0] || 'نامشخص',
+                sourcing: isWarehouseSupplier(sups[0]) ? 'warehouse' : 'supplier',
+              },
+            ],
             status: d.barcode ? 'shipped' : 'pending',
             shipStatus: d.barcode ? 'shipped' : 'unshipped',
             carrierId: d.carrierId || 'post',
@@ -2616,6 +3531,7 @@ export function openExcelImportModal(ctx) {
             updatedAt: Date.now(),
           };
           s.orders.unshift(created);
+          createdOrders.push(created);
           const custRec = ctx.store.ensureCustomerForOrder(created);
           const cPh = toCanonicalPhone(created.phone);
           if (cPh && custRec?.code >= 1001) {
@@ -2624,8 +3540,50 @@ export function openExcelImportModal(ctx) {
         }
       }, `ورود ${selected.length} سفارش از فایل اکسل`);
       ordersMetaRepo.ensureOrderCodes(ctx.store.getState().orders);
+      // همگام‌سازی سفارش‌های واردشده با حسابداری (با بررسی صریح ماه مالی بسته)
+      const actor = ctx.store.getState().settings.operatorName || 'کاربر';
+      let closedSkipped = 0;
+      const openImportedOrders = [];
+      for (const ord of createdOrders) {
+        if (accRepo.isPeriodClosed(ord.date)) {
+          closedSkipped += 1;
+          try {
+            accRepo.recordOrderPeriodAdjustment({
+              orderId: ord.id,
+              orderDate: ord.date,
+              reason: 'ورود سفارش از فایل اکسل در ماه مالی بسته',
+              deltaSales: Number(ord.amount) || 0,
+              deltaCommission: 0,
+              deltaBuy: 0,
+              deltaShip: 0,
+              deltaRefund: 0,
+              actor,
+            });
+          } catch (err) {
+            showToast(err?.message || 'خطا در ثبت سند تعدیل برای سفارش ایمپورت‌شده', 'bad');
+          }
+          continue;
+        }
+        try {
+          syncOrderFinFromOrderLines({ order: ord, accRepo, orderDate: ord.date, actor });
+          openImportedOrders.push(ord);
+        } catch (err) {
+          showToast(err?.message || `خطا در همگام‌سازی حسابداری سفارش #${ord.code}`, 'bad');
+        }
+      }
+      if (openImportedOrders.length > 0) {
+        try {
+          accRepo.syncOrdersCashTxns(openImportedOrders, ordersMetaRepo.getAllOm(), { actor });
+        } catch (err) {
+          showToast(err?.message || 'خطا در بازسازی تراکنش‌های نقدی سفارش‌های ایمپورت‌شده', 'bad');
+        }
+      }
       close();
-      showToast(`${faNumber(selected.length)} سفارش با موفقیت وارد سامانه شد.`, 'ok');
+      if (closedSkipped > 0) {
+        showToast(`${faNumber(selected.length)} سفارش وارد شد (${faNumber(closedSkipped)} سفارش در ماه بسته به‌صورت سند تعدیل در ماه جاری ثبت شد).`, 'warn');
+      } else {
+        showToast(`${faNumber(selected.length)} سفارش با موفقیت وارد سامانه شد.`, 'ok');
+      }
     });
   };
 
@@ -2697,7 +3655,7 @@ function saveBarcodeQueue(payload) {
 export function openBarcodeQueueModal(ctx) {
   const getPendingPool = () =>
     getEnrichedOrders(ctx.store.getState()).filter(
-      (o) => !o.archived && Boolean(o.parcel?.barcode || o.barcode) && !o.barcodeNotified && !o.barcodeNotifiedAt
+      (o) => !o.archived && getUnnotifiedParcels(o).length > 0
     );
 
   let pool = getPendingPool();
@@ -2711,11 +3669,16 @@ export function openBarcodeQueueModal(ctx) {
   let sentIds = new Set();
 
   const buildBarcodeText = (o) => {
-    const bc = String(o.parcel?.barcode || o.barcode || '').trim();
-    return renderTemplate(templateBody, {
+    const nextPrc = getUnnotifiedParcels(o)[0] || null;
+    const partialCtx = buildPartialShipmentContext(o, nextPrc);
+    const bc = String(nextPrc?.barcode || partialCtx.barcode || o.parcel?.barcode || o.barcode || '').trim();
+    const tpl = partialCtx.isPartial ? PARTIAL_SHIPMENT_TEMPLATE_BODY : templateBody;
+    return renderTemplate(tpl, {
       ...o,
       code: o.oc || o.code || '',
       barcode: bc,
+      shippedItems: partialCtx.shippedItems,
+      remainingItems: partialCtx.remainingItems,
       carriers: ctx.store.getState()?.settings?.carriers || [],
     });
   };
@@ -2736,13 +3699,19 @@ export function openBarcodeQueueModal(ctx) {
 
   const markBarcodeSent = (order, msgText) => {
     const actor = ctx.store.getState().settings.operatorName || 'کاربر';
+    const nextPrc = getUnnotifiedParcels(order)[0] || null;
+    const sentBc = String(nextPrc?.barcode || order.parcel?.barcode || order.barcode || '').trim();
     ctx.store.update((s) => {
       const target = s.orders.find((x) => x.id === order.id);
       if (target) {
-        target.barcodeNotified = true;
-        target.barcodeNotifiedAt = Date.now();
-        target.barcodeNotifiedBy = actor;
-        target.updatedAt = Date.now();
+        if (sentBc && markParcelBarcodeNotified(target, sentBc, { actor }).ok) {
+          // به‌روزرسانی بسته‌به‌بسته انجام شد
+        } else {
+          target.barcodeNotified = true;
+          target.barcodeNotifiedAt = Date.now();
+          target.barcodeNotifiedBy = actor;
+          target.updatedAt = Date.now();
+        }
       }
       if (!Array.isArray(s.messages)) s.messages = [];
       const dupMsg = s.messages.slice(0, 30).some(

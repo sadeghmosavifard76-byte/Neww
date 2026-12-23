@@ -39,6 +39,20 @@ import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import { openDeliveryGalleryModal } from './supplierDeliveryModal.js';
 import { syncLinkOrderBack } from './ordersLinkModal.js';
 import {
+  deriveOrderLines,
+  formatOrderColorSizeSummary,
+  computeOrderShipmentCoverage,
+  isPackerRoleState,
+  maskSensitiveTextForPacker,
+  isSensitiveHistoryFieldForPacker,
+} from '../core/orderLines.js';
+import {
+  openAssignBarcodeToLinesModal,
+  commitParcelAttachment,
+  commitDetachParcelOrLine,
+  renderOrderPackagesSectionHtml,
+} from './parcelAssignModal.js';
+import {
   resolveOrderCarrierId,
   getCarrierById,
   extractTrackingCodeFromUrl,
@@ -89,6 +103,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
   const role = ctx.store.getRoleState();
 
   const canEdit = can(role, 'o.edit') || can(role, 'orders.edit');
+  const canCreateOrder = can(role, 'orders.create');
   const canFlag = can(role, 'o.flag');
   const canNote = can(role, 'o.note');
   const canPay = can(role, 'o.pay');
@@ -97,28 +112,40 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
   const canBarcode = can(role, 'p.barcode');
   const canClearBarcode = can(role, 'p.clear');
   const canSms = can(role, 'o.sms') || can(role, 'orders.message');
-  const canAcc = can(role, 'accounting.view');
-  const isPacker = String(role?.role || '').toLowerCase() === 'packer' || String(role?.roleKey || '').toLowerCase() === 'packer';
+  const isPacker = isPackerRoleState(role);
+  const canAcc = !isPacker && can(role, 'accounting.view');
   const canCustomerProfile = !isPacker && can(role, 'customers.view');
   const canPrintQr = !isPacker && can(role, 'o.print') && String(o.address || '').trim() !== '***';
-  const canViewSupDocs = can(role, 'acc.supplier') || can(role, 'w.pack') || can(role, 'packing.update');
+  const canViewSupDocs = !isPacker && (can(role, 'acc.supplier') || can(role, 'w.pack') || can(role, 'packing.update'));
 
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
-  const crmOm = crmRepo.getData().om?.[o.id] || {};
-  const accSnap = accRepo.getData();
-  const orderFinRec = accSnap.orderFin?.[o.id] || null;
-  const activeDeliveries = (accSnap.supplierDeliveries || []).filter((d) => d && !d.deletedAt);
-  const lineDeliveryStates = SupplierDelivery.computeOrderLinesDeliveryState(rawOrder, orderFinRec || {}, activeDeliveries, crmOm);
-  const activeOrderDispatches = (accSnap.supplierDispatches || []).filter(
+  const orderLines = deriveOrderLines(rawOrder);
+  const shipmentCoverage = computeOrderShipmentCoverage(rawOrder);
+  const crmOm = isPacker ? {} : (crmRepo.getData().om?.[o.id] || {});
+  const accSnap = isPacker ? {} : accRepo.getData();
+  const orderFinRec = isPacker ? null : (accSnap.orderFin?.[o.id] || null);
+  const activeDeliveries = isPacker ? [] : (accSnap.supplierDeliveries || []).filter((d) => d && !d.deletedAt);
+  const lineDeliveryStates = isPacker ? [] : SupplierDelivery.computeOrderLinesDeliveryState(rawOrder, orderFinRec || {}, activeDeliveries, crmOm);
+  const activeOrderDispatches = isPacker ? [] : (accSnap.supplierDispatches || []).filter(
     (d) => d && !d.deletedAt && d.status !== 'cancelled' && Array.isArray(d.orderIds) && d.orderIds.includes(o.id)
   );
   const payStatus = calculateOrderPaymentStatus(rawOrder, crmOm, orderFinRec, {
     platformConfigs: accSnap.platformConfigs || null,
     settings: accSnap.settings || null,
   });
-  const edits = ordersMetaRepo.getEdits(o.id);
-  const fieldHistory = Array.isArray(rawOrder.history) ? rawOrder.history : [];
-  const returnsList = Array.isArray(rawOrder.returns) ? rawOrder.returns : [];
+  const edits = ordersMetaRepo.getEdits(o.id).map((ed) => (
+    isPacker ? { ...ed, summary: maskSensitiveTextForPacker(ed?.summary || '') } : ed
+  ));
+  const fieldHistory = (Array.isArray(rawOrder.history) ? rawOrder.history : [])
+    .filter((h) => !isPacker || !isSensitiveHistoryFieldForPacker(h?.field))
+    .map((h) => (
+      isPacker
+        ? { ...h, from: maskSensitiveTextForPacker(h?.from || ''), to: maskSensitiveTextForPacker(h?.to || '') }
+        : h
+    ));
+  const returnsList = (Array.isArray(rawOrder.returns) ? rawOrder.returns : []).map((r) => (
+    isPacker && r ? { ...r, note: maskSensitiveTextForPacker(r.note || '') } : r
+  ));
   const totalRefunded = returnsList.reduce((s, r) => s + (Number(r.refundAmount) || 0), 0);
 
   // سفارش‌های دیگر همین مشتری
@@ -286,26 +313,42 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                 <div class="toolbar">
                   <button type="button" class="btn btn-sm btn-primary" data-cp="${esc(barcodeVal)}" data-cp-lbl="بارکد">📋 کپی کد رهگیری</button>
                   ${renderTrackingButtonHtml(orderCarrierId, barcodeVal, customCarriers)}
-                  ${canSms && String(o.displayPhone || o.phone || '').trim() !== '***' ? '<button type="button" class="btn btn-sm btn-gold" id="od-send-barcode">💬 ارسال بارکد</button>' : ''}
+                  ${!isPacker && canSms && String(o.displayPhone || o.phone || '').trim() !== '***' ? '<button type="button" class="btn btn-sm btn-gold" id="od-send-barcode">💬 ارسال بارکد</button>' : ''}
                   ${canClearBarcode ? '<button type="button" class="btn btn-sm btn-danger" id="od-clear-barcode">حذف بارکد</button>' : ''}
                 </div>
               </div>`;
         })()}
+        ${renderOrderPackagesSectionHtml(rawOrder, {
+          canClearBarcode,
+          customCarriers: ctx.store.getState()?.settings?.carriers || [],
+        })}
 
         ${(() => {
           const rawPhone = String(o.displayPhone || o.phone || '').trim();
-          const phoneMasked = rawPhone === '***';
-          const addrMasked = String(o.address || '').trim() === '***';
-          const postalMasked = String(o.postal_code || '').trim() === '***' || addrMasked;
+          const phoneMasked = isPacker || rawPhone === '***';
+          const addrMasked = isPacker || String(o.address || '').trim() === '***';
+          const postalMasked = isPacker || String(o.postal_code || '').trim() === '***' || addrMasked;
           return `
         <div class="order-meta">
           ${phoneMasked ? '' : `<span><strong>موبایل:</strong> <span class="ltr mono">${esc(rawPhone || '—')}</span></span>`}
           <span><strong>شهر:</strong> ${esc(o.city || 'نامشخص')}</span>
           <span><strong>محصول:</strong> ${esc(o.product)}</span>
-          <span><strong>رنگ / سایز:</strong> ${esc(o.color || '—')} / ${esc(o.size || '—')}</span>
-          <span><strong>تأمین‌کننده:</strong> ${esc(o.sups.join(' + ') || o.supplier)}</span>
+          <span><strong>رنگ / سایز:</strong> ${esc(formatOrderColorSizeSummary(rawOrder, orderFinRec))}</span>
+          ${isPacker ? '' : `<span><strong>تأمین‌کننده:</strong> ${esc((orderLines.length > 1 ? [...new Set(orderLines.map((l) => l.supplier).filter(Boolean))] : (o.sups || [o.supplier]).filter(Boolean)).join(' + ') || '—')}</span>`}
           ${postalMasked ? '' : `<span><strong>کدپستی:</strong> <span class="ltr mono">${esc(o.postal_code || 'ثبت نشده')}</span></span>`}
         </div>
+        ${orderLines.length > 1
+          ? `<div class="panel pad-sm stack gap-xs small">
+               <strong class="small">📦 اقلام سفارش (${faNumber(orderLines.length)})</strong>
+               ${orderLines.map((ln) => {
+                 const cs = [ln.color || '', ln.size ? `سایز ${faNumber(ln.size)}` : ''].filter(Boolean).join(' / ');
+                 return `<div class="toolbar justify-between gap-xs">
+                   <span>${esc(ln.name)}${cs ? ` <span class="muted">(${esc(cs)})</span>` : ''} × ${faNumber(ln.qty)}</span>
+                   ${!isPacker && ln.supplier ? `<span class="pill pill-muted">${esc(ln.supplier)}</span>` : ''}
+                 </div>`;
+               }).join('')}
+             </div>`
+          : ''}
 
         ${
           addrMasked
@@ -318,7 +361,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         })()}
 
         ${
-          lineDeliveryStates.length || activeOrderDispatches.length || orderFinRec?.supplierId || o.supplier
+          !isPacker && (lineDeliveryStates.length || activeOrderDispatches.length || orderFinRec?.supplierId || o.supplier)
             ? `<div class="panel pad-sm stack gap-xs">
                  <div class="toolbar justify-between">
                    <strong class="small">🏭 وضعیت تأمین و تحویل تأمین‌کننده</strong>
@@ -368,7 +411,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             : ''
         }
 
-        ${String(o.displayPhone || o.phone || '').trim() === '***' ? '' : `<div class="toolbar">
+        ${isPacker || String(o.displayPhone || o.phone || '').trim() === '***' ? '' : `<div class="toolbar">
           ${contactActionsHtml({ phone: o.displayPhone || o.phone, name: o.customerName, canMessage: canSms, address: String(o.address || '').trim() === '***' ? '' : o.address, primaryCall: true })}
           ${canSms ? '<button type="button" class="btn btn-sm" id="od-msg-center">💬 پیام با قالب</button>' : ''}
         </div>`}
@@ -444,7 +487,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
               </div>
               <div class="field">
                 <label for="od-fup-text">متن یادداشت پیگیری</label>
-                <input class="input" id="od-fup-text" value="${esc(o.manualNote?.t || o.notes || '')}" ${canNote ? '' : 'disabled'} />
+                <input class="input" id="od-fup-text" value="${esc(isPacker ? maskSensitiveTextForPacker(o.manualNote?.t || o.notes || '') : (o.manualNote?.t || o.notes || ''))}" ${canNote ? '' : 'disabled'} />
               </div>
             </div>
             ${canNote ? '<div class="toolbar justify-end"><button type="button" class="btn btn-sm btn-primary" id="od-save-note">ذخیره یادداشت</button></div>' : ''}
@@ -531,6 +574,17 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                       <label for="od-ret-note">توضیحات تکمیلی (اختیاری)</label>
                       <input class="input" id="od-ret-note" placeholder="مثلاً برگشت کفش سایز ۴۲ و واریز به کارت مشتری" />
                     </div>
+                    ${
+                      orderLines.length > 1
+                        ? `<div class="field">
+                             <label for="od-ret-line">خط محصول مرجوعی</label>
+                             <select class="select" id="od-ret-line">
+                               <option value="">همه‌ی خطوط / کل سفارش</option>
+                               ${orderLines.map((ln) => `<option value="${esc(ln.lineId)}">${esc(ln.name)}${ln.qty > 1 ? ` ×${faNumber(ln.qty)}` : ''}</option>`).join('')}
+                             </select>
+                           </div>`
+                        : ''
+                    }
                   </div>
                   <div class="toolbar justify-between">
                     <label class="small"><input type="checkbox" id="od-ret-restock" checked /> 📦 بازگرداندن ۱ عدد کالا به موجودی انبار (Restock)</label>
@@ -581,6 +635,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           ${canCustomerProfile ? '<button type="button" class="btn btn-sm btn-gold" id="od-customer-profile">👤 پروفایل مشتری</button>' : ''}
           ${canPrintQr ? '<button type="button" class="btn btn-sm" id="od-qr-label">🖨️ برچسب QR</button>' : ''}
           ${canAcc && !isPacker ? '<button type="button" class="btn btn-sm btn-primary" id="od-acc-edit">🧮 حسابداری</button>' : ''}
+          ${canCreateOrder && !isPacker ? '<button type="button" class="btn btn-sm btn-gold" id="od-repeat-order">＋ ثبت سفارش دیگر برای همین مشتری</button>' : ''}
           ${canEdit && !isPacker ? '<button type="button" class="btn btn-sm" id="od-edit">✏️ ویرایش کامل</button>' : ''}
           ${
             canArchive
@@ -613,9 +668,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         });
       });
 
-      // تغییر وضعیت کاری (data-ws)
-      body.querySelector('#od-ws')?.addEventListener('change', (e) => {
-        const nextWs = e.target.value;
+      // تغییر وضعیت کاری (data-ws) — جلوگیری از لغو بی‌صدای سفارش دارای خط ارسال‌شده
+      const applyWorkStatusChange = (nextWs) => {
         ordersMetaRepo.setOm(o.id, { ws: nextWs });
         ordersMetaRepo.recordEdit(o.id, ctx.store.getState().settings.operatorName, `تغییر وضعیت کاری به ${WORK_STATUSES[nextWs]?.label || nextWs}`);
         ctx.store.update((s) => {
@@ -623,7 +677,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           if (t) {
             if (nextWs === 'cancelled') t.status = 'cancelled';
             else if (nextWs === 'sent') t.status = 'shipped';
-            else if (nextWs === 'transit') t.status = 'packing';
+            else if (nextWs === 'transit' || nextWs === 'partial') t.status = 'packing';
             else t.status = 'pending';
             t.updatedAt = Date.now();
             syncLinkOrderBack(s, t);
@@ -647,6 +701,23 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             );
           }
         }
+      };
+
+      body.querySelector('#od-ws')?.addEventListener('change', (e) => {
+        const nextWs = e.target.value;
+        if (nextWs === 'cancelled' && shipmentCoverage.shippedLines > 0) {
+          e.target.value = o.ws || 'partial';
+          openConfirmSubDialog(
+            'هشدار لغو سفارش دارای کالای ارسال‌شده',
+            `این سفارش دارای ${faNumber(shipmentCoverage.shippedLines)} محصول ارسال‌شده است. برای لغو امن بهتر است مرجوعی روی همان خط ثبت شود. آیا باز هم وضعیت را «کنسل شده» می‌کنید؟`,
+            () => {
+              e.target.value = 'cancelled';
+              applyWorkStatusChange('cancelled');
+            }
+          );
+          return;
+        }
+        applyWorkStatusChange(nextWs);
       });
 
       // دکمه تعویض (data-wx)
@@ -698,65 +769,57 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
       });
 
       const commitManualBarcode = (bc, shipDate, carrierId = 'post') => {
-        const delay = computeOrderDelayDays(o.date, shipDate);
+        const lines = deriveOrderLines(rawOrder);
+        const cov = computeOrderShipmentCoverage(rawOrder);
         const resolvedCarrier = cleanText(carrierId || 'post', 40) || 'post';
-        const cMeta = getCarrierById(resolvedCarrier, ctx.store.getState()?.settings?.carriers);
-        ctx.store.update((s) => {
-          const target = s.orders.find((x) => x.id === o.id);
-          if (target) {
-            target.barcode = bc;
-            target.carrierId = resolvedCarrier;
-            target.shipStatus = 'shipped';
-            target.status = 'shipped';
-            target.delay = delay;
-            target.match_reason = `ثبت دستی بارکد (${cMeta.shortLabel || cMeta.label})`;
-            target.parcel = {
-              receiver: target.customerName,
-              city: target.city || '',
-              date: shipDate,
-              barcode: bc,
-              carrierId: resolvedCarrier,
-            };
-            target.updatedAt = Date.now();
-            syncLinkOrderBack(s, target);
-          }
-          const existingParcel = s.parcels.find((p) => p.barcode === bc);
-          if (existingParcel) {
-            existingParcel.carrierId = resolvedCarrier;
-            if (!existingParcel.orderId) existingParcel.orderId = o.id;
-          } else {
-            s.parcels.unshift({
-              id: uid('prc'),
-              date: shipDate,
-              name: o.customerName,
-              city: o.city,
-              barcode: bc,
-              carrierId: resolvedCarrier,
-              orderId: o.id,
-              source: 'manual',
-            });
-          }
-          if (!s.settings) s.settings = {};
-          s.settings.lastCarrierId = resolvedCarrier;
-        }, `ثبت دستی بارکد (${cMeta.shortLabel || resolvedCarrier}) برای سفارش #${o.oc || o.code}`);
-        ordersMetaRepo.setOm(o.id, { ws: 'sent' });
-        ordersMetaRepo.recordEdit(o.id, ctx.store.getState().settings.operatorName, `ثبت کد رهگیری ${cMeta.shortLabel || resolvedCarrier}: ${bc} (${shipDate})`);
-        try {
-          const updatedOrd = ctx.store.getState().orders.find((x) => x.id === o.id);
-          if (updatedOrd) {
-            accRepo.registerOrderBarcodeDelivery(updatedOrd.id, {
-              barcode: bc,
-              shippedDate: shipDate,
-              order: updatedOrd,
-              actor: ctx.store.getState().settings.operatorName || 'کاربر',
-            });
-          }
-        } catch {
-          // اگر دوره بسته باشد یا تأمین‌کننده نداشته باشد، ثبت بارکد مسدود نشود
+        if (lines.length > 1) {
+          openAssignBarcodeToLinesModal(ctx, {
+            barcode: bc,
+            carrierId: resolvedCarrier,
+            orderId: o.id,
+            prefillDate: shipDate,
+            forceDialog: true,
+            source: 'manual',
+            onDone: () => openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage }),
+          });
+          return;
         }
-        showToast(`بارکد (${cMeta.shortLabel || resolvedCarrier}) ثبت و وضعیت سفارش «ارسال‌شده» شد.`, 'ok');
+        const onlyLineId = lines[0]?.lineId || `${o.id}_ln_1`;
+        const res = commitParcelAttachment(ctx, {
+          orderId: o.id,
+          barcode: bc,
+          lineIds: cov.remainingLineIds.length ? cov.remainingLineIds : [onlyLineId],
+          carrierId: resolvedCarrier,
+          supplierId: lines[0]?.supplierId || o.supplierId || '',
+          date: shipDate,
+          source: 'manual',
+        });
+        if (!res?.ok) return;
+        ctx.store.update((s) => {
+          const t = s.orders.find((x) => x.id === o.id);
+          if (t) syncLinkOrderBack(s, t);
+        }, `همگام‌سازی لینک سفارش #${o.oc || o.code}`);
         openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
       };
+
+      body.querySelectorAll('[data-od-detach-bc]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const bc = btn.dataset.odDetachBc || '';
+          const lid = btn.dataset.odDetachLine || '';
+          openConfirmSubDialog(
+            'جداسازی بارکد از محصول',
+            `بارکد ${bc} از این محصول جدا می‌شود و وضعیت ارسال سفارش دوباره محاسبه می‌گردد. ادامه می‌دهید؟`,
+            () => {
+              commitDetachParcelOrLine(ctx, {
+                orderId: o.id,
+                barcode: bc,
+                lineId: lid,
+                onDone: () => openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage }),
+              });
+            }
+          );
+        });
+      });
 
       body.querySelector('#od-scan-barcode')?.addEventListener('click', () => {
         openCameraScannerModal({
@@ -812,6 +875,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         const submitBtn = body.querySelector('#od-return-form button[type="submit"]');
         if (submitBtn) submitBtn.disabled = true;
 
+        const selectedLineId = cleanText(body.querySelector('#od-ret-line')?.value || '', 80);
+        const selectedLineObj = selectedLineId ? orderLines.find((ln) => ln.lineId === selectedLineId) : null;
         const returnRec = {
           id: uid('ret'),
           at: Date.now(),
@@ -822,6 +887,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           refundAmount,
           restocked,
           note,
+          ...(selectedLineObj ? { lineId: selectedLineObj.lineId, lineName: selectedLineObj.name } : {}),
         };
 
         let cumRefund = 0;
@@ -838,7 +904,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             by: actor,
             field: retType === 'full' ? 'ثبت مرجوعی کامل' : 'ثبت مرجوعی جزئی',
             from: formatToman(o.amountToman || 0),
-            to: `${reason} · بازپرداخت ${formatToman(refundAmount)}${restocked ? ' · برگشت به انبار' : ''}`,
+            to: `${selectedLineObj ? `[${selectedLineObj.name}] ` : ''}${reason} · بازپرداخت ${formatToman(refundAmount)}${restocked ? ' · برگشت به انبار' : ''}`,
           });
           target.updatedAt = Date.now();
         }, `ثبت ${retType === 'full' ? 'مرجوعی کامل' : 'مرجوعی جزئی'} سفارش #${o.oc || o.code} (${reason})`);
@@ -853,37 +919,98 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           };
         });
 
-        try {
-          if (!accRepo.isPeriodClosed(o.date)) {
+        let accErrorMsg = '';
+        let restockSucceeded = false;
+        let adjRecorded = false;
+        if (accRepo.isPeriodClosed(o.date)) {
+          try {
+            accRepo.recordOrderPeriodAdjustment({
+              orderId: o.id,
+              orderDate: o.date,
+              reason: `مرجوعی (${retType === 'full' ? 'کامل' : 'جزئی'}): ${reason}`,
+              deltaSales: 0,
+              deltaCommission: 0,
+              deltaBuy: 0,
+              deltaShip: 0,
+              deltaRefund: refundAmount,
+              actor,
+            });
+            adjRecorded = true;
+          } catch (err) {
+            accErrorMsg = err?.message || 'خطا در ثبت سند تعدیل ماه بسته';
+          }
+        } else {
+          try {
             accRepo.saveOrderFin(o.id, o.date, { returnReason: reason }, { actor });
+          } catch (err) {
+            accErrorMsg = err?.message || 'خطا در ثبت مرجوعی در حسابداری';
           }
-          if (restocked) {
-            accRepo.adjustInventory(
-              {
-                name: o.product || 'محصول مرجوعی',
-                color: o.color || '',
-                size: String(o.size || ''),
-                qtyDelta: 1,
-                unitCost: Number(o.accounting?.buyCost) || 0,
-              },
-              actor
-            );
+        }
+
+        if (restocked) {
+          const linesToRestock = selectedLineObj
+            ? [selectedLineObj]
+            : orderLines.length > 0
+              ? orderLines
+              : [
+                  {
+                    name: o.product || 'محصول مرجوعی',
+                    color: o.color || '',
+                    size: String(o.size || ''),
+                    qty: 1,
+                    buyPrice: Number(o.accounting?.buyCost) || 0,
+                  },
+                ];
+          try {
+            for (const ln of linesToRestock) {
+              const lnQty = Math.max(1, Math.trunc(Number(ln.qty) || 1));
+              const unitCost = Math.max(0, Math.round(Number(ln.buyPrice ?? ln.unitBuyPrice ?? (orderLines.length <= 1 ? o.accounting?.buyCost : 0)) || 0));
+              accRepo.adjustInventory(
+                {
+                  name: ln.name || o.product || 'محصول مرجوعی',
+                  color: ln.color || '',
+                  size: String(ln.size || ''),
+                  qtyDelta: lnQty,
+                  unitCost,
+                },
+                actor
+              );
+            }
+            restockSucceeded = true;
+          } catch (err) {
+            accErrorMsg = accErrorMsg || err?.message || 'خطا در برگشت کالا به انبار';
           }
-        } catch {
-          // ignore if period closed
         }
 
         ordersMetaRepo.recordEdit(o.id, actor, `ثبت مرجوعی (${retType === 'full' ? 'کامل' : 'جزئی'}): ${reason}`);
-        showToast('مرجوعی ثبت شد و در محاسبات سود و انبار اعمال گردید ✔', 'ok');
+        if (accErrorMsg) {
+          showToast(`مرجوعی ثبت شد، اما خطایی رخ داد: ${accErrorMsg}`, 'bad');
+        } else if (restocked && restockSucceeded) {
+          showToast(
+            adjRecorded
+              ? 'مرجوعی ثبت شد؛ تعدیل در ماه باز جاری و برگشت به انبار اعمال گردید ✔'
+              : 'مرجوعی ثبت شد و در محاسبات سود و انبار اعمال گردید ✔',
+            'ok'
+          );
+        } else {
+          showToast(
+            adjRecorded
+              ? 'مرجوعی ثبت شد و سند تعدیل آن در ماه باز جاری ثبت گردید ✔'
+              : 'مرجوعی ثبت شد و در محاسبات سود اعمال گردید ✔',
+            'ok'
+          );
+        }
         const curAccAfterRet = accRepo.getData();
         const curFinAfterRet = curAccAfterRet.orderFin?.[o.id] || {};
         const hasSupplierAfterRet = Boolean(curFinAfterRet.supplierId || o.supplier || lineDeliveryStates.some((x) => x.sourcing !== 'warehouse'));
         if (canAcc && hasSupplierAfterRet && !curFinAfterRet.cancelChargePromptedAt && !accRepo.findDuplicateSupplierCharge({ orderId: o.id })) {
-          try {
-            if (!accRepo.isPeriodClosed(o.date)) {
+          if (!accRepo.isPeriodClosed(o.date)) {
+            try {
               accRepo.saveOrderFin(o.id, o.date, { cancelChargePromptedAt: Date.now() }, { actor });
+            } catch (err) {
+              showToast(err?.message || 'خطا در ذخیره وضعیت اعلان تأمین‌کننده', 'warn');
             }
-          } catch { /* ignore */ }
+          }
           openConfirmSubDialog(
             'هزینه‌ای گردن تأمین‌کننده است؟',
             `مرجوعی سفارش #${o.oc || o.code} ثبت شد. آیا هزینه‌ی برگشت یا کسر از تأمین‌کننده هم ثبت شود؟`,
@@ -943,25 +1070,19 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
       body.querySelector('#od-clear-barcode')?.addEventListener('click', () => {
         openConfirmSubDialog(
           'حذف بارکد از سفارش',
-          'بارکد از این سفارش جدا می‌شود و وضعیت ارسال به «ارسال‌نشده» برمی‌گردد. ادامه می‌دهید؟',
+          'بارکد فعلی از این سفارش جدا می‌شود و وضعیت ارسال بر اساس خطوط باقی‌مانده محاسبه می‌گردد. ادامه می‌دهید؟',
           () => {
-            ctx.store.update((s) => {
-              const t = s.orders.find((x) => x.id === o.id);
-              if (t) {
-                t.barcode = '';
-                t.parcel = null;
-                t.delay = null;
-                t.shipStatus = 'unshipped';
-                t.status = 'pending';
-                t.match_reason = '';
-                t.updatedAt = Date.now();
-                syncLinkOrderBack(s, t);
-              }
-            }, `حذف بارکد سفارش #${o.oc || o.code}`);
-            ordersMetaRepo.setOm(o.id, { ws: 'review' });
-            ordersMetaRepo.recordEdit(o.id, ctx.store.getState().settings.operatorName, 'پاک کردن بارکد مرسوله');
-            showToast('بارکد از سفارش پاک شد.', 'ok');
-            openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
+            commitDetachParcelOrLine(ctx, {
+              orderId: o.id,
+              barcode: barcodeVal,
+              onDone: () => {
+                ctx.store.update((s) => {
+                  const t = s.orders.find((x) => x.id === o.id);
+                  if (t) syncLinkOrderBack(s, t);
+                }, `همگام‌سازی لینک پس از حذف بارکد #${o.oc || o.code}`);
+                openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
+              },
+            });
           }
         );
       });
@@ -1137,7 +1258,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
       });
 
       body.querySelector('#od-send-barcode')?.addEventListener('click', () => {
-        onMessage?.({ order: o, templateId: 'tpl_barcode' });
+        const cov = computeOrderShipmentCoverage(o);
+        onMessage?.({ order: o, templateId: cov.status === 'partial' ? 'tpl_partial' : 'tpl_barcode' });
       });
 
       body.querySelector('#od-customer-profile')?.addEventListener('click', () => {
@@ -1193,6 +1315,22 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
       body.querySelector('#od-msg-center')?.addEventListener('click', () => {
         onMessage?.({ order: o });
+      });
+
+      body.querySelector('#od-repeat-order')?.addEventListener('click', () => {
+        close();
+        ctx.actions.openOrderForm?.(null, {
+          prefill: {
+            customerCode: String(o.customerCode || o.cc || ''),
+            customerName: o.customerName || '',
+            phone: o.displayPhone || o.phone || '',
+            city: o.city || '',
+            postal_code: o.postal_code || '',
+            address: String(o.address || '').trim() === '***' ? '' : (o.address || ''),
+            color: o.color || '',
+            size: o.size || '',
+          },
+        });
       });
 
       body.querySelector('#od-edit')?.addEventListener('click', () => {

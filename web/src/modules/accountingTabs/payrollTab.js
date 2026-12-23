@@ -7,7 +7,8 @@
 import { esc, hasPermission } from '../../core/security.js';
 import { faNumber, toJalaliISO } from '../../core/jalali.js';
 import { downloadBlob } from '../../services/importExport.js';
-import { openDialog, showToast } from '../../ui/feedback.js';
+import { showToast } from '../../ui/feedback.js';
+import { openAccountingFormDialog } from './shared.js';
 import { accRepo, Money } from '../../core/accountingEngine.js';
 import {
   PAYROLL_PAY_METHODS,
@@ -66,7 +67,7 @@ function openStaffModal(payrollState, existing, actor, onDone) {
       <label class="field"><span>یادداشت</span><input id="pr-note" type="text" value="${esc(s.note || '')}" /></label>
     </div>
   `;
-  const dlg = openDialog({
+  const dlg = openAccountingFormDialog({
     title: existing ? `ویرایش پرونده ${s.name}` : 'ثبت پرسنل جدید',
     bodyHtml: body,
     confirmText: 'ذخیره پرونده',
@@ -107,7 +108,7 @@ function openStaffModal(payrollState, existing, actor, onDone) {
 
 function openSalaryRevisionModal(payrollState, staff, actor, onDone) {
   const cur = getEffectiveSalaryVersion(payrollState.salaryHistory, staff.id, toJalaliISO()) || {};
-  openDialog({
+  openAccountingFormDialog({
     title: `ثبت حکم حقوق جدید — ${staff.name}`,
     bodyHtml: `
       <p class="small muted">تغییر حقوق فقط با تاریخ اعمال جدید ثبت می‌شود و سوابق قبلی هرگز پاک نمی‌شوند.</p>
@@ -154,7 +155,7 @@ function openSalaryRevisionModal(payrollState, staff, actor, onDone) {
 }
 
 function openCreateSlipModal(payrollState, staff, ymDefault, actor, onDone) {
-  openDialog({
+  openAccountingFormDialog({
     title: `صدور فیش حقوق — ${staff.name}`,
     bodyHtml: `
       <div class="form-grid">
@@ -211,7 +212,7 @@ function openPaySlipModal(slip, accData, actor, onDone) {
     ? accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.label || a.name || a.id)}</option>`).join('')
     : '<option value="main_bank">حساب اصلی / صندوق</option>';
 
-  openDialog({
+  openAccountingFormDialog({
     title: `پرداخت حقوق — ${slip.staffName} (${slip.ym})`,
     bodyHtml: `
       <p class="small muted">پرداخت به‌صورت خودکار یک ردیف هزینه در دسته‌ی «حقوق و دستمزد (pay)» و یک تراکنش بانکی می‌سازد و با هزینه دستی دوبار شمرده نمی‌شود.</p>

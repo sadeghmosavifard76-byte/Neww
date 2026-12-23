@@ -69,9 +69,24 @@ export function ensurePayrollState(accData) {
   };
 }
 
-/** تبدیل عدد صحیح تومان */
+/** تبدیل عدد صحیح تومان (پشتیبانی از ارقام فارسی/عربی و جداکننده‌های هزارگان نقطه/ویرگول) */
 export function toIntToman(val) {
-  const n = Math.round(Number(val));
+  if (typeof val === 'number') {
+    const n = Math.round(val);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if (val === null || val === undefined) return 0;
+  let s = String(val)
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\s\u00a0,،٬_]/g, '')
+    .trim();
+  if (!s) return 0;
+  // اگر نقطه به‌عنوان جداکننده هزارگان به‌کار رفته (مثل 120.000 یا 1.250.000) حذف شود
+  if (/^[+-]?\d{1,3}(?:\.\d{3})+$/.test(s) || (s.match(/\./g) || []).length > 1) {
+    s = s.replace(/\./g, '');
+  }
+  const n = Math.round(Number(s));
   return Number.isFinite(n) ? n : 0;
 }
 
@@ -339,6 +354,10 @@ export function createMonthlyPayslip(payrollState, { staffId, ym, extras = {}, a
   const dueDate = resolvePaydayForMonth(jy, jm, staff.payday, staff.holidayShift, payrollState.config?.holidays);
   const version = getEffectiveSalaryVersion(payrollState.salaryHistory, staffId, dueDate);
   const calc = calculatePayslipAmounts(staff, version, payrollState.config, extras);
+  const paidExisting = payrollState.payslips.find((s) => s.staffId === staffId && s.ym === ymNorm && s.status === 'paid');
+  if (paidExisting) {
+    throw new Error(`برای ${staff.name} در ماه ${ymNorm} قبلاً فیش پرداخت‌شده ثبت شده است.`);
+  }
   const existing = payrollState.payslips.find((s) => s.staffId === staffId && s.ym === ymNorm && s.status !== 'paid');
   const now = Date.now();
   const slip = {

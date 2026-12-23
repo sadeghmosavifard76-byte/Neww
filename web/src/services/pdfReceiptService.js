@@ -18,6 +18,7 @@ import {
   classifyReceiptRow,
 } from './receiptQuality.js';
 import { openDialog } from '../ui/feedback.js';
+import { deriveOrderLines, formatOrderLineLabel, formatOrderColorSizeSummary } from '../core/orderLines.js';
 
 export {
   RECEIPT_NAME_STOP_WORDS,
@@ -328,7 +329,44 @@ export function openPostalPrintModal(orders = []) {
   let senderPhone = '021-00000000';
   let senderAddress = 'تهران — دفتر مرکزی ارسال امپراطور چرم';
 
-  const list = orders.length ? orders : [];
+  const rawOrders = orders.length ? orders : [];
+  const list = [];
+  for (const o of rawOrders) {
+    if (!o) continue;
+    const lines = deriveOrderLines(o);
+    const parcels = Array.isArray(o.parcels) ? o.parcels.filter((p) => p && p.barcode) : [];
+    if (!parcels.length) {
+      const itemsText = lines.length > 1
+        ? lines.map((l) => formatOrderLineLabel(l, o)).join('، ')
+        : `${o.product || lines[0]?.name || 'محصول'} (${formatOrderColorSizeSummary(o)})`;
+      list.push({
+        o,
+        barcode: o.parcel?.barcode || o.barcode || '',
+        date: o.parcel?.date || o.date || toJalaliISO(),
+        parcelTag: '',
+        itemsText,
+      });
+    } else {
+      const lineById = new Map(lines.map((l) => [String(l.lineId), l]));
+      parcels.forEach((prc, idx) => {
+        const matched = (Array.isArray(prc.lineIds) ? prc.lineIds : [])
+          .map((lid) => lineById.get(String(lid)))
+          .filter(Boolean);
+        const itemsText = matched.length
+          ? matched.map((l) => formatOrderLineLabel(l, o)).join('، ')
+          : lines.length > 1
+            ? lines.map((l) => formatOrderLineLabel(l, o)).join('، ')
+            : `${o.product || 'محصول'} (${formatOrderColorSizeSummary(o)})`;
+        list.push({
+          o,
+          barcode: prc.barcode || '',
+          date: prc.date || o.date || toJalaliISO(),
+          parcelTag: parcels.length > 1 ? ` · بسته ${faNumber(idx + 1)} از ${faNumber(parcels.length)}` : '',
+          itemsText,
+        });
+      });
+    }
+  }
 
   const renderPreview = (bodyEl) => {
     bodyEl.innerHTML = `
@@ -358,11 +396,11 @@ export function openPostalPrintModal(orders = []) {
             list.length
               ? list
                   .map(
-                    (o) => `
+                    ({ o, barcode, date, parcelTag, itemsText }) => `
               <article class="postal-label-card">
                 <div class="postal-label-head">
                   <strong class="postal-brand-title"><img src="./assets/emperor-logo-192.png" alt="لوگوی امپراطور چرم" class="postal-brand-logo" width="22" height="22" decoding="async" /> ${esc(senderName)}</strong>
-                  <span class="small">سفارش #${formatCodeFa(o.code)} · ${esc(o.date || toJalaliISO())}</span>
+                  <span class="small">سفارش #${formatCodeFa(o.code)}${esc(parcelTag)} · ${esc(date)}</span>
                 </div>
                 <div class="postal-label-sec">
                   <div class="small muted">فرستنده: ${esc(senderName)} (${esc(senderPhone)}) — ${esc(senderAddress)}</div>
@@ -373,8 +411,8 @@ export function openPostalPrintModal(orders = []) {
                   <div>نشانی: ${esc(o.address || 'نشانی ثبت نشده')}</div>
                 </div>
                 <div class="postal-label-foot">
-                  <span>محتوا: ${esc(o.product)} (${esc(o.color || '—')} / سایز ${esc(o.size || '—')})</span>
-                  ${o.barcode ? `<span class="mono">کد پست: ${esc(o.barcode)}</span>` : ''}
+                  <span>محتوای بسته: ${esc(itemsText)}</span>
+                  ${barcode ? `<span class="mono">کد پست: ${esc(barcode)}</span>` : ''}
                 </div>
               </article>`
                   )

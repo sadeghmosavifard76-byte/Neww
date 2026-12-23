@@ -452,7 +452,10 @@ export function renderUserMenuPopoverDom({
     <div class="um-list">
       ${canData ? '<button type="button" class="um-item" id="um-data-backup" role="menuitem"><span>💾</span><span>پشتیبان و سرور</span></button>' : ''}
       ${canTools ? '<button type="button" class="um-item" id="um-account" role="menuitem"><span>⚙️</span><span>تیم و تنظیمات</span></button>' : ''}
-      ${isAdmin ? '<button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>گزارش فعالیت‌ها</span></button>' : ''}
+      ${(isRest ? Boolean(isAuthed && sessUser?.role === 'admin' && !sessUser?.sid) : isAdmin) ? '<button type="button" class="um-item" id="um-audit" role="menuitem"><span>📜</span><span>گزارش فعالیت‌ها</span></button>' : ''}
+      ${isRest && isAuthed && sessUser?.role === 'admin' && !sessUser?.sid ? '<button type="button" class="um-item" id="um-ai-supervisor" role="menuitem"><span>🛡️</span><span>ناظر هوشمند</span></button>' : ''}
+      ${isRest && isAuthed && sessUser?.role === 'admin' && !sessUser?.sid ? '<button type="button" class="um-item" id="um-server-monitor" role="menuitem"><span>🛰️</span><span>سرور و نظارت</span></button>' : ''}
+      ${isAdmin ? '<button type="button" class="um-item" id="um-shop-bot" role="menuitem"><span>🤖</span><span>ربات فروشگاه (به‌زودی)</span></button>' : ''}
       ${isAuthed ? '<button type="button" class="um-item" id="um-change-pass" role="menuitem"><span>🔑</span><span>تغییر رمز من</span></button>' : ''}
       <button type="button" class="um-item" id="um-appearance" role="menuitem"><span>🎨</span><span>رنگ و تم برنامه</span></button>
       <button type="button" class="um-item" id="um-widget" role="menuitem"><span>✨</span><span>تنظیمات ویجت من</span></button>
@@ -487,6 +490,18 @@ export function renderUserMenuPopoverDom({
   pop.querySelector('#um-audit')?.addEventListener('click', () => {
     closeUserMenu();
     ctx.actions.openToolsSection('audit');
+  });
+  pop.querySelector('#um-ai-supervisor')?.addEventListener('click', () => {
+    closeUserMenu();
+    ctx.actions.openToolsSection('ai-supervisor');
+  });
+  pop.querySelector('#um-server-monitor')?.addEventListener('click', () => {
+    closeUserMenu();
+    ctx.actions.openToolsSection('server-monitor');
+  });
+  pop.querySelector('#um-shop-bot')?.addEventListener('click', () => {
+    closeUserMenu();
+    ctx.actions.openToolsSection('shop-bot');
   });
   pop.querySelector('#um-change-pass')?.addEventListener('click', () => {
     closeUserMenu();

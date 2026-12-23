@@ -48,6 +48,7 @@ export const DEAD_LEGACY_ORDER_LS_KEYS = Object.freeze([
 
 export const SHIP_STATUSES = Object.freeze({
   shipped: { key: 'shipped', label: 'ارسال‌شده', tone: 'ok' },
+  partial: { key: 'partial', label: 'ارسال جزئی', tone: 'info' },
   suspicious: { key: 'suspicious', label: 'مشکوک', tone: 'gold' },
   unshipped: { key: 'unshipped', label: 'ارسال‌نشده', tone: 'warn' },
   hist: { key: 'hist', label: 'سابقه فروش', tone: 'muted' },
@@ -55,6 +56,7 @@ export const SHIP_STATUSES = Object.freeze({
 
 export const WORK_STATUSES = Object.freeze({
   review: { key: 'review', label: 'در حال بررسی', tone: 'warn' },
+  partial: { key: 'partial', label: 'ارسال جزئی', tone: 'info' },
   transit: { key: 'transit', label: 'در حال ارسال', tone: 'info' },
   sent: { key: 'sent', label: 'ارسال شده', tone: 'ok' },
   cancelled: { key: 'cancelled', label: 'کنسل شده', tone: 'bad' },
@@ -176,6 +178,15 @@ export function parseSuppliersList(raw, fallbackSingle = '') {
 
 export function getShipStatus(order) {
   if (!order) return 'unshipped';
+  if (Array.isArray(order.parcels) && order.parcels.length > 0 && Array.isArray(order.lines) && order.lines.length > 0) {
+    const covered = new Set();
+    for (const p of order.parcels) {
+      if (!p || !p.barcode) continue;
+      for (const lid of Array.isArray(p.lineIds) ? p.lineIds : []) covered.add(String(lid));
+    }
+    if (!covered.size) return 'unshipped';
+    return order.lines.every((ln) => covered.has(String(ln?.lineId || ''))) ? 'shipped' : 'partial';
+  }
   if (order.shipStatus && SHIP_STATUSES[order.shipStatus]) return order.shipStatus;
   if (order.status === 'hist') return 'hist';
   if (order.status === 'suspicious') return 'suspicious';
@@ -188,7 +199,9 @@ export function getShipStatus(order) {
 function getDefaultWorkStatus(order, precomputedShipStatus = null) {
   if (!order) return 'review';
   if (order.status === 'cancelled') return 'cancelled';
-  if ((precomputedShipStatus || getShipStatus(order)) === 'shipped') return 'sent';
+  const shipSt = precomputedShipStatus || getShipStatus(order);
+  if (shipSt === 'shipped') return 'sent';
+  if (shipSt === 'partial') return 'partial';
   if (order.status === 'packing') return 'transit';
   return 'review';
 }
@@ -208,6 +221,26 @@ export function computeOrderDelayDays(orderDate, parcelDate) {
   if (!orderDate || !parcelDate) return null;
   const d = daysBetweenJalali(orderDate, parcelDate);
   return Number.isFinite(d) ? d : null;
+}
+
+/**
+ * محاسبه تأخیر سفارش بر اساس پوشش خطوط:
+ * - اگر تمام خطوط ارسال شده‌اند: فاصله تاریخ سفارش تا آخرین تاریخ بسته ارسال‌شده.
+ * - اگر ارسال‌نشده یا ارسال جزئی است: فاصله تاریخ سفارش تا امروز (بر اساس خطوط ارسال‌نشده).
+ */
+export function computeOrderShipmentDelayDays(order, referenceTodayIso = '') {
+  if (!order || !order.date || order.status === 'cancelled') return null;
+  const shipSt = getShipStatus(order);
+  if (shipSt === 'shipped') {
+    const parcels = Array.isArray(order.parcels) ? order.parcels.filter((p) => p && p.barcode && p.date) : [];
+    if (parcels.length > 0) {
+      const latestDate = parcels.map((p) => String(p.date)).sort().at(-1);
+      return computeOrderDelayDays(order.date, latestDate);
+    }
+    return computeOrderDelayDays(order.date, order.parcel?.date || order.shipDate || '');
+  }
+  const todayRef = referenceTodayIso || toJalaliISO();
+  return computeOrderDelayDays(order.date, todayRef);
 }
 
 /**

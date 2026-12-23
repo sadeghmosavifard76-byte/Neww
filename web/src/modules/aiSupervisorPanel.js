@@ -8,11 +8,21 @@ const AREA_META = Object.freeze({
   orders: { label: 'سفارش‌ها', route: 'orders' },
   customers: { label: 'مشتریان', route: 'customers' },
   crm: { label: 'CRM', route: 'crm' },
+  chat: { label: 'چت و پشتیبانی', route: 'chat' },
   products: { label: 'محصولات', route: 'products' },
   staff: { label: 'همکاران', route: 'analytics' },
   security: { label: 'امنیت', route: 'tools' },
   server: { label: 'سرور', route: 'data' },
   buttons: { label: 'دکمه‌ها و مسیرها', route: '' },
+});
+
+export const INBOX_CATEGORY_META = Object.freeze({
+  urgent: 'فوری',
+  order: 'سفارش',
+  finance: 'مالی',
+  chat: 'چت و پشتیبانی',
+  system: 'سیستم و ناظر',
+  team: 'تیم',
 });
 
 const SEV_META = Object.freeze({
@@ -29,12 +39,23 @@ const STATUS_OPTS = Object.freeze([
   ['all', 'همه'],
 ]);
 
+export const DEFAULT_GEMINI_BASE_URL = 'https://uivlfxbtrsxwmolgrkjr.supabase.co/functions/v1/Gemini-relay';
+export const DEFAULT_SUPERVISOR_MODEL = 'gemini-3.5-flash-lite';
+
+export const AI_DATA_LEVEL_OPTS = Object.freeze([
+  ['full', 'کامل (نام، شماره، آدرس و سفارش‌های لازم)'],
+  ['masked', 'شماره و آدرس ناقص'],
+  ['summary', 'فقط خلاصه (بدون مشخصات فردی)'],
+]);
+
 const THRESHOLD_LABELS = Object.freeze({
   pendingOrderDays: 'ماندن در انتظار (روز)',
   packingOrderDays: 'ماندن در بسته‌بندی (روز)',
   backupMaxHours: 'حداکثر سن پشتیبان (ساعت)',
   route5xxPct: 'آستانه خطای سرور (٪)',
+  routeP95Ms: 'آستانه کندی مسیر p95 (میلی‌ثانیه)',
   buttonErrPct: 'آستانه خطای کلید (٪)',
+  syncPendingWarn: 'آستانه انباشت صف همگام‌سازی',
 });
 
 const asObj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -122,10 +143,12 @@ export function parseFindingSummary(raw) {
   return {
     id: asStr(f.id),
     area: asStr(f.area, 'server'),
+    category: INBOX_CATEGORY_META[f.category] ? f.category : 'system',
     code: asStr(f.code),
     severity: sev,
     title: asStr(f.title, 'یافته'),
     detail: asStr(f.detail),
+    cause: asStr(f.cause),
     suggestion: asStr(f.suggestion),
     count: asNum(f.count),
     staff: asStr(f.staff),
@@ -179,13 +202,16 @@ export function parseInbox(raw) {
   const o = asObj(raw);
   return {
     unread: asNum(o.unread),
+    unreadByCategory: asObj(o.unreadByCategory),
     items: asArr(o.items).map((x) => {
       const it = asObj(x);
       return {
         id: asStr(it.id),
         at: asNum(it.at),
         read: Boolean(it.read),
+        count: Math.max(1, asNum(it.count, 1)),
         kind: asStr(it.kind, 'alert'),
+        category: INBOX_CATEGORY_META[it.category] ? it.category : 'system',
         severity: SEV_META[it.severity] ? it.severity : 'info',
         title: asStr(it.title, 'اعلان'),
         body: asStr(it.body),
@@ -198,10 +224,22 @@ export function parseInbox(raw) {
 export function parseSettings(raw) {
   const s = asObj(raw);
   const th = asObj(s.thresholds);
+  const lvl = ['full', 'masked', 'summary'].includes(s.aiDataLevel) ? s.aiDataLevel : 'full';
+  const managers = asArr(s.trustedManagers)
+    .map((m) => ({
+      name: asStr(asObj(m).name).slice(0, 60).trim() || 'مدیر',
+      baleChatId: asStr(asObj(m).baleChatId).slice(0, 32).replace(/\s+/g, ''),
+    }))
+    .filter((m) => /^-?\d{4,20}$/.test(m.baleChatId))
+    .slice(0, 20);
   return {
     enabled: s.enabled !== false,
     baleEnabled: s.baleEnabled !== false,
     llmEnabled: s.llmEnabled !== false,
+    geminiBaseUrl: asStr(s.geminiBaseUrl).slice(0, 260).trim() || DEFAULT_GEMINI_BASE_URL,
+    geminiModel: asStr(s.geminiModel).slice(0, 80).trim() || DEFAULT_SUPERVISOR_MODEL,
+    aiDataLevel: lvl,
+    trustedManagers: managers,
     dailyHour: asNum(s.dailyHour, 8),
     quickEveryMin: asNum(s.quickEveryMin, 60),
     notifyMinSeverity: SEV_META[s.notifyMinSeverity] ? s.notifyMinSeverity : 'warn',
@@ -210,7 +248,9 @@ export function parseSettings(raw) {
       packingOrderDays: asNum(th.packingOrderDays, 4),
       backupMaxHours: asNum(th.backupMaxHours, 48),
       route5xxPct: asNum(th.route5xxPct, 5),
+      routeP95Ms: asNum(th.routeP95Ms, 3000),
       buttonErrPct: asNum(th.buttonErrPct, 20),
+      syncPendingWarn: asNum(th.syncPendingWarn, 25),
     },
   };
 }
@@ -375,14 +415,14 @@ function openRevokeConfirmDialog(onConfirm) {
   });
 }
 
-export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate } = {}) {
+export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, initialTab = 'today', settingsOnly = false } = {}) {
   if (!container) return;
   if (!isOwnerOnline(ctx?.store)) {
     container.innerHTML = '';
     return;
   }
 
-  let tab = 'today';
+  let tab = settingsOnly ? 'settings' : (initialTab || 'today');
   let overview = null;
   let findings = [];
   let expandedFindingId = '';
@@ -391,15 +431,21 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
   let filterArea = '';
   let filterSev = '';
   let grants = [];
-  let inbox = { unread: 0, items: [] };
+  let inbox = { unread: 0, unreadByCategory: {}, items: [] };
+  let inboxCat = '';
+  let inboxUnreadOnly = false;
   let settings = null;
   let secrets = null;
   let historyRuns = [];
-  let usage = { routes: [], buttons: [] };
+  let usage = { routes: [], buttons: [], media: {}, sync: {}, supabase: {} };
   let loading = false;
   let advLoaded = false;
   let advOpen = false;
   let statusMsg = '';
+  let askQ = '';
+  let askBusy = false;
+  let askReply = null;
+  let askErr = '';
 
   const store = ctx.store;
   const syncBadge = (ov) => {
@@ -423,9 +469,12 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
   }
 
   async function loadGrantsAndInbox() {
+    const qs = new URLSearchParams({ limit: '50' });
+    if (inboxCat) qs.set('category', inboxCat);
+    if (inboxUnreadOnly) qs.set('unread', '1');
     const [gRaw, iRaw] = await Promise.all([
       supFetch(store, '/grants'),
-      supFetch(store, '/inbox?limit=50'),
+      supFetch(store, `/inbox?${qs.toString()}`),
     ]);
     grants = parseGrants(gRaw);
     inbox = parseInbox(iRaw);
@@ -452,6 +501,9 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
     usage = {
       routes: asArr(uRaw.routes).map(asObj),
       buttons: asArr(uRaw.buttons).map(asObj),
+      media: asObj(uRaw.media),
+      sync: asObj(uRaw.sync),
+      supabase: asObj(uRaw.supabase),
     };
     advLoaded = true;
   }
@@ -530,6 +582,18 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
           ? `<details class="aisup-sub-acc"><summary>سؤال‌ها (${faNumber(nar.questions.length)})</summary><ul>${nar.questions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>`
           : ''
       }
+      <div class="aisup-section">
+        <div class="aisup-sec-head">
+          <strong>🤖 پرسش از دستیار هوشمند (فقط‌خواندنی)</strong>
+          <span class="pill pill-muted">${esc((AI_DATA_LEVEL_OPTS.find(([k]) => k === (overview.settings?.aiDataLevel || 'full')) || AI_DATA_LEVEL_OPTS[0])[1])}</span>
+        </div>
+        <form id="aisup-ask-form" class="aisup-secret-row">
+          <input class="input" type="text" id="aisup-ask-in" autocomplete="off" placeholder="مثلاً: سفارش‌های مانده در بسته‌بندی کدام‌ها هستند؟" value="${esc(askQ)}" />
+          <button type="submit" class="btn btn-primary btn-sm" ${askBusy ? 'disabled' : ''}>${askBusy ? 'در حال پاسخ…' : 'بپرس'}</button>
+        </form>
+        ${askErr ? `<p class="small aisup-warn-text">${esc(askErr)}</p>` : ''}
+        ${askReply ? `<div class="aisup-summary"><p>${esc(askReply.answer)}</p><small class="muted">داده‌های استفاده‌شده: ${esc((askReply.dataTypes || []).join('، '))} · سطح: ${esc(askReply.aiDataLevel || 'full')}</small></div>` : ''}
+      </div>
     `;
   }
 
@@ -553,11 +617,13 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
                   <article class="aisup-card ${sm.cls}">
                     <div class="aisup-card-head">
                       <span class="aisup-sev-tag ${sm.cls}">${esc(sm.label)}</span>
+                      <span class="pill pill-muted">${esc(INBOX_CATEGORY_META[f.category] || am.label)}</span>
                       <strong>${esc(f.title)}</strong>
                       ${f.count ? `<span class="aisup-cnt">${faNumber(f.count)}</span>` : ''}
                     </div>
                     <p class="small">${esc(f.detail)}</p>
-                    ${f.suggestion ? `<p class="small muted">پیشنهاد: ${esc(f.suggestion)}</p>` : ''}
+                    ${f.cause ? `<p class="small muted">علت احتمالی: ${esc(f.cause)}</p>` : ''}
+                    ${f.suggestion ? `<p class="small muted">پیشنهاد رفع: ${esc(f.suggestion)}</p>` : ''}
                     <div class="aisup-card-acts">
                       <button type="button" class="btn btn-secondary btn-sm" data-aisup-detail="${esc(f.id)}">${isExp ? 'بستن موارد' : 'نمایش موارد'}</button>
                       ${am.route ? `<button type="button" class="btn btn-secondary btn-sm" data-aisup-goto="${esc(am.route)}">برو به ${esc(am.label)}</button>` : ''}
@@ -602,15 +668,27 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
           <strong>صندوق اعلان‌ها</strong>
           <button type="button" class="btn btn-secondary btn-sm" id="aisup-read-all" ${inbox.unread ? '' : 'disabled'}>علامت همه خوانده</button>
         </div>
+        <div class="aisup-filters">
+          <button type="button" class="chip ${!inboxCat ? 'active' : ''}" data-aisup-icat="">همه</button>
+          ${Object.entries(INBOX_CATEGORY_META).map(([k, lbl]) => {
+            const cnt = asNum(inbox.unreadByCategory?.[k]);
+            return `<button type="button" class="chip ${inboxCat === k ? 'active' : ''}" data-aisup-icat="${esc(k)}">${esc(lbl)}${cnt ? ` (${faNumber(cnt)})` : ''}</button>`;
+          }).join('')}
+          <label class="aisup-check"><input type="checkbox" id="aisup-i-unread" ${inboxUnreadOnly ? 'checked' : ''} /><span>فقط نخوانده</span></label>
+        </div>
         ${
           !inbox.items.length
-            ? `<p class="small muted">اعلانی ثبت نشده است.</p>`
+            ? `<p class="small muted">اعلانی با این فیلتر ثبت نشده است.</p>`
             : inbox.items
                 .map(
                   (it) => `<div class="aisup-inbox-row ${it.read ? '' : 'is-unread'}">
                     <span class="aisup-dot ${SEV_META[it.severity]?.cls || 'is-info'}" aria-hidden="true"></span>
                     <div class="aisup-inbox-copy">
-                      <strong>${esc(it.title)}</strong>
+                      <div class="aisup-card-head">
+                        <span class="pill pill-muted">${esc(INBOX_CATEGORY_META[it.category] || 'سیستم و ناظر')}</span>
+                        <strong>${esc(it.title)}</strong>
+                        ${it.count > 1 ? `<span class="aisup-cnt">×${faNumber(it.count)}</span>` : ''}
+                      </div>
                       <p class="small muted">${esc(it.body)}</p>
                       <small class="muted">${esc(formatEpochJalali(it.at))}</small>
                     </div>
@@ -658,6 +736,18 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
         <label class="aisup-check"><input type="checkbox" id="aisup-s-llm" ${settings.llmEnabled ? 'checked' : ''} /><span>تحلیل هوش مصنوعی</span></label>
         <p class="small muted">خاموش = هیچ داده‌ای به هوش مصنوعی بیرونی نمی‌رود</p>
         <div class="aisup-grid-2">
+          <div class="field">
+            <label for="aisup-s-relay">آدرس رله Gemini</label>
+            <input class="input ltr" type="url" id="aisup-s-relay" autocomplete="off" value="${esc(settings.geminiBaseUrl)}" placeholder="${esc(DEFAULT_GEMINI_BASE_URL)}" />
+          </div>
+          <div class="field">
+            <label for="aisup-s-model">مدل پیش‌فرض</label>
+            <input class="input ltr" type="text" id="aisup-s-model" autocomplete="off" value="${esc(settings.geminiModel)}" placeholder="${esc(DEFAULT_SUPERVISOR_MODEL)}" />
+          </div>
+          <div class="field">
+            <label for="aisup-s-datalevel">سطح اطلاعات ارسالی به AI</label>
+            <select class="select" id="aisup-s-datalevel">${AI_DATA_LEVEL_OPTS.map(([k, lbl]) => `<option value="${esc(k)}" ${settings.aiDataLevel === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}</select>
+          </div>
           <div class="field"><label for="aisup-s-hour">ساعت گزارش روزانه</label><input class="input" type="text" inputmode="numeric" data-numeric="int" data-min="0" data-max="23" id="aisup-s-hour" value="${esc(settings.dailyHour)}" /></div>
           <div class="field"><label for="aisup-s-min">فاصله بررسی سریع (دقیقه)</label><input class="input" type="text" inputmode="numeric" data-numeric="int" data-min="15" data-max="1440" id="aisup-s-min" value="${esc(settings.quickEveryMin)}" /></div>
           <div class="field"><label for="aisup-s-sev">حداقل شدت اعلان</label><select class="select" id="aisup-s-sev">${Object.entries(SEV_META).map(([k, v]) => `<option value="${esc(k)}" ${settings.notifyMinSeverity === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></div>
@@ -670,12 +760,26 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
             )
             .join('')}
         </div>
+        <div class="aisup-section">
+          <strong>مدیران مورد اعتماد (خواندن و پرسش در ربات مالک)</strong>
+          <p class="small muted">مدیران فقط خواندن و پرسش دارند؛ تأیید اقدام نوشتنی و حذف فقط در اختیار مالک است.</p>
+          <div class="aisup-usage-list" id="aisup-mgr-list">
+            ${(settings.trustedManagers || []).length
+              ? settings.trustedManagers.map((m, idx) => `<div class="aisup-usage-row"><span>${esc(m.name)} · <span class="ltr">${esc(m.baleChatId)}</span></span><button type="button" class="btn btn-danger btn-sm" data-aisup-del-mgr="${idx}">حذف</button></div>`).join('')
+              : '<p class="small muted">هنوز مدیری اضافه نشده است.</p>'}
+          </div>
+          <div class="aisup-grid-2">
+            <div class="field"><label for="aisup-mgr-name">نام مدیر</label><input class="input" type="text" id="aisup-mgr-name" autocomplete="off" placeholder="مثلاً علی" /></div>
+            <div class="field"><label for="aisup-mgr-id">شناسه چت بله</label><input class="input ltr" type="text" inputmode="numeric" data-digits-only="1" id="aisup-mgr-id" autocomplete="off" placeholder="مثلاً 123456789" /></div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="aisup-add-mgr">افزودن مدیر</button>
+        </div>
         <button type="submit" class="btn btn-primary btn-sm">ذخیره تنظیمات</button>
       </form>
 
       <div class="aisup-section aisup-secrets-card">
         <strong>اتصال‌ها (بله و هوش مصنوعی)</strong>
-        <p class="small muted">ربات بلهٔ ناظر را جدا از ربات فروش در @botfather بسازید و توکنش را اینجا بگذارید. ربات‌ها نباید توکن مشترک داشته باشند.</p>
+        <p class="small aisup-warn-text">⚠️ ربات مالک باید توکن جدا از ربات فروشگاه داشته باشد؛ توکن مشترک باعث تداخل getUpdates می‌شود.</p>
         <div class="field">
           <label for="aisup-sec-gemini">کلید Gemini</label>
           <div class="aisup-secret-row">
@@ -723,8 +827,14 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
                 .join('')}</div>
               <div class="small muted">پراستفاده‌ترین کلیدها:</div>
               <div class="aisup-usage-list">${usage.buttons.slice(0, 10).map((b) => `<div class="aisup-usage-row"><span>${esc(b.view)} ← ${esc(b.action)}</span><small>${faNumber(asNum(b.n))} بار · ${faNumber(asNum(b.err))} خطا</small></div>`).join('') || '<p class="small muted">داده‌ای نیست.</p>'}</div>
-              <div class="small muted">مسیرهای سرور:</div>
-              <div class="aisup-usage-list">${usage.routes.slice(0, 10).map((r) => `<div class="aisup-usage-row"><span>${esc(r.route)}</span><small>${faNumber(asNum(r.n))} · ${faNumber(asNum(r.avgMs))}ms</small></div>`).join('') || '<p class="small muted">داده‌ای نیست.</p>'}</div>
+              <div class="small muted">مسیرهای سرور (میانگین و p95):</div>
+              <div class="aisup-usage-list">${usage.routes.slice(0, 10).map((r) => `<div class="aisup-usage-row"><span>${esc(r.route)}</span><small>${faNumber(asNum(r.n))} · میانگین ${faNumber(asNum(r.avgMs))}ms · p95 ${faNumber(asNum(r.p95Ms))}ms</small></div>`).join('') || '<p class="small muted">داده‌ای نیست.</p>'}</div>
+              <div class="small muted">رسانه، صف همگام‌سازی و Supabase:</div>
+              <div class="aisup-usage-list">
+                <div class="aisup-usage-row"><span>پیوست‌های چت (عکس/ویس/فایل)</span><small>${faNumber(asNum(usage.media?.total))} ارسال · ${faNumber(asNum(usage.media?.fail))} ناموفق</small></div>
+                <div class="aisup-usage-row"><span>صف همگام‌سازی</span><small>${faNumber(asNum(usage.sync?.lastPending))} منتظر · ${faNumber(asNum(usage.sync?.errCount))} خطا</small></div>
+                <div class="aisup-usage-row"><span>Supabase</span><small>${faNumber(asNum(usage.supabase?.errCount))} خطا</small></div>
+              </div>
             `
         }
       </details>
@@ -734,11 +844,11 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
   function render() {
     container.innerHTML = `
       <div class="aisup-root">
-        ${renderTabs()}
+        ${settingsOnly ? '' : renderTabs()}
         ${statusMsg ? `<div class="aisup-err">${esc(statusMsg)}</div>` : ''}
         ${loading ? `<div class="inline-busy">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال دریافت…' })}</div>` : ''}
         <div class="aisup-body">
-          ${tab === 'today' ? renderToday() : tab === 'findings' ? renderFindings() : tab === 'fixes' ? renderFixes() : renderSettings()}
+          ${settingsOnly || tab === 'settings' ? renderSettings() : tab === 'today' ? renderToday() : tab === 'findings' ? renderFindings() : renderFixes()}
         </div>
       </div>
     `;
@@ -762,6 +872,26 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
         showToast(err?.message || 'بررسی ناموفق بود.', 'warn');
       }
       render();
+    });
+
+    container.querySelector('#aisup-ask-form')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const q = String(container.querySelector('#aisup-ask-in')?.value || '').trim();
+      if (!q || askBusy) return;
+      askQ = q;
+      askBusy = true;
+      askErr = '';
+      render();
+      try {
+        const res = await supFetch(store, '/ask', { method: 'POST', body: { question: q } });
+        askReply = { answer: asStr(res.answer), dataTypes: asArr(res.dataTypes).map((x) => asStr(x)), aiDataLevel: asStr(res.aiDataLevel) };
+      } catch (err) {
+        askErr = err?.message || 'پاسخ دستیار ناموفق بود.';
+        askReply = null;
+      } finally {
+        askBusy = false;
+        render();
+      }
     });
 
     container.querySelectorAll('[data-aisup-open-finding]').forEach((btn) => {
@@ -843,10 +973,22 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
       });
     });
 
+    container.querySelectorAll('[data-aisup-icat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        inboxCat = btn.dataset.aisupIcat || '';
+        refreshCurrentTab();
+      });
+    });
+    container.querySelector('#aisup-i-unread')?.addEventListener('change', (ev) => {
+      inboxUnreadOnly = Boolean(ev.currentTarget?.checked);
+      refreshCurrentTab();
+    });
+
     container.querySelector('#aisup-read-all')?.addEventListener('click', async () => {
       try {
         await supFetch(store, '/inbox/read', { method: 'POST', body: { all: true } });
         inbox.unread = 0;
+        inbox.unreadByCategory = {};
         inbox.items = inbox.items.map((x) => ({ ...x, read: true }));
         syncBadge({ unread: 0, counts: overview?.counts || { bad: 0 } });
         render();
@@ -872,12 +1014,39 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate }
       });
     });
 
+    container.querySelector('#aisup-add-mgr')?.addEventListener('click', () => {
+      const name = String(container.querySelector('#aisup-mgr-name')?.value || '').trim() || 'مدیر';
+      const baleChatId = String(container.querySelector('#aisup-mgr-id')?.value || '').replace(/\s+/g, '');
+      if (!/^-?\d{4,20}$/.test(baleChatId)) {
+        showToast('شناسه چت بله معتبر نیست (فقط عدد).', 'warn');
+        return;
+      }
+      const list = Array.isArray(settings.trustedManagers) ? [...settings.trustedManagers] : [];
+      if (!list.some((m) => m.baleChatId === baleChatId)) {
+        list.push({ name, baleChatId });
+        settings.trustedManagers = list;
+      }
+      render();
+    });
+
+    container.querySelectorAll('[data-aisup-del-mgr]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.aisupDelMgr);
+        settings.trustedManagers = (settings.trustedManagers || []).filter((_, i) => i !== idx);
+        render();
+      });
+    });
+
     container.querySelector('#aisup-settings-form')?.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const body = {
         enabled: Boolean(container.querySelector('#aisup-s-enabled')?.checked),
         baleEnabled: Boolean(container.querySelector('#aisup-s-bale')?.checked),
         llmEnabled: Boolean(container.querySelector('#aisup-s-llm')?.checked),
+        geminiBaseUrl: String(container.querySelector('#aisup-s-relay')?.value || '').trim() || DEFAULT_GEMINI_BASE_URL,
+        geminiModel: String(container.querySelector('#aisup-s-model')?.value || '').trim() || DEFAULT_SUPERVISOR_MODEL,
+        aiDataLevel: container.querySelector('#aisup-s-datalevel')?.value || 'full',
+        trustedManagers: settings.trustedManagers || [],
         dailyHour: Number(container.querySelector('#aisup-s-hour')?.value),
         quickEveryMin: Number(container.querySelector('#aisup-s-min')?.value),
         notifyMinSeverity: container.querySelector('#aisup-s-sev')?.value,

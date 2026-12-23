@@ -109,7 +109,7 @@ function syncOperatorIdentity() {
     if (nm && nm !== 'کاربر' && store.getState().settings.operatorName !== nm) {
       store.update((s) => {
         s.settings.operatorName = nm;
-      }, 'همگام‌سازی نام اپراتور با حساب کاربری');
+      }, 'همگام‌سازی نام اپراتور با حساب کاربری', ['settings']);
     }
   } catch { /* ignore */ }
 }
@@ -138,6 +138,7 @@ async function ensureRepoSubscriptions(repoKeys = []) {
       } else if (key === 'acc') {
         const mod = await loadAccEngineMod();
         mod.accRepo.subscribe(handleStateChange);
+        mod.accRepo.onPersistError?.(() => showToast('حافظه پر است؛ ذخیره نشد!', 'bad'));
       } else if (key === 'orders') {
         const mod = await loadOrdersEngineMod();
         mod.ordersMetaRepo.subscribe(handleStateChange);

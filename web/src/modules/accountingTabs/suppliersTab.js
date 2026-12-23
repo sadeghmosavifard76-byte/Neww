@@ -22,6 +22,7 @@ import {
   SupplierDispatch,
 } from '../../core/accountingEngine.js';
 import { buildProductStats, resolveCatalogCostAtDate, parseProduct } from '../productsEngine.js';
+import { deriveOrderLines } from '../../core/orderLines.js';
 import { loadCatalog, getCatalogVersion } from '../productsCatalog.js';
 import {
   openPlatformImportModal,
@@ -64,7 +65,7 @@ let delivSettleFilter = 'all';
 let dispStatusFilter = 'all';
 
 export function renderSuppliersTab(container, shared) {
-  const { state, accData, omMap, role, actor, masked, viewMode = 'r', supplierLedgers = null } = shared;
+  const { ctx, state, accData, omMap, role, actor, masked, viewMode = 'r', supplierLedgers = null } = shared;
   const rawSuppliers = supplierLedgers || Reports.computeSupplierLedgers(state.orders, accData, omMap);
   const suppliers = [...rawSuppliers].sort((a, b) => {
     if (supSortMode === 'buy_desc') return (b.totalOrdered || b.totalPurchases || 0) - (a.totalOrdered || a.totalPurchases || 0);
@@ -440,11 +441,15 @@ export function renderSuppliersTab(container, shared) {
         const ordersList = state.orders || [];
         for (let i = 0; i < ordersList.length; i += 1) {
           const o = ordersList[i];
-          if (!o || o.archived || o.status === 'cancelled' || !o.supplier) continue;
-          const p = parseProduct(o.product, { catalog });
-          const ci = catalog.find((x) => x && x.active !== false && x.key === p.key);
-          const cObj = ci ? resolveCatalogCostAtDate(ci, o.date) : null;
-          if (cObj) catDebtEst += cObj.cost;
+          if (!o || o.archived || o.status === 'cancelled') continue;
+          const oLines = deriveOrderLines(o, accData?.orderFin?.[o.id] || null);
+          for (const ln of oLines) {
+            if (ln.sourcing === 'warehouse' || (!ln.supplier && !ln.supplierId && !o.supplier)) continue;
+            const p = parseProduct(ln.name || o.product, { catalog });
+            const ci = catalog.find((x) => x && x.active !== false && x.key === p.key);
+            const cObj = ci ? resolveCatalogCostAtDate(ci, o.date) : null;
+            if (cObj) catDebtEst += cObj.cost * Math.max(1, Number(ln.qty) || 1);
+          }
         }
         return catDebtEst > 0
           ? `<div class="small muted prod-sup-note">مقایسه فقط‌خواندنی: جمع بهای خرید سفارش‌ها بر اساس قیمت خرید کاتالوگ: <strong class="toman-amt">${esc(fmt(catDebtEst, masked))}</strong> (تغییر خودکار اعمال نمی‌شود)</div>`
@@ -597,6 +602,7 @@ export function renderSuppliersTab(container, shared) {
       if (!ord) continue;
       const fin = accData.orderFin?.[oid] || {};
       const norm = SupplierDelivery.normalizeOrderPurchaseLines(ord, fin);
+      const isMultiNorm = norm.length > 1;
       for (const ln of norm) {
         if (lineIdSet.has(ln.lineId)) {
           pickedLines.push({
@@ -605,8 +611,8 @@ export function renderSuppliersTab(container, shared) {
             orderCode: String(ord.oc || ord.code || ord.id),
             date: ord.date || '',
             product: ln.name || ord.product,
-            color: ord.color || '',
-            size: ord.size || '',
+            color: ln.color || (isMultiNorm ? '' : (ord.color || '')),
+            size: ln.size || (isMultiNorm ? '' : (ord.size || '')),
             qty: ln.qty || 1,
             unitBuyPrice: ln.unitBuyPrice || 0,
           });
@@ -621,8 +627,8 @@ export function renderSuppliersTab(container, shared) {
             orderCode: String(ord.oc || ord.code || ord.id),
             date: ord.date || '',
             product: ln.name || ord.product,
-            color: ord.color || '',
-            size: ord.size || '',
+            color: ln.color || (isMultiNorm ? '' : (ord.color || '')),
+            size: ln.size || (isMultiNorm ? '' : (ord.size || '')),
             qty: ln.qty || 1,
             unitBuyPrice: ln.unitBuyPrice || 0,
           });
@@ -776,7 +782,7 @@ export function renderSuppliersTab(container, shared) {
       const disp = allDispatches.find((x) => x.id === dispDelBtn.dataset.dispDelegate);
       if (disp) {
         const supName = suppliersById.get(disp.supplierId)?.name || 'تأمین‌کننده';
-        import('./delegationModal.js')
+        import('../delegationModal.js')
           .then((m) =>
             m.openDelegateModal({
               store: ctx.store,

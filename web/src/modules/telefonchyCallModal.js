@@ -253,12 +253,14 @@ export function openTelefonchyCallModal(callId, { title = 'جزئیات تماس
           stateEl.textContent = e.message;
         });
 
-      apiJson('/telefonchy/config')
-        .then((c) => {
-          const ta = body.querySelector('#tf-ops');
-          if (ta) ta.value = Object.entries(c.operators || {}).map(([k, v]) => `${k} ${v}`).join('\n');
-        })
-        .catch(() => {});
+      if (isAdmin) {
+        apiJson('/telefonchy/config')
+          .then((c) => {
+            const ta = body.querySelector('#tf-ops');
+            if (ta) ta.value = Object.entries(c.operators || {}).map(([k, v]) => `${k} ${v}`).join('\n');
+          })
+          .catch(() => {});
+      }
 
       body.querySelector('#tf-ops-save')?.addEventListener('click', async () => {
         const operators = {};

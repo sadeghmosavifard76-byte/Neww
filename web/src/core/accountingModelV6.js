@@ -82,6 +82,7 @@ export const CASH_TXN_SOURCE_TYPES = Object.freeze([
   'transfer',
   'cheque',
   'manual',
+  'installment',
   'discount_refund',
 ]);
 
@@ -699,7 +700,30 @@ export function normalizeOrderFinV6(orderId, fin = {}, order = null) {
       buyPrice: Math.max(0, Math.round(Number(ln?.buyPrice ?? ln?.unitBuyPrice ?? 0))),
       deliveryState: DELIVERY_STATES.includes(ln?.deliveryState) ? ln.deliveryState : undefined,
       returnedQty: Math.max(0, Math.trunc(Number(ln?.returnedQty || 0))),
+      ...(SUPPLIER_PAYABLE_STATUSES.includes(ln?.payableStatus) ? { payableStatus: ln.payableStatus } : {}),
+      ...(ln?.dueBarcode ? { dueBarcode: cleanText(ln.dueBarcode, 80) } : {}),
+      ...(ln?.dueAt ? { dueAt: cleanText(ln.dueAt, 40) } : {}),
+      ...(ln?.dueCarrierId ? { dueCarrierId: cleanText(ln.dueCarrierId, 60) } : {}),
+      ...(ln?.unitPrice !== undefined && ln?.unitPrice !== null && ln?.unitPrice !== ''
+        ? { unitPrice: Math.max(0, Math.round(Number(ln.unitPrice) || 0)) }
+        : {}),
     }));
+  } else if (Array.isArray(order?.lines) && order.lines.length > 0) {
+    lines = order.lines.map((ln, idx) => {
+      const supStr = cleanText(ln?.supplier || '', 60);
+      const isWh = ln?.sourcing === 'warehouse' || /^\s*انبار\s*(خودمان|ما|فروشگاه)\s*$/.test(supStr);
+      const srcMode = isWh ? 'warehouse' : 'supplier';
+      return {
+        lineId: cleanText(ln?.lineId || `${orderId}_ln_${idx + 1}`, 80),
+        name: cleanText(ln?.name || order?.product || 'کالای سفارش', 120),
+        qty: Math.max(1, Math.trunc(Number(ln?.qty) || 1)),
+        sourcing: srcMode,
+        supplierId: srcMode === 'warehouse' ? null : (cleanText(ln?.supplierId || supplierId || '', 60) || null),
+        warehouseItemId: null,
+        buyPrice: Math.max(0, Math.round(Number(ln?.buyPrice ?? 0))),
+        returnedQty: 0,
+      };
+    });
   } else {
     const defaultSourcing = SOURCING_MODES.includes(base.sourcing)
       ? base.sourcing
@@ -718,15 +742,28 @@ export function normalizeOrderFinV6(orderId, fin = {}, order = null) {
     ];
   }
 
-  const hasBarcode = Boolean(order?.parcel?.barcode || order?.barcode);
+  const isOrderCancelled =
+    order?.status === 'cancelled' ||
+    order?.status === 'canceled' ||
+    base.fulfillmentStatus === 'cancelled';
+  const hasBarcode = Boolean(
+    order?.parcel?.barcode ||
+    order?.barcode ||
+    (Array.isArray(order?.parcels) && order.parcels.some((p) => p && p.barcode))
+  );
   const defaultPayableStatus = base.supplierPaid
     ? 'paid'
-    : hasBarcode
-      ? 'due'
-      : 'not_due';
-  const supplierPayableStatus = SUPPLIER_PAYABLE_STATUSES.includes(base.supplierPayableStatus)
-    ? base.supplierPayableStatus
-    : defaultPayableStatus;
+    : isOrderCancelled
+      ? 'not_due'
+      : hasBarcode
+        ? 'due'
+        : 'not_due';
+  const supplierPayableStatus =
+    isOrderCancelled && base.supplierPayableStatus === 'due' && !base.supplierPaid
+      ? 'not_due'
+      : SUPPLIER_PAYABLE_STATUSES.includes(base.supplierPayableStatus)
+        ? base.supplierPayableStatus
+        : defaultPayableStatus;
 
   const supplierDueAt = cleanText(
     base.supplierDueAt || (supplierPayableStatus === 'due' ? order?.parcel?.shippedAt || order?.date || '' : ''),

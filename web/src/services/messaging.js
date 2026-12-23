@@ -22,6 +22,55 @@ export const MESSENGERS = Object.freeze([
   { id: 'instagram', label: 'اینستاگرام', icon: '📷' },
 ]);
 
+export const PARTIAL_SHIPMENT_TEMPLATE_ID = 'tpl_partial';
+export const PARTIAL_SHIPMENT_TEMPLATE_BODY =
+  'سلام {name} عزیز 🌹\nبخشی از سفارش #{code} شما ({shippedItems}) با «{carrier}» ارسال شد.\nکد رهگیری این بسته: {barcode}\nلینک پیگیری:\n{trackUrl}\nباقی محصولات سفارش ({remainingItems}) در حال آماده‌سازی است.\nبا احترام، امپراطور چرم';
+
+/**
+ * استخراج فهرست محصولات ارسال‌شده و باقی‌مانده برای پیام ارسال جزئی (سازگار با سفارش‌های قدیمی)
+ */
+export function buildPartialShipmentContext(order, parcel = null) {
+  if (!order || typeof order !== 'object') {
+    return { isPartial: false, shippedItems: '—', remainingItems: '—', barcode: '' };
+  }
+  const lines = Array.isArray(order.lines) && order.lines.length ? order.lines : [];
+  const parcels = Array.isArray(order.parcels) ? order.parcels.filter((p) => p && p.barcode) : [];
+  if (lines.length <= 1) {
+    const bc = String(parcel?.barcode || parcels[parcels.length - 1]?.barcode || order.parcel?.barcode || order.barcode || '').trim();
+    return {
+      isPartial: false,
+      shippedItems: bc ? (order.product || lines[0]?.name || '—') : '—',
+      remainingItems: bc ? '—' : (order.product || lines[0]?.name || '—'),
+      barcode: bc,
+    };
+  }
+  const targetPrc = parcel || parcels[parcels.length - 1] || null;
+  const coveredSet = new Set();
+  for (const p of parcels) {
+    for (const lid of Array.isArray(p.lineIds) ? p.lineIds : []) coveredSet.add(String(lid));
+  }
+  const thisPrcIds = new Set(Array.isArray(targetPrc?.lineIds) ? targetPrc.lineIds.map(String) : []);
+  const formatLineMsg = (l) => {
+    const cs = [l?.color || '', l?.size ? `سایز ${faNumber(l.size)}` : ''].filter(Boolean).join('/');
+    const base = `${l.name}${cs ? ` (${cs})` : ''}`;
+    return Number(l.qty) > 1 ? `${base} (${faNumber(l.qty)})` : base;
+  };
+  const shippedNames = lines
+    .filter((l) => (thisPrcIds.size ? thisPrcIds.has(String(l.lineId)) : coveredSet.has(String(l.lineId))))
+    .map(formatLineMsg)
+    .filter(Boolean);
+  const remainingNames = lines
+    .filter((l) => !coveredSet.has(String(l.lineId)))
+    .map(formatLineMsg)
+    .filter(Boolean);
+  return {
+    isPartial: coveredSet.size > 0 && remainingNames.length > 0,
+    shippedItems: shippedNames.length ? shippedNames.join('، ') : (order.product || '—'),
+    remainingItems: remainingNames.length ? remainingNames.join('، ') : '—',
+    barcode: String(targetPrc?.barcode || order.parcel?.barcode || order.barcode || '').trim(),
+  };
+}
+
 /**
  * جایگذاری متغیرهای قالب پیام با اطلاعات سفارش/مشتری
  */
@@ -36,6 +85,9 @@ export function renderTemplate(templateBody, context = {}) {
   const tier = context.tier && context.tier !== 'none' ? context.tier : 'بدون سطح';
   const points = context.points ?? '۰';
   const nextGap = context.nextGap || '—';
+  const partialCtx = context.shippedItems !== undefined || context.remainingItems !== undefined
+    ? { shippedItems: context.shippedItems || '—', remainingItems: context.remainingItems || '—' }
+    : buildPartialShipmentContext(context);
 
   const customCarriers = context.carriers || store.getState()?.settings?.carriers || null;
   const carrierId = context.carrierId || resolveOrderCarrierId(context);
@@ -53,6 +105,10 @@ export function renderTemplate(templateBody, context = {}) {
     '{محصول}': product,
     '{barcode}': barcode,
     '{بارکد}': barcode,
+    '{shippedItems}': partialCtx.shippedItems,
+    '{ارسال‌شده‌ها}': partialCtx.shippedItems,
+    '{remainingItems}': partialCtx.remainingItems,
+    '{باقی‌مانده}': partialCtx.remainingItems,
     '{carrier}': carrierName,
     '{شرکت}': carrierName,
     '{trackUrl}': trackUrl,

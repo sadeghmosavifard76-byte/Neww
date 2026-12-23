@@ -14,6 +14,7 @@
 import { esc, cleanText, can } from '../core/security.js';
 import { faNumber, formatCodeFa, formatToman, displayJalali } from '../core/jalali.js';
 import { ordersMetaRepo, getShipStatus } from '../core/ordersEngine.js';
+import { deriveOrderParcels, computeOrderShipmentCoverage } from '../core/orderLines.js';
 import { copyToClipboard } from '../services/messaging.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 
@@ -50,22 +51,32 @@ export function syncLinkOrderBack(state, order) {
   if (!target) return false;
 
   const accCode = ordersMetaRepo.getOrderCode(order) || order.oc || order.code || 0;
-  const shipStatus = getShipStatus(order);
-  const barcode = order.parcel?.barcode || order.barcode || '';
-  const shipDate = order.parcel?.date || order.shipDate || '';
+  const parcels = deriveOrderParcels(order);
+  const coverage = computeOrderShipmentCoverage(order);
+  const shipStatus = coverage.status === 'partial' ? 'partial' : getShipStatus(order);
+  const barcodes = parcels.map((p) => p.barcode).filter(Boolean);
+  const barcode = barcodes.length > 1 ? barcodes.join(' | ') : (barcodes[0] || order.parcel?.barcode || order.barcode || '');
+  const shipDate = parcels.length ? (parcels[parcels.length - 1].date || order.parcel?.date || order.shipDate || '') : (order.parcel?.date || order.shipDate || '');
+  const shipCoverage = coverage.totalLines > 1 ? coverage.label : '';
+  const prevBarcodesStr = Array.isArray(target.barcodes) ? target.barcodes.join('|') : '';
 
   const changed =
     target.acc_code !== accCode ||
     target.ship_status !== shipStatus ||
     (target.barcode || '') !== barcode ||
-    (target.ship_date || '') !== shipDate;
+    prevBarcodesStr !== barcodes.join('|') ||
+    (target.ship_date || '') !== shipDate ||
+    (target.ship_coverage || '') !== shipCoverage;
 
   if (!changed) return false;
 
   target.acc_code = accCode;
   target.ship_status = shipStatus;
   target.barcode = barcode;
+  target.barcodes = barcodes;
   target.ship_date = shipDate;
+  if (shipCoverage) target.ship_coverage = shipCoverage;
+  else delete target.ship_coverage;
   target.synced_at = Date.now();
   return true;
 }

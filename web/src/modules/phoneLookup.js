@@ -21,6 +21,7 @@ import {
   formatDisplayPhone,
 } from '../core/crmEngine.js';
 import { ORDER_STATUSES } from '../core/store.js';
+import { computeOrderShipmentCoverage } from '../core/orderLines.js';
 import { renderTierBadgeButton } from '../core/tiers.js';
 import { buildMessengerUrl } from '../services/messaging.js';
 import { openDialog } from '../ui/feedback.js';
@@ -93,6 +94,9 @@ export function renderCallerPreviewCardHtml(
   const initial = (p.name || 'م').trim().charAt(0) || 'م';
   const lastOrder = p.orders?.[0] || null;
   const unshippedCount = (p.orders || []).filter((o) => o.unshipped).length;
+  const partialCount = (p.orders || []).filter(
+    (o) => !o.om?.cancelled && o.status !== 'cancelled' && computeOrderShipmentCoverage(o).status === 'partial'
+  ).length;
   const topSize = p.topSizes?.[0]?.[0] || '';
   const topColor = p.topColors?.[0]?.[0] || p.taste?.color || '';
   const favProd = p.taste?.favProduct || p.topProducts?.[0]?.[0] || '';
@@ -145,8 +149,9 @@ export function renderCallerPreviewCardHtml(
       </div>
 
       ${
-        unshippedCount || p.returnCount || (p.daysToBirthday !== null && p.daysToBirthday <= 14) || p.openReminders?.length
+        unshippedCount || partialCount || p.returnCount || (p.daysToBirthday !== null && p.daysToBirthday <= 14) || p.openReminders?.length
           ? `<div class="toolbar">
+              ${partialCount ? `<span class="pill pill-gold">🚚 ${faNumber(partialCount)} ارسال جزئی</span>` : ''}
               ${unshippedCount ? `<span class="pill pill-warn">📦 ${faNumber(unshippedCount)} سفارش در صف ارسال</span>` : ''}
               ${p.returnCount ? `<span class="pill pill-bad">↩️ ${faNumber(p.returnCount)} سابقه مرجوعی</span>` : ''}
               ${p.daysToBirthday !== null && p.daysToBirthday <= 14 ? `<span class="pill pill-gold">🎂 تولد ${p.daysToBirthday === 0 ? 'امروز!' : `${faNumber(p.daysToBirthday)} روز دیگر`}</span>` : ''}

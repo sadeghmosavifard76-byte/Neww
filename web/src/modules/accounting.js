@@ -927,9 +927,14 @@ export function renderAccountingView(root, ctx) {
           renderAccountingView(root, ctx);
         });
         body.querySelector('#acc-ov-undo')?.addEventListener('click', () => {
-          const undone = accRepo.undoLast(actor);
-          close();
-          if (undone) showToast(`عملیات «${undone}» لغو شد.`, 'ok');
+          try {
+            const undone = accRepo.undoLast(actor);
+            close();
+            if (undone) showToast(`عملیات «${undone}» لغو شد.`, 'ok');
+          } catch (err) {
+            close();
+            showToast(err?.message || 'امکان لغو این عملیات وجود ندارد.', 'bad');
+          }
         });
         body.querySelector('#acc-ov-lock')?.addEventListener('click', () => {
           uiState.locked = true;
@@ -1099,8 +1104,12 @@ export function renderAccountingView(root, ctx) {
     renderAccountingView(root, ctx);
   });
   root.querySelector('#acc-undo-btn')?.addEventListener('click', () => {
-    const undone = accRepo.undoLast(actor);
-    if (undone) showToast(`عملیات «${undone}» لغو شد.`, 'ok');
+    try {
+      const undone = accRepo.undoLast(actor);
+      if (undone) showToast(`عملیات «${undone}» لغو شد.`, 'ok');
+    } catch (err) {
+      showToast(err?.message || 'امکان لغو این عملیات وجود ندارد.', 'bad');
+    }
   });
   root.querySelector('#acc-lock-now-btn')?.addEventListener('click', () => {
     uiState.locked = true;

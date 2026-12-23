@@ -48,7 +48,11 @@ export function openToolsCard(cardKey) {
     pendingAppearanceSection = 'theme';
   }
   const mapped = cardKey === 'connections' ? 'carriers' : (cardKey === 'widget' ? 'appearance' : cardKey);
-  activeToolsGroup = resolveSettingsGroupForCard(mapped) || '';
+  if (mapped === 'ai-supervisor') activeToolsGroup = 'supervisor';
+  else if (mapped === 'audit') activeToolsGroup = 'audit';
+  else if (mapped === 'server-monitor') activeToolsGroup = 'server-monitor';
+  else if (mapped === 'shop-bot') activeToolsGroup = 'shop-bot';
+  else activeToolsGroup = resolveSettingsGroupForCard(mapped) || '';
   openToolCards.clear();
   openToolCards.add(mapped);
   pendingScrollCard = mapped;
@@ -2019,7 +2023,7 @@ export async function renderToolsView(root, ctx) {
             <div class="tm-card-head">
               <div class="tm-card-title-row">
                 <span aria-hidden="true">👥</span>
-                <h3 class="tm-card-title">تیم</h3>
+                <h3 class="tm-card-title">مدیریت اعضا و حساب‌ها</h3>
                 <button type="button" class="tm-help-btn" id="tm-help-btn" aria-label="راهنمای نقش‌ها و دسترسی‌ها">❓</button>
               </div>
             </div>
@@ -2028,18 +2032,17 @@ export async function renderToolsView(root, ctx) {
             </div>
           </section>` : ''}
 
-          ${showGrp('admin') && isAdmin ? `<details class="tool-acc tm-audit-acc" data-tool-card="audit" ${isOpen('audit') ? 'open' : ''}>
-            <summary class="tool-acc-head">
-              <span class="tool-acc-title">
-                <span class="tool-acc-icon" aria-hidden="true">📜</span>
-                <span>گزارش فعالیت‌ها</span>
-              </span>
-              <span class="tool-acc-end">
-                <span class="tool-status">${faNumber(state.auditLog.length)} ثبت</span>
-                <span class="tool-acc-chev" aria-hidden="true">▾</span>
-              </span>
-            </summary>
+          ${showGrp('audit') && (isOwnerOnline || (state.settings?.backendMode !== 'rest' && isAdmin)) ? `<section class="tool-acc tm-audit-acc" data-tool-card="audit">
+            <div class="tm-card-head">
+              <div class="tm-card-title-row">
+                <span aria-hidden="true">📜</span>
+                <h3 class="tm-card-title">گزارش فعالیت‌ها</h3>
+                <span class="settings-scope-badge is-personal">فقط مالک</span>
+              </div>
+              <button type="button" class="btn btn-sm" data-tools-back-admin="1">← مدیریت اعضا</button>
+            </div>
             <div class="tool-acc-body">
+              <div class="small muted mb-2">${faNumber(state.auditLog.length)} ثبت محلی</div>
               <div class="table-wrap scroll-y-md">
                 <table class="data-table">
                   <thead><tr><th>زمان</th><th>کاربر</th><th>عملیات</th></tr></thead>
@@ -2060,24 +2063,50 @@ export async function renderToolsView(root, ctx) {
               </div>
               <div id="tools-server-audit-slot"></div>
             </div>
-          </details>` : ''}
+          </section>` : ''}
 
-          ${showGrp('admin') && isOwnerOnline ? `<details class="tool-acc" data-tool-card="ai-supervisor" ${isOpen('ai-supervisor') ? 'open' : ''}>
-            <summary class="tool-acc-head">
-              <span class="tool-acc-title">
-                <span class="tool-acc-icon" aria-hidden="true">🛡️</span>
-                <span>ناظر هوشمند</span>
+          ${showGrp('supervisor') && isOwnerOnline ? `<section class="tool-acc" data-tool-card="ai-supervisor">
+            <div class="tm-card-head">
+              <div class="tm-card-title-row">
+                <span aria-hidden="true">🛡️</span>
+                <h3 class="tm-card-title">ناظر هوشمند</h3>
                 <span class="badge-dot" id="ai-sup-entry-badge" hidden>0</span>
-              </span>
-              <span class="tool-acc-end">
-                <span class="tool-status">فقط مالک</span>
-                <span class="tool-acc-chev" aria-hidden="true">▾</span>
-              </span>
-            </summary>
+                <span class="settings-scope-badge is-personal">فقط مالک</span>
+              </div>
+              <button type="button" class="btn btn-sm" data-tools-go-grp="server-monitor">⚙️ سرور و نظارت</button>
+            </div>
             <div class="tool-acc-body">
               <div id="tools-ai-supervisor-slot"></div>
             </div>
-          </details>` : ''}
+          </section>` : ''}
+
+          ${showGrp('server-monitor') && isOwnerOnline ? `<section class="tool-acc" data-tool-card="server-monitor">
+            <div class="tm-card-head">
+              <div class="tm-card-title-row">
+                <span aria-hidden="true">🛰️</span>
+                <h3 class="tm-card-title">سرور و نظارت</h3>
+                <span class="settings-scope-badge is-personal">فقط مالک</span>
+              </div>
+              <button type="button" class="btn btn-sm" data-tools-go-grp="supervisor">🛡️ ناظر هوشمند</button>
+            </div>
+            <div class="tool-acc-body">
+              <p class="small muted mb-2">تنظیمات رله Gemini، مدل، کلیدها، ربات مالک بله، مدیران مورد اعتماد، آستانه‌ها و سطح اطلاعات ارسالی به AI در یک جا.</p>
+              <div id="tools-server-monitor-slot"></div>
+            </div>
+          </section>` : ''}
+
+          ${showGrp('shop-bot') && isAdmin ? `<section class="tool-acc" data-tool-card="shop-bot">
+            <div class="tm-card-head">
+              <div class="tm-card-title-row">
+                <span aria-hidden="true">🤖</span>
+                <h3 class="tm-card-title">پنل ربات فروشگاه</h3>
+                <span class="settings-scope-badge is-team">به‌زودی</span>
+              </div>
+            </div>
+            <div class="tool-acc-body">
+              <p class="small muted">مدیریت محصولات و سفارش‌های ربات فروشگاه در مرحله‌ی بعدی و به‌صورت کاملاً جدا از ربات مالک و سرور ربات فروشگاه اضافه می‌شود.</p>
+            </div>
+          </section>` : ''}
 
       ${showGrp('appearance') ? secHead('🎨', 'ظاهر') : ''}
 
@@ -2265,6 +2294,24 @@ export async function renderToolsView(root, ctx) {
                        <div class="small muted">تنظیم توکن وب‌سرویس تلفنچی، خطوط و نگاشت اپراتورها (فقط مدیر)</div>
                      </div>
                      <button type="button" class="btn btn-gold btn-sm" id="tools-telefonchy-btn">تنظیمات تلفنچی ←</button>
+                   </div>
+                 </div>
+                 ${isOwnerOnline ? `<div class="order-card mb-2">
+                   <div class="order-card-top">
+                     <div>
+                       <strong>🛰️ سرور و نظارت (ربات مالک و رله Gemini)</strong>
+                       <div class="small muted">توکن ربات مالک، شناسه‌ها، کلید، آدرس رله، مدل، آستانه‌ها و سطح اطلاعات AI (فقط مالک)</div>
+                     </div>
+                     <button type="button" class="btn btn-gold btn-sm" id="tools-go-server-monitor">سرور و نظارت ←</button>
+                   </div>
+                 </div>` : ''}
+                 <div class="order-card mb-2">
+                   <div class="order-card-top">
+                     <div>
+                       <strong>🤖 پنل ربات فروشگاه</strong>
+                       <div class="small muted">محصولات و سفارش‌های ربات فروشگاه — جدا از ناظر (به‌زودی)</div>
+                     </div>
+                     <button type="button" class="btn btn-sm" id="tools-go-shop-bot">مشاهده ←</button>
                    </div>
                  </div>`
               : ''
@@ -2487,6 +2534,30 @@ export async function renderToolsView(root, ctx) {
   root.querySelector('#tools-go-data-migration')?.addEventListener('click', () => ctx.actions.openDataBackupSection('migration'));
   root.querySelector('#tools-go-data-advanced')?.addEventListener('click', () => ctx.actions.openDataBackupSection('advanced'));
   root.querySelector('#tools-telefonchy-btn')?.addEventListener('click', () => ctx.actions.openTelefonchySettings?.());
+  root.querySelector('#tools-go-server-monitor')?.addEventListener('click', () => {
+    activeToolsGroup = 'server-monitor';
+    openToolCards.clear();
+    renderToolsView(root, ctx);
+  });
+  root.querySelector('#tools-go-shop-bot')?.addEventListener('click', () => {
+    activeToolsGroup = 'shop-bot';
+    openToolCards.clear();
+    renderToolsView(root, ctx);
+  });
+  root.querySelectorAll('[data-tools-back-admin]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeToolsGroup = 'admin';
+      openToolCards.clear();
+      renderToolsView(root, ctx);
+    });
+  });
+  root.querySelectorAll('[data-tools-go-grp]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeToolsGroup = btn.dataset.toolsGoGrp || 'admin';
+      openToolCards.clear();
+      renderToolsView(root, ctx);
+    });
+  });
 
   // حفظ وضعیت باز/بسته کارت‌ها حین کار کاربر
   root.querySelectorAll('details[data-tool-card]').forEach((det) => {
@@ -2530,19 +2601,18 @@ export async function renderToolsView(root, ctx) {
       .catch(() => {});
   }
 
-  const aiSupDet = root.querySelector('details[data-tool-card="ai-supervisor"]');
   const aiSupSlot = root.querySelector('#tools-ai-supervisor-slot');
-  if (aiSupDet && aiSupSlot && isOwnerOnline) {
-    let aiSupMounted = false;
-    const mountAiSup = () => {
-      if (aiSupMounted) return;
-      aiSupMounted = true;
-      import('./aiSupervisorPanel.js')
-        .then((m) => m.mountAiSupervisorSection({ container: aiSupSlot, ctx }))
-        .catch(() => { aiSupMounted = false; });
-    };
-    if (aiSupDet.open) mountAiSup();
-    aiSupDet.addEventListener('toggle', () => { if (aiSupDet.open) mountAiSup(); });
+  if (aiSupSlot && isOwnerOnline) {
+    import('./aiSupervisorPanel.js')
+      .then((m) => m.mountAiSupervisorSection({ container: aiSupSlot, ctx }))
+      .catch(() => {});
+  }
+
+  const srvMonSlot = root.querySelector('#tools-server-monitor-slot');
+  if (srvMonSlot && isOwnerOnline) {
+    import('./aiSupervisorPanel.js')
+      .then((m) => m.mountAiSupervisorSection({ container: srvMonSlot, ctx, initialTab: 'settings', settingsOnly: true }))
+      .catch(() => {});
   }
 
   // هشدارها و دکمه سریع

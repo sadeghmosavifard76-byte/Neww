@@ -30,7 +30,13 @@ import {
   getChatCacheScopeToken,
 } from './chatSecurity.mjs';
 import { createChatAttachmentStore } from './chatAttachments.mjs';
-import { computeStaffManagementReport } from './staffAnalytics.mjs';
+import {
+  computeStaffManagementReport,
+  getPeriodWindow,
+  normalizeReportPeriod,
+  toStaffReportCsv,
+} from './staffAnalytics.mjs';
+import { createBaleLinksStore } from './baleLinks.mjs';
 import { createSupervisor } from './aiSupervisor.mjs';
 import { createBaleOwnerBot } from './baleOwnerBot.mjs';
 import { createProductPhotoStore, canProductPhoto } from './productPhotos.mjs';
@@ -333,6 +339,7 @@ const accounts = createAccountsStore({
   inviteTtlMs: INVITE_TTL_SECONDS * 1000,
 });
 const auditLog = createAuditLogger({ dataDir: DATA_DIR });
+const baleLinks = createBaleLinksStore({ dataDir: DATA_DIR });
 // ناظر هوشمند: پیش‌فرض فقط‌خواندنی؛ نوشتن فقط با تأیید موردی مالک (aiSupervisor.mjs)
 const supervisor = createSupervisor({
   dataDir: DATA_DIR,
@@ -817,6 +824,78 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
         delete nextOrd.profit;
         delete nextOrd.netProfit;
         if (prevOrd && 'accounting' in prevOrd) nextOrd.accounting = prevOrd.accounting;
+        if (Array.isArray(nextOrd.lines)) {
+          const prevLineById = new Map(
+            (Array.isArray(prevOrd?.lines) ? prevOrd.lines : [])
+              .filter((ln) => ln && ln.lineId)
+              .map((ln) => [String(ln.lineId), ln])
+          );
+          nextOrd.lines = nextOrd.lines.map((ln) => {
+            if (!ln || typeof ln !== 'object') return ln;
+            const prevLn = ln.lineId ? prevLineById.get(String(ln.lineId)) : null;
+            const copy = { ...ln };
+            if (prevLn && 'buyPrice' in prevLn) copy.buyPrice = prevLn.buyPrice;
+            else delete copy.buyPrice;
+            if (prevLn && 'unitBuyPrice' in prevLn) copy.unitBuyPrice = prevLn.unitBuyPrice;
+            else delete copy.unitBuyPrice;
+            if (prevLn && 'payableStatus' in prevLn) copy.payableStatus = prevLn.payableStatus;
+            else delete copy.payableStatus;
+            return copy;
+          });
+        }
+      }
+      // ادغام هم‌زمان ایمن بسته‌های سفارش بر اساس id/barcode تا ثبت هم‌زمان دو بسته توسط دو نفر هیچ‌کدام گم نشوند
+      if (prevOrd && (Array.isArray(prevOrd.parcels) || Array.isArray(nextOrd?.parcels))) {
+        const prevP = Array.isArray(prevOrd.parcels) ? prevOrd.parcels : [];
+        const nextP = Array.isArray(nextOrd?.parcels) ? nextOrd.parcels : [];
+        const explicitDetach = Number(nextOrd?.detachedAt || 0) > Number(prevOrd?.updatedAt || 0);
+        if (!explicitDetach && prevP.length > 0) {
+          const byId = new Map();
+          const byBc = new Map();
+          const normBc = (v) => String(v || '').replace(/\s+/g, '').trim().toUpperCase();
+          const pushP = (p) => {
+            if (!p || typeof p !== 'object') return;
+            const id = String(p.id || '').trim();
+            const bc = normBc(p.barcode);
+            if (!id && !bc) return;
+            const existing = (id && byId.get(id)) || (bc && byBc.get(bc)) || null;
+            if (!existing) {
+              const copy = {
+                ...p,
+                lineIds: Array.isArray(p.lineIds) ? [...new Set(p.lineIds.map(String))] : [],
+              };
+              if (id) byId.set(id, copy);
+              if (bc) byBc.set(bc, copy);
+              return;
+            }
+            existing.lineIds = [...new Set([...(existing.lineIds || []), ...(Array.isArray(p.lineIds) ? p.lineIds.map(String) : [])])];
+            if (!existing.notified && p.notified) {
+              existing.notified = true;
+              existing.notifiedAt = p.notifiedAt || existing.notifiedAt;
+              existing.notifiedBy = p.notifiedBy || existing.notifiedBy;
+            }
+            if (!existing.postageCost && p.postageCost) existing.postageCost = p.postageCost;
+            if (!existing.supplierId && p.supplierId) existing.supplierId = p.supplierId;
+            if (!existing.date && p.date) existing.date = p.date;
+          };
+          for (const p of prevP) pushP(p);
+          for (const p of nextP) pushP(p);
+          nextOrd.parcels = [...new Set([...byId.values(), ...byBc.values()])];
+          // بازمحاسبه ایمن وضعیت پوشش خطوط بعد از ادغام هم‌زمان
+          if (Array.isArray(nextOrd.lines) && nextOrd.lines.length > 1) {
+            const covered = new Set();
+            for (const p of nextOrd.parcels) {
+              if (!p || !p.barcode) continue;
+              for (const lid of Array.isArray(p.lineIds) ? p.lineIds : []) covered.add(String(lid));
+            }
+            if (covered.size > 0) {
+              const allCovered = nextOrd.lines.every((ln) => covered.has(String(ln?.lineId || '')));
+              nextOrd.shipStatus = allCovered ? 'shipped' : 'partial';
+              if (allCovered) nextOrd.status = 'shipped';
+              else if (nextOrd.status !== 'cancelled') nextOrd.status = 'packing';
+            }
+          }
+        }
       }
     }
 
@@ -2565,7 +2644,53 @@ async function handleAccountsApi(req, res, pathname) {
     const page = Number(reqUrl.searchParams.get('page') || 1);
     const limit = Number(reqUrl.searchParams.get('limit') || 50);
     const event = String(reqUrl.searchParams.get('event') || '').trim();
-    return sendJson(req, res, 200, { ok: true, ...auditLog.query({ page, limit, event }) }), true;
+    const actor = String(reqUrl.searchParams.get('actor') || '').trim();
+    const sinceMs = Number(reqUrl.searchParams.get('since') || 0);
+    const untilMs = reqUrl.searchParams.get('until') ? Number(reqUrl.searchParams.get('until')) : Infinity;
+    return sendJson(req, res, 200, { ok: true, ...auditLog.query({ page, limit, event, actor, sinceMs, untilMs }) }), true;
+  }
+
+  if (pathname === '/api/v1/admin/bale-links' && method === 'GET') {
+    return sendJson(req, res, 200, { ok: true, links: baleLinks.listLinks(), pending: baleLinks.listPendingCodes() }), true;
+  }
+  if (pathname === '/api/v1/admin/bale-links/code' && method === 'POST') {
+    const body = await readJsonBody(req, 4096);
+    const out = baleLinks.issueCode({
+      userId: body?.userId || '',
+      userName: body?.userName || '',
+      userEmail: body?.userEmail || '',
+      createdBy: owner.email,
+      ttlMs: body?.ttlMinutes ? Number(body.ttlMinutes) * 60_000 : undefined,
+    });
+    if (!out.ok) return sendJson(req, res, 400, out), true;
+    auditLog.append({
+      event: 'bale_link_code_issued',
+      actor: owner.email,
+      role: owner.role,
+      target: out.pending?.userName || out.pending?.userEmail || out.pending?.id,
+      ip: clientIp(req),
+    });
+    return sendJson(req, res, 201, {
+      ok: true,
+      code: out.code,
+      pending: out.pending,
+      note: 'این کد اتصال یک‌بارمصرف فقط همین یک‌بار نمایش داده می‌شود.',
+    }), true;
+  }
+  if (pathname === '/api/v1/admin/bale-links/revoke' && method === 'POST') {
+    const body = await readJsonBody(req, 4096);
+    const resRevoke = body?.codeId
+      ? baleLinks.revokeCode(body.codeId)
+      : baleLinks.revokeLink(body?.id || body?.baleChatId || '');
+    if (!resRevoke.ok) return sendJson(req, res, 404, resRevoke), true;
+    auditLog.append({
+      event: 'bale_link_revoked',
+      actor: owner.email,
+      role: owner.role,
+      target: String(body?.codeId || body?.id || body?.baleChatId || '').slice(0, 80),
+      ip: clientIp(req),
+    });
+    return sendJson(req, res, 200, { ok: true, links: baleLinks.listLinks(), pending: baleLinks.listPendingCodes() }), true;
   }
 
   if (pathname === '/api/v1/admin/users' && method === 'GET') {
@@ -2786,6 +2911,13 @@ async function handleApi(req, res, pathname) {
       recordLoginFail(ip, email);
       const backoffMs = rateLimits.getLoginBackoffMs(ip, email);
       auditLog.append({ event: 'login_fail', target: email, status: 'invalid_credentials', ip, backoffMs });
+      if (backoffMs >= 4000) {
+        supervisor.triggerUrgentSecurityAlert({
+          event: 'login_fail_burst',
+          title: 'تلاش‌های ناموفق پی‌درپی برای ورود',
+          detail: `تلاش ناموفق ورود برای ${email || 'حساب ناشناس'} (آی‌پی: ${ip || '—'})`,
+        }).catch(() => {});
+      }
       if (backoffMs > 0 && process.env.DISABLE_LOGIN_BACKOFF !== '1') {
         await new Promise((resolve) => setTimeout(resolve, backoffMs));
       }
@@ -2960,7 +3092,23 @@ async function handleApi(req, res, pathname) {
         peer: body.peer,
         user,
       });
-      if (!saved.ok) return sendJson(req, res, saved.status || 400, { error: saved.error });
+      if (!saved.ok) {
+        const approxSize = Math.floor(((String(body?.dataBase64 || '').length) * 3) / 4);
+        supervisor.recordMediaEvent({
+          kind: String(body?.kind || (/\.(mp3|ogg|oga|webm|m4a|wav)$/i.test(String(body?.fileName || '')) ? 'voice' : /\.(jpe?g|png|webp)$/i.test(String(body?.fileName || '')) ? 'image' : 'file')),
+          size: approxSize,
+          durationSec: Number(body?.durationSec) || 0,
+          ok: false,
+          error: saved.error || 'upload_rejected',
+        });
+        return sendJson(req, res, saved.status || 400, { error: saved.error });
+      }
+      supervisor.recordMediaEvent({
+        kind: saved.attachment.kind,
+        size: saved.attachment.size,
+        durationSec: Number(body?.durationSec) || 0,
+        ok: true,
+      });
       auditLog.append({
         event: 'chat_attachment_upload',
         actor: user.email,
@@ -3491,20 +3639,46 @@ async function handleApi(req, res, pathname) {
     const user = authenticate(req);
     if (!user) return sendJson(req, res, 401, { error: 'ابتدا وارد شوید.' });
     const body = await readJsonBody(req, 32768);
-    return sendJson(req, res, 200, { ok: true, accepted: supervisor.recordClientEvents(body?.events, user.role) });
+    const accepted = supervisor.recordClientEvents(body?.events, user.role);
+    if (Array.isArray(body?.mediaEvents)) {
+      for (const mv of body.mediaEvents.slice(0, 20)) {
+        supervisor.recordMediaEvent(mv);
+      }
+    }
+    if (body?.sync && typeof body.sync === 'object') {
+      supervisor.recordSyncEvent(body.sync);
+    }
+    return sendJson(req, res, 200, { ok: true, accepted });
   }
 
-  if (pathname === '/api/v1/analytics/staff-report' && req.method === 'GET') {
+  if ((pathname === '/api/v1/analytics/staff-report' || pathname === '/api/v1/analytics/staff-report/csv') && req.method === 'GET') {
     const user = authenticate(req);
     if (!user) return sendJson(req, res, 401, { error: 'ابتدا با حساب کاربری خود وارد سرور شوید.' });
     if (!canViewStaffReport(user)) {
       auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
       return sendJson(req, res, 403, { error: 'دسترسی به گزارش مدیریتی پرسنل فقط برای مدیر کل یا دارای مجوز است.' });
     }
+    const qs = new URL(req.url || '/', 'http://localhost').searchParams;
+    const period = normalizeReportPeriod(qs.get('period') || 'week');
+    const win = getPeriodWindow(period);
     const db = readDb();
     const report = computeStaffManagementReport(db, {
       accountsUsers: accounts.listUsers(),
+      period,
+      auditEntries: auditLog.readRange({ sinceMs: win.prevStart, untilMs: win.curEnd }),
+      baleLinks: baleLinks.listLinks(),
     });
+    if (pathname.endsWith('/csv')) {
+      const csv = toStaffReportCsv(report);
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="staff-report-${period}.csv"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+      });
+      res.end(csv);
+      return;
+    }
     return sendJson(req, res, 200, { ok: true, report });
   }
 
@@ -4502,6 +4676,7 @@ async function handleApi(req, res, pathname) {
     } catch (err) {
       const msg = cleanStr(err?.message, 220) || 'خطا در دریافت داده از Supabase';
       const status = msg.includes('نام جدول غیرمجاز') ? 400 : 502;
+      if (status >= 500) supervisor.recordSupabaseError({ op: 'extract_customers', status, error: msg });
       return sendJson(req, res, status, { error: msg });
     }
 
@@ -5301,7 +5476,7 @@ server.listen(PORT, HOST, () => {
   if (typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
 
   supervisor.start();
-  createBaleOwnerBot({ supervisor }).start();
+  createBaleOwnerBot({ supervisor, baleLinks }).start();
   console.log(`Emperor Panel Server listening on http://${HOST}:${PORT}`);
   console.log(`Serving web from: ${WEB_ROOT}`);
   console.log(`Data volume path: ${DATA_DIR}`);

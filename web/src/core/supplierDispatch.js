@@ -89,14 +89,14 @@ function buildSafeCsvText(headers, rows) {
   return '\uFEFF' + [hLine, ...body].join('\r\n');
 }
 
-function findSupplierIdForLine(line, order, accData) {
+function findSupplierIdForLine(line, order, accData, { isMultiLine = false } = {}) {
   if (line?.supplierId) return line.supplierId;
-  const supName = normalizeSupplierName(order?.supplier || '');
+  const supName = normalizeSupplierName(line?.supplier || (isMultiLine ? '' : (order?.supplier || '')));
   const suppliers = Array.isArray(accData?.suppliers) ? accData.suppliers : [];
   const normTarget = normalizePersian(supName);
-  const found = suppliers.find(
-    (s) => s && !s.deletedAt && (s.id === line?.supplierId || normalizePersian(s.name) === normTarget)
-  );
+  const found = normTarget
+    ? suppliers.find((s) => s && !s.deletedAt && normalizePersian(s.name) === normTarget)
+    : null;
   if (found) return found.id;
   return `sup_name_${normTarget || 'unknown'}`;
 }
@@ -145,6 +145,7 @@ export function collectDispatchEligibleLines(
     const states = computeOrderLinesDeliveryState(order, fin, activeDeliveries, om);
     const rawLines = normalizeOrderPurchaseLines(order, fin);
 
+    const isMultiLine = rawLines.length > 1;
     for (let i = 0; i < states.length; i += 1) {
       const st = states[i];
       const raw = rawLines[i] || st;
@@ -152,7 +153,7 @@ export function collectDispatchEligibleLines(
       if (st.deliveryState === 'cancelled' || st.deliveryState === 'returned_to_supplier') continue;
       if ((st.pendingQty || 0) <= 0 && st.deliveryState !== 'ordered') continue;
 
-      const resolvedSupId = findSupplierIdForLine(raw, order, accData);
+      const resolvedSupId = findSupplierIdForLine(raw, order, accData, { isMultiLine });
       if (supplierId && resolvedSupId !== supplierId) continue;
 
       const prevDispatches = dispatchedLineMap.get(st.lineId) || [];
@@ -160,19 +161,21 @@ export function collectDispatchEligibleLines(
       if (alreadyDispatched && !includeAlreadyDispatched) continue;
 
       const supObj = suppliersById.get(resolvedSupId);
+      const lnColor = cleanText(raw.color ?? (isMultiLine ? '' : (order.color || '')), 40);
+      const lnSize = cleanText(String(raw.size ?? (isMultiLine ? '' : (order.size || ''))), 24);
       eligible.push({
         orderId: order.id,
         lineId: st.lineId,
         orderCode: String(order.oc || order.code || order.id),
         date: cleanText(order.date || '', 20),
         product: cleanText(raw.name || order.product || 'کالای سفارش', 120),
-        color: cleanText(order.color || '', 40),
-        size: cleanText(String(order.size || ''), 24),
+        color: lnColor,
+        size: lnSize,
         qty: Math.max(1, Math.trunc(Number(st.pendingQty || st.orderedQty || raw.qty || 1))),
         orderedQty: st.orderedQty || raw.qty || 1,
         unitBuyPrice: Math.max(0, Math.round(Number(raw.unitBuyPrice || st.unitBuyPrice || 0))),
         supplierId: resolvedSupId,
-        supplierName: supObj?.name || normalizeSupplierName(order.supplier || ''),
+        supplierName: supObj?.name || normalizeSupplierName(raw.supplier || (isMultiLine ? '' : (order.supplier || ''))),
         alreadyDispatched,
         previousDispatches: prevDispatches,
       });

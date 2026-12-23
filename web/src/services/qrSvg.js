@@ -6,6 +6,7 @@
 import { esc } from '../core/security.js';
 import { faNumber, formatCodeFa, displayJalali } from '../core/jalali.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import { deriveOrderLines, formatOrderLineLabel, formatOrderColorSizeSummary } from '../core/orderLines.js';
 import { resolveOrderCarrierId, getTrackingHref, getCarrierById } from '../core/carriers.js';
 
 const GF_EXP = new Uint8Array(512);
@@ -397,23 +398,35 @@ export function getOrderQrPayload(order, customCarriers = null) {
 /**
  * دیالوگ نمایش و چاپ برچسب QR سفارش (قابل چاپ روی لیبل یا A5)
  */
-export function openPrintableQrLabelDialog(order, customCarriers = null) {
+export function openPrintableQrLabelDialog(order, customCarriers = null, parcel = null) {
   if (!order) return;
   const oc = order.oc || order.code || '—';
-  const bc = String(order.parcel?.barcode || order.barcode || '').trim();
-  const cId = resolveOrderCarrierId(order);
+  const bc = String(parcel?.barcode || order.parcel?.barcode || order.barcode || '').trim();
+  const cId = parcel?.carrierId || resolveOrderCarrierId(order);
   const carrierObj = getCarrierById(cId, customCarriers);
-  const qrPayload = getOrderQrPayload(order, customCarriers);
+  const qrPayload = getOrderQrPayload(parcel ? { ...order, barcode: bc, carrierId: cId, parcel } : order, customCarriers);
   const svgMarkup = renderQrSvg(qrPayload, { size: 176, label: `برچسب QR سفارش ${oc}` });
+  const lines = deriveOrderLines(order);
+  const prcIds = Array.isArray(parcel?.lineIds) ? parcel.lineIds.map(String) : [];
+  const pkgLines = prcIds.length
+    ? lines.filter((l) => prcIds.includes(String(l.lineId)))
+    : lines;
+  const pkgItemsLabel = pkgLines.length > 1
+    ? pkgLines.map((l) => formatOrderLineLabel(l, order)).join('، ')
+    : pkgLines.length === 1
+      ? (parcel
+          ? formatOrderLineLabel(pkgLines[0], order)
+          : `${pkgLines[0].name || order.product || '—'} (${formatOrderColorSizeSummary(order)})`)
+      : `${order.product || '—'} (${order.color || '—'} / ${order.size || '—'})`;
 
   openDialog({
-    title: `🖨️ برچسب QR سفارش #${formatCodeFa(oc)}`,
+    title: `🖨️ برچسب QR سفارش #${formatCodeFa(oc)}${parcel && Array.isArray(order.parcels) && order.parcels.length > 1 ? ` · بسته` : ''}`,
     html: `
       <div class="stack">
         <div class="panel pad-sm stack" id="qr-label-card">
           <div class="toolbar justify-between">
             <strong>امپراطور چرم · سفارش #${formatCodeFa(oc)}</strong>
-            <span class="pill pill-info">${displayJalali(order.date)}</span>
+            <span class="pill pill-info">${displayJalali(parcel?.date || order.date)}</span>
           </div>
           <div class="qr-box">
             ${svgMarkup}
@@ -423,7 +436,7 @@ export function openPrintableQrLabelDialog(order, customCarriers = null) {
             <span><strong>موبایل:</strong> <span class="ltr mono">${esc(order.displayPhone || order.phone || '—')}</span></span>
             <span><strong>شهر:</strong> ${esc(order.city || '—')}</span>
             <span><strong>کدپستی:</strong> <span class="ltr mono">${esc(order.postal_code || '—')}</span></span>
-            <span><strong>محصول:</strong> ${esc(order.product || '—')} (${esc(order.color || '—')} / ${esc(order.size || '—')})</span>
+            <span><strong>محتوای بسته:</strong> ${esc(pkgItemsLabel)}</span>
             ${bc ? `<span><strong>کد رهگیری (${esc(carrierObj.shortLabel || carrierObj.label)}):</strong> <span class="ltr mono">${esc(bc)}</span></span>` : ''}
           </div>
           <div class="small muted"><strong>آدرس:</strong> ${esc(order.address || 'ثبت نشده')}</div>
@@ -504,7 +517,7 @@ export function openPrintableQrLabelDialog(order, customCarriers = null) {
         addRow('موبایل', order.displayPhone || order.phone || '—', true);
         addRow('شهر / کدپستی', `${order.city || '—'} · ${order.postal_code || '—'}`);
         addRow('آدرس', order.address || '—');
-        addRow('محصول', `${order.product || '—'} (${order.color || '—'} / ${order.size || '—'})`);
+        addRow('محصول', pkgItemsLabel);
         if (bc) addRow(`کد رهگیری (${carrierObj.shortLabel || carrierObj.label})`, bc, true);
 
         doc.body.appendChild(lbl);

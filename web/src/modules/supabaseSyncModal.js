@@ -82,6 +82,21 @@ export function buildSupabaseOrdersCsv(orders = []) {
 
   const rows = [headers.map(sanitizeCsvCell).join(',')];
   for (const o of orders) {
+    const oLines = Array.isArray(o.lines) && o.lines.length ? o.lines : [];
+    const multi = oLines.length > 1;
+    const prodText = multi
+      ? oLines.map((l) => {
+          const cs = [l.color || '', l.size ? `سایز ${l.size}` : ''].filter(Boolean).join('/');
+          const sup = l.supplier ? ` [${l.supplier}]` : '';
+          return `${l.name || 'محصول'}${cs ? ` (${cs})` : ''}${(Number(l.qty) || 1) > 1 ? ` ×${l.qty}` : ''}${sup}`;
+        }).join(' | ')
+      : (o.product || '');
+    const colorText = multi
+      ? oLines.map((l) => l.color || '—').join(' | ')
+      : (oLines[0]?.color || o.color || '');
+    const sizeText = multi
+      ? oLines.map((l) => l.size || '—').join(' | ')
+      : (oLines[0]?.size || o.size || '');
     const line = [
       o.code || '',
       o.customerCode || '',
@@ -89,9 +104,9 @@ export function buildSupabaseOrdersCsv(orders = []) {
       o.customerName || '',
       o.phone || '',
       o.city || '',
-      o.product || '',
-      o.color || '',
-      o.size || '',
+      prodText,
+      colorText,
+      sizeText,
       o.amount || 0,
       o.deposit || 0,
       o.paymentMethod || '',

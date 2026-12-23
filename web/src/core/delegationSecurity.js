@@ -195,6 +195,19 @@ export function sanitizeDelegatedRecordForAssignee(record, refType = '') {
   if (type === 'order') {
     const amount = Math.max(0, Math.round(Number(record.amount ?? record.amountToman ?? 0)));
     const deposit = Math.max(0, Math.round(Number(record.deposit ?? 0)));
+    const safeLines = Array.isArray(record.lines)
+      ? record.lines.map((ln) => ({
+          lineId: cleanText(ln?.lineId || '', 80),
+          name: cleanText(ln?.name || '', 140),
+          qty: Math.max(1, Math.trunc(Number(ln?.qty) || 1)),
+          unitPrice: Math.max(0, Math.round(Number(ln?.unitPrice ?? ln?.price ?? 0))),
+          ...(ln?.color ? { color: cleanText(ln.color, 40) } : {}),
+          ...(ln?.size ? { size: cleanText(String(ln.size), 24) } : {}),
+          ...(ln?.supplier ? { supplier: cleanText(ln.supplier, 60) } : {}),
+          ...(ln?.supplierId ? { supplierId: cleanText(ln.supplierId, 60) } : {}),
+          ...(ln?.sourcing ? { sourcing: ln.sourcing === 'warehouse' ? 'warehouse' : 'supplier' } : {}),
+        }))
+      : undefined;
     return {
       id: cleanText(record.id || '', 80),
       code: record.oc || record.code || '',
@@ -205,6 +218,7 @@ export function sanitizeDelegatedRecordForAssignee(record, refType = '') {
       product: cleanText(record.product || '', 140),
       color: cleanText(record.color || '', 40),
       size: cleanText(record.size || '', 24),
+      ...(safeLines ? { lines: safeLines } : {}),
       amount,
       deposit,
       remaining: Math.max(0, amount - deposit),

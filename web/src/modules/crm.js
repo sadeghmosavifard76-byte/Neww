@@ -807,28 +807,56 @@ export function bindCrmSubTabEvents(root, ctx, profiles, analyticsBundle, listCt
         showToast('ردیف معتبری در فایل PBX یافت نشد.', 'warn');
         return;
       }
+      let addedCount = 0;
+      let skippedCount = 0;
       crmRepo.mutate((d) => {
+        if (!Array.isArray(d.pbxCalls)) d.pbxCalls = [];
+        const makePbxKey = (x) => {
+          const ph = toCanonicalPhone(x?.phone || '');
+          const dt = String(x?.date || '').trim();
+          const tm = String(x?.time || '').trim();
+          const dir = x?.direction === 'outbound' ? 'outbound' : 'inbound';
+          const dur = Math.trunc(Number(x?.durationSec) || 0);
+          return `${ph}|${dt}|${tm}|${dir}|${dur}`;
+        };
+        const seenKeys = new Set(d.pbxCalls.map(makePbxKey));
         for (const c of imported) {
           const canon = toCanonicalPhone(c.phone);
           if (!canon) continue;
+          const dir = c.direction === 'outbound' ? 'outbound' : 'inbound';
+          const dur = Math.trunc(Number(c.durationSec) || 0);
+          const key = `${canon}|${String(c.date || '').trim()}|${String(c.time || '').trim()}|${dir}|${dur}`;
+          if (seenKeys.has(key)) {
+            skippedCount += 1;
+            continue;
+          }
+          seenKeys.add(key);
           d.pbxCalls.unshift({
             id: c.id,
             phone: canon,
             date: c.date,
             time: c.time || '',
             ts: c.ts || null,
-            direction: c.direction === 'outbound' ? 'outbound' : 'inbound',
-            durationSec: c.durationSec || 0,
+            direction: dir,
+            durationSec: dur,
             missed: Boolean(c.missed),
             result: c.result || (c.missed ? 'بی‌پاسخ' : 'پاسخ داده شد'),
             topic: c.topic || 'تماس خط تلفن (PBX)',
             operator: c.operator || '',
             extName: c.operator || '',
           });
+          addedCount += 1;
         }
       });
-      ctx.store.update(() => {}, `ایمپورت ${faNumber(imported.length)} تماس خط تلفن (PBX)`);
-      showToast(`${faNumber(imported.length)} تماس خط تلفن (PBX) وارد شد.`, 'ok');
+      if (addedCount > 0) {
+        ctx.store.update(() => {}, `ایمپورت ${faNumber(addedCount)} تماس خط تلفن (PBX)`);
+      }
+      showToast(
+        skippedCount > 0
+          ? `${faNumber(addedCount)} تماس جدید وارد شد (${faNumber(skippedCount)} مورد تکراری رد شد).`
+          : `${faNumber(addedCount)} تماس خط تلفن (PBX) وارد شد.`,
+        addedCount > 0 ? 'ok' : 'info'
+      );
       rerender();
     } catch (err) {
       showToast(err.message || 'خطا در خواندن فایل PBX', 'bad');
@@ -1240,10 +1268,34 @@ export function openCallFormModal(ctx, preset = {}) {
           : [];
         pendingCards.forEach((c) => c.classList.add('is-undo-pending'));
 
+        let queueFinalized = false;
+        let queueUndone = false;
+        const cleanupFlushListeners = () => {
+          if (typeof window !== 'undefined') window.removeEventListener('pagehide', flushQueueOutcome);
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisChange);
+        };
+        const flushQueueOutcome = () => {
+          if (queueFinalized || queueUndone) return;
+          queueFinalized = true;
+          cleanupFlushListeners();
+          markQueueCustomerHandled(canon, { outcome: result, byUser: op, todayIso: today });
+          pendingCards.forEach((c) => c.remove());
+        };
+        const onVisChange = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            flushQueueOutcome();
+          }
+        };
+        if (typeof window !== 'undefined') window.addEventListener('pagehide', flushQueueOutcome);
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisChange);
+
         close();
         showUndoOutcomeToast(
           `گزارش تماس «${result}» ثبت شد. پس از ۸ ثانیه از صف برداشته می‌شود.`,
           () => {
+            if (queueUndone) return;
+            queueUndone = true;
+            cleanupFlushListeners();
             ctx.store.update((s) => {
               if (Array.isArray(s.calls)) {
                 const idx = s.calls.findIndex((c) => c?.id === callId);
@@ -1269,10 +1321,7 @@ export function openCallFormModal(ctx, preset = {}) {
             pendingCards.forEach((c) => c.classList.remove('is-undo-pending'));
             showToast('ثبت نتیجه لغو شد و کارت در صف ماند.', 'info');
           },
-          () => {
-            markQueueCustomerHandled(canon, { outcome: result, byUser: op, todayIso: today });
-            pendingCards.forEach((c) => c.remove());
-          },
+          flushQueueOutcome,
           8000
         );
       });

@@ -249,27 +249,49 @@ export function normalizeOrderPurchaseLines(order, fin = {}) {
   const fallbackSupplierId = cleanText(fin?.supplierId || '', 80) || null;
   const rawLines = Array.isArray(fin?.lines) && fin.lines.length > 0 ? fin.lines : null;
 
+  const ordLines = Array.isArray(order?.lines) ? order.lines : [];
+  const ordLineById = new Map(ordLines.filter((l) => l?.lineId).map((l) => [String(l.lineId), l]));
+
   if (rawLines) {
+    const isMulti = rawLines.length > 1;
     return rawLines.map((ln, idx) => {
+      const lineId = cleanText(ln?.lineId || `${orderId}_ln_${idx + 1}`, 80);
+      const ordLn = ordLineById.get(lineId) || null;
       const qty = Math.max(1, Math.trunc(Number(ln?.qty) || 1));
-      const sourcing = SOURCING_MODES.includes(ln?.sourcing) ? ln.sourcing : 'supplier';
+      const sourcing = SOURCING_MODES.includes(ln?.sourcing)
+        ? ln.sourcing
+        : SOURCING_MODES.includes(ordLn?.sourcing)
+          ? ordLn.sourcing
+          : 'supplier';
       // اگر خط تک‌تایی است و buyPrice روی خط صفر ولی fin.buy مقدار دارد، از fin.buy استفاده کن
       let unitPrice = Math.max(0, roundInt(ln?.buyPrice ?? ln?.unitBuyPrice ?? 0));
-      if (unitPrice === 0 && rawLines.length === 1 && qty === 1 && fallbackBuy > 0) {
+      if (unitPrice === 0 && !isMulti && qty === 1 && fallbackBuy > 0) {
         unitPrice = fallbackBuy;
       }
+      const lineSupId = sourcing === 'warehouse'
+        ? null
+        : (cleanText(ln?.supplierId || ordLn?.supplierId || '', 80) || (isMulti ? null : fallbackSupplierId));
+      const lineSupName = cleanText(ln?.supplier || ordLn?.supplier || (isMulti ? '' : (order?.supplier || '')), 80);
+      const lineColor = cleanText(ln?.color ?? ordLn?.color ?? (isMulti ? '' : (order?.color || '')), 40);
+      const lineSize = cleanText(String(ln?.size ?? ordLn?.size ?? (isMulti ? '' : (order?.size || ''))), 24);
       return {
-        lineId: cleanText(ln?.lineId || `${orderId}_ln_${idx + 1}`, 80),
+        lineId,
         orderId,
-        name: cleanText(ln?.name || order?.product || 'کالای سفارش', 120),
+        name: cleanText(ln?.name || ordLn?.name || order?.product || 'کالای سفارش', 120),
         qty,
         sourcing,
-        supplierId: sourcing === 'warehouse' ? null : (cleanText(ln?.supplierId || '', 80) || fallbackSupplierId),
+        supplierId: lineSupId,
+        ...(lineSupName ? { supplier: lineSupName } : {}),
+        ...(lineColor ? { color: lineColor } : {}),
+        ...(lineSize ? { size: lineSize } : {}),
         warehouseItemId: ln?.warehouseItemId ? cleanText(ln.warehouseItemId, 80) : null,
         unitBuyPrice: unitPrice,
         orderedAmount: qty * unitPrice,
         deliveryStateOverride: DELIVERY_STATES.includes(ln?.deliveryState) ? ln.deliveryState : '',
         returnedQty: Math.max(0, Math.min(qty, Math.trunc(Number(ln?.returnedQty || 0)))),
+        payableStatus: ln?.payableStatus || '',
+        dueBarcode: cleanText(ln?.dueBarcode || '', 80),
+        dueAt: cleanText(ln?.dueAt || '', 40),
       };
     });
   }
@@ -286,6 +308,9 @@ export function normalizeOrderPurchaseLines(order, fin = {}) {
       qty: 1,
       sourcing: fallbackSourcing,
       supplierId: fallbackSourcing === 'warehouse' ? null : fallbackSupplierId,
+      ...(order?.supplier ? { supplier: cleanText(order.supplier, 80) } : {}),
+      ...(order?.color ? { color: cleanText(order.color, 40) } : {}),
+      ...(order?.size ? { size: cleanText(String(order.size), 24) } : {}),
       warehouseItemId: null,
       unitBuyPrice: fallbackBuy,
       orderedAmount: fallbackBuy,
@@ -340,7 +365,25 @@ export function computeOrderLinesDeliveryState(order, fin = {}, activeDeliveries
     }
   }
 
+  // نگاشت بسته‌های خط‌محور برای تشخیص بدهی جداگانه‌ی هر خط/تأمین‌کننده
+  const lineParcelMap = new Map();
+  const hasMultiParcels = Array.isArray(order?.parcels) && order.parcels.length > 0;
+  if (hasMultiParcels) {
+    for (const prc of order.parcels) {
+      if (!prc || !prc.barcode) continue;
+      for (const lid of Array.isArray(prc.lineIds) ? prc.lineIds : []) {
+        if (!lineParcelMap.has(String(lid))) lineParcelMap.set(String(lid), prc);
+      }
+    }
+  }
+  const hasPerLinePayableMeta = lines.some((l) => Boolean(l.dueBarcode || l.payableStatus));
+  const useLineScopedBarcode = hasMultiParcels || hasPerLinePayableMeta;
+
   return lines.map((ln) => {
+    const linePrc = lineParcelMap.get(ln.lineId) || null;
+    const effectiveLineBc = ln.dueBarcode || linePrc?.barcode || '';
+    const effectiveLineBcDate = linePrc?.date || ln.dueAt || barcodeDate;
+
     // خطوط انبار خودمان هیچ تعهد یا بدهی به تأمین‌کننده ایجاد نمی‌کنند
     if (ln.sourcing === 'warehouse') {
       return {
@@ -356,7 +399,7 @@ export function computeOrderLinesDeliveryState(order, fin = {}, activeDeliveries
         netDueAmount: 0,
         deliveryIds: [],
         deliveredAt: '',
-        deliveryState: isOrderCancelled ? 'cancelled' : barcode ? 'shipped_by_supplier' : 'ordered',
+        deliveryState: isOrderCancelled ? 'cancelled' : (useLineScopedBarcode ? effectiveLineBc : barcode) ? 'shipped_by_supplier' : 'ordered',
         isWarehouse: true,
       };
     }
@@ -371,10 +414,12 @@ export function computeOrderLinesDeliveryState(order, fin = {}, activeDeliveries
     };
 
     const manualQty = Math.min(ln.qty, manual.qty);
-    // اگر بارکد روی سفارش ثبت شده (یا supplierPayableStatus === 'due' / supplierPaid === true در داده‌ی legacy)،
-    // باقیمانده‌ی تحویل‌نشده‌ی این خط به‌صورت خودکار و ایدمپوتنت shipped_by_supplier محسوب می‌شود.
-    const hasBarcodeTrigger = Boolean(barcode) && !isOrderCancelled;
-    const isLegacyDue = !hasBarcodeTrigger && !isOrderCancelled && manualQty === 0 && (fin?.supplierPaid === true || fin?.supplierPayableStatus === 'due');
+    // در سفارش‌های چندمحصولی/چندبارکدی، فقط خطوط دارای بارکد یا due خودشان due می‌شوند!
+    // در سفارش‌های قدیمی (legacy)، رفتار سطح سفارش حفظ می‌شود.
+    const hasBarcodeTrigger = useLineScopedBarcode
+      ? Boolean(effectiveLineBc || ln.payableStatus === 'due' || ln.payableStatus === 'paid') && !isOrderCancelled
+      : Boolean(barcode) && !isOrderCancelled;
+    const isLegacyDue = !useLineScopedBarcode && !hasBarcodeTrigger && !isOrderCancelled && manualQty === 0 && (fin?.supplierPaid === true || fin?.supplierPayableStatus === 'due');
     const barcodeQty = (hasBarcodeTrigger || isLegacyDue) ? Math.max(0, ln.qty - manualQty) : 0;
     const barcodeAmount = barcodeQty * ln.unitBuyPrice;
 
@@ -411,7 +456,7 @@ export function computeOrderLinesDeliveryState(order, fin = {}, activeDeliveries
       deliveryState = 'cancelled';
     } else if (returnedQty > 0 && returnedQty >= totalDeliveredQty && totalDeliveredQty > 0) {
       deliveryState = 'returned_to_supplier';
-    } else if (fin?.supplierPaid || fin?.supplierPayableStatus === 'paid') {
+    } else if (fin?.supplierPaid || ln.payableStatus === 'paid' || (!useLineScopedBarcode && fin?.supplierPayableStatus === 'paid')) {
       deliveryState = totalDeliveredQty > 0 ? 'settled' : 'ordered';
     } else if (manualQty > 0 && barcodeQty === 0) {
       deliveryState = 'delivered_to_warehouse';
@@ -435,7 +480,7 @@ export function computeOrderLinesDeliveryState(order, fin = {}, activeDeliveries
       pendingDeliveryAmount,
       netDueAmount,
       deliveryIds: manual.deliveryIds,
-      deliveredAt: manual.lastDate || (barcodeQty > 0 ? barcodeDate : ''),
+      deliveredAt: manual.lastDate || (barcodeQty > 0 ? effectiveLineBcDate : ''),
       deliveryState,
       isWarehouse: false,
     };
@@ -596,12 +641,14 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
     const lineStates = computeOrderLinesDeliveryState(o, fin, activeDeliveries, om);
     const orderProfit = typeof calcOrderProfitFn === 'function' ? roundInt(calcOrderProfitFn(o, fin, om)) : 0;
 
+    const isMultiLineOrd = lineStates.length > 1;
     for (const ln of lineStates) {
       if (ln.isWarehouse) continue; // انبار خودمان هیچ بدهی تأمین‌کننده ندارد
+      const fallbackLineSupName = isMultiLineOrd ? (ln.supplier || '') : (ln.supplier || o.supplier || '');
       // اگر سفارش بدون قیمت خرید و بدون نام تأمین‌کننده است (فروش هوایی بدون تأمین‌کننده) از ایجاد تأمین‌کننده جعلی پرهیز شود
-      if (ln.orderedAmount <= 0 && !ln.supplierId && !o.supplier) continue;
+      if (ln.orderedAmount <= 0 && !ln.supplierId && !fallbackLineSupName) continue;
 
-      const sup = ensureSupplier(ln.supplierId, o.supplier);
+      const sup = ensureSupplier(ln.supplierId, fallbackLineSupName);
       const ordSupKey = `${sup.id}:${o.id}`;
       if (!touchedOrderBySup.has(ordSupKey)) {
         touchedOrderBySup.add(ordSupKey);

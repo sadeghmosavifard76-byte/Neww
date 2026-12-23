@@ -65,11 +65,11 @@ export function chunkKeyFor(name) {
 
 export function isPendingStartupOrder(o) {
   if (!o || o.archived) return false;
-  return (
-    o.status === 'pending' ||
-    o.status === 'packing' ||
-    Boolean(o.barcode && !o.barcodeNotified)
-  );
+  if (o.status === 'pending' || o.status === 'packing' || o.shipStatus === 'partial') return true;
+  if (Array.isArray(o.parcels) && o.parcels.length > 0) {
+    if (o.parcels.some((p) => p && p.barcode && !p.notified)) return true;
+  }
+  return Boolean(o.barcode && !o.barcodeNotified);
 }
 
 /* ---------- Web Worker برای تجزیه JSONهای حجیم (مثل بازیابی بکاپ) بدون قفل کردن نخ اصلی ---------- */

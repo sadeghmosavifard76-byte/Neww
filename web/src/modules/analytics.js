@@ -4,6 +4,7 @@
 
 import { faNumber, normalizePhone } from '../core/jalali.js';
 import { WORK_STATUSES, SHIP_STATUSES } from '../core/ordersEngine.js';
+import { deriveOrderLines } from '../core/orderLines.js';
 import { VersionedComputeCache } from '../core/versionedCache.js';
 import { showBusy, hideBusy } from '../ui/feedback.js';
 import { renderVideoLoaderHtml } from '../ui/loader.js';
@@ -125,11 +126,15 @@ export function computeAnalyticsSummary(enrichedOrders, calls = [], from = '', t
       const dayKey = d || 'نامشخص';
       dailyMap.set(dayKey, (dailyMap.get(dayKey) || 0) + 1);
 
-      const colorKey = o.color || 'نامشخص';
-      colorMap.set(colorKey, (colorMap.get(colorKey) || 0) + 1);
-
-      const sizeKey = o.size || 'نامشخص';
-      sizeMap.set(sizeKey, (sizeMap.get(sizeKey) || 0) + 1);
+      const oLines = deriveOrderLines(o);
+      const isMulti = oLines.length > 1;
+      for (const ln of oLines) {
+        const qty = Math.max(1, Math.trunc(Number(ln.qty) || 1));
+        const colorKey = ln.color || (isMulti ? 'نامشخص' : (o.color || 'نامشخص'));
+        colorMap.set(colorKey, (colorMap.get(colorKey) || 0) + qty);
+        const sizeKey = ln.size || (isMulti ? 'نامشخص' : (o.size || 'نامشخص'));
+        sizeMap.set(sizeKey, (sizeMap.get(sizeKey) || 0) + qty);
+      }
     }
   }
 
@@ -181,10 +186,97 @@ export function computeAnalyticsSummary(enrichedOrders, calls = [], from = '', t
   };
 }
 
+/**
+ * تحلیل خط‌محور فروش و ارسال (بدون دوباره‌شماری سفارش‌های چندبسته‌ای).
+ * برای سازگاری کامل، سفارش‌های قدیمی به‌عنوان یک خط ضمنی شمرده می‌شوند.
+ */
+export function computeOrderLinesAnalyticsSummary(enrichedOrders = [], from = '', to = '') {
+  let validOrders = 0;
+  let totalLines = 0;
+  let shippedLines = 0;
+  let unshippedLines = 0;
+  let partialOrders = 0;
+  let ordersWithUnshippedLines = 0;
+  let totalQty = 0;
+  let grossSales = 0;
+  const productMap = new Map();
+
+  for (let i = 0; i < (enrichedOrders || []).length; i += 1) {
+    const o = enrichedOrders[i];
+    if (!o || o.archived || o.ws === 'cancelled' || o.status === 'cancelled') continue;
+    const d = o.date || '';
+    if (from && d < from) continue;
+    if (to && d > to) continue;
+
+    validOrders += 1;
+    // مبلغ فروش فقط یک‌بار از سطح سفارش یا جمع خطوط (بدون تکرار روی بسته‌ها)
+    const orderAmt = Number(o.amountToman ?? o.amount ?? 0) || 0;
+    const lines = Array.isArray(o.lines) && o.lines.length
+      ? o.lines
+      : [{ lineId: `${o.id}_ln_1`, name: o.product || 'نامشخص', qty: Number(o.qty || o.quantity) || 1, unitPrice: orderAmt }];
+    const parcels = Array.isArray(o.parcels) ? o.parcels.filter((p) => p && p.barcode) : [];
+    const coveredSet = new Set();
+    if (parcels.length > 0) {
+      for (const p of parcels) {
+        const pids = Array.isArray(p.lineIds) && p.lineIds.length ? p.lineIds : lines.map((l) => l.lineId);
+        for (const lid of pids) coveredSet.add(String(lid));
+      }
+    } else if (o.parcel?.barcode || o.barcode) {
+      for (const l of lines) coveredSet.add(String(l.lineId));
+    }
+
+    let orderShipped = 0;
+    let orderUnshipped = 0;
+    for (const ln of lines) {
+      const qty = Math.max(1, Math.trunc(Number(ln?.qty) || 1));
+      const lnSale = lines.length === 1 && !(Number(ln?.unitPrice) > 0)
+        ? orderAmt
+        : qty * Math.max(0, Math.round(Number(ln?.unitPrice) || 0));
+      totalLines += 1;
+      totalQty += qty;
+      if (coveredSet.has(String(ln.lineId))) {
+        shippedLines += 1;
+        orderShipped += 1;
+      } else {
+        unshippedLines += 1;
+        orderUnshipped += 1;
+      }
+      const pName = String(ln?.name || o.product || 'نامشخص').trim() || 'نامشخص';
+      const cur = productMap.get(pName) || { name: pName, qty: 0, revenue: 0, orders: 0 };
+      cur.qty += qty;
+      cur.revenue += lnSale;
+      cur.orders += 1;
+      productMap.set(pName, cur);
+    }
+
+    grossSales += orderAmt > 0 ? orderAmt : lines.reduce((s, l) => s + Math.max(1, Math.trunc(Number(l?.qty) || 1)) * Math.max(0, Math.round(Number(l?.unitPrice) || 0)), 0);
+    if (orderShipped > 0 && orderUnshipped > 0) partialOrders += 1;
+    if (orderUnshipped > 0) ordersWithUnshippedLines += 1;
+  }
+
+  const productBars = Array.from(productMap.values())
+    .sort((a, b) => b.revenue - a.revenue || b.qty - a.qty)
+    .slice(0, 12);
+
+  return {
+    validOrders,
+    totalLines,
+    totalQty,
+    shippedLines,
+    unshippedLines,
+    partialOrders,
+    ordersWithUnshippedLines,
+    grossSales,
+    shipLineRate: totalLines ? Math.round((shippedLines / totalLines) * 100) : 0,
+    productBars,
+  };
+}
+
 export function renderAnalyticsView(root, ctx) {
   const deps = {
     computeAnalyticsSummary,
     computeAnalyticsPbxSummary,
+    computeOrderLinesAnalyticsSummary,
     ANALYTICS_CACHE,
   };
   if (_analyticsHubMod?.renderAnalyticsHubView) {

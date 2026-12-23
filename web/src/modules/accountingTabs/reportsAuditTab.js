@@ -23,6 +23,7 @@ import {
   SupplierDispatch,
 } from '../../core/accountingEngine.js';
 import { buildProductStats, resolveCatalogCostAtDate, parseProduct } from '../productsEngine.js';
+import { deriveOrderLines } from '../../core/orderLines.js';
 import { loadCatalog, getCatalogVersion } from '../productsCatalog.js';
 import {
   openPlatformImportModal,
@@ -93,16 +94,30 @@ export function renderReportsAuditTab(container, shared) {
     _repCacheVal = {
       bySeller: rg?.bySeller || Reports.groupBreakdown(summary.rows, (r) => r.order.seller || 'نامشخص'),
       byCat: rg?.byCat || Reports.groupBreakdown(summary.rows, (r) => detectProductCategory(r.order.product)),
-      bySup: rg?.bySup || Reports.groupBreakdown(summary.rows, (r) => normalizeSupplierName(r.order.supplier)),
+      bySup:
+        rg?.bySup ||
+        Reports.groupBreakdownByLines(
+          summary.rows,
+          (r) => deriveOrderLines(r.order, accData.orderFin?.[r.order.id] || null),
+          (r, ln, isMulti) => normalizeSupplierName(ln?.supplier || (isMulti ? '' : r.order.supplier))
+        ),
       byPay: rg?.byPay || Reports.groupBreakdown(summary.rows, (r) => PAY_LABEL[r.payKey] || r.payKey),
       byCity: rg?.byCity || Reports.groupBreakdown(summary.rows, (r) => r.order.city || 'نامشخص'),
       byProd: rg?.byProd || Reports.groupBreakdown(summary.rows, (r) => r.order.product || 'نامشخص').slice(0, 20),
       byColorSize:
         rg?.byColorSize ||
-        Reports.groupBreakdown(summary.rows, (r) => {
-          const cs = detectColorAndSize(r.order.product, r.order.color, r.order.size);
-          return `${cs.color || 'نامشخص'} · سایز ${cs.size || '—'}`;
-        }).slice(0, 20),
+        Reports.groupBreakdownByLines(
+          summary.rows,
+          (r) => deriveOrderLines(r.order, accData.orderFin?.[r.order.id] || null),
+          (r, ln, isMulti) => {
+            const cs = detectColorAndSize(
+              ln?.name || r.order.product,
+              ln?.color || (isMulti ? '' : r.order.color),
+              ln?.size || (isMulti ? '' : r.order.size)
+            );
+            return `${cs.color || 'نامشخص'} · سایز ${cs.size || '—'}`;
+          }
+        ).slice(0, 20),
       byReturnReason: shared.returnReasons || Calc.buildReturnReasonsReport(state.orders, accData, omMap),
       rawCommissions: hasSyncComm
         ? (rg?.commissions || Calc.calculateSellerCommissions(summary.rows, accData.settings, { cacheKey: commCacheKey }))
@@ -579,6 +594,70 @@ export function renderReportsAuditTab(container, shared) {
       `;
     })()}
 
+    ${(() => {
+      const plans = accRepo.listSharedDiscountPlans();
+      const adjs = (accData.priorPeriodOrderAdjustments || []).filter((a) => a && !a.deletedAt);
+      const canManagePlans = Boolean(role?.isAdmin || hasPermission(role, 'acc.edit') || hasPermission(role, 'acc.settle'));
+      return `
+        <div class="panel">
+          <div class="panel-header">
+            <h3>🎯 طرح‌های تخفیف اشتراکی پلتفرم‌ها (${faNumber(plans.length)})</h3>
+            ${canManagePlans ? '<button type="button" class="btn btn-sm btn-primary" id="sdplan-add-btn">＋ طرح جدید</button>' : ''}
+          </div>
+          ${
+            plans.length
+              ? `<div class="table-wrap">
+                  <table>
+                    <thead><tr><th>نام طرح</th><th>پلتفرم</th><th>سهم پلتفرم</th><th>بازه اعتبار</th><th>عملیات</th></tr></thead>
+                    <tbody>
+                      ${plans
+                        .map(
+                          (p) => `<tr>
+                            <td><strong>${esc(p.name)}</strong></td>
+                            <td>${esc(PAY_LABEL[p.platform] || p.platform)}</td>
+                            <td>${faNumber(p.platformShareBp / 100)}٪</td>
+                            <td class="small muted">${esc(p.startDate || '—')} تا ${esc(p.endDate || '—')}</td>
+                            <td>${canManagePlans ? `<button type="button" class="btn btn-xs btn-danger" data-del-sdplan="${esc(p.id)}">حذف</button>` : '—'}</td>
+                          </tr>`
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>`
+              : '<div class="empty-state">هنوز طرح تخفیف اشتراکی تعریف نشده است.</div>'
+          }
+        </div>
+        ${
+          adjs.length
+            ? `<div class="panel">
+                <div class="panel-header">
+                  <h3>📌 سندهای تعدیل سفارش‌های ماه بسته (${faNumber(adjs.length)})</h3>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>تاریخ مؤثر</th><th>ماه سفارش</th><th>اختلاف فروش</th><th>اثر بر سود</th><th>دلیل</th></tr></thead>
+                    <tbody>
+                      ${adjs
+                        .slice(0, 30)
+                        .map(
+                          (a) => `<tr>
+                            <td class="small">${esc(a.effectiveDate || '—')}</td>
+                            <td class="small muted">${esc((a.orderDate || '').slice(0, 7) || '—')}</td>
+                            <td class="ltr toman-amt">${esc(fmt(a.deltaSales || 0, masked))}</td>
+                            <td class="ltr toman-amt"><strong>${esc(fmt(a.deltaProfit || 0, masked))}</strong></td>
+                            <td class="small">${esc(a.reason || '—')}</td>
+                          </tr>`
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>`
+            : ''
+        }
+      `;
+    })()}
+
     ${
       canAudit
         ? `<div class="panel">
@@ -741,6 +820,79 @@ export function renderReportsAuditTab(container, shared) {
         renderReportsAuditTab(container, shared);
       } catch (err) {
         showToast(err?.message || 'خطا در لغو دسته تخفیف', 'bad');
+      }
+    });
+  });
+
+  container.querySelector('#sdplan-add-btn')?.addEventListener('click', () => {
+    openDialog({
+      title: '🎯 تعریف طرح تخفیف اشتراکی جدید',
+      html: `
+        <form id="sdplan-form" class="stack gap-sm">
+          <div class="field">
+            <label for="sd-name">نام طرح *</label>
+            <input class="input" id="sd-name" required placeholder="مثال: کمپین بهاره اسنپ‌پی" />
+          </div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="sd-plat">پلتفرم *</label>
+              <select class="select" id="sd-plat">
+                ${PAYMENT_METHOD_KEYS.map((k) => `<option value="${esc(k)}">${esc(PAY_LABEL[k] || k)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label for="sd-pct">درصد سهم پلتفرم از تخفیف *</label>
+              <input class="input ltr" id="sd-pct" type="text" inputmode="decimal" required value="50" />
+            </div>
+            <div class="field">
+              <label for="sd-start">تاریخ شروع (شمسی)</label>
+              <input class="input ltr" id="sd-start" data-jalali-date placeholder="1405/01/01" />
+            </div>
+            <div class="field">
+              <label for="sd-end">تاریخ پایان (شمسی)</label>
+              <input class="input ltr" id="sd-end" data-jalali-date placeholder="1405/01/31" />
+            </div>
+          </div>
+          <div class="toolbar justify-end gap-xs">
+            <button type="submit" class="btn btn-primary btn-sm">ذخیره طرح</button>
+          </div>
+        </form>
+      `,
+      onMount(dlgBody, dlgClose) {
+        dlgBody.querySelector('#sdplan-form')?.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          const pctRes = Money.pctToBp(dlgBody.querySelector('#sd-pct')?.value || 0);
+          if (!pctRes.ok) {
+            showToast(pctRes.error, 'warn');
+            return;
+          }
+          try {
+            accRepo.saveSharedDiscountPlan(
+              {
+                name: dlgBody.querySelector('#sd-name')?.value || '',
+                platform: dlgBody.querySelector('#sd-plat')?.value || '',
+                platformShareBp: pctRes.value,
+                startDate: dlgBody.querySelector('#sd-start')?.value || '',
+                endDate: dlgBody.querySelector('#sd-end')?.value || '',
+              },
+              shared.actor || 'کاربر'
+            );
+            dlgClose();
+            showToast('طرح تخفیف اشتراکی ذخیره شد ✔', 'ok');
+            renderReportsAuditTab(container, shared);
+          } catch (err) {
+            showToast(err?.message || 'خطا در ذخیره طرح', 'bad');
+          }
+        });
+      },
+    });
+  });
+
+  container.querySelectorAll('[data-del-sdplan]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (accRepo.deleteSharedDiscountPlan(btn.dataset.delSdplan, shared.actor || 'کاربر')) {
+        showToast('طرح حذف شد.', 'ok');
+        renderReportsAuditTab(container, shared);
       }
     });
   });

@@ -97,10 +97,13 @@ export function createAuditLogger({
     return out;
   }
 
-  function query({ page = 1, limit = 50, event = '' } = {}) {
+  function query({ page = 1, limit = 50, event = '', sinceMs = 0, untilMs = Infinity, actor = '' } = {}) {
     const safePage = Math.max(1, Math.floor(Number(page) || 1));
     const safeLimit = Math.max(1, Math.min(200, Math.floor(Number(limit) || 50)));
     const evFilter = String(event || '').trim().toLowerCase();
+    const actorFilter = String(actor || '').trim().toLowerCase();
+    const minTs = Number.isFinite(Number(sinceMs)) ? Number(sinceMs) : 0;
+    const maxTs = Number.isFinite(Number(untilMs)) ? Number(untilMs) : Infinity;
     const entries = [];
     for (const f of listAuditFilesDesc()) {
       let raw = '';
@@ -115,7 +118,10 @@ export function createAuditLogger({
         if (!line) continue;
         try {
           const parsed = JSON.parse(line);
+          const ts = Number(parsed.at || 0);
+          if (ts < minTs || ts > maxTs) continue;
           if (evFilter && String(parsed.event || '').toLowerCase() !== evFilter) continue;
+          if (actorFilter && String(parsed.actor || '').toLowerCase() !== actorFilter) continue;
           entries.push(parsed);
         } catch {
           // skip corrupt line
@@ -135,9 +141,44 @@ export function createAuditLogger({
     };
   }
 
+  function readRange({ sinceMs = 0, untilMs = Infinity, actor = '', maxEntries = 20000 } = {}) {
+    const minTs = Number.isFinite(Number(sinceMs)) ? Number(sinceMs) : 0;
+    const maxTs = Number.isFinite(Number(untilMs)) ? Number(untilMs) : Infinity;
+    const actorFilter = String(actor || '').trim().toLowerCase();
+    const cap = Math.max(1, Math.min(50000, Math.floor(Number(maxEntries) || 20000)));
+    const entries = [];
+    for (const f of listAuditFilesDesc()) {
+      let raw = '';
+      try {
+        raw = fs.readFileSync(f, 'utf8');
+      } catch {
+        continue;
+      }
+      const lines = raw.trimEnd().split('\n');
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        if (entries.length >= cap) break;
+        const line = lines[i].trim();
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line);
+          const ts = Number(parsed.at || 0);
+          if (ts < minTs || ts > maxTs) continue;
+          if (actorFilter && String(parsed.actor || '').toLowerCase() !== actorFilter) continue;
+          entries.push(parsed);
+        } catch {
+          // skip corrupt line
+        }
+      }
+      if (entries.length >= cap) break;
+    }
+    entries.sort((a, b) => Number(a.at || 0) - Number(b.at || 0));
+    return entries;
+  }
+
   return {
     append,
     query,
+    readRange,
     filePath: mainFile,
     listFileNames() {
       return listAuditFilesDesc().map((p) => path.basename(p));

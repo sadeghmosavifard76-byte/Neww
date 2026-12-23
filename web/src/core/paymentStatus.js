@@ -137,7 +137,15 @@ export function calculateOrderPaymentStatus(order, om = {}, orderFin = null, opt
     }
   }
 
-  const payable = cancelled ? 0 : Math.max(0, gross - returnAmount);
+  const rawSharedDisc = Math.max(
+    0,
+    Math.min(gross, Math.round(Number(order?.discountAmount ?? orderFin?.discountAmount ?? 0) || 0))
+  );
+  const rawSharedShareBp = rawSharedDisc > 0
+    ? Math.max(0, Math.min(10000, Math.trunc(Number(order?.platformDiscountShareBp ?? orderFin?.platformDiscountShareBp ?? 0) || 0)))
+    : 0;
+  const customerGross = Math.max(0, gross - rawSharedDisc);
+  const payable = cancelled ? 0 : Math.max(0, customerGross - returnAmount);
   const finSettled = orderFin?.settleStatus === 'settled';
   const platCtx = resolvePlatformContext(order, om, orderFin, options);
   const installmentsList = Array.isArray(orderFin?.installments) ? orderFin.installments : [];
@@ -215,13 +223,20 @@ export function calculateOrderPaymentStatus(order, om = {}, orderFin = null, opt
         ? Math.max(0, Math.round(Number(orderFin.realFee)))
         : null;
 
+    const platformShareAmt = rawSharedDisc > 0 ? Math.round((rawSharedDisc * rawSharedShareBp) / 10000) : 0;
+    const settlementBase =
+      rawSharedDisc > 0 && gross > 0
+        ? returnAmount > 0
+          ? Math.max(0, Math.round(((customerGross + platformShareAmt) * Math.max(0, gross - returnAmount)) / gross))
+          : customerGross + platformShareAmt
+        : payable;
     platformFee =
       realSaleFee !== null
         ? realSaleFee
         : finRealFee !== null
           ? finRealFee
-          : Math.round((payable * platCtx.feeBp) / 10000);
-    platformNetExpected = Math.max(0, payable - platformFee);
+          : Math.round((settlementBase * platCtx.feeBp) / 10000);
+    platformNetExpected = Math.max(0, settlementBase - platformFee);
 
     paid = payable;
     remaining = 0;

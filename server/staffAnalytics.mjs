@@ -1,17 +1,41 @@
 /**
- * هوش مدیریتی پرسنل (کاملاً مبتنی بر قوانین و داده‌های واقعی اپ — بدون هیچ سرویس هوش مصنوعی بیرونی)
- * فرمول هر درصد شفاف و قابل بررسی همراه پاسخ برگردانده می‌شود.
+ * هوش مدیریتی و گزارش فعالیت دقیق پرسنل (کاملاً مبتنی بر قوانین و داده‌های واقعی اپ — بدون سرویس AI بیرونی)
+ * - پشتیبانی از بازه‌های جلالی: روز (day)، هفته (week)، ماه (month) و مقایسه با دوره‌ی قبل
+ * - تفکیک فعالیت‌ها: ثبت سفارش، ویرایش سفارش، تماس، چت، ورود، خطاها، اولین و آخرین فعالیت، ساعت‌های فعال
+ * - فهرست همکاران متصل به ربات بله و خروجی CSV ایمن (sanitizeCsvCell)
  */
 import { operatorMatches } from './permissions.mjs';
 
+const DAY_MS = 86_400_000;
+const TEHRAN_OFFSET_MS = 210 * 60_000;
+
+export const REPORT_PERIODS = Object.freeze({
+  day: { key: 'day', days: 1, label: 'امروز' },
+  week: { key: 'week', days: 7, label: '۷ روز اخیر' },
+  month: { key: 'month', days: 30, label: '۳۰ روز اخیر' },
+});
+
+export function normalizeReportPeriod(raw) {
+  const k = String(raw || '').trim().toLowerCase();
+  if (k === 'day' || k === 'today') return 'day';
+  if (k === 'month' || k === '30d') return 'month';
+  return 'week';
+}
+
+export function sanitizeCsvCell(value) {
+  let s = String(value ?? '').replace(/\r?\n/g, ' ');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/[",]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
 function parseJalaliDayNumber(str) {
-  const m = String(str || '').trim().match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  const m = String(str || '').trim().match(/^(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})/);
   if (!m) return null;
   const jy = Number(m[1]);
   const jm = Number(m[2]);
   const jd = Number(m[3]);
   if (!jy || jm < 1 || jm > 12 || jd < 1 || jd > 31) return null;
-  // تقریبی خطی دقیق برای مقایسه بازه ۷ روزه و اختلاف روز
   const monthDays = jm <= 6 ? (jm - 1) * 31 : 6 * 31 + (jm - 7) * 30;
   return jy * 365 + monthDays + jd;
 }
@@ -22,6 +46,7 @@ function nowJalaliApproxDay(nowMs = Date.now()) {
       year: 'numeric',
       month: 'numeric',
       day: 'numeric',
+      timeZone: 'Asia/Tehran',
     });
     const parts = fmt.formatToParts(new Date(nowMs));
     const y = Number(parts.find((p) => p.type === 'year')?.value || 0);
@@ -32,18 +57,52 @@ function nowJalaliApproxDay(nowMs = Date.now()) {
       return y * 365 + monthDays + d;
     }
   } catch {
-    /* fallback below */
+    /* fallback */
   }
   return null;
 }
 
+function tehranHour(tsMs) {
+  const d = new Date(Number(tsMs) + TEHRAN_OFFSET_MS);
+  return d.getUTCHours();
+}
+
+function tehranStartOfDayMs(nowMs) {
+  const shifted = Number(nowMs) + TEHRAN_OFFSET_MS;
+  const startShifted = Math.floor(shifted / DAY_MS) * DAY_MS;
+  return startShifted - TEHRAN_OFFSET_MS;
+}
+
+export function getPeriodWindow(periodKey = 'week', nowMs = Date.now()) {
+  const p = REPORT_PERIODS[normalizeReportPeriod(periodKey)] || REPORT_PERIODS.week;
+  const curEnd = nowMs;
+  const curStart = p.key === 'day' ? tehranStartOfDayMs(nowMs) : nowMs - p.days * DAY_MS;
+  const prevEnd = curStart - 1;
+  const prevStart = curStart - p.days * DAY_MS;
+  return { ...p, curStart, curEnd, prevStart, prevEnd };
+}
+
 function dayDiffFromToday(dateStr, createdAt, todayDay, nowMs) {
   if (createdAt && Number(createdAt) > 0) {
-    return Math.floor((nowMs - Number(createdAt)) / 86_400_000);
+    return Math.floor((nowMs - Number(createdAt)) / DAY_MS);
   }
   const d = parseJalaliDayNumber(dateStr);
   if (d !== null && todayDay !== null) return todayDay - d;
   return null;
+}
+
+function inWindowByTsOrDate(tsRaw, dateStr, win, todayDay, nowMs) {
+  const ts = Number(tsRaw || 0);
+  if (ts > 1e11) {
+    if (ts >= win.curStart && ts <= win.curEnd) return 'cur';
+    if (ts >= win.prevStart && ts <= win.prevEnd) return 'prev';
+    return '';
+  }
+  const diff = dayDiffFromToday(dateStr, 0, todayDay, nowMs);
+  if (diff === null || diff < 0) return '';
+  if (diff < win.days) return 'cur';
+  if (diff < win.days * 2) return 'prev';
+  return '';
 }
 
 function calcPct(num, den) {
@@ -56,7 +115,26 @@ function calcTrendPct(cur, prev) {
   return Math.round(((cur - prev) / prev) * 100);
 }
 
-export function computeStaffManagementReport(db = {}, { nowMs = Date.now(), accountsUsers = [] } = {}) {
+function normKey(raw) {
+  return String(raw || '').replace(/\u064a/g, '\u06cc').replace(/\u0643/g, '\u06a9').trim().toLowerCase();
+}
+
+function classifyAuditEvent(ev) {
+  const name = String(ev?.event || '').toLowerCase();
+  const status = String(ev?.status || '').toLowerCase();
+  const isErr = status === 'fail' || status === 'error' || status === 'bad_origin' || name.includes('fail') || name === 'forbidden_403' || name.includes('error');
+  if (name === 'login_ok' || name === 'login_fail' || name === 'login') return { kind: 'login', isErr };
+  if (name.includes('chat') || name.includes('message') || name.includes('attachment')) return { kind: 'chat', isErr };
+  if (name.includes('order_create') || name === 'link_order') return { kind: 'orderCreate', isErr };
+  if (name.includes('order_edit') || name.includes('order_update') || name.includes('workflow')) return { kind: 'orderEdit', isErr };
+  if (name.includes('call') || name.includes('followup')) return { kind: 'call', isErr };
+  return { kind: 'other', isErr };
+}
+
+export function computeStaffManagementReport(
+  db = {},
+  { nowMs = Date.now(), accountsUsers = [], period = 'week', auditEntries = [], baleLinks = [] } = {}
+) {
   const pub = db?.publicPart || {};
   const priv = db?.privatePart || {};
   const orders = Array.isArray(pub.orders) ? pub.orders.filter((o) => o && !o.archived) : [];
@@ -64,22 +142,44 @@ export function computeStaffManagementReport(db = {}, { nowMs = Date.now(), acco
   const pbxCalls = Array.isArray(priv.crmData?.pbxCalls) ? priv.crmData.pbxCalls : [];
   const promises = Array.isArray(priv.crmData?.promises) ? priv.crmData.promises : [];
   const tasks = Array.isArray(priv.teamChat?.tasks) ? priv.teamChat.tasks : [];
+  const teamMessages = Array.isArray(priv.teamChat?.messages) ? priv.teamChat.messages : [];
+  const supportThreads = Array.isArray(priv.supportChat?.threads) ? priv.supportChat.threads : [];
   const todayDay = nowJalaliApproxDay(nowMs);
+  const win = getPeriodWindow(period, nowMs);
 
-  // جمع‌آوری فهرست همکاران واقعی (کاربران سرور، کاربران لیست اپ، مسئولان وظایف، فروشنده‌ها، اپراتورها)
+  // نگاشت ایمیل به نام کاربر برای تطبیق دقیق لاگ‌های ممیزی
+  const emailToName = new Map();
   const namesMap = new Map();
   const addName = (raw) => {
     const clean = String(raw || '').trim();
     if (!clean || clean === 'نامشخص' || clean === 'خط فروش' || clean === 'unknown') return;
-    const key = clean.replace(/\u064a/g, '\u06cc').replace(/\u0643/g, '\u06a9').trim().toLowerCase();
+    const key = normKey(clean);
     if (!namesMap.has(key)) namesMap.set(key, clean);
   };
-  for (const u of accountsUsers || []) if (u?.name) addName(u.name);
-  for (const u of pub.users || []) if (u?.name) addName(u.name);
+  for (const u of accountsUsers || []) {
+    if (u?.name) addName(u.name);
+    if (u?.email && u?.name) emailToName.set(String(u.email).trim().toLowerCase(), String(u.name).trim());
+  }
+  for (const u of pub.users || []) {
+    if (u?.name) addName(u.name);
+    if (u?.email && u?.name && !emailToName.has(String(u.email).toLowerCase())) {
+      emailToName.set(String(u.email).trim().toLowerCase(), String(u.name).trim());
+    }
+  }
+  for (const bl of baleLinks || []) if (bl?.userName) addName(bl.userName);
   for (const t of tasks) if (t?.assignee) addName(t.assignee);
   for (const o of orders) if (o?.seller) addName(o.seller);
   for (const c of calls) if (c?.operator) addName(c.operator);
   for (const p of promises) if (p?.operator) addName(p.operator);
+  for (const m of teamMessages) if (m?.sender) addName(m.sender);
+
+  const actorMatchesName = (actorRaw, name) => {
+    const actor = String(actorRaw || '').trim();
+    if (!actor) return false;
+    const mapped = emailToName.get(actor.toLowerCase());
+    if (mapped && operatorMatches(mapped, name)) return true;
+    return operatorMatches(actor, name);
+  };
 
   // تشخیص اشتباه‌های کل داده: ثبت تکراری سفارش و بارکد تکراری/نامعتبر
   const dupOrderMap = new Map();
@@ -131,12 +231,28 @@ export function computeStaffManagementReport(db = {}, { nowMs = Date.now(), acco
   const allNames = Array.from(namesMap.values());
   const staffRows = [];
   const alerts = [];
+  const safeAudits = Array.isArray(auditEntries) ? auditEntries : [];
+  const safeBaleLinks = Array.isArray(baleLinks) ? baleLinks : [];
 
   for (const name of allNames) {
     const myTasks = tasks.filter((t) => operatorMatches(t?.assignee, name));
     const doneTasks = myTasks.filter((t) => Boolean(t.done)).length;
     const openTasks = myTasks.length - doneTasks;
     const taskCompletionPct = myTasks.length ? calcPct(doneTasks, myTasks.length) : 0;
+
+    let firstAt = 0;
+    let lastAt = 0;
+    const activeHourSet = new Set();
+    const touchTs = (rawTs) => {
+      const ts = Number(rawTs || 0);
+      if (ts <= 1e11) return;
+      if (!firstAt || ts < firstAt) firstAt = ts;
+      if (!lastAt || ts > lastAt) lastAt = ts;
+      activeHourSet.add(tehranHour(ts));
+    };
+
+    const act = { orderCreate: 0, orderEdit: 0, call: 0, chat: 0, login: 0, errors: 0 };
+    let prevTotal = 0;
 
     const myCalls = calls.filter((c) => operatorMatches(c?.operator, name));
     const myPbx = pbxCalls.filter((c) => operatorMatches(c?.operator, name));
@@ -157,6 +273,11 @@ export function computeStaffManagementReport(db = {}, { nowMs = Date.now(), acco
         if (diff >= 0 && diff < 7) callsThisWeek += 1;
         else if (diff >= 7 && diff < 14) callsPrevWeek += 1;
       }
+      const bucket = inWindowByTsOrDate(c.createdAt, c.date, win, todayDay, nowMs);
+      if (bucket === 'cur') {
+        act.call += 1;
+        touchTs(c.createdAt);
+      } else if (bucket === 'prev') prevTotal += 1;
     }
     for (const p of myPbx) {
       if (p.missed) missedCalls += 1;
@@ -166,6 +287,12 @@ export function computeStaffManagementReport(db = {}, { nowMs = Date.now(), acco
         if (diff >= 0 && diff < 7) callsThisWeek += 1;
         else if (diff >= 7 && diff < 14) callsPrevWeek += 1;
       }
+      const ts = p.at || p.createdAt;
+      const bucket = inWindowByTsOrDate(ts, p.date, win, todayDay, nowMs);
+      if (bucket === 'cur') {
+        act.call += 1;
+        touchTs(ts);
+      } else if (bucket === 'prev') prevTotal += 1;
     }
 
     const totalCalls = answeredCalls + missedCalls + noResultCalls;
@@ -189,12 +316,72 @@ export function computeStaffManagementReport(db = {}, { nowMs = Date.now(), acco
         if (diff >= 0 && diff < 7) ordersThisWeek += 1;
         else if (diff >= 7 && diff < 14) ordersPrevWeek += 1;
       }
+      const cBucket = inWindowByTsOrDate(o.createdAt, o.date, win, todayDay, nowMs);
+      if (cBucket === 'cur') {
+        act.orderCreate += 1;
+        touchTs(o.createdAt);
+      } else if (cBucket === 'prev') prevTotal += 1;
+
+      if (o.updatedAt && Number(o.updatedAt) > Number(o.createdAt || 0) + 1000) {
+        const eBucket = inWindowByTsOrDate(o.updatedAt, '', win, todayDay, nowMs);
+        if (eBucket === 'cur') {
+          act.orderEdit += 1;
+          touchTs(o.updatedAt);
+        } else if (eBucket === 'prev') prevTotal += 1;
+      }
     }
     const orderTrendPct = calcTrendPct(ordersThisWeek, ordersPrevWeek);
     const duplicateOrders = dupSellers.get(name) || 0;
     const barcodeMismatches = bcMismatchSellers.get(name) || 0;
 
-    // هشدارهای مدیریتی و اشتباه‌های احتمالی بر اساس قوانین روشن
+    // فعالیت‌های چت تیمی و پشتیبانی
+    for (const m of teamMessages) {
+      if (!operatorMatches(m?.sender, name)) continue;
+      const bucket = inWindowByTsOrDate(m.at || m.createdAt, '', win, todayDay, nowMs);
+      if (bucket === 'cur') {
+        act.chat += 1;
+        touchTs(m.at || m.createdAt);
+      } else if (bucket === 'prev') prevTotal += 1;
+    }
+    for (const th of supportThreads) {
+      for (const m of Array.isArray(th?.messages) ? th.messages : []) {
+        if (m?.role === 'customer' || !operatorMatches(m?.sender || m?.author, name)) continue;
+        const bucket = inWindowByTsOrDate(m.at || m.createdAt, '', win, todayDay, nowMs);
+        if (bucket === 'cur') {
+          act.chat += 1;
+          touchTs(m.at || m.createdAt);
+        } else if (bucket === 'prev') prevTotal += 1;
+      }
+    }
+
+    // رویدادهای auditLog (ورود، خطاها، پیام و عملیات سرور)
+    for (const ev of safeAudits) {
+      if (!actorMatchesName(ev?.actor, name)) continue;
+      const ts = Number(ev?.at || 0);
+      const bucket = inWindowByTsOrDate(ts, '', win, todayDay, nowMs);
+      if (!bucket) continue;
+      const cls = classifyAuditEvent(ev);
+      if (bucket === 'cur') {
+        if (cls.isErr) act.errors += 1;
+        if (cls.kind === 'login') act.login += 1;
+        else if (cls.kind === 'chat') act.chat += 1;
+        else if (cls.kind === 'orderCreate') act.orderCreate += 1;
+        else if (cls.kind === 'orderEdit') act.orderEdit += 1;
+        else if (cls.kind === 'call') act.call += 1;
+        touchTs(ts);
+      } else if (bucket === 'prev' && !cls.isErr) {
+        prevTotal += 1;
+      }
+    }
+
+    const totalActivity = act.orderCreate + act.orderEdit + act.call + act.chat + act.login;
+    const activityTrendPct = calcTrendPct(totalActivity, prevTotal);
+    const activeHours = Array.from(activeHourSet).sort((a, b) => a - b);
+
+    const linkedBot = safeBaleLinks.find(
+      (bl) => operatorMatches(bl?.userName, name) || (bl?.userEmail && emailToName.get(String(bl.userEmail).toLowerCase()) === name)
+    );
+
     if (myTasks.length >= 2 && taskCompletionPct < 50) {
       alerts.push({
         severity: 'warn',
@@ -270,10 +457,32 @@ export function computeStaffManagementReport(db = {}, { nowMs = Date.now(), acco
         duplicateCount: duplicateOrders,
         barcodeMismatchCount: barcodeMismatches,
       },
+      activity: {
+        ...act,
+        total: totalActivity,
+        prevTotal,
+        trendPct: activityTrendPct,
+        firstActivityAt: firstAt || null,
+        lastActivityAt: lastAt || null,
+        activeHours,
+        activeHoursCount: activeHours.length,
+      },
+      baleLink: linkedBot
+        ? {
+            connected: true,
+            baleChatId: linkedBot.baleChatId,
+            linkedAt: linkedBot.linkedAt,
+            lastActiveAt: linkedBot.lastActiveAt || linkedBot.linkedAt,
+          }
+        : { connected: false, baleChatId: '', linkedAt: 0, lastActiveAt: 0 },
     });
   }
 
-  staffRows.sort((a, b) => b.calls.total + b.tasks.total + b.orders.total - (a.calls.total + a.tasks.total + a.orders.total));
+  staffRows.sort(
+    (a, b) =>
+      b.activity.total + b.calls.total + b.tasks.total + b.orders.total -
+      (a.activity.total + a.calls.total + a.tasks.total + a.orders.total)
+  );
 
   const totTasks = staffRows.reduce((s, r) => s + r.tasks.total, 0);
   const totDoneTasks = staffRows.reduce((s, r) => s + r.tasks.done, 0);
@@ -281,18 +490,25 @@ export function computeStaffManagementReport(db = {}, { nowMs = Date.now(), acco
   const totMissed = staffRows.reduce((s, r) => s + r.calls.missed, 0);
   const totNoResult = staffRows.reduce((s, r) => s + r.calls.noResult, 0);
   const totOverduePromises = staffRows.reduce((s, r) => s + r.promises.overdue, 0);
+  const totActivity = staffRows.reduce((s, r) => s + r.activity.total, 0);
+  const totErrors = staffRows.reduce((s, r) => s + r.activity.errors, 0);
 
   return {
     generatedAt: nowMs,
-    windowDays: 7,
+    period: win.key,
+    periodLabel: win.label,
+    windowDays: win.days,
+    range: { curStart: win.curStart, curEnd: win.curEnd, prevStart: win.prevStart, prevEnd: win.prevEnd },
     formulas: {
       taskCompletion: 'درصد انجام وظایف = (تعداد وظایف تیک‌خورده ÷ کل وظایف آن کارمند) × ۱۰۰',
       answerRate: 'نرخ پاسخ‌گویی = (تماس‌های پاسخ‌داده‌شده ÷ (پاسخ‌داده‌شده + بی‌پاسخ)) × ۱۰۰',
-      weeklyTrend: 'روند هفتگی = ((تعداد ۷ روز اخیر − ۷ روز قبل) ÷ ۷ روز قبل) × ۱۰۰',
+      weeklyTrend: 'روند دوره‌ای = ((تعداد در بازه‌ی انتخابی − دوره‌ی قبل) ÷ دوره‌ی قبل) × ۱۰۰',
       qualityChecks: 'اشتباه‌های احتمالی: تماس بدون نتیجه، سفارش تکراری (تاریخ+تلفن+محصول+مبلغ مشابه) و بارکد تکراری/نامعتبر.',
     },
     summary: {
       staffCount: staffRows.length,
+      totalActivity: totActivity,
+      totalErrors: totErrors,
       totalTasks: totTasks,
       doneTasks: totDoneTasks,
       overallTaskPct: calcPct(totDoneTasks, totTasks),
@@ -302,9 +518,64 @@ export function computeStaffManagementReport(db = {}, { nowMs = Date.now(), acco
       totalOverduePromises: totOverduePromises,
       totalDuplicateOrders,
       totalBarcodeMismatches,
+      baleConnectedCount: safeBaleLinks.length,
       alertsCount: alerts.length,
     },
     staff: staffRows,
+    baleLinks: safeBaleLinks,
     alerts: alerts.slice(0, 50),
   };
+}
+
+export function toStaffReportCsv(report = {}) {
+  const headers = [
+    'نام کارمند',
+    'بازه',
+    'کل فعالیت',
+    'دوره قبل',
+    'تغییر (٪)',
+    'ثبت سفارش',
+    'ویرایش سفارش',
+    'تماس',
+    'چت',
+    'ورود',
+    'خطاها',
+    'تعداد ساعت فعال',
+    'اولین فعالیت',
+    'آخرین فعالیت',
+    'وظایف انجام‌شده',
+    'کل وظایف',
+    'نرخ پاسخ تماس (٪)',
+    'اتصال بله',
+  ];
+  const fmtIso = (ts) => (ts ? new Date(Number(ts) + TEHRAN_OFFSET_MS).toISOString().replace('T', ' ').slice(0, 16) : '');
+  const lines = [headers.map(sanitizeCsvCell).join(',')];
+  for (const r of Array.isArray(report.staff) ? report.staff : []) {
+    const a = r.activity || {};
+    lines.push(
+      [
+        r.name || '',
+        report.periodLabel || '',
+        a.total || 0,
+        a.prevTotal || 0,
+        a.trendPct || 0,
+        a.orderCreate || 0,
+        a.orderEdit || 0,
+        a.call || 0,
+        a.chat || 0,
+        a.login || 0,
+        a.errors || 0,
+        a.activeHoursCount || 0,
+        fmtIso(a.firstActivityAt),
+        fmtIso(a.lastActivityAt),
+        r.tasks?.done || 0,
+        r.tasks?.total || 0,
+        r.calls?.answerRatePct || 0,
+        r.baleLink?.connected ? r.baleLink.baleChatId : 'متصل نیست',
+      ]
+        .map(sanitizeCsvCell)
+        .join(',')
+    );
+  }
+  return '\uFEFF' + lines.join('\r\n');
 }

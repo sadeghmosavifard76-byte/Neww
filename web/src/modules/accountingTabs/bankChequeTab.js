@@ -159,7 +159,7 @@ export function renderBankChequeTab(container, shared) {
       ],
       financeHtml: `<strong class="u-ord-amount toman-amt">${esc(fmt(c.amount, masked))}</strong>`,
       actionsHtml: canCheque
-        ? `<select class="select small" data-chq-status="${esc(c.id)}" aria-label="وضعیت چک">
+        ? `<select class="select small" data-chq-status="${esc(c.id)}" data-prev-status="${esc(c.status)}" aria-label="وضعیت چک">
              <option value="pending" ${c.status === 'pending' ? 'selected' : ''}>در جریان</option>
              <option value="cleared" ${c.status === 'cleared' ? 'selected' : ''}>وصول‌شده</option>
              <option value="bounced" ${c.status === 'bounced' ? 'selected' : ''}>برگشتی</option>
@@ -176,7 +176,7 @@ export function renderBankChequeTab(container, shared) {
     <td>
       ${
         canCheque
-          ? `<select class="select small" data-chq-status="${esc(c.id)}" aria-label="وضعیت چک">
+          ? `<select class="select small" data-chq-status="${esc(c.id)}" data-prev-status="${esc(c.status)}" aria-label="وضعیت چک">
                <option value="pending" ${c.status === 'pending' ? 'selected' : ''}>در جریان</option>
                <option value="cleared" ${c.status === 'cleared' ? 'selected' : ''}>وصول‌شده</option>
                <option value="bounced" ${c.status === 'bounced' ? 'selected' : ''}>برگشتی</option>
@@ -570,8 +570,17 @@ export function renderBankChequeTab(container, shared) {
   container.querySelector('#chq-list-body')?.addEventListener('change', (ev) => {
     const sel = ev.target.closest('[data-chq-status]');
     if (!sel) return;
-    accRepo.updateChequeStatus(sel.dataset.chqStatus, sel.value, actor);
-    showToast('وضعیت چک و اثر آن روی موجودی حساب به‌روزرسانی شد.', 'ok');
+    const chequeId = sel.dataset.chqStatus;
+    const prevCheque = (accRepo.getData().cheques || []).find((c) => c.id === chequeId && !c.deletedAt);
+    const prevStatus = prevCheque?.status || sel.dataset.prevStatus || 'pending';
+    try {
+      accRepo.updateChequeStatus(chequeId, sel.value, actor);
+      sel.dataset.prevStatus = sel.value;
+      showToast('وضعیت چک و اثر آن روی موجودی حساب به‌روزرسانی شد.', 'ok');
+    } catch (err) {
+      sel.value = prevStatus;
+      showToast(err?.message || 'خطا در تغییر وضعیت چک.', 'bad');
+    }
   });
 
   container.querySelectorAll('[data-reconcile]').forEach((btn) => {

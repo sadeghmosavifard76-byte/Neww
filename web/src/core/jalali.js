@@ -85,12 +85,10 @@ export function faOrderCode(code, id) {
 }
 
 export function parseAmount(val) {
-  let cleaned = toLatinDigits(val).replace(/[^\d.-]/g, '');
-  // «۱.۲۵۰.۰۰۰» (نقطه به‌جای جداکننده‌ی هزارگان) باید ۱۲۵۰۰۰۰ شود، نه ۰
-  if (/^\d{1,3}(\.\d{3}){2,}$/.test(cleaned)) cleaned = cleaned.replace(/\./g, '');
-  const n = Number(cleaned);
-  if (!Number.isFinite(n) || n > 10000000000000) return 0;
-  return Math.max(0, Math.round(n));
+  let c = toLatinDigits(val).replace(/[,٬،/\s_]|[^\d.-]/g, '');
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(c)) c = c.replace(/\./g, '');
+  const n = Number(c);
+  return !Number.isFinite(n) || n > 1e13 ? 0 : Math.max(0, Math.round(n));
 }
 
 export function normalizePhone(raw) {

@@ -11,6 +11,7 @@
 import { esc, safeUrl, uid, can } from '../core/security.js';
 import { faNumber, formatCodeFa, formatToman, normalizePersian, displayJalali, toJalaliISO, toLatinDigits } from '../core/jalali.js';
 import { ordersMetaRepo, matchAll, applyMatch } from '../core/ordersEngine.js';
+import { computeOrderShipmentCoverage } from '../core/orderLines.js';
 import { accRepo, Money } from '../core/accountingEngine.js';
 import { parsePostalReceiptText } from '../services/importExport.js';
 import { extractReceiptFromFile, openPostalPrintModal } from '../services/pdfReceiptService.js';
@@ -169,10 +170,16 @@ export function renderParcelsView(root, ctx) {
 
   const unlinkedCount = state.parcels.length - linkedCount;
   const suspiciousParcelsCnt = state.parcels.filter((p) => p?.readStatus === 'مشکوک' && !p.orderId).length;
+  const partialOrders = state.orders.filter(
+    (o) => !o.archived && o.status !== 'cancelled' && computeOrderShipmentCoverage(o).status === 'partial'
+  );
   const activeUnshippedOrdersCnt = state.orders.filter(
     (o) => !o.archived && o.status !== 'cancelled' && o.shipStatus !== 'shipped' && !o.parcel?.barcode && !o.barcode
   ).length;
   const parcelAlerts = [];
+  if (partialOrders.length > 0) {
+    parcelAlerts.push({ level: 'info', text: `${faNumber(partialOrders.length)} سفارش ارسال جزئی (در انتظار ارسال بقیه محصولات)`, attrs: 'data-prc-alert="partial"' });
+  }
   if (suspiciousParcelsCnt > 0) {
     parcelAlerts.push({ level: 'bad', text: `${faNumber(suspiciousParcelsCnt)} مرسوله مشکوک نیازمند بررسی و اتصال`, attrs: 'data-prc-alert="unlinked"' });
   }
@@ -236,6 +243,7 @@ export function renderParcelsView(root, ctx) {
           <button type="button" class="chip ${matchFilter === 'all' ? 'active' : ''}" data-pm="all">همه</button>
           <button type="button" class="chip ${matchFilter === 'linked' ? 'active' : ''}" data-pm="linked">متصل</button>
           <button type="button" class="chip ${matchFilter === 'unlinked' ? 'active' : ''}" data-pm="unlinked">آزاد</button>
+          <button type="button" class="chip ${matchFilter === 'partial' ? 'active' : ''}" data-pm="partial">ارسال جزئی${partialOrders.length ? ` (${faNumber(partialOrders.length)})` : ''}</button>
         </div>
         <select class="select" id="prc-sup-filter" aria-label="فیلتر تأمین‌کننده مرسوله‌ها">
           <option value="all" ${supplierFilter === 'all' ? 'selected' : ''}>همه تأمین‌کننده‌ها</option>
@@ -246,7 +254,27 @@ export function renderParcelsView(root, ctx) {
       </div>
 
       ${
-        parcels.length
+        matchFilter === 'partial'
+          ? `<div class="stack gap-xs" id="prc-partial-list">
+              ${
+                partialOrders.length
+                  ? partialOrders
+                      .map((ord) => {
+                        const cov = computeOrderShipmentCoverage(ord);
+                        return renderEntityCard({
+                          tone: 'info',
+                          titleHtml: `#${formatCodeFa(ord.oc || ord.code)} · ${esc(ord.customerName || '—')}`,
+                          statusHtml: `<span class="pill pill-info">${esc(cov.label)}</span>`,
+                          metaItems: [`<span>📍 ${esc(ord.city || 'نامشخص')}</span>`, `<span>📅 ${displayJalali(ord.date)}</span>`],
+                          highlightHtml: `<span class="small">${esc(ord.product || '—')}</span>`,
+                          actionsHtml: `<button type="button" class="btn btn-sm btn-primary" data-prc-ord="${esc(ord.id)}">مشاهده و ثبت بسته بعدی</button>`,
+                        });
+                      })
+                      .join('')
+                  : '<p class="small muted card">هیچ سفارش «ارسال جزئی» وجود ندارد.</p>'
+              }
+            </div>`
+          : parcels.length
           ? `${
               viewMode === 'c'
                 ? `<div class="u-card-grid">
@@ -267,7 +295,7 @@ export function renderParcelsView(root, ctx) {
                           actionsHtml: `
                             <div class="toolbar gap-xs">
                               ${renderTrackingButtonHtml(cId, p.barcode, state.settings?.carriers, { cls: 'btn btn-sm btn-primary' })}
-                              ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">مشاهده سفارش</button>` : ''}
+                              ${p.orderId ? `<button type="button" class="btn btn-sm" data-prc-ord="${esc(p.orderId)}">مشاهده سفارش</button>` : (canEditParcel ? `<button type="button" class="btn btn-sm btn-gold" data-prc-assign="${esc(p.id)}">اتصال به محصول</button>` : '')}
                               ${canEditParcel ? `<button type="button" class="btn btn-sm" data-prc-edit="${esc(p.id)}">ویرایش</button><button type="button" class="btn btn-sm btn-danger" data-prc-del="${esc(p.id)}">حذف</button>` : ''}
                             </div>
                           `,
@@ -352,7 +380,7 @@ export function renderParcelsView(root, ctx) {
         ctx.navigate('packing');
         return;
       }
-      matchFilter = 'unlinked';
+      matchFilter = kind === 'partial' ? 'partial' : 'unlinked';
       parcelsLimit = PARCELS_PAGE_SIZE;
       renderParcelsView(root, ctx);
     });
@@ -475,6 +503,24 @@ export function renderParcelsView(root, ctx) {
   bindViewToggleEvents(root, 'parcels', () => renderParcelsView(root, ctx));
   root.querySelectorAll('[data-prc-ord]').forEach((btn) => {
     btn.addEventListener('click', () => ctx.actions.openOrderDetail(btn.dataset.prcOrd));
+  });
+  root.querySelectorAll('[data-prc-assign]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const prc = (ctx.store.getState().parcels || []).find((p) => p && p.id === btn.dataset.prcAssign);
+      if (!prc) return;
+      import('./parcelAssignModal.js')
+        .then(({ openAssignBarcodeToLinesModal }) => {
+          openAssignBarcodeToLinesModal(ctx, {
+            barcode: prc.barcode,
+            carrierId: prc.carrierId || 'post',
+            prefillDate: prc.date || '',
+            customerHint: { name: prc.name || '', city: prc.city || '' },
+            source: 'parcel-assign',
+            onDone: () => renderParcelsView(root, ctx),
+          });
+        })
+        .catch(() => showToast('خطا در بارگذاری فرم اتصال بارکد.', 'bad'));
+    });
   });
   root.querySelectorAll('[data-prc-edit]').forEach((btn) => {
     btn.addEventListener('click', () => openParcelEditModal(ctx, btn.dataset.prcEdit, () => renderParcelsView(root, ctx)));

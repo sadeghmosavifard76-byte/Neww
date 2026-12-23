@@ -46,6 +46,7 @@ import {
   renderOpenPromisesHtml,
 } from '../ui/operatorCard.js';
 import { completeCustomerPromise, snoozeCustomerPromise, DEFAULT_PROMISE_HOURS } from '../core/crmEngine.js';
+import { deriveOrderLines, computeOrderShipmentCoverage, getLineBarcodeMap } from '../core/orderLines.js';
 
 let activeProfileDialog = null;
 let activeProfilePhone = '';
@@ -538,6 +539,10 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           <span>🧾 سفارش‌ها و سابقه خرید (${faNumber(p.orders.length)})</span>
           <span class="toolbar gap-xs">
             ${p.totalRemaining > 0 ? `<span class="pill pill-bad pay-rem-pill">مانده: ${formatToman(p.totalRemaining)}</span>` : ''}
+            ${(() => {
+              const partCnt = p.orders.filter((ord) => !ord.om?.cancelled && ord.status !== 'cancelled' && computeOrderShipmentCoverage(ord).status === 'partial').length;
+              return partCnt > 0 ? `<span class="pill pill-gold">${faNumber(partCnt)} ارسال جزئی</span>` : '';
+            })()}
             ${unshippedCnt > 0 ? `<span class="pill pill-warn">${faNumber(unshippedCnt)} ارسال‌نشده</span>` : ''}
           </span>
         </summary>
@@ -554,20 +559,43 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                         platformConfigs: accSnap.platformConfigs || null,
                         settings: accSnap.settings || null,
                       });
+                    const ordLines = deriveOrderLines(o, accSnap.orderFin?.[o.id] || null);
+                    const cov = computeOrderShipmentCoverage(o);
+                    const bcMap = getLineBarcodeMap(o);
+                    const linesHtml =
+                      ordLines.length > 1
+                        ? `<div class="stack gap-xs small prof-ord-lines">
+                            ${ordLines
+                              .map((ln) => {
+                                const prc = bcMap.get(ln.lineId);
+                                const lnCs = [ln.color || '', ln.size ? `سایز ${faNumber(ln.size)}` : ''].filter(Boolean).join(' / ');
+                                return `<div class="toolbar justify-between gap-xs">
+                                  <span>${esc(ln.name)}${lnCs ? ` <span class="muted">(${esc(lnCs)})</span>` : ''} × ${faNumber(ln.qty)}</span>
+                                  ${
+                                    prc?.barcode
+                                      ? `<span class="pill pill-ok">ارسال‌شده · <bdi dir="ltr" class="mono">${esc(prc.barcode)}</bdi></span>`
+                                      : '<span class="pill pill-warn">ارسال‌نشده</span>'
+                                  }
+                                </div>`;
+                              })
+                              .join('')}
+                          </div>`
+                        : '';
                     return `
                   <article class="order-card ${pay.hasRemaining ? 'order-card-rem' : ''}">
                     <div class="order-card-top">
                       <div>
                         <strong>سفارش #${formatCodeFa(o.stableCode)} · ${esc(o.product)}</strong>
                         <div class="small muted">
-                          ${displayJalali(o.date)} · ${esc(o.color || '—')} / سایز ${esc(o.size || '—')} · پرداخت: ${esc(OM_PAYMENT_LABELS[o.om.payment] || 'ثبت‌نشده')}
+                          ${displayJalali(o.date)}${ordLines.length > 1 ? ` · ${faNumber(ordLines.length)} محصول` : ` · ${esc(ordLines[0]?.color || o.color || '—')} / سایز ${esc(ordLines[0]?.size || o.size || '—')}`} · پرداخت: ${esc(OM_PAYMENT_LABELS[o.om.payment] || 'ثبت‌نشده')}
                         </div>
                       </div>
                       <div class="toolbar gap-xs">
-                        <span class="pill pill-${esc(o.om.cancelled ? 'bad' : st.tone)}">${esc(o.om.cancelled ? 'کنسل‌شده' : st.label)}</span>
+                        <span class="pill pill-${esc(o.om.cancelled ? 'bad' : cov.status === 'partial' ? 'gold' : st.tone)}">${esc(o.om.cancelled ? 'کنسل‌شده' : cov.status === 'partial' ? cov.label : st.label)}</span>
                         <span class="pill pill-${esc(pay.tone)}">${pay.status === 'platform_pending' ? '🏦 ' : ''}${esc(pay.label)}</span>
                       </div>
                     </div>
+                    ${linesHtml}
                     <div class="pay-inline-grid small">
                       <span>مبلغ کل: <strong>${formatToman(pay.gross)}</strong></span>
                       <span>${pay.isPlatform ? 'پرداخت پلتفرمی:' : 'بیعانه / پرداختی:'} <strong>${formatToman(pay.deposit > 0 && !pay.isPlatform ? pay.deposit : pay.paid)}</strong></span>
@@ -1012,6 +1040,8 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         customerCode: String(p.code || ''),
         customerName: p.hasRealName ? p.name : '',
         city: p.city || '',
+        address: p.address || '',
+        postal_code: p.postal_code || '',
         color: topColor || '',
         size: topSize || '',
       },

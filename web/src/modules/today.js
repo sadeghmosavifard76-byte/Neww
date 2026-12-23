@@ -137,7 +137,13 @@ export function computeTodayStats(state, metaCounts = null, crmData = null) {
       unshippedTotal += amt;
       if (topUnshipped.length < 2) topUnshipped.push(o);
     }
-    if (o.barcode && !o.barcodeNotified) unnotifiedBarcodesCount += 1;
+    if (Array.isArray(o.parcels) && o.parcels.length > 0) {
+      for (let p = 0; p < o.parcels.length; p += 1) {
+        if (o.parcels[p]?.barcode && !o.parcels[p]?.notified) unnotifiedBarcodesCount += 1;
+      }
+    } else if (o.barcode && !o.barcodeNotified) {
+      unnotifiedBarcodesCount += 1;
+    }
   }
 
   let openFollowUpsCount = 0;

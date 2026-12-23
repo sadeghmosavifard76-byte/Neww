@@ -25,6 +25,7 @@ import { calculateCustomerTier, getTierRank } from './tiers.js';
 import { APP_CONFIG } from '../../config/app.config.js';
 import { calculateOrderPaymentStatus } from './paymentStatus.js';
 import { resolveCallTargetInfo } from './callTarget.js';
+import { deriveOrderLines } from './orderLines.js';
 
 export { resolveCallTargetInfo };
 
@@ -1518,11 +1519,20 @@ class CustomerProfile {
     for (let i = 0; i < len; i += 1) {
       const o = ords[i];
       if (o.om?.cancelled || o.status === 'cancelled') continue;
-      const pName = cleanProductCached(o.product);
-      if (pName) productCounts.set(pName, (productCounts.get(pName) || 0) + 1);
-      const cs = detectColorAndSize(o.product, o.color, o.size);
-      if (cs.color) colorCounts.set(cs.color, (colorCounts.get(cs.color) || 0) + 1);
-      if (cs.size) sizeCounts.set(cs.size, (sizeCounts.get(cs.size) || 0) + 1);
+      const oLines = deriveOrderLines(o);
+      const isMulti = oLines.length > 1;
+      for (const ln of oLines) {
+        const qty = Math.max(1, Math.trunc(Number(ln.qty) || 1));
+        const pName = cleanProductCached(ln.name || (isMulti ? '' : o.product));
+        if (pName) productCounts.set(pName, (productCounts.get(pName) || 0) + qty);
+        const cs = detectColorAndSize(
+          ln.name || (isMulti ? '' : o.product),
+          ln.color || (isMulti ? '' : o.color),
+          ln.size || (isMulti ? '' : o.size)
+        );
+        if (cs.color) colorCounts.set(cs.color, (colorCounts.get(cs.color) || 0) + qty);
+        if (cs.size) sizeCounts.set(cs.size, (sizeCounts.get(cs.size) || 0) + qty);
+      }
       const pm = o.om?.payment || 'unset';
       if (pm !== 'unset') paymentCounts.set(pm, (paymentCounts.get(pm) || 0) + 1);
     }

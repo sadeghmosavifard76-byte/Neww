@@ -560,10 +560,15 @@ export const SEARCH_CATALOG = Object.freeze([
     id: 'settings-audit',
     icon: '📜',
     title: 'گزارش فعالیت‌ها و لاگ تغییرات',
-    subtitle: 'تاریخچه عملیات انجام‌شده توسط کاربران و ثبت زمان تغییرات',
-    parentTitle: 'تنظیمات › تیم و تنظیمات',
+    subtitle: 'تاریخچه عملیات انجام‌شده توسط کاربران و ثبت زمان تغییرات (فقط مالک)',
+    parentTitle: 'تنظیمات › گزارش فعالیت‌ها (فقط مالک)',
     keywords: ['گزارش فعالیت', 'لاگ', 'تاریخچه تغییرات', 'audit', 'کی تغییر داد'],
-    perm: 'admin.roles',
+    perm: (role) => {
+      if (!can(role, 'admin.roles')) return false;
+      if (!sessionStore.isAuthenticated()) return true;
+      const u = sessionStore.getUser();
+      return Boolean(u?.role === 'admin' && !u?.sid);
+    },
     action: { type: 'toolsCard', card: 'audit' },
     highlight: '[data-tool-card="audit"]',
   },
@@ -571,8 +576,8 @@ export const SEARCH_CATALOG = Object.freeze([
     id: 'settings-ai-supervisor',
     icon: '🛡️',
     title: 'ناظر هوشمند',
-    subtitle: 'بررسی خودکار سلامت پنل، یافته‌ها، اصلاحات موردی و تنظیمات ربات بله',
-    parentTitle: 'تنظیمات › تیم و تنظیمات',
+    subtitle: 'بررسی خودکار سلامت پنل، یافته‌ها، اصلاحات موردی و گزارش ناظر (فقط مالک)',
+    parentTitle: 'تنظیمات › ناظر هوشمند (فقط مالک)',
     keywords: ['ناظر هوشمند', 'ناظر', 'هوش مصنوعی', 'مانیتور', 'بله', 'supervisor', 'monitor'],
     perm: (role) => {
       const u = sessionStore.getUser();
@@ -580,6 +585,31 @@ export const SEARCH_CATALOG = Object.freeze([
     },
     action: { type: 'toolsCard', card: 'ai-supervisor' },
     highlight: '[data-tool-card="ai-supervisor"]',
+  },
+  {
+    id: 'settings-server-monitor',
+    icon: '🛰️',
+    title: 'سرور و نظارت',
+    subtitle: 'آدرس رله Gemini، مدل، کلیدها، ربات مالک بله، مدیران مورد اعتماد و سطح اطلاعات AI',
+    parentTitle: 'تنظیمات › ارتباطات › سرور و نظارت',
+    keywords: ['سرور و نظارت', 'رله', 'gemini', 'ربات مالک', 'توکن بله', 'آستانه', 'حریم خصوصی'],
+    perm: (role) => {
+      const u = sessionStore.getUser();
+      return Boolean(can(role, 'admin.roles') && sessionStore.isAuthenticated() && u?.role === 'admin' && !u?.sid);
+    },
+    action: { type: 'toolsCard', card: 'server-monitor' },
+    highlight: '[data-tool-card="server-monitor"]',
+  },
+  {
+    id: 'settings-shop-bot',
+    icon: '🤖',
+    title: 'پنل ربات فروشگاه (به‌زودی)',
+    subtitle: 'مدیریت محصولات و سفارش‌های ربات فروشگاه — جدا از ناظر',
+    parentTitle: 'تنظیمات › پنل ربات فروشگاه',
+    keywords: ['ربات فروشگاه', 'بله فروشگاه', 'محصولات ربات', 'سفارش ربات'],
+    perm: 'admin.roles',
+    action: { type: 'toolsCard', card: 'shop-bot' },
+    highlight: '[data-tool-card="shop-bot"]',
   },
   {
     id: 'settings-security-bio',

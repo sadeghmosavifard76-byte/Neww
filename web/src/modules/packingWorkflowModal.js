@@ -28,6 +28,7 @@ import {
 } from '../core/orderWorkflow.js';
 import { copyToClipboard } from '../services/messaging.js';
 import { buildCarrierOptionsHtml } from '../ui/carrierUi.js';
+import { deriveOrderLines, formatOrderColorSizeSummary } from '../core/orderLines.js';
 import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 
 function formatEventTimeFa(ts) {
@@ -158,14 +159,28 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated } = {}) {
             </div>
             <span class="small muted">مسئول: <strong>${esc(ord.seller || 'نامشخص')}</strong></span>
           </div>
-          <div class="order-meta mt-1">
-            <span><strong>محصول:</strong> ${esc(ord.product || '—')}</span>
-            <span><strong>رنگ / سایز:</strong> ${esc(ord.color || '—')} / ${esc(ord.size || '—')}</span>
-            <span><strong>تعداد:</strong> ${faNumber(ord.qty || ord.quantity || 1)}</span>
-            <span><strong>مشتری:</strong> ${esc(ord.customerName || '—')}</span>
-            <span><strong>شهر:</strong> ${esc(ord.city || '—')}</span>
-            ${(ord.amountToman || ord.amount) ? `<span><strong>مبلغ:</strong> ${formatToman(ord.amountToman || ord.amount || 0)}</span>` : ''}
-          </div>
+          ${(() => {
+            const wfLines = deriveOrderLines(ord);
+            const wfQty = wfLines.reduce((s, l) => s + Math.max(1, Number(l.qty) || 1), 0);
+            return `
+              <div class="order-meta mt-1">
+                <span><strong>محصول:</strong> ${esc(ord.product || '—')}</span>
+                <span><strong>رنگ / سایز:</strong> ${esc(formatOrderColorSizeSummary(ord))}</span>
+                <span><strong>تعداد:</strong> ${faNumber(wfQty)}</span>
+                <span><strong>مشتری:</strong> ${esc(ord.customerName || '—')}</span>
+                <span><strong>شهر:</strong> ${esc(ord.city || '—')}</span>
+                ${!isPacker && (ord.amountToman || ord.amount) ? `<span><strong>مبلغ:</strong> ${formatToman(ord.amountToman || ord.amount || 0)}</span>` : ''}
+              </div>
+              ${wfLines.length > 1
+                ? `<div class="stack gap-xs small mt-1">
+                     ${wfLines.map((ln) => {
+                       const cs = [ln.color || '', ln.size ? `سایز ${faNumber(ln.size)}` : ''].filter(Boolean).join(' / ');
+                       return `<div>• ${esc(ln.name)}${cs ? ` <span class="muted">(${esc(cs)})</span>` : ''} × ${faNumber(ln.qty)}</div>`;
+                     }).join('')}
+                   </div>`
+                : ''}
+            `;
+          })()}
           ${wf.rejectReason ? `<div class="wf-alert-line mt-1">⚠️ <strong>علت ارجاع:</strong> ${esc(wf.rejectReason)}</div>` : ''}
           ${wf.followUpDate ? `<div class="wf-alert-line mt-1">📅 <strong>تاریخ پیگیری:</strong> ${esc(wf.followUpDate)}</div>` : ''}
         </div>

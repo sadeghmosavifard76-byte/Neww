@@ -189,6 +189,9 @@ export function maskAddressValue(value) {
 
 function stripOrderFinancials(order) {
   if (!order || typeof order !== 'object') return order;
+  const hasLineBuy = Array.isArray(order.lines) && order.lines.some(
+    (ln) => ln && typeof ln === 'object' && ('buyPrice' in ln || 'unitBuyPrice' in ln || 'payableStatus' in ln || 'dueBarcode' in ln || 'dueAt' in ln)
+  );
   if (
     !('accounting' in order) &&
     !('buyCost' in order) &&
@@ -199,7 +202,8 @@ function stripOrderFinancials(order) {
     !('costSource' in order) &&
     !('costFromDate' in order) &&
     !('grossProfit' in order) &&
-    !('marginBp' in order)
+    !('marginBp' in order) &&
+    !hasLineBuy
   ) {
     return order;
   }
@@ -214,6 +218,19 @@ function stripOrderFinancials(order) {
   delete copy.costFromDate;
   delete copy.grossProfit;
   delete copy.marginBp;
+  if (Array.isArray(order.lines)) {
+    copy.lines = order.lines.map((ln) => {
+      if (!ln || typeof ln !== 'object') return ln;
+      const lCopy = { ...ln };
+      delete lCopy.buyPrice;
+      delete lCopy.unitBuyPrice;
+      delete lCopy.payableStatus;
+      delete lCopy.dueBarcode;
+      delete lCopy.dueAt;
+      delete lCopy.dueCarrierId;
+      return lCopy;
+    });
+  }
   return copy;
 }
 
@@ -309,7 +326,23 @@ export function sanitizeOrderForRole(order, roleOrUser) {
       const pCopy = { ...copy.parcel };
       delete pCopy.postageCost;
       delete pCopy.postagePaidBySupplier;
+      delete pCopy.supplierId;
       copy.parcel = pCopy;
+    }
+    if (Array.isArray(copy.parcels)) {
+      copy.parcels = copy.parcels.map((prc) => {
+        if (!prc || typeof prc !== 'object') return prc;
+        const pCopy = maskContactKeysInObject(prc, effectiveMaskPhone, effectiveMaskAddress);
+        if (packerMode) {
+          delete pCopy.postageCost;
+          delete pCopy.postagePaidBySupplier;
+          delete pCopy.supplierId;
+          delete pCopy.amount;
+          delete pCopy.receipt;
+          delete pCopy.receiptUrl;
+        }
+        return pCopy;
+      });
     }
     if (hasCustomerDetailImage(copy)) {
       copy.containsCustomerDetails = true;

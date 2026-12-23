@@ -8,7 +8,8 @@
  */
 import { esc, hasPermission } from '../../core/security.js';
 import { faNumber, toJalaliISO } from '../../core/jalali.js';
-import { openDialog, showToast } from '../../ui/feedback.js';
+import { showToast } from '../../ui/feedback.js';
+import { openAccountingFormDialog } from './shared.js';
 import { accRepo, Money, Reports } from '../../core/accountingEngine.js';
 import {
   COMMITMENT_TYPES,
@@ -34,7 +35,7 @@ function typeLabel(key) {
 function openCommitmentModal(commitState, existing, actor, onDone) {
   const c = existing || {};
   const firstDue = c.schedule?.[0]?.dueDate || toJalaliISO();
-  openDialog({
+  openAccountingFormDialog({
     title: existing ? `ویرایش تعهد — ${c.title}` : 'ثبت تعهد / قرارداد جدید',
     bodyHtml: `
       <p class="small muted">یادداشت حسابداری: ثبت تعهد یا قرارداد پیش از تحویل یا شروع خدمت سند دفتر نمی‌خورد؛ تنها پرداخت واقعی در حساب‌ها سند می‌شود.</p>
@@ -111,7 +112,7 @@ function openPayCommitmentModal(item, accData, actor, onDone) {
     ? accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.label || a.name || a.id)}</option>`).join('')
     : '<option value="main_bank">حساب اصلی / صندوق</option>';
 
-  openDialog({
+  openAccountingFormDialog({
     title: `ثبت پرداخت — ${item.title}`,
     bodyHtml: `
       <div class="form-grid">

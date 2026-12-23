@@ -18,6 +18,7 @@ import {
   sanitizeCsvCell,
   sha256Hex,
   hasPermission,
+  uid,
 } from './security.js';
 import {
   DELEGATION_ALLOWED_ACTIONS,
@@ -27,11 +28,12 @@ import {
   sanitizeDelegatedRecordForAssignee,
   normalizeIdentityToken,
 } from './delegationSecurity.js';
-import { toLatinDigits, faNumber, faOrderCode, toJalaliISO, normalizePersian, jalaliToGregorian } from './jalali.js';
+import { toLatinDigits, faNumber, faOrderCode, formatToman, toJalaliISO, normalizePersian, jalaliToGregorian } from './jalali.js';
 import { crmRepo, orderAmountToman, detectPaymentMethod, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone, detectColorAndSize } from './crmEngine.js';
 import { calculateOrderPaymentStatus } from './paymentStatus.js';
 import { Reconcile } from './platformReconcile.js';
 import { SupplierDelivery } from './supplierDelivery.js';
+import { deriveOrderLines } from './orderLines.js';
 import {
   SupplierDispatch,
   DISPATCH_STATUSES,
@@ -260,10 +262,14 @@ export const Money = Object.freeze({
   },
 
   /** تبدیل ورودی کاربر (ارقام فارسی/عربی + جداکننده هزارگان) به عدد صحیح تومان */
-  parseToman(raw, { allowNegative = false, max = MAX_SAFE_TOMAN } = {}) {
+  parseToman(raw, { allowNegative = false, max = MAX_SAFE_TOMAN, strictInt = false } = {}) {
     if (raw === '' || raw === null || raw === undefined) return { ok: true, value: 0 };
-    const latin = toLatinDigits(String(raw)).replace(/[,٬،\s_]/g, '').trim();
+    let latin = toLatinDigits(String(raw)).replace(/[,٬،/\s_]/g, '').trim();
     if (!latin) return { ok: true, value: 0 };
+    if (/^-?\d{1,3}(\.\d{3})+$/.test(latin)) latin = latin.replace(/\./g, '');
+    if (strictInt && !/^-?\d+$/.test(latin)) {
+      return { ok: false, error: 'مبلغ باید عدد صحیح تومان بدون اعشار باشد.' };
+    }
     if (!/^-?\d+(\.\d+)?$/.test(latin)) {
       return { ok: false, error: 'مبلغ باید یک عدد معتبر باشد.' };
     }
@@ -280,10 +286,16 @@ export const Money = Object.freeze({
     return { ok: true, value: num };
   },
 
-  /** تبدیل درصد (مثلاً 2.5) به بیس‌پوینت عدد صحیح (250) */
+  /** تبدیل درصد (مثلاً 2.5، 2,5 یا ۲٫۵) به بیس‌پوینت عدد صحیح (250) */
   pctToBp(rawPct) {
-    const latin = toLatinDigits(String(rawPct ?? '0')).replace(/[,٬،%\s]/g, '').trim();
+    const latin = toLatinDigits(String(rawPct ?? '0'))
+      .replace(/[%\s]/g, '')
+      .replace(/[٫,،٬]/g, '.')
+      .trim();
     if (!latin) return { ok: true, value: 0 };
+    if (!/^\d+(\.\d+)?$/.test(latin)) {
+      return { ok: false, error: 'درصد باید بین ۰ تا ۱۰۰ باشد.' };
+    }
     const num = Number(latin);
     if (!Number.isFinite(num) || num < 0 || num > 100) {
       return { ok: false, error: 'درصد باید بین ۰ تا ۱۰۰ باشد.' };
@@ -1136,7 +1148,29 @@ export const Calc = Object.freeze({
       };
     }
 
-    const netSales = gross - returnAmount;
+    const sharedDiscountAmount = Math.max(
+      0,
+      Math.min(gross, Money.roundMoney(order.discountAmount ?? orderFin?.discountAmount ?? 0))
+    );
+    const sharedDiscountShareBp = sharedDiscountAmount > 0
+      ? Math.max(0, Math.min(10000, Math.trunc(Number(order.platformDiscountShareBp ?? orderFin?.platformDiscountShareBp ?? 0) || 0)))
+      : 0;
+    let sharedDiscountInfo = null;
+    let netSales = gross - returnAmount;
+    if (sharedDiscountAmount > 0 && gross > 0) {
+      sharedDiscountInfo = computeSharedDiscountBreakdown({
+        grossPrice: gross,
+        discountAmount: sharedDiscountAmount,
+        platformShareBp: sharedDiscountShareBp,
+      });
+      if (returnAmount > 0) {
+        const retRatioBp = Math.min(10000, Math.round((returnAmount / gross) * 10000));
+        const retInfo = computeSharedDiscountReturnBreakdown(sharedDiscountInfo, retRatioBp);
+        netSales = Math.max(0, sharedDiscountInfo.settlementBase - retInfo.settlementBaseReversed);
+      } else {
+        netSales = sharedDiscountInfo.settlementBase;
+      }
+    }
     // گام ۲: خواندن کارمزد از جدول بازه‌ای بر اساس تاریخ فروش سفارش (نه تاریخ امروز/تسویه)
     const feeResolved = Fees.resolveFeeBp(payKey, order.date, extraCtx?.platformConfigs || null, settings);
     const payBp = feeResolved.feeBp;
@@ -1491,7 +1525,11 @@ export const Calc = Object.freeze({
       if (filters.supplier) {
         const supName = normalizeSupplierName(o.supplier);
         const supId = fin?.supplierId || '';
-        if (supName !== filters.supplier && supId !== filters.supplier) continue;
+        const ordLines = deriveOrderLines(o, fin);
+        const lineMatch = ordLines.some(
+          (ln) => normalizeSupplierName(ln.supplier) === filters.supplier || (ln.supplierId && ln.supplierId === filters.supplier)
+        );
+        if (supName !== filters.supplier && supId !== filters.supplier && !lineMatch) continue;
       }
       const r = finByOrderId?.get(o.id) || Calc.calculateOrderFinancial(o, accData.settings, fin, omMap?.[o.id] || {}, autoApproxBp, calcExtraCtx);
       if (filters.payMethod && r.payKey !== filters.payMethod) continue;
@@ -1542,20 +1580,55 @@ export const Calc = Object.freeze({
       }
     }
     const effectiveOrdersProfit = ordersProfit + priorPeriodDiscountsTotal;
+    const supNameById = new Map();
+    for (const sp of accData.suppliers || []) {
+      if (sp?.id) supNameById.set(sp.id, normalizeSupplierName(sp.name || ''));
+    }
     let supplierChargesCostTotal = 0;
     let supplierChargesShareTotal = 0;
     for (const ch of accData.supplierCharges || []) {
       if (!ch || ch.deletedAt || ch.status === 'voided') continue;
       if (filters.supplier) {
-        const supName = normalizeSupplierName(ch.supplierName || '');
-        if (ch.supplierId !== filters.supplier && supName !== filters.supplier) continue;
+        const targetNorm = normalizeSupplierName(filters.supplier);
+        const supName = normalizeSupplierName(ch.supplierName || supNameById.get(ch.supplierId) || '');
+        const mappedFromFilter = supNameById.get(filters.supplier) || '';
+        if (
+          ch.supplierId !== filters.supplier &&
+          supName !== filters.supplier &&
+          supName !== targetNorm &&
+          (!mappedFromFilter || supName !== mappedFromFilter)
+        ) {
+          continue;
+        }
       }
       if (!Dates.isDateInRange(ch.date, startIso, endIso)) continue;
       supplierChargesCostTotal += Math.max(0, Money.roundMoney(ch.totalCost || 0));
       supplierChargesShareTotal += Math.max(0, Money.roundMoney(ch.supplierShare || 0));
     }
+    let priorPeriodOrderAdjSales = 0;
+    let priorPeriodOrderAdjCommission = 0;
+    let priorPeriodOrderAdjBuy = 0;
+    let priorPeriodOrderAdjShip = 0;
+    let priorPeriodOrderAdjRefund = 0;
+    let priorPeriodOrderAdjProfit = 0;
+    for (const adj of accData.priorPeriodOrderAdjustments || []) {
+      if (!adj || adj.deletedAt || !adj.isPriorPeriodAdjustment) continue;
+      if (adj.effectiveDate && Dates.isDateInRange(adj.effectiveDate, startIso, endIso)) {
+        priorPeriodOrderAdjSales += Money.roundMoney(adj.deltaSales || 0);
+        priorPeriodOrderAdjCommission += Money.roundMoney(adj.deltaCommission || 0);
+        priorPeriodOrderAdjBuy += Money.roundMoney(adj.deltaBuy || 0);
+        priorPeriodOrderAdjShip += Money.roundMoney(adj.deltaShip || 0);
+        priorPeriodOrderAdjRefund += Money.roundMoney(adj.deltaRefund || 0);
+        priorPeriodOrderAdjProfit += Money.roundMoney(adj.deltaProfit || 0);
+      }
+    }
     const supplierChargesNetImpact = supplierChargesShareTotal - supplierChargesCostTotal;
-    const finalProfit = effectiveOrdersProfit - expExpanded.total - cxCosts.total + supplierChargesNetImpact;
+    const finalProfit =
+      effectiveOrdersProfit -
+      expExpanded.total -
+      cxCosts.total +
+      supplierChargesNetImpact +
+      priorPeriodOrderAdjProfit;
     const adjustedTotalCommission = totalCommission - priorPeriodDiscountsTotal;
     const marginBp = netSales > 0 ? Math.round((finalProfit / netSales) * 10000) : 0;
 
@@ -1614,6 +1687,12 @@ export const Calc = Object.freeze({
       supplierChargesNetImpact,
       platformDiscountsTotal: openDiscountsTotal + priorPeriodDiscountsTotal,
       priorPeriodDiscountsTotal,
+      priorPeriodOrderAdjSales,
+      priorPeriodOrderAdjCommission,
+      priorPeriodOrderAdjBuy,
+      priorPeriodOrderAdjShip,
+      priorPeriodOrderAdjRefund,
+      priorPeriodOrderAdjProfit,
       finalProfit,
       marginBp,
       breakEvenSales,
@@ -2122,7 +2201,14 @@ export const Ledger = Object.freeze({
       );
     }
 
-    const cashBaseGross = Math.max(0, r.gross - depositPaid);
+    const installmentPaid = (Array.isArray(accData?.cashTxns) ? accData.cashTxns : []).reduce((sum, t) => {
+      if (!t || t.deletedAt || t.direction !== 'in') return sum;
+      if (t.source?.type !== 'installment') return sum;
+      if (!String(t.source?.id || '').startsWith(`${order.id}:`)) return sum;
+      return sum + Math.max(0, Money.roundMoney(t.amount || 0));
+    }, 0);
+
+    const cashBaseGross = Math.max(0, r.gross - depositPaid - installmentPaid);
     if (posFeeMode === 'separate') {
       if (cashBaseGross > 0) {
         desired.push(makeTxn('cash_sale', 'in', cashBaseGross, cashAccId, `فروش نقدی/کارت سفارش ${codeLabel} — ${order.product || ''}`));
@@ -2134,6 +2220,10 @@ export const Ledger = Object.freeze({
       const netCashIn = Math.max(0, cashBaseGross - r.commission);
       if (netCashIn > 0) {
         desired.push(makeTxn('cash_sale', 'in', netCashIn, cashAccId, `فروش نقدی/کارت سفارش ${codeLabel} — ${order.product || ''}`));
+      }
+      const excessFee = Math.max(0, r.commission - cashBaseGross);
+      if (excessFee > 0) {
+        desired.push(makeTxn('pos_fee', 'out', excessFee, cashAccId, `کارمزد پوز/شاپرک سفارش ${codeLabel}`));
       }
     }
 
@@ -2800,6 +2890,69 @@ export const Reports = Object.freeze({
       .sort((a, b) => b.profit - a.profit);
   },
 
+  groupBreakdownByLines(rows, linesFn, keyFn) {
+    const map = new Map();
+    const allocInt = (total, weights) => {
+      const n = weights.length;
+      if (n === 0) return [];
+      const target = Math.round(total || 0);
+      const sumW = weights.reduce((s, w) => s + w, 0);
+      const normW = sumW > 0 ? weights : weights.map(() => 1);
+      const denom = sumW > 0 ? sumW : n;
+      const raw = normW.map((w) => (target * w) / denom);
+      const out = raw.map((v) => Math.trunc(v));
+      let rem = target - out.reduce((s, v) => s + v, 0);
+      if (rem !== 0) {
+        const ranked = raw
+          .map((v, i) => ({ i, frac: Math.abs(v - out[i]) }))
+          .sort((a, b) => (b.frac !== a.frac ? b.frac - a.frac : a.i - b.i));
+        const step = rem > 0 ? 1 : -1;
+        for (let k = 0; k < Math.abs(rem); k += 1) {
+          out[ranked[k % n].i] += step;
+        }
+      }
+      return out;
+    };
+
+    for (const r of rows) {
+      if (r.cancelled || r.depositOnly) continue;
+      const lines = linesFn(r);
+      const list = Array.isArray(lines) && lines.length ? lines : [null];
+      const weights = list.map((ln) => {
+        if (!ln) return 1;
+        const w = (Number(ln.qty) || 1) * Math.max(0, Number(ln.unitPrice ?? ln.buyPrice ?? 0));
+        return w > 0 ? w : (Number(ln.qty) || 1);
+      });
+      const salesShares = allocInt(r.netSales, weights);
+      const profitShares = allocInt(r.profit, weights);
+      const retShares = allocInt(Math.max(0, r.returnAmount), weights);
+      const seenOrderKey = new Set();
+      for (let i = 0; i < list.length; i += 1) {
+        const ln = list[i];
+        const k = keyFn(r, ln, list.length > 1) || 'نامشخص';
+        if (!map.has(k)) {
+          map.set(k, { label: k, orders: 0, sales: 0, profit: 0, returns: 0, returnCount: 0 });
+        }
+        const g = map.get(k);
+        if (!seenOrderKey.has(k)) {
+          seenOrderKey.add(k);
+          g.orders += 1;
+          if (r.om?.type === 'return' || r.om?.type === 'exchange') g.returnCount += 1;
+        }
+        g.sales += salesShares[i];
+        g.profit += profitShares[i];
+        g.returns += retShares[i];
+      }
+    }
+    return Array.from(map.values())
+      .map((g) => ({
+        ...g,
+        marginBp: g.sales > 0 ? Math.round((g.profit / g.sales) * 10000) : 0,
+        returnRateBp: g.orders > 0 ? Math.round((g.returnCount / g.orders) * 10000) : 0,
+      }))
+      .sort((a, b) => b.profit - a.profit);
+  },
+
   computeMonthlyTrend(orders, accData, omMap, cxMap, anchorYm, monthsCount = 6) {
     const series = [];
     for (let i = monthsCount - 1; i >= 0; i -= 1) {
@@ -3446,7 +3599,7 @@ export const Reports = Object.freeze({
     if (costHeavyCustomers.length > 0) {
       insights.push(`هشدار هزینه مشتری: برای ${faNumber(costHeavyCustomers.length)} مشتری (مثل ${costHeavyCustomers[0].name}) هزینه ما از سود سفارش‌هایش بیشتر شده است.`);
     }
-    if (summary.minMarginBp && summary.marginBp < accData.settings.minMarginBp && summary.netSales > 0) {
+    if (accData?.settings?.minMarginBp && summary.marginBp < accData.settings.minMarginBp && summary.netSales > 0) {
       insights.push(`حاشیه سود نهایی (${Money.formatPctFromBp(summary.marginBp)}) کمتر از حداقل هدف تعیین‌شده (${Money.formatPctFromBp(accData.settings.minMarginBp)}) است.`);
     }
 
@@ -3612,11 +3765,23 @@ export class PeriodLockedError extends Error {
 export class AccountingRepository {
   #data;
   #listeners = new Set();
+  #persistErrorListeners = new Set();
+  #lastPersistError = null;
   #undoStack = [];
   version = 0;
 
   constructor({ fresh = false } = {}) {
     this.#data = fresh ? createSeedAccountingData() : this.#load();
+  }
+
+  onPersistError(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this.#persistErrorListeners.add(fn);
+    return () => this.#persistErrorListeners.delete(fn);
+  }
+
+  getLastPersistError() {
+    return this.#lastPersistError;
   }
 
   #load() {
@@ -3661,8 +3826,12 @@ export class AccountingRepository {
   #persist(d) {
     try {
       localStorage.setItem(ACC_STORAGE_KEY, JSON.stringify(d));
-    } catch {
-      // quota fallback
+      this.#lastPersistError = null;
+    } catch (err) {
+      this.#lastPersistError = err || new Error('خطا در ذخیره‌سازی اطلاعات حسابداری (حافظه مرورگر پر است)');
+      for (const fn of this.#persistErrorListeners) {
+        try { fn(this.#lastPersistError); } catch { /* ignore listener error */ }
+      }
     }
   }
 
@@ -3700,9 +3869,63 @@ export class AccountingRepository {
     });
   }
 
-  #pushUndo(label, undoFn) {
-    this.#undoStack.push({ label, undoFn });
+  #pushUndo(label, undoFn, affectedDates = null) {
+    const dates = Array.isArray(affectedDates)
+      ? affectedDates.map((d) => String(d || '').slice(0, 7)).filter((ym) => ym.length === 7)
+      : [];
+    this.#undoStack.push({ label, undoFn, affectedYms: dates });
     if (this.#undoStack.length > 20) this.#undoStack.shift();
+  }
+
+  #collectClosedYmsDiff(beforeData, afterData) {
+    const closedYms = new Set(
+      Object.keys(beforeData?.periods || {}).filter((ym) => beforeData.periods[ym]?.closedAt)
+    );
+    if (!closedYms.size) return null;
+    const hitYm = (val) => {
+      const ym = String(val || '').slice(0, 7);
+      return ym.length === 7 && closedYms.has(ym) ? ym : null;
+    };
+    const dateFieldsByList = [
+      ['expenses', ['date']],
+      ['cashTxns', ['date']],
+      ['cheques', ['due']],
+      ['journal', ['date']],
+      ['payments', ['date']],
+      ['supplierDeliveries', ['date', 'dueDate']],
+      ['supplierCharges', ['date']],
+      ['shippingDebts', ['date']],
+      ['platformSales', ['saleDate', 'date']],
+      ['settlements', ['settledAt', 'date', 'periodEnd']],
+      ['discountBatches', ['date', 'appliedAt']],
+    ];
+    for (const [key, fields] of dateFieldsByList) {
+      const bMap = new Map((beforeData?.[key] || []).filter((x) => x && x.id).map((x) => [x.id, x]));
+      const aMap = new Map((afterData?.[key] || []).filter((x) => x && x.id).map((x) => [x.id, x]));
+      const ids = new Set([...bMap.keys(), ...aMap.keys()]);
+      for (const id of ids) {
+        const b = bMap.get(id);
+        const a = aMap.get(id);
+        if (JSON.stringify(b) === JSON.stringify(a)) continue;
+        for (const f of fields) {
+          const hit = hitYm(b?.[f]) || hitYm(a?.[f]);
+          if (hit) return hit;
+        }
+      }
+    }
+    const bOf = beforeData?.orderFin || {};
+    const aOf = afterData?.orderFin || {};
+    const ofIds = new Set([...Object.keys(bOf), ...Object.keys(aOf)]);
+    for (const id of ofIds) {
+      const b = bOf[id];
+      const a = aOf[id];
+      if (JSON.stringify(b) === JSON.stringify(a)) continue;
+      for (const f of ['buyDate', 'settledAt', 'refundDate', 'returnedToSupplierAt']) {
+        const hit = hitYm(b?.[f]) || hitYm(a?.[f]);
+        if (hit) return hit;
+      }
+    }
+    return null;
   }
 
   canUndo() {
@@ -3714,9 +3937,30 @@ export class AccountingRepository {
   }
 
   undoLast(actor = 'کاربر') {
-    const top = this.#undoStack.pop();
+    const top = this.#undoStack[this.#undoStack.length - 1];
     if (!top) return null;
+
+    // پیش‌بررسی ماه‌های بسته‌ی ثبت‌شده روی خود عملیات (بدون خروج از استک)
+    if (Array.isArray(top.affectedYms) && top.affectedYms.length > 0) {
+      for (const ym of top.affectedYms) {
+        this.assertPeriodOpen(ym);
+      }
+    }
+
+    const hasClosedPeriod = Object.values(this.#data.periods || {}).some((p) => p?.closedAt);
+    const snapshot = hasClosedPeriod ? JSON.parse(JSON.stringify(this.#data)) : null;
+
     top.undoFn();
+
+    if (snapshot) {
+      const blockedYm = this.#collectClosedYmsDiff(snapshot, this.#data);
+      if (blockedYm) {
+        this.#data = snapshot;
+        throw new PeriodLockedError(blockedYm);
+      }
+    }
+
+    this.#undoStack.pop();
     this.#appendAudit({ by: actor, action: 'undo', entity: 'undo', entityId: '', before: null, after: { label: top.label } });
     this.#persist(this.#data);
     this.#emit();
@@ -3806,10 +4050,14 @@ export class AccountingRepository {
     });
     const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
     this.#data.orderFin[orderId] = next;
-    this.#pushUndo(`ویرایش مالی سفارش #${orderId}`, () => {
-      if (prevCopy) this.#data.orderFin[orderId] = prevCopy;
-      else delete this.#data.orderFin[orderId];
-    });
+    this.#pushUndo(
+      `ویرایش مالی سفارش #${orderId}`,
+      () => {
+        if (prevCopy) this.#data.orderFin[orderId] = prevCopy;
+        else delete this.#data.orderFin[orderId];
+      },
+      [orderDate, prevCopy?.buyDate, prevCopy?.settledAt, next?.buyDate, next?.settledAt]
+    );
     this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'orderFin', entityId: orderId, before: prevCopy, after: next });
     this.#persist(this.#data);
     this.#emit();
@@ -3888,12 +4136,16 @@ export class AccountingRepository {
       { updateExisting: true }
     ).list;
 
-    this.#pushUndo(prev ? 'ویرایش هزینه' : 'ثبت هزینه جدید', () => {
-      const i = this.#data.expenses.findIndex((e) => e.id === record.id);
-      if (prevCopy && i >= 0) this.#data.expenses[i] = prevCopy;
-      else if (!prevCopy && i >= 0) this.#data.expenses.splice(i, 1);
-      this.#data.cashTxns = prevTxnsCopy;
-    });
+    this.#pushUndo(
+      prev ? 'ویرایش هزینه' : 'ثبت هزینه جدید',
+      () => {
+        const i = this.#data.expenses.findIndex((e) => e.id === record.id);
+        if (prevCopy && i >= 0) this.#data.expenses[i] = prevCopy;
+        else if (!prevCopy && i >= 0) this.#data.expenses.splice(i, 1);
+        this.#data.cashTxns = prevTxnsCopy;
+      },
+      [record.date, prevCopy?.date]
+    );
     this.#appendAudit({ by: actor, action: prev ? 'update' : 'create', entity: 'expense', entityId: record.id, before: prevCopy, after: record });
     this.#persist(this.#data);
     this.#emit();
@@ -3929,10 +4181,16 @@ export class AccountingRepository {
       linkedTxn.deletedAt = delAt;
       linkedTxn.version = (linkedTxn.version || 1) + 1;
     }
-    this.#pushUndo('حذف هزینه', () => {
-      target.deletedAt = null;
-      if (linkedTxn) linkedTxn.deletedAt = null;
-    });
+    this.#pushUndo(
+      'حذف هزینه',
+      () => {
+        const e = this.#data.expenses.find((x) => x.id === expenseId);
+        if (e) e.deletedAt = null;
+        const tx = (this.#data.cashTxns || []).find((t) => t.idempotencyKey === `expense:${expenseId}`);
+        if (tx) tx.deletedAt = null;
+      },
+      [target.date, linkedTxn?.date]
+    );
     this.#appendAudit({ by: actor, action: 'soft_delete', entity: 'expense', entityId: expenseId, before, after: target });
     this.#persist(this.#data);
     this.#emit();
@@ -3955,23 +4213,68 @@ export class AccountingRepository {
     this.#emit();
   }
 
-  /** تسویه گروهی مطالبات پلتفرم اقساطی */
-  settleBatchOrders(orderIds, { settledTotal, settledAt, realFeeTotal, actor = 'کاربر' }) {
+  /** تسویه گروهی مطالبات پلتفرم اقساطی (تخصیص نسبتی با جمع دقیق) */
+  settleBatchOrders(orderIds, { settledTotal, settledAt, realFeeTotal, expectedByOrderId = null, orders = null, actor = 'کاربر' }) {
     const parsed = Dates.parseJalali(settledAt);
     if (!parsed) throw new Error('تاریخ تسویه معتبر نیست.');
     this.assertPeriodOpen(parsed.iso);
     if (!orderIds.length) throw new Error('هیچ سفارشی انتخاب نشده است.');
-    const perAmt = Money.roundMoney(settledTotal / orderIds.length);
-    const perFee = Money.roundMoney(realFeeTotal / orderIds.length);
-    for (const id of orderIds) {
+
+    const allocateProportional = (total, weights) => {
+      const n = weights.length;
+      if (n === 0) return [];
+      const target = Money.roundMoney(total);
+      const weightSum = weights.reduce((s, w) => s + w, 0);
+      const normWeights = weightSum > 0 ? weights : weights.map(() => 1);
+      const denom = weightSum > 0 ? weightSum : n;
+      const raw = normWeights.map((w) => (target * w) / denom);
+      const shares = raw.map((v) => Math.trunc(v));
+      const remainder = target - shares.reduce((s, v) => s + v, 0);
+      if (remainder !== 0) {
+        const ranked = raw
+          .map((v, i) => ({ i, frac: Math.abs(v - shares[i]) }))
+          .sort((a, b) => (b.frac !== a.frac ? b.frac - a.frac : a.i - b.i));
+        const step = remainder > 0 ? 1 : -1;
+        const count = Math.abs(remainder);
+        for (let k = 0; k < count; k += 1) {
+          shares[ranked[k % n].i] += step;
+        }
+      }
+      return shares;
+    };
+
+    const orderById = Array.isArray(orders) ? new Map(orders.filter((o) => o && o.id).map((o) => [o.id, o])) : null;
+    const weights = orderIds.map((id) => {
+      if (expectedByOrderId) {
+        const rawW = expectedByOrderId instanceof Map ? expectedByOrderId.get(id) : expectedByOrderId[id];
+        if (rawW !== undefined && rawW !== null) return Math.max(0, Number(rawW) || 0);
+      }
+      const ord = orderById?.get(id);
+      if (ord) {
+        const ow = Number(ord.expectedNet ?? ord.amount ?? ord.amountToman ?? ord.total ?? 0);
+        if (ow > 0) return ow;
+      }
+      const prevFin = this.#data.orderFin[id];
+      if (prevFin) {
+        const fw = Number(prevFin.expectedNet ?? prevFin.expectedAmount ?? prevFin.netSales ?? prevFin.amount ?? 0);
+        if (fw > 0) return fw;
+      }
+      return 0;
+    });
+
+    const settledShares = allocateProportional(settledTotal, weights);
+    const feeShares = allocateProportional(realFeeTotal, weights);
+
+    for (let i = 0; i < orderIds.length; i += 1) {
+      const id = orderIds[i];
       const prev = this.#data.orderFin[id] || { orderId: id, buy: 0, ship: 0, pack: 0, other: 0, version: 0 };
       const before = JSON.parse(JSON.stringify(prev));
       this.#data.orderFin[id] = {
         ...prev,
         settleStatus: 'settled',
-        settledAmount: perAmt,
+        settledAmount: settledShares[i],
         settledAt: parsed.iso,
-        realFee: perFee,
+        realFee: feeShares[i],
         version: (prev.version || 0) + 1,
         updatedAt: Date.now(),
         updatedBy: actor,
@@ -4537,6 +4840,10 @@ export class AccountingRepository {
     if (!parsed) throw new Error('تاریخ سررسید چک معتبر نیست.');
     const amt = Money.parseToman(input.amount);
     if (!amt.ok || amt.value <= 0) throw new Error(amt.error || 'مبلغ چک باید مثبت باشد.');
+    const status = ['pending', 'cleared', 'bounced'].includes(input.status) ? input.status : 'pending';
+    if (status === 'cleared') {
+      this.assertPeriodOpen(parsed.iso);
+    }
     const rec = {
       id: newUuid(),
       dir: input.dir === 'in' ? 'in' : 'out',
@@ -4544,7 +4851,7 @@ export class AccountingRepository {
       bank: cleanText(input.bank, 50),
       amount: amt.value,
       due: parsed.iso,
-      status: ['pending', 'cleared', 'bounced'].includes(input.status) ? input.status : 'pending',
+      status,
       partyName: cleanText(input.partyName, 80),
       accountId: cleanText(input.accountId || resolveDefaultAccountId(this.#data, 'bank'), 60),
       note: cleanText(input.note, 150),
@@ -4586,6 +4893,23 @@ export class AccountingRepository {
     if (!ch) return;
     const opts = typeof optsOrActor === 'object' && optsOrActor !== null ? optsOrActor : { actor: optsOrActor };
     const actor = cleanText(opts.actor || 'کاربر', 60);
+    const idemKey = buildCashTxnIdempotencyKey({ type: 'cheque', id: ch.id });
+    const existingActiveTxns = (this.#data.cashTxns || []).filter((t) => {
+      const k = t.idempotencyKey || buildCashTxnIdempotencyKey(t.source);
+      return k === idemKey && !t.deletedAt;
+    });
+    for (const t of existingActiveTxns) {
+      if (t.date) this.assertPeriodOpen(t.date);
+    }
+    const clearDate = status === 'cleared'
+      ? (Dates.parseJalali(opts.clearedAt || ch.due)?.iso || toJalaliISO())
+      : null;
+    if (status === 'cleared') {
+      this.assertPeriodOpen(clearDate);
+    } else if (existingActiveTxns.length === 0 && ch.due) {
+      this.assertPeriodOpen(ch.due);
+    }
+
     const before = JSON.parse(JSON.stringify(ch));
     const prevTxns = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
     const now = Date.now();
@@ -4593,10 +4917,8 @@ export class AccountingRepository {
     if (opts.accountId) ch.accountId = cleanText(opts.accountId, 60);
     ch.version = (ch.version || 1) + 1;
 
-    const idemKey = buildCashTxnIdempotencyKey({ type: 'cheque', id: ch.id });
     if (status === 'cleared') {
       const targetAcc = ch.accountId || resolveDefaultAccountId(this.#data, 'bank');
-      const clearDate = Dates.parseJalali(opts.clearedAt || ch.due)?.iso || toJalaliISO();
       this.#data.cashTxns = upsertIdempotentCashTxn(
         this.#data.cashTxns,
         {
@@ -4629,10 +4951,19 @@ export class AccountingRepository {
       }
     }
 
-    this.#pushUndo('تغییر وضعیت چک', () => {
-      Object.assign(ch, before);
-      this.#data.cashTxns = prevTxns;
-    });
+    const affectedDates = [
+      ...existingActiveTxns.map((t) => t.date),
+      clearDate || ch.due,
+    ].filter(Boolean);
+    this.#pushUndo(
+      'تغییر وضعیت چک',
+      () => {
+        const cur = this.#data.cheques.find((c) => c.id === chequeId);
+        if (cur) Object.assign(cur, before);
+        this.#data.cashTxns = prevTxns;
+      },
+      affectedDates
+    );
     this.#appendAudit({ by: actor, action: 'status_change', entity: 'cheque', entityId: chequeId, before, after: ch });
     this.#persist(this.#data);
     this.#emit();
@@ -4770,7 +5101,55 @@ export class AccountingRepository {
       }
       feeSchedule = fsCheck.value;
     } else if (Array.isArray(prev?.feeSchedule) && prev.feeSchedule.length > 0) {
-      feeSchedule = prev.feeSchedule;
+      const prevLatestBp = getLatestScheduleFeeBp(prev.feeSchedule, prev.feeBp);
+      if (check.value.feeBp !== prevLatestBp) {
+        const todayIso = toJalaliISO();
+        const todayDay = Dates.toEpochDay(todayIso);
+        const shiftJalaliDays = (iso, delta) => {
+          const p = Dates.parseJalali(iso);
+          if (!p) return iso;
+          const [gy, gm, gd] = jalaliToGregorian(p.y, p.m, p.d);
+          return toJalaliISO(new Date(Date.UTC(gy, gm - 1, gd + delta)));
+        };
+        const yesterdayIso = shiftJalaliDays(todayIso, -1);
+        const cloned = prev.feeSchedule.map((r) => ({ ...r }));
+        const openIdx = cloned.findIndex((r) => !r.toDate);
+        if (openIdx >= 0) {
+          const openRange = cloned[openIdx];
+          const openFromDay = Dates.toEpochDay(openRange.fromDate);
+          if (openFromDay !== null && todayDay !== null && todayDay <= openFromDay) {
+            cloned[openIdx] = {
+              ...openRange,
+              feeBp: check.value.feeBp,
+              note: openRange.note || 'به‌روزرسانی نرخ کارمزد',
+            };
+          } else {
+            cloned[openIdx] = { ...openRange, toDate: yesterdayIso };
+            cloned.push({
+              id: `fs_${check.value.key}_${todayIso.replace(/\//g, '')}_${newUuid().slice(0, 6)}`,
+              fromDate: todayIso,
+              toDate: null,
+              feeBp: check.value.feeBp,
+              note: 'به‌روزرسانی نرخ کارمزد',
+            });
+          }
+        } else {
+          const sorted = [...cloned].sort((a, b) => (Dates.toEpochDay(a.toDate) ?? -Infinity) - (Dates.toEpochDay(b.toDate) ?? -Infinity));
+          const lastEndDay = Dates.toEpochDay(sorted[sorted.length - 1]?.toDate);
+          if (lastEndDay === null || (todayDay !== null && todayDay > lastEndDay)) {
+            cloned.push({
+              id: `fs_${check.value.key}_${todayIso.replace(/\//g, '')}_${newUuid().slice(0, 6)}`,
+              fromDate: todayIso,
+              toDate: null,
+              feeBp: check.value.feeBp,
+              note: 'به‌روزرسانی نرخ کارمزد',
+            });
+          }
+        }
+        feeSchedule = cloned;
+      } else {
+        feeSchedule = prev.feeSchedule;
+      }
     } else {
       feeSchedule = [
         {
@@ -5675,31 +6054,99 @@ export class AccountingRepository {
    * ثبت خودکار و ایدمپوتنت تحویل به محض ثبت بارکد روی سفارش (گام ۶ مسیر ۱)
    * ثبت مجدد بارکد روی همان سفارش هرگز بدهی را دوباره‌شماری نمی‌کند.
    */
-  registerOrderBarcodeDelivery(orderId, { barcode = '', carrierId = '', shippedDate = '', order = null, actor = 'سیستم' } = {}) {
+  registerOrderBarcodeDelivery(orderId, { barcode = '', carrierId = '', shippedDate = '', lineIds = null, order = null, actor = 'سیستم' } = {}) {
     const cleanOid = cleanText(orderId || order?.id || '', 80);
     const cleanBc = cleanText(toLatinDigits(String(barcode || order?.parcel?.barcode || order?.barcode || '')).trim(), 80);
     if (!cleanOid || !cleanBc) return { updated: false, alreadyDue: false };
 
     const dueDate = Dates.parseJalali(shippedDate || order?.parcel?.date || toJalaliISO())?.iso || toJalaliISO();
+    const resolvedCarrier = cleanText(carrierId || '', 60);
     if (!this.#data.orderFin || typeof this.#data.orderFin !== 'object') this.#data.orderFin = {};
     const prev = this.#data.orderFin[cleanOid] || null;
+    const baseFin = normalizeOrderFinV6(cleanOid, prev || { orderId: cleanOid }, order);
 
-    // ایدمپوتنسی: اگر همین بارکد قبلاً ثبت شده و وضعیت due/paid است، دوباره ثبت نشود
-    if (prev && prev.lastDueBarcode === cleanBc && (prev.supplierPayableStatus === 'due' || prev.supplierPayableStatus === 'paid')) {
+    // تعیین خطوط هدف: lineIds صریح ← بسته متناظر در order.parcels ← همه خطوط (سازگاری با سفارش قدیمی)
+    let targetLineIds = Array.isArray(lineIds) && lineIds.length
+      ? lineIds.map((id) => cleanText(id, 80)).filter(Boolean)
+      : null;
+    if (!targetLineIds && Array.isArray(order?.parcels) && order.parcels.length > 0) {
+      const matchedPrc = order.parcels.find((p) => p && cleanText(toLatinDigits(String(p.barcode || '')).trim(), 80) === cleanBc);
+      if (matchedPrc && Array.isArray(matchedPrc.lineIds) && matchedPrc.lineIds.length) {
+        targetLineIds = matchedPrc.lineIds.map((id) => cleanText(id, 80)).filter(Boolean);
+      }
+    }
+    const isLineScoped = Boolean(targetLineIds && targetLineIds.length > 0);
+    const targetSet = isLineScoped
+      ? new Set(targetLineIds)
+      : new Set((baseFin.lines || []).map((l) => l.lineId));
+
+    // ایدمپوتنسی خط‌محور و سازگار عقب‌رو
+    if (!isLineScoped && prev && prev.lastDueBarcode === cleanBc && (prev.supplierPayableStatus === 'due' || prev.supplierPayableStatus === 'paid')) {
+      return { updated: false, alreadyDue: true, orderFin: prev };
+    }
+    const targetSupplierLines = (baseFin.lines || []).filter((l) => targetSet.has(l.lineId) && l.sourcing !== 'warehouse');
+    if (
+      isLineScoped &&
+      prev &&
+      targetSupplierLines.length > 0 &&
+      targetSupplierLines.every((l) => l.dueBarcode === cleanBc && (l.payableStatus === 'due' || l.payableStatus === 'paid'))
+    ) {
       return { updated: false, alreadyDue: true, orderFin: prev };
     }
 
     const before = prev ? JSON.parse(JSON.stringify(prev)) : null;
     const now = Date.now();
+    const nextLines = (baseFin.lines || []).map((ln) => {
+      if (!targetSet.has(ln.lineId)) return ln;
+      if (ln.sourcing === 'warehouse') {
+        return {
+          ...ln,
+          dueBarcode: ln.dueBarcode || cleanBc,
+          dueAt: ln.dueAt || dueDate,
+          dueCarrierId: resolvedCarrier || ln.dueCarrierId || '',
+        };
+      }
+      const nextPayStatus = prev?.supplierPaid || ln.payableStatus === 'paid' ? 'paid' : 'due';
+      return {
+        ...ln,
+        payableStatus: nextPayStatus,
+        dueBarcode: cleanBc,
+        dueAt: ln.dueAt || dueDate,
+        dueCarrierId: resolvedCarrier || ln.dueCarrierId || '',
+        deliveryState: ln.deliveryState || 'shipped_by_supplier',
+      };
+    });
+
+    // مشتق‌سازی وضعیت سطح سفارش از وضعیت خطوط (خطوط انبار بدهی نمی‌سازند)
+    const supplierLines = nextLines.filter((l) => l.sourcing !== 'warehouse');
+    let derivedPayableStatus = prev?.supplierPaid ? 'paid' : 'due';
+    if (supplierLines.length > 0) {
+      const anyDue = supplierLines.some((l) => l.payableStatus === 'due');
+      const allPaid = supplierLines.every((l) => l.payableStatus === 'paid');
+      derivedPayableStatus = prev?.supplierPaid || allPaid ? 'paid' : anyDue ? 'due' : 'not_due';
+    } else if (nextLines.length > 0) {
+      derivedPayableStatus = 'not_due';
+    }
+
+    // وضعیت ارسال سطح سفارش فقط وقتی همه‌ی خطوط دارای بارکد باشند `shipped` می‌شود
+    const allLinesShipped = nextLines.length > 0 && nextLines.every((l) => {
+      if (l.dueBarcode) return true;
+      if (Array.isArray(order?.parcels) && order.parcels.length > 0) {
+        return order.parcels.some((p) => p?.barcode && Array.isArray(p.lineIds) && p.lineIds.includes(l.lineId));
+      }
+      return !isLineScoped;
+    });
+
     const next = normalizeOrderFinV6(
       cleanOid,
       {
         ...(prev || { orderId: cleanOid }),
-        supplierPayableStatus: prev?.supplierPaid ? 'paid' : 'due',
-        supplierDueAt: prev?.supplierDueAt || dueDate,
-        fulfillmentStatus: 'shipped',
+        lines: nextLines,
+        supplierPayableStatus: derivedPayableStatus,
+        supplierDueAt: derivedPayableStatus === 'due' || derivedPayableStatus === 'paid' ? (prev?.supplierDueAt || dueDate) : (prev?.supplierDueAt || ''),
+        fulfillmentStatus: allLinesShipped ? 'shipped' : (prev?.fulfillmentStatus === 'shipped' ? 'shipped' : 'packed'),
         lastDueBarcode: cleanBc,
-        lastDueCarrierId: cleanText(carrierId || prev?.lastDueCarrierId || '', 60),
+        lastDueCarrierId: resolvedCarrier || prev?.lastDueCarrierId || '',
         version: (prev?.version || 0) + 1,
         updatedAt: now,
         updatedBy: cleanText(actor, 60),
@@ -5718,6 +6165,90 @@ export class AccountingRepository {
     this.#persist(this.#data);
     this.#emit();
     return { updated: true, alreadyDue: false, orderFin: next };
+  }
+
+  /**
+   * واگرد بدهی تأمین‌کننده هنگام «واگرد» یا «جداسازی» بارکد یک بسته.
+   * فقط خطوطی که دقیقاً با همین بارکد `due` شده‌اند (و هنوز `paid` نشده‌اند) به `not_due` برمی‌گردند.
+   */
+  revertOrderBarcodeDelivery(orderId, { barcode = '', lineIds = null, order = null, actor = 'سیستم' } = {}) {
+    const cleanOid = cleanText(orderId || order?.id || '', 80);
+    const cleanBc = cleanText(toLatinDigits(String(barcode || '')).trim(), 80);
+    if (!cleanOid || !cleanBc) return { updated: false };
+    const prev = this.#data.orderFin?.[cleanOid];
+    if (!prev) return { updated: false };
+
+    const baseFin = normalizeOrderFinV6(cleanOid, prev, order);
+    const targetSet = Array.isArray(lineIds) && lineIds.length
+      ? new Set(lineIds.map((id) => cleanText(id, 80)).filter(Boolean))
+      : null;
+
+    let changed = false;
+    const nextLines = (baseFin.lines || []).map((ln) => {
+      const bcMatch = cleanText(toLatinDigits(String(ln.dueBarcode || '')).trim(), 80) === cleanBc;
+      const lineMatch = !targetSet || targetSet.has(ln.lineId);
+      if (!bcMatch || !lineMatch) return ln;
+      if (ln.payableStatus === 'paid') return ln;
+      changed = true;
+      const copy = { ...ln };
+      if (copy.sourcing !== 'warehouse') {
+        copy.payableStatus = 'not_due';
+        if (copy.deliveryState === 'shipped_by_supplier') copy.deliveryState = 'ordered';
+      }
+      delete copy.dueBarcode;
+      delete copy.dueAt;
+      delete copy.dueCarrierId;
+      return copy;
+    });
+
+    if (!changed) return { updated: false, orderFin: prev };
+
+    const before = JSON.parse(JSON.stringify(prev));
+    const supplierLines = nextLines.filter((l) => l.sourcing !== 'warehouse');
+    let derivedPayableStatus = 'not_due';
+    if (supplierLines.length > 0) {
+      const anyDue = supplierLines.some((l) => l.payableStatus === 'due');
+      const allPaid = supplierLines.every((l) => l.payableStatus === 'paid');
+      derivedPayableStatus = prev.supplierPaid || allPaid ? 'paid' : anyDue ? 'due' : 'not_due';
+    }
+    const remainingBcLine = nextLines.find((l) => l.dueBarcode);
+    const allLinesShipped = nextLines.length > 0 && nextLines.every((l) => Boolean(l.dueBarcode));
+    const anyLineShipped = nextLines.some((l) => Boolean(l.dueBarcode));
+    const nextFulfillment = allLinesShipped
+      ? 'shipped'
+      : anyLineShipped
+        ? 'packed'
+        : prev.fulfillmentStatus === 'cancelled'
+          ? 'cancelled'
+          : 'pending';
+
+    const next = normalizeOrderFinV6(
+      cleanOid,
+      {
+        ...prev,
+        lines: nextLines,
+        supplierPayableStatus: derivedPayableStatus,
+        supplierDueAt: derivedPayableStatus === 'due' || derivedPayableStatus === 'paid' ? (prev.supplierDueAt || '') : '',
+        lastDueBarcode: remainingBcLine?.dueBarcode || '',
+        fulfillmentStatus: nextFulfillment,
+        version: (prev.version || 0) + 1,
+        updatedAt: Date.now(),
+        updatedBy: cleanText(actor, 60),
+      },
+      order
+    );
+    this.#data.orderFin[cleanOid] = next;
+    this.#appendAudit({
+      by: actor,
+      action: 'barcode_due_reverted',
+      entity: 'orderFin',
+      entityId: cleanOid,
+      before,
+      after: next,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return { updated: true, orderFin: next };
   }
 
   /**
@@ -5883,7 +6414,7 @@ export class AccountingRepository {
         updatedAt: now,
         updatedBy: cleanText(actor, 60),
         deletedAt: null,
-      }).list;
+      }, { updateExisting: true }).list;
     } else {
       const txnKey = `supplier_charge:${rec.id}`;
       for (const t of this.#data.cashTxns || []) {
@@ -6971,22 +7502,50 @@ export class AccountingRepository {
   /** ذخیره برنامه اقساط روی orderFin (با اعتبارسنجی تاریخ شمسی و عدم تجاوز از مانده سفارش) */
   saveOrderInstallments(orderId, orderDate, installments = [], { order = null, om = null, actor = 'کاربر' } = {}) {
     if (!orderId) throw new Error('شناسه سفارش الزامی است.');
+    const prev = this.#data.orderFin[orderId] || null;
+    const prevById = new Map(
+      (Array.isArray(prev?.installments) ? prev.installments : [])
+        .filter((it) => it && it.id)
+        .map((it) => [String(it.id), it])
+    );
     const list = Array.isArray(installments) ? installments : [];
     const normalized = list.map((inst, idx) => {
       const pDue = parseStrictJalali(inst?.dueDate);
       if (!pDue) throw new Error(`تاریخ سررسید قسط ${faNumber(idx + 1)} معتبر نیست.`);
       const amtCheck = validateStrictIntToman(inst?.amount, { allowZero: false, fieldLabel: `مبلغ قسط ${faNumber(idx + 1)}` });
       if (!amtCheck.ok) throw new Error(amtCheck.error);
-      const paidAmt = Math.min(amtCheck.value, Math.max(0, Money.roundMoney(inst?.paidAmount ?? (inst?.status === 'paid' ? amtCheck.value : 0))));
+      const instId = cleanText(inst?.id || `inst_${idx + 1}`, 60);
+      const prevInst = prevById.get(instId) || null;
+      const prevPaid = prevInst
+        ? Math.max(0, Money.roundMoney(prevInst.paidAmount ?? (prevInst.status === 'paid' ? prevInst.amount : 0)))
+        : 0;
+      if (amtCheck.value < prevPaid) {
+        throw new Error(`مبلغ قسط ${faNumber(idx + 1)} نمی‌تواند کمتر از مبلغ دریافت‌شده (${formatToman(prevPaid)}) باشد.`);
+      }
+      const rawPaid = Math.max(
+        prevPaid,
+        Math.max(0, Money.roundMoney(inst?.paidAmount ?? (inst?.status === 'paid' ? amtCheck.value : 0)))
+      );
+      const paidAmt = Math.min(amtCheck.value, rawPaid);
+      const preservedHistory = Array.isArray(inst?.paymentHistory) && inst.paymentHistory.length
+        ? inst.paymentHistory
+        : (Array.isArray(prevInst?.paymentHistory) ? prevInst.paymentHistory : undefined);
+      const preservedAccountId = cleanText(inst?.accountId || prevInst?.accountId || '', 60);
+      const preservedReceiptImageId = cleanText(inst?.receiptImageId || prevInst?.receiptImageId || '', 120);
+      const preservedReceiptText = cleanText(inst?.receiptText || prevInst?.receiptText || '', 400);
       return {
-        id: cleanText(inst?.id || `inst_${idx + 1}`, 60),
+        id: instId,
         dueDate: pDue.iso,
         amount: amtCheck.value,
         paidAmount: paidAmt,
         status: paidAmt >= amtCheck.value ? 'paid' : (paidAmt > 0 ? 'partial' : (['pending', 'late', 'paid', 'partial', 'cancelled'].includes(inst?.status) ? inst.status : 'pending')),
-        paidAt: cleanText(inst?.paidAt || '', 20),
-        cashTxnId: cleanText(inst?.cashTxnId || '', 80),
-        note: cleanText(inst?.note || '', 160),
+        paidAt: cleanText(inst?.paidAt || prevInst?.paidAt || '', 20),
+        cashTxnId: cleanText(inst?.cashTxnId || prevInst?.cashTxnId || '', 80),
+        note: cleanText(inst?.note ?? prevInst?.note ?? '', 160),
+        ...(preservedAccountId ? { accountId: preservedAccountId } : {}),
+        ...(preservedReceiptImageId ? { receiptImageId: preservedReceiptImageId } : {}),
+        ...(preservedReceiptText ? { receiptText: preservedReceiptText } : {}),
+        ...(preservedHistory ? { paymentHistory: preservedHistory } : {}),
       };
     });
 
@@ -6998,7 +7557,6 @@ export class AccountingRepository {
       }
     }
 
-    const prev = this.#data.orderFin[orderId] || null;
     const prevCopy = prev ? JSON.parse(JSON.stringify(prev)) : null;
     const base = normalizeOrderFinV6(orderId, prev || { buy: 0 }, order);
     const next = {
@@ -7071,7 +7629,15 @@ export class AccountingRepository {
     const prevTxnsCopy = JSON.parse(JSON.stringify(this.#data.cashTxns || []));
     const prevRemsCopy = JSON.parse(JSON.stringify(this.#data.reminders || []));
 
-    const paymentSeq = (Array.isArray(inst.paymentHistory) ? inst.paymentHistory.length : 0) + 1;
+    const usedSourceIds = new Set(
+      (Array.isArray(this.#data.cashTxns) ? this.#data.cashTxns : [])
+        .map((t) => (t?.source?.type === 'installment' ? String(t.source.id || '') : ''))
+        .filter(Boolean)
+    );
+    let paymentSeq = (Array.isArray(inst.paymentHistory) ? inst.paymentHistory.length : 0) + 1;
+    while (usedSourceIds.has(`${orderId}:${installmentId}:${paymentSeq}`)) {
+      paymentSeq += 1;
+    }
     const txnRes = upsertIdempotentCashTxn(this.#data.cashTxns, {
       accountId: targetAccId,
       direction: 'in',
@@ -7885,6 +8451,242 @@ export class AccountingRepository {
     this.#persist(this.#data);
     this.#emit();
   }
+
+  /**
+   * ثبت سند تعدیل اختلاف مالی برای سفارش متعلق به ماه مالی بسته (در ماه باز فعلی)
+   * - بدون تغییر دادن اعداد ماه بسته
+   * - یکتا/ایدمپوتنت نسبت به آخرین وضعیت ثبت‌شده همان سفارش
+   */
+  recordOrderPeriodAdjustment({
+    orderId,
+    orderDate,
+    effectiveDate = '',
+    reason = '',
+    deltaSales = 0,
+    deltaCommission = 0,
+    deltaBuy = 0,
+    deltaShip = 0,
+    deltaRefund = 0,
+    signature = '',
+    actor = 'کاربر',
+  } = {}) {
+    const cleanReason = cleanText(reason, 240);
+    if (!cleanReason) {
+      throw new Error('ثبت دلیل/توضیح برای سند تعدیل ماه بسته الزامی است.');
+    }
+    const dSales = Money.roundMoney(deltaSales);
+    const dComm = Money.roundMoney(deltaCommission);
+    const dBuy = Money.roundMoney(deltaBuy);
+    const dShip = Money.roundMoney(deltaShip);
+    const dRefund = Money.roundMoney(deltaRefund);
+    const dProfit = dSales - dComm - dBuy - dShip - dRefund;
+
+    if (dSales === 0 && dComm === 0 && dBuy === 0 && dShip === 0 && dRefund === 0) {
+      return null;
+    }
+
+    if (!Array.isArray(this.#data.priorPeriodOrderAdjustments)) {
+      this.#data.priorPeriodOrderAdjustments = [];
+    }
+
+    const effDateRaw = Dates.parseJalali(effectiveDate || toJalaliISO())?.iso || toJalaliISO();
+    if (this.isPeriodClosed(effDateRaw)) {
+      throw new PeriodLockedError(`تاریخ مؤثر سند تعدیل (${effDateRaw}) در یک ماه مالی بسته است.`);
+    }
+
+    const normOrderDate = Dates.parseJalali(orderDate || '')?.iso || '';
+    const adjSig =
+      signature ||
+      `${cleanText(orderId, 80)}|${normOrderDate}|${dSales}|${dComm}|${dBuy}|${dShip}|${dRefund}|${cleanReason}`;
+    const existing = this.#data.priorPeriodOrderAdjustments.find(
+      (a) => a && !a.deletedAt && a.signature === adjSig
+    );
+    if (existing) {
+      return existing;
+    }
+
+    const rec = {
+      id: uid('ppadj'),
+      isPriorPeriodAdjustment: true,
+      orderId: cleanText(orderId, 80),
+      orderDate: normOrderDate,
+      effectiveDate: effDateRaw,
+      reason: cleanReason,
+      deltaSales: dSales,
+      deltaCommission: dComm,
+      deltaBuy: dBuy,
+      deltaShip: dShip,
+      deltaRefund: dRefund,
+      deltaProfit: dProfit,
+      signature: adjSig,
+      actor: cleanText(actor, 60),
+      createdAt: Date.now(),
+    };
+    this.#data.priorPeriodOrderAdjustments.unshift(rec);
+    this.#appendAudit({
+      by: actor,
+      action: 'prior_period_order_adjustment',
+      entity: 'order',
+      entityId: rec.orderId,
+      before: null,
+      after: rec,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  listSharedDiscountPlans({ includeDeleted = false } = {}) {
+    const list = Array.isArray(this.#data.sharedDiscountPlans) ? this.#data.sharedDiscountPlans : [];
+    return includeDeleted ? [...list] : list.filter((p) => p && !p.deletedAt);
+  }
+
+  saveSharedDiscountPlan(planInput = {}, actor = 'کاربر') {
+    const name = cleanText(planInput.name || '', 100);
+    if (!name) throw new Error('نام طرح تخفیف اشتراکی الزامی است.');
+    const platform = normalizeChannelKey(planInput.platform || '');
+    if (!platform) throw new Error('پلتفرم طرح تخفیف اشتراکی الزامی است.');
+    const shareBp = Math.max(0, Math.min(10000, Math.trunc(Number(planInput.platformShareBp ?? 0))));
+    const startDate = Dates.parseJalali(planInput.startDate || '')?.iso || '';
+    const endDate = Dates.parseJalali(planInput.endDate || '')?.iso || '';
+    if (startDate && endDate && startDate > endDate) {
+      throw new Error('تاریخ شروع طرح نمی‌تواند بعد از تاریخ پایان باشد.');
+    }
+    if (!Array.isArray(this.#data.sharedDiscountPlans)) {
+      this.#data.sharedDiscountPlans = [];
+    }
+    const now = Date.now();
+    const id = cleanText(planInput.id || '', 80) || uid('sdplan');
+    const idx = this.#data.sharedDiscountPlans.findIndex((p) => p?.id === id);
+    const rec = {
+      id,
+      name,
+      platform,
+      platformShareBp: shareBp,
+      startDate,
+      endDate,
+      active: planInput.active !== false,
+      note: cleanText(planInput.note || '', 200),
+      updatedAt: now,
+      updatedBy: cleanText(actor, 60),
+      createdAt: idx >= 0 ? this.#data.sharedDiscountPlans[idx].createdAt || now : now,
+    };
+    if (idx >= 0) this.#data.sharedDiscountPlans[idx] = rec;
+    else this.#data.sharedDiscountPlans.unshift(rec);
+    this.#persist(this.#data);
+    this.#emit();
+    return rec;
+  }
+
+  deleteSharedDiscountPlan(planId, actor = 'کاربر') {
+    const list = Array.isArray(this.#data.sharedDiscountPlans) ? this.#data.sharedDiscountPlans : [];
+    const idx = list.findIndex((p) => p?.id === planId && !p.deletedAt);
+    if (idx < 0) return false;
+    list[idx] = { ...list[idx], deletedAt: Date.now(), deletedBy: cleanText(actor, 60) };
+    this.#persist(this.#data);
+    this.#emit();
+    return true;
+  }
+
+  getActiveSharedDiscountPlansForOrder(platform, orderDate) {
+    const platKey = normalizeChannelKey(platform || '');
+    const ordD = Dates.parseJalali(orderDate || '')?.iso || '';
+    return this.listSharedDiscountPlans().filter((p) => {
+      if (!p.active) return false;
+      if (platKey && p.platform !== platKey) return false;
+      if (ordD) {
+        if (p.startDate && ordD < p.startDate) return false;
+        if (p.endDate && ordD > p.endDate) return false;
+      }
+      return true;
+    });
+  }
+}
+
+/**
+ * محاسبه دقیق تخفیف اشتراکی با عدد صحیح تومان و بیس‌پوینت (Money.applyBp)
+ * - پرداخت مشتری = P - D
+ * - سهم پلتفرم = D * s
+ * - مبنای تسویه و کارمزد = P - D + (D * s)
+ * - کارمزد = مبنا * درصد کارمزد
+ * - تسویه با ما = مبنا - کارمزد
+ * کاملاً مستقل از سازوکار platformDiscount (تخفیف پس از فروش روی کارمزد)
+ */
+export function computeSharedDiscountBreakdown({
+  grossPrice = 0,
+  discountAmount = 0,
+  platformShareBp = 0,
+  commissionRateBp = 0,
+} = {}) {
+  const P = Math.max(0, Money.roundMoney(grossPrice));
+  const D = Math.max(0, Math.min(P, Money.roundMoney(discountAmount)));
+  const sBp = Math.max(0, Math.min(10000, Math.trunc(Number(platformShareBp) || 0)));
+  const cBp = Math.max(0, Math.min(10000, Math.trunc(Number(commissionRateBp) || 0)));
+  const customerPays = P - D;
+  const platformShare = Money.applyBp(D, sBp);
+  const sellerShare = D - platformShare;
+  const settlementBase = customerPays + platformShare;
+  const commission = Money.applyBp(settlementBase, cBp);
+  const settlementAmount = settlementBase - commission;
+  return {
+    grossPrice: P,
+    discountAmount: D,
+    platformShareBp: sBp,
+    commissionRateBp: cBp,
+    customerPays,
+    platformShare,
+    sellerShare,
+    settlementBase,
+    commission,
+    settlementAmount,
+  };
+}
+
+/**
+ * بازگرداندن سهم‌های تخفیف اشتراکی در مرجوعی کامل/جزئی با عدد صحیح بدون اختلاف تراز
+ */
+export function computeSharedDiscountReturnBreakdown(breakdown, returnRatioBp = 10000) {
+  const rBp = Math.max(0, Math.min(10000, Math.trunc(Number(returnRatioBp) || 0)));
+  const grossReturned = Money.applyBp(breakdown?.grossPrice || 0, rBp);
+  const discountReturned = Money.applyBp(breakdown?.discountAmount || 0, rBp);
+  const customerRefund = grossReturned - discountReturned;
+  const platformShareReturned = Money.applyBp(breakdown?.platformShare || 0, rBp);
+  const sellerShareReturned = discountReturned - platformShareReturned;
+  const settlementBaseReversed = customerRefund + platformShareReturned;
+  const commissionReversed = Money.applyBp(breakdown?.commission || 0, rBp);
+  const settlementReversed = settlementBaseReversed - commissionReversed;
+  return {
+    returnRatioBp: rBp,
+    grossReturned,
+    discountReturned,
+    customerRefund,
+    platformShareReturned,
+    sellerShareReturned,
+    settlementBaseReversed,
+    commissionReversed,
+    settlementReversed,
+  };
+}
+
+/**
+ * محاسبه اختلاف مالی برای پیش‌نمایش سند تعدیل ماه مالی بسته
+ */
+export function computeOrderAdjustmentDelta(prev = {}, next = {}) {
+  const deltaSales = Money.roundMoney((next.sales || 0) - (prev.sales || 0));
+  const deltaCommission = Money.roundMoney((next.commission || 0) - (prev.commission || 0));
+  const deltaBuy = Money.roundMoney((next.buy || 0) - (prev.buy || 0));
+  const deltaShip = Money.roundMoney((next.ship || 0) - (prev.ship || 0));
+  const deltaRefund = Money.roundMoney((next.refund || 0) - (prev.refund || 0));
+  const deltaProfit = deltaSales - deltaCommission - deltaBuy - deltaShip - deltaRefund;
+  return {
+    deltaSales,
+    deltaCommission,
+    deltaBuy,
+    deltaShip,
+    deltaRefund,
+    deltaProfit,
+    hasChange: deltaSales !== 0 || deltaCommission !== 0 || deltaBuy !== 0 || deltaShip !== 0 || deltaRefund !== 0,
+  };
 }
 
 export const accRepo = new AccountingRepository();
@@ -7934,6 +8736,9 @@ export function clearAccountingCache() {
   ACC_BUNDLE_CACHE = createEmptyAccCache();
   ACC_CACHE_HITS = 0;
   ACC_CACHE_MISSES = 0;
+  PARSE_CACHE.clear();
+  EPOCH_DAY_CACHE.clear();
+  Calc.clearCommissionCache();
 }
 
 function setBoundedMap(map, key, val, limit = 24) {
@@ -8010,7 +8815,13 @@ function ensureAccountingBase({ orders, rev, accData, omMap }) {
       bucket.push(o);
     }
     if (o.seller) sellersSet.add(o.seller);
-    if (o.supplier) suppliersSet.add(normalizeSupplierName(o.supplier));
+    const derivedSupLines = deriveOrderLines(o, orderFinMap[o.id] || null);
+    for (const ln of derivedSupLines) {
+      if (ln.supplier) suppliersSet.add(normalizeSupplierName(ln.supplier));
+    }
+    if (!derivedSupLines.some((ln) => ln.supplier) && o.supplier) {
+      suppliersSet.add(normalizeSupplierName(o.supplier));
+    }
 
     const om = omMap?.[o.id] || EMPTY_ACC_OM;
     if (!om.cancelled && o.status !== 'cancelled' && !om.depositOnly) {
@@ -8195,7 +9006,7 @@ export function getCachedAccountingBundle({
 
   const commCfg = accData?.settings?.commission || {};
   const commCfgKey = `${accData?.settings?.commissionOn || 'sales'}|${commCfg.defaultBp ?? 500}|${commCfg.floor ?? 0}|${commCfg.cap ?? 0}|${Object.keys(commCfg.bySeller || {}).sort().map((k) => `${k}:${commCfg.bySeller[k]}`).join(',')}`;
-  const commCacheKey = `${base.key}|${filterKey}|${summary?.startIso || ''}|${summary?.endIso || ''}|${commCfgKey}`;
+  const commCacheKey = `${base.baseKey}|${filterKey}|${summary?.startIso || ''}|${summary?.endIso || ''}|${commCfgKey}`;
 
   let summaryExtras = null;
   let profitBreakdown = null;
@@ -8238,14 +9049,26 @@ export function getCachedAccountingBundle({
         {
           bySeller: Reports.groupBreakdown(summary.rows, (r) => r.order.seller || 'نامشخص'),
           byCat: Reports.groupBreakdown(summary.rows, (r) => detectProductCategory(r.order.product)),
-          bySup: Reports.groupBreakdown(summary.rows, (r) => normalizeSupplierName(r.order.supplier)),
+          bySup: Reports.groupBreakdownByLines(
+            summary.rows,
+            (r) => deriveOrderLines(r.order, accData.orderFin?.[r.order.id] || null),
+            (r, ln, isMulti) => normalizeSupplierName(ln?.supplier || (isMulti ? '' : r.order.supplier))
+          ),
           byPay: Reports.groupBreakdown(summary.rows, (r) => PAY_LABEL_MAP[r.payKey] || r.payKey),
           byCity: Reports.groupBreakdown(summary.rows, (r) => r.order.city || 'نامشخص'),
           byProd: Reports.groupBreakdown(summary.rows, (r) => r.order.product || 'نامشخص').slice(0, 15),
-          byColorSize: Reports.groupBreakdown(summary.rows, (r) => {
-            const cs = detectColorAndSize(r.order.product, r.order.color, r.order.size);
-            return `${cs.color || 'نامشخص'} · سایز ${cs.size || '—'}`;
-          }).slice(0, 15),
+          byColorSize: Reports.groupBreakdownByLines(
+            summary.rows,
+            (r) => deriveOrderLines(r.order, accData.orderFin?.[r.order.id] || null),
+            (r, ln, isMulti) => {
+              const cs = detectColorAndSize(
+                ln?.name || r.order.product,
+                ln?.color || (isMulti ? '' : r.order.color),
+                ln?.size || (isMulti ? '' : r.order.size)
+              );
+              return `${cs.color || 'نامشخص'} · سایز ${cs.size || '—'}`;
+            }
+          ).slice(0, 15),
           commissions,
           commCacheKey,
         },

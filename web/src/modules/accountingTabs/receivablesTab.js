@@ -597,7 +597,7 @@ export function renderReceivablesTab(container, shared) {
           ? fin.installments.find((x) => x && x.status !== 'paid')
           : null;
         const isInst = Boolean(openInst);
-        import('./delegationModal.js')
+        import('../delegationModal.js')
           .then((m) =>
             m.openDelegateModal({
               store: ctx.store,
@@ -759,10 +759,12 @@ export function renderReceivablesTab(container, shared) {
           }
           submitting = true;
           try {
+            const expectedByOrderId = Object.fromEntries(items.map((x) => [x.orderId, x.expectedNet]));
             accRepo.settleBatchOrders(selectedIds, {
               settledTotal: amt.value,
               settledAt: dt,
               realFeeTotal: fee.value,
+              expectedByOrderId,
               actor,
             });
             showToast('تسویه گروهی با موفقیت ثبت شد.', 'ok');

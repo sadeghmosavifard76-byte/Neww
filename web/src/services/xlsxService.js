@@ -240,6 +240,19 @@ export function mapRowsToDraftOrders(rows, defaults = {}) {
   const colCarrier = findCol(['شرکت ارسال', 'پیک', 'حمل', 'باربری', 'carrier', 'courier']);
   const colBarcode = findCol(['بارکد', 'رهگیری', 'پست', 'barcode', 'tracking']);
   const colNotes = findCol(['یادداشت', 'توضیح', 'note']);
+  const colPayMethod = findCol(['روش پرداخت', 'نحوه پرداخت', 'پرداخت', 'payment']);
+
+  const mapPaymentCellToKey = (rawPay) => {
+    const pNorm = normalizePersian(rawPay).toLowerCase();
+    if (!pNorm) return '';
+    if (pNorm.includes('اسنپ') || pNorm.includes('snappay') || pNorm.includes('اقساط') || pNorm.includes('ترب') || pNorm.includes('دیجی')) return 'snappay';
+    if (pNorm.includes('درگاه') || pNorm.includes('اینترنت') || pNorm.includes('gateway') || pNorm.includes('آنلاین')) return 'gateway';
+    if (pNorm.includes('بیعانه') || pNorm.includes('دومرحله') || pNorm.includes('deposit')) return 'deposit';
+    if (pNorm.includes('محل') || pNorm.includes('cod') || pNorm.includes('تحویل')) return 'cod';
+    if (pNorm.includes('نقد') || pNorm.includes('حضوری') || pNorm.includes('cash')) return 'cash';
+    if (pNorm.includes('کارت') || pNorm.includes('card')) return 'card';
+    return '';
+  };
 
   const mapCarrierCellToId = (rawCarrier, rawBc) => {
     const cNorm = normalizePersian(rawCarrier);
@@ -275,6 +288,8 @@ export function mapRowsToDraftOrders(rows, defaults = {}) {
         ? rawBarcodeCell.replace(/\D/g, '').slice(0, 24)
         : normalizeTrackingCode(rawBarcodeCell, carrierId).slice(0, 40);
 
+    const paymentMethod = colPayMethod >= 0 ? mapPaymentCellToKey(get(colPayMethod)) : '';
+
     drafts.push({
       id: uid('imp'),
       approved: true,
@@ -288,6 +303,7 @@ export function mapRowsToDraftOrders(rows, defaults = {}) {
       size: get(colSize) || defaults.size || '',
       amount,
       deposit,
+      paymentMethod,
       seller: get(colSeller) || defaults.seller || '',
       supplier: get(colSupplier) || defaults.supplier || '',
       carrierId,

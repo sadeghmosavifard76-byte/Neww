@@ -1,8 +1,9 @@
 /**
  * ابزارها و ثابت‌های مشترک بین زیرتب‌های حسابداری
  */
+import { esc } from '../../core/security.js';
 import { faNumber, toFaDigits } from '../../core/jalali.js';
-import { showToast } from '../../ui/feedback.js';
+import { openDialog, showToast } from '../../ui/feedback.js';
 import { PAYMENT_METHOD_KEYS, CHART_OF_ACCOUNTS, Money } from '../../core/accountingEngine.js';
 
 export const PAY_LABEL = Object.fromEntries(PAYMENT_METHOD_KEYS.map((p) => [p.key, p.label]));
@@ -41,6 +42,57 @@ export function bindSubKpiTaps(scope) {
         showToast(`${card.dataset.kpiLabel || 'مبلغ دقیق'}: ${card.dataset.kpiFull}`, 'default', 2600);
       }
     });
+  });
+}
+
+export function openAccountingFormDialog({
+  title,
+  bodyHtml = '',
+  confirmText = 'ثبت',
+  cancelText = 'انصراف',
+  onConfirm,
+  bottomSheet = true,
+  fullScreen = false,
+} = {}) {
+  const html = `
+    <form class="view-container gap-sm" data-acc-form-dlg>
+      ${bodyHtml}
+      <div class="dialog-actions toolbar justify-end gap-xs">
+        <button type="submit" class="btn btn-primary" data-acc-dlg-submit>${esc(confirmText)}</button>
+        <button type="button" class="btn btn-secondary" data-acc-dlg-cancel>${esc(cancelText)}</button>
+      </div>
+    </form>
+  `;
+  return openDialog({
+    title,
+    html,
+    bottomSheet,
+    fullScreen,
+    onMount(bodyEl, close) {
+      const formEl = bodyEl.querySelector('[data-acc-form-dlg]') || bodyEl;
+      const submitBtn = bodyEl.querySelector('[data-acc-dlg-submit]');
+      bodyEl.querySelector('[data-acc-dlg-cancel]')?.addEventListener('click', () => close());
+      let submitting = false;
+      formEl.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        if (submitting) return;
+        submitting = true;
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const ok = typeof onConfirm === 'function' ? await onConfirm(formEl, close) : true;
+          if (ok !== false) {
+            close();
+          } else {
+            submitting = false;
+            if (submitBtn) submitBtn.disabled = false;
+          }
+        } catch (err) {
+          submitting = false;
+          if (submitBtn) submitBtn.disabled = false;
+          showToast(err?.message || 'خطا در ثبت اطلاعات.', 'bad');
+        }
+      });
+    },
   });
 }
 
