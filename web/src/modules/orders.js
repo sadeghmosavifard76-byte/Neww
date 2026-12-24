@@ -1331,6 +1331,13 @@ export function resolveDefaultProductPrices(
  * فرم ثبت دستی و ویرایش کامل سفارش (مرحله ۴ + پیش‌پر شدن از سفارش لینکی در مرحله ۷)
  */
 export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefill = null } = {}) {
+  // جایگزینی فوری ثبت سفارش جدید با صفحه مستقل مرحله ۰ (ویرایش سفارش‌های قبلی حفظ می‌شود)
+  if (!editId) {
+    import('./orderRegisterPage.js')
+      .then(({ openOrderRegisterPage }) => openOrderRegisterPage(ctx, { linkOrder, prefill }))
+      .catch(() => showToast('بارگذاری صفحه ثبت سفارش ناموفق بود.', 'bad'));
+    return;
+  }
   const state = ctx.store.getState();
   const existingRaw = editId ? state.orders.find((o) => o.id === editId) : null;
   const existing = existingRaw ? ordersMetaRepo.enrichOrder(existingRaw) : null;

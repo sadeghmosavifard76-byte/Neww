@@ -25,14 +25,32 @@ function buildWorkflowUrl(path, store = boundWorkflowStore) {
 }
 
 export const WORKFLOW_STAGES = Object.freeze({
+  on_hold_deposit: Object.freeze({ key: 'on_hold_deposit', label: 'کنارگذاشته / منتظر تسویه', tab: 'review', tone: 'gold', order: 0 }),
   awaiting_warehouse: Object.freeze({ key: 'awaiting_warehouse', label: 'منتظر بررسی انبار', tab: 'review', tone: 'warn', order: 1 }),
-  ready_to_pack: Object.freeze({ key: 'ready_to_pack', label: 'صف بسته‌بندی', tab: 'pack', tone: 'info', order: 2 }),
-  with_seller: Object.freeze({ key: 'with_seller', label: 'نزد فروشنده', tab: 'reply', tone: 'bad', order: 3 }),
-  awaiting_seller_reply: Object.freeze({ key: 'awaiting_seller_reply', label: 'منتظر پاسخ فروشنده', tab: 'reply', tone: 'warn', order: 4 }),
-  pending_accounting_approval: Object.freeze({ key: 'pending_accounting_approval', label: 'منتظر تأیید حسابدار', tab: 'review', tone: 'gold', order: 5 }),
-  awaiting_warehouse_recheck: Object.freeze({ key: 'awaiting_warehouse_recheck', label: 'منتظر بررسی مجدد انبار', tab: 'review', tone: 'info', order: 6 }),
-  shipped_awaiting_close: Object.freeze({ key: 'shipped_awaiting_close', label: 'ارسال‌شده / منتظر بستن', tab: 'shipped', tone: 'ok', order: 7 }),
-  closed: Object.freeze({ key: 'closed', label: 'بسته‌شده', tab: 'shipped', tone: 'muted', order: 8 }),
+  awaiting_accounting_review: Object.freeze({ key: 'awaiting_accounting_review', label: 'در انتظار تأیید مالی', tab: 'review', tone: 'gold', order: 2 }),
+  ready_to_pack: Object.freeze({ key: 'ready_to_pack', label: 'صف بسته‌بندی و ارسال', tab: 'pack', tone: 'info', order: 3 }),
+  with_seller: Object.freeze({ key: 'with_seller', label: 'نزد فروشنده', tab: 'reply', tone: 'bad', order: 4 }),
+  awaiting_seller_reply: Object.freeze({ key: 'awaiting_seller_reply', label: 'منتظر پاسخ فروشنده', tab: 'reply', tone: 'warn', order: 5 }),
+  pending_accounting_approval: Object.freeze({ key: 'pending_accounting_approval', label: 'منتظر تأیید حسابدار (تغییر/لغو)', tab: 'review', tone: 'gold', order: 6 }),
+  awaiting_warehouse_recheck: Object.freeze({ key: 'awaiting_warehouse_recheck', label: 'منتظر بررسی مجدد انبار', tab: 'review', tone: 'info', order: 7 }),
+  shipped_awaiting_close: Object.freeze({ key: 'shipped_awaiting_close', label: 'ارسال‌شده / پیگیری پس از فروش', tab: 'shipped', tone: 'ok', order: 8 }),
+  closed: Object.freeze({ key: 'closed', label: 'بسته‌شده', tab: 'shipped', tone: 'muted', order: 9 }),
+});
+
+export const STAGE_ACCESS_LABELS = Object.freeze({
+  stage_0_create: 'مرحله ۰: ثبت و پیگیری سفارش',
+  stage_1_warehouse: 'مرحله ۱: بررسی موجودی انبار',
+  stage_2_accounting: 'مرحله ۲: بررسی و تأیید مالی',
+  stage_3_shipping: 'مرحله ۳: بسته‌بندی و ارسال',
+  stage_3_post_address: 'مرحله ۳: ثبت آدرس پستی',
+  stage_4_after_sales: 'مرحله ۴: پیگیری پس از فروش و تعویض',
+});
+
+export const AUTOCLOSE_SCOPE_LABELS = Object.freeze({
+  current_year: 'فقط سفارش‌های ارسال‌کامل سال جاری (۱۴۰۵)',
+  post_rollout: 'فقط سفارش‌هایی که بعد از این تغییر ارسال شوند',
+  all_years: 'همه سال‌ها (ارسال کامل بدون لغو/تعویض)',
+  since_date: 'از تاریخ شمسی دلخواه به بعد',
 });
 
 export const WORKFLOW_REJECT_REASONS = Object.freeze([
@@ -46,6 +64,7 @@ export const WORKFLOW_REJECT_REASONS = Object.freeze([
 
 export const DEFAULT_SLA_CONFIG = Object.freeze({
   awaiting_warehouse: 24,
+  awaiting_accounting_review: 12,
   with_seller: 24,
   awaiting_seller_reply: 24,
   pending_accounting_approval: 12,
@@ -55,24 +74,36 @@ export const DEFAULT_SLA_CONFIG = Object.freeze({
 
 export const SLA_LABELS = Object.freeze({
   awaiting_warehouse: 'منتظر بررسی انبار (ساعت)',
+  awaiting_accounting_review: 'در انتظار تأیید مالی (ساعت)',
   with_seller: 'نزد فروشنده (ساعت)',
   awaiting_seller_reply: 'منتظر پاسخ فروشنده (ساعت)',
-  pending_accounting_approval: 'منتظر تأیید حسابدار (ساعت)',
+  pending_accounting_approval: 'منتظر تأیید حسابدار — تغییر/لغو (ساعت)',
   awaiting_warehouse_recheck: 'بررسی مجدد انبار (ساعت)',
   shipped_awaiting_close: 'ارسال‌شده تا بستن نهایی (ساعت)',
 });
 
 export const ACTION_LABELS = Object.freeze({
-  warehouse_approve: 'تأیید انبار → صف بسته‌بندی',
+  order_created: 'ثبت سفارش جدید',
+  hold_deposit: 'کنارگذاشتن برای تسویه (بیعانه)',
+  release_deposit_hold: 'تکمیل تسویه → ارسال به انبار',
+  warehouse_approve: 'تأیید انبار → در انتظار تأیید مالی',
   warehouse_reject: 'عدم تأیید انبار → نزد فروشنده',
   warehouse_note: 'یادداشت / تأخیر انبار → منتظر پاسخ فروشنده',
-  seller_reply: 'پاسخ فروشنده → بررسی مجدد انبار',
+  accountant_verify_order: 'تأیید مالی → صف بسته‌بندی و ارسال',
+  seller_reply: 'پاسخ فروشنده',
   seller_propose_change: 'پیشنهاد جایگزینی / اختلاف قیمت → منتظر تأیید حسابدار',
   seller_request_cancel: 'درخواست لغو سفارش → منتظر تأیید حسابدار',
-  accountant_approve: 'تأیید حسابدار',
+  accountant_approve: 'تأیید تغییر / لغو توسط حسابدار',
   accountant_return: 'برگشت به فروشنده توسط حسابدار',
   dispatch_ship: 'ثبت ارسال / بارنامه',
   accountant_close: 'بستن نهایی پرونده',
+  auto_close: 'بستن خودکار توسط سیستم',
+  reopen_order: 'بازگشایی پرونده بسته‌شده',
+  after_sales_update: 'ثبت نتیجه پیگیری / رضایت مشتری',
+  exchange_request: 'ثبت درخواست تعویض',
+  exchange_warehouse_check: 'بررسی انبار برای تعویض',
+  exchange_accounting_approve: 'تأیید مالی مابه‌التفاوت تعویض',
+  exchange_reship: 'ثبت بارکد ارسال مجدد تعویض',
   reassign_owner: 'تغییر فروشنده مسئول',
   takeover_request: 'درخواست پیگیری («من پیگیری می‌کنم»)',
   takeover_approved: 'تأیید واگذاری مسئولیت',
@@ -155,7 +186,7 @@ export function formatDurationHoursFa(hours) {
 
 export function computeClientOverdueInfo(order, slaConfig = DEFAULT_SLA_CONFIG, now = Date.now()) {
   const stage = deriveWorkflowStage(order);
-  if (stage === 'closed' || stage === 'ready_to_pack') {
+  if (stage === 'closed' || stage === 'ready_to_pack' || stage === 'on_hold_deposit' || stage === 'shipped_awaiting_close') {
     return { overdue: false, ageHours: 0, limitHours: 0 };
   }
   const entered = Number(order?.workflow?.stageEnteredAt || order?.updatedAt || order?.createdAt || now);
@@ -255,10 +286,12 @@ export const workflowApi = Object.freeze({
       store,
     }),
   getSettings: (store) => apiJson('/api/v1/workflow/settings', { store }),
-  saveSettings: (sla, store) =>
+  saveSettings: (payload, store) =>
     apiJson('/api/v1/workflow/settings', {
       method: 'PUT',
-      body: { sla },
+      body: payload && (payload.sla || payload.autoClose || payload.reminders || payload.stageAccess)
+        ? payload
+        : { sla: payload },
       store,
     }),
   async fetchAttachmentBlob(url, store = boundWorkflowStore) {

@@ -446,6 +446,8 @@ export function filterPublicSnapshotForRole(publicPart = {}, roleOrUser) {
   const out = {};
   if ('schemaVersion' in publicPart) out.schemaVersion = publicPart.schemaVersion;
 
+  const stageAccessMap = publicPart?.workflowSettings?.stageAccess || null;
+
   if (canRole(roleOrUser, 'orders', 'view') && Array.isArray(publicPart.orders)) {
     const src = publicPart.orders;
     const hideFin = packerMode || !canRole(roleOrUser, 'accounting', 'view');
@@ -454,7 +456,7 @@ export function filterPublicSnapshotForRole(publicPart = {}, roleOrUser) {
     const dst = [];
     for (let i = 0; i < src.length; i += 1) {
       const ord = src[i];
-      if (sellerScoped && !isOrderVisibleToUser(ord, roleOrUser)) continue;
+      if (sellerScoped && !isOrderVisibleToUser(ord, roleOrUser, stageAccessMap)) continue;
       if (ord && ord.id) visibleOrderIds.add(String(ord.id));
       dst.push(shouldTransform ? sanitizeOrderForRole(ord, roleOrUser) : ord);
     }
@@ -469,7 +471,7 @@ export function filterPublicSnapshotForRole(publicPart = {}, roleOrUser) {
       const p = src[i];
       if (sellerScoped && p && p.orderId && Array.isArray(publicPart.orders)) {
         const linkedOrd = publicPart.orders.find((o) => o && String(o.id) === String(p.orderId));
-        if (linkedOrd && !isOrderVisibleToUser(linkedOrd, roleOrUser)) continue;
+        if (linkedOrd && !isOrderVisibleToUser(linkedOrd, roleOrUser, stageAccessMap)) continue;
       }
       if (packerMode && p && typeof p === 'object') {
         const pSafe = sanitizeParcelForRole(p, roleOrUser);

@@ -86,6 +86,12 @@ async function closeAllDialogs(page) {
       if (closeBtn) closeBtn.click();
       else dsh.classList.remove('on');
     }
+    const regPage = document.querySelector('#wf-v2-register-page');
+    if (regPage) {
+      const regClose = regPage.querySelector('#reg-close-btn');
+      if (regClose) regClose.click();
+      else regPage.remove();
+    }
     const dialOv = document.querySelector('.hc-dial-ov.on');
     if (dialOv) dialOv.classList.remove('on');
   });
@@ -245,7 +251,7 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
       for (const sel of ['#btn-phone-lookup', '#btn-link-orders', '#btn-quick-new-order']) {
         await closeAllDialogs(page);
         await page.click(sel);
-        await page.waitForSelector('dialog[open]', { timeout: 5000 });
+        await page.waitForSelector('dialog[open], #wf-v2-register-page', { timeout: 5000 });
         await closeAllDialogs(page);
       }
       // Stage 8: both Chat and Support entry points expose the unified 4-tab Chats menu
@@ -295,51 +301,61 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
     await t.test('2) Order form validation, negative rejection, double-click guard, edit, archive & reload persistence', async () => {
       await navigateRoute(page, 'orders');
       await page.click('#btn-quick-new-order');
-      await page.waitForSelector('#order-form', { timeout: 5000 });
+      await page.waitForSelector('#reg-order-form', { timeout: 5000 });
 
       // Invalid phone rejected
       await clearToasts(page);
-      await page.fill('#of-name', 'خریدار آزمایشی یک');
-      await page.fill('#of-phone', '1234');
-      await page.fill('#of-product', 'کفش دربی آزمایشی');
-      await page.fill('#of-amount', '2500000');
-      await page.click('#order-form button[type="submit"]');
+      await page.fill('#reg-name', 'خریدار آزمایشی یک');
+      await page.fill('#reg-phone', '1234');
+      await page.fill('#reg-city', 'تهران');
+      await page.fill('[data-ln-f="name"][data-idx="0"]', 'کفش دربی آزمایشی');
+      await page.fill('[data-ln-f="unitPrice"][data-idx="0"]', '2500000');
+      await page.click('#reg-submit-btn');
       const phoneErr = await getLatestToastText(page);
       assert.match(phoneErr, /موبایل|تلفن|شماره/, 'Invalid phone should show clear Persian toast');
 
       // Negative amount rejected
       await clearToasts(page);
-      await page.fill('#of-phone', '09120001122');
-      await page.fill('#of-amount', '-500000');
-      await page.click('#order-form button[type="submit"]');
+      await page.fill('#reg-phone', '09120001122');
+      await page.evaluate(() => {
+        const el = document.querySelector('[data-ln-f="unitPrice"][data-idx="0"]');
+        el.value = '-500000';
+      });
+      await page.click('#reg-submit-btn');
       const negAmtErr = await getLatestToastText(page);
       assert.match(negAmtErr, /منفی/, 'Negative amount should be rejected with Persian toast');
 
       // Negative deposit rejected
       await clearToasts(page);
-      await page.fill('#of-amount', '2500000');
-      await page.fill('#of-deposit', '-100000');
-      await page.click('#order-form button[type="submit"]');
+      await page.evaluate(() => {
+        document.querySelector('[data-ln-f="unitPrice"][data-idx="0"]').value = '2500000';
+        document.querySelector('[data-ln-f="unitPrice"][data-idx="0"]').dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('#reg-paid').value = '-100000';
+      });
+      await page.click('#reg-submit-btn');
       const negDepErr = await getLatestToastText(page);
       assert.match(negDepErr, /منفی/, 'Negative deposit should be rejected with Persian toast');
 
       // Valid submit with rapid double-click creates ONLY 1 order
       await clearToasts(page);
-      await page.fill('#of-deposit', '500000');
+      await page.fill('#reg-paid', '500000');
       await page.evaluate(() => {
-        const form = document.querySelector('#order-form');
+        const form = document.querySelector('#reg-order-form');
         form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       });
       const okOrderToast = await getLatestToastText(page);
       assert.match(okOrderToast, /ثبت/, 'Order creation should show Persian success toast');
-      await page.waitForFunction(() => !document.querySelector('dialog[open] #order-form'), undefined, { timeout: 5000 });
+      await page.waitForFunction(() => !document.querySelector('#wf-v2-register-page'), undefined, { timeout: 5000 });
 
-      const matchesAfterCreate = await page.locator('#view-root').evaluate((el) => {
-        const txt = el.textContent || '';
-        return (txt.match(/خریدار آزمایشی یک/g) || []).length;
+      const uniqueOrderIds = await page.locator('#view-root [data-id]').evaluateAll((els) => {
+        const ids = new Set();
+        for (const el of els) {
+          if ((el.textContent || '').includes('خریدار آزمایشی یک')) ids.add(el.getAttribute('data-id'));
+        }
+        return Array.from(ids);
       });
-      assert.equal(matchesAfterCreate, 1, 'Double-click submit must create exactly one order');
+      assert.equal(uniqueOrderIds.length, 1, `Double-click submit must create exactly one order, got: ${JSON.stringify(uniqueOrderIds)}`);
 
       // Push to server and verify persistence across full page reload
       await navigateRoute(page, 'data');

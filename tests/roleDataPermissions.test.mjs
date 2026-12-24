@@ -354,7 +354,7 @@ test('Stage 1.2-1.5: Live HTTP API enforces per-role read/write separation, mask
     assert.equal(vwFull.status, 200);
     assert.deepEqual(vwFull.json.privatePart, {});
     assert.equal(vwFull.json.publicPart.orders.length, 2);
-    assert.equal(vwFull.json.publicPart.orders[0].status, 'packing');
+    assert.equal(vwFull.json.publicPart.orders[0].status, 'pending');
     assert.equal(vwFull.json.publicPart.orders[0].accounting, undefined);
     assert.equal(vwFull.json.publicPart.orders[0].phone, '***', 'viewer order phone must be masked');
     assert.equal(vwFull.json.publicPart.orders[0].address, '***', 'viewer order address must be masked');

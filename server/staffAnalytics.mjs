@@ -152,7 +152,7 @@ export function computeStaffManagementReport(
   const namesMap = new Map();
   const addName = (raw) => {
     const clean = String(raw || '').trim();
-    if (!clean || clean === 'نامشخص' || clean === 'خط فروش' || clean === 'unknown') return;
+    if (!clean || clean === 'نامشخص' || clean === 'خط فروش' || clean === 'unknown' || clean === 'سیستم' || clean.toLowerCase() === 'system') return;
     const key = normKey(clean);
     if (!namesMap.has(key)) namesMap.set(key, clean);
   };
@@ -175,7 +175,7 @@ export function computeStaffManagementReport(
 
   const actorMatchesName = (actorRaw, name) => {
     const actor = String(actorRaw || '').trim();
-    if (!actor) return false;
+    if (!actor || actor === 'سیستم' || actor.toLowerCase() === 'system') return false;
     const mapped = emailToName.get(actor.toLowerCase());
     if (mapped && operatorMatches(mapped, name)) return true;
     return operatorMatches(actor, name);
@@ -354,8 +354,9 @@ export function computeStaffManagementReport(
       }
     }
 
-    // رویدادهای auditLog (ورود، خطاها، پیام و عملیات سرور)
+    // رویدادهای auditLog (ورود، خطاها، پیام و عملیات سرور — بدون رویدادهای سیستمی مثل بستن خودکار)
     for (const ev of safeAudits) {
+      if (String(ev?.role || '').toLowerCase() === 'system' || ev?.actorRole === 'system') continue;
       if (!actorMatchesName(ev?.actor, name)) continue;
       const ts = Number(ev?.at || 0);
       const bucket = inWindowByTsOrDate(ts, '', win, todayDay, nowMs);

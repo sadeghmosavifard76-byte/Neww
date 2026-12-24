@@ -190,13 +190,14 @@ test(
       // Seed one synthetic order via Today's shortcut button so lists, cards, and accounting KPIs render real numbers
       await page.waitForSelector('[data-today-act="new-order"]', { state: 'visible', timeout: 6000 });
       await page.click('[data-today-act="new-order"]');
-      await page.waitForSelector('#order-form', { timeout: 6000 });
-      await page.fill('#of-name', 'آزمایش موبایل');
-      await page.fill('#of-phone', '09120009988');
-      await page.fill('#of-product', 'کیف چرم آزمایشی');
-      await page.fill('#of-amount', '2500000');
-      await page.click('#order-form button[type="submit"]');
-      await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 6000 });
+      await page.waitForSelector('#reg-order-form', { timeout: 6000 });
+      await page.fill('#reg-name', 'آزمایش موبایل');
+      await page.fill('#reg-phone', '09120009988');
+      await page.fill('#reg-city', 'تهران');
+      await page.fill('[data-ln-f="name"][data-idx="0"]', 'کیف چرم آزمایشی');
+      await page.fill('[data-ln-f="unitPrice"][data-idx="0"]', '2500000');
+      await page.click('#reg-submit-btn');
+      await page.waitForFunction(() => !document.querySelector('#wf-v2-register-page'), { timeout: 6000 });
 
       await t.test('1) Mobile 360px shell: restored floating widget, Today chats, customizable shortcuts & foot/pricing tool', async () => {
         await page.waitForSelector('.hc-dial', { state: 'visible', timeout: 8000 });

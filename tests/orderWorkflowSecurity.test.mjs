@@ -174,7 +174,8 @@ test('workflowEngine: legacy order compatibility and SLA calculation', () => {
   assert.equal(stripped.invoice, undefined);
   assert.equal(stripped.accounting, undefined);
   assert.equal(stripped.workflow.events[0].note, '');
-  assert.equal(stripped.workflow.events[0].attachments.length, 2);
+  assert.equal(stripped.workflow.events[0].attachments.length, 1);
+  assert.equal(stripped.workflow.events[0].attachments[0].kind, 'product_photo');
   assert.ok(stripped.workflow.events[0].attachments.every((a) => a.hideFromPacker !== true));
 
   // رد پرش غیرمجاز در state machine
@@ -390,7 +391,7 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
     const pDownloadPubRec = await fetch(`${s.base}/api/v1/workflow/attachments/${recPubUp.json.attachment.id}`, {
       headers: { Authorization: `Bearer ${packer.token}` },
     });
-    assert.equal(pDownloadPubRec.status, 200);
+    assert.equal(pDownloadPubRec.status, 403, 'طبق تصمیم نسخه ۲ رسید پرداخت حتی با hideFromPacker:false برای بسته‌بند مسدود است');
 
     const bOrder = await s.call('GET', '/api/v1/workflow/orders/ord_f1', { token: bahar.token });
     const prop = await s.call('POST', '/api/v1/workflow/orders/ord_f1/transition', {
@@ -406,7 +407,7 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
     assert.equal(prop.status, 200);
     assert.equal(prop.json.workflow.stage, 'pending_accounting_approval');
 
-    // ۷) حسابدار تأیید می‌کند → بررسی مجدد انبار → تأیید انبار → ارسال → بستن نهایی
+    // ۷) حسابدار تأیید می‌کند → بررسی مجدد انبار → تأیید انبار → تأیید مالی اولیه → ارسال → بستن نهایی
     const aApp = await s.call('POST', '/api/v1/workflow/orders/ord_f1/transition', {
       token: acc.accessToken,
       body: { action: 'accountant_approve', note: 'تأیید واریز مابه‌التفاوت', expectedWfVersion: prop.json.workflow.wfVersion },
@@ -420,11 +421,18 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
       body: { action: 'warehouse_approve', expectedWfVersion: aApp.json.workflow.wfVersion },
     });
     assert.equal(wApp.status, 200);
-    assert.equal(wApp.json.workflow.stage, 'ready_to_pack');
+    assert.equal(wApp.json.workflow.stage, 'awaiting_accounting_review');
+
+    const aVerify = await s.call('POST', '/api/v1/workflow/orders/ord_f1/transition', {
+      token: acc.accessToken,
+      body: { action: 'accountant_verify_order', note: 'تأیید مالی برای ارسال', expectedWfVersion: wApp.json.workflow.wfVersion },
+    });
+    assert.equal(aVerify.status, 200);
+    assert.equal(aVerify.json.workflow.stage, 'ready_to_pack');
 
     const disp = await s.call('POST', '/api/v1/workflow/orders/ord_f1/transition', {
       token: packer.token,
-      body: { action: 'dispatch_ship', carrierId: 'post', barcode: '998877665544332211001122', expectedWfVersion: wApp.json.workflow.wfVersion },
+      body: { action: 'dispatch_ship', carrierId: 'post', barcode: '998877665544332211001122', expectedWfVersion: aVerify.json.workflow.wfVersion },
     });
     assert.equal(disp.status, 200);
     assert.equal(disp.json.workflow.stage, 'shipped_awaiting_close');
@@ -556,6 +564,13 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
       body: { action: 'warehouse_approve', expectedWfVersion: aApp9.json.workflow.wfVersion },
     });
     assert.equal(wApp9.status, 200);
+    assert.equal(wApp9.json.workflow.stage, 'awaiting_accounting_review');
+    const aVer9 = await s.call('POST', '/api/v1/workflow/orders/ord_s9/transition', {
+      token: acc.accessToken,
+      body: { action: 'accountant_verify_order', note: 'تأیید مالی سفارش تعویض‌شده', expectedWfVersion: wApp9.json.workflow.wfVersion },
+    });
+    assert.equal(aVer9.status, 200);
+    assert.equal(aVer9.json.workflow.stage, 'ready_to_pack');
     const disp9 = await s.call('POST', '/api/v1/workflow/orders/ord_s9/transition', {
       token: packer.token,
       body: {
@@ -563,7 +578,7 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
         carrierId: 'post',
         barcode: '554433221100998877665544',
         attachmentIds: [pkInv.json.attachment.id],
-        expectedWfVersion: wApp9.json.workflow.wfVersion,
+        expectedWfVersion: aVer9.json.workflow.wfVersion,
       },
     });
     assert.equal(disp9.status, 200);

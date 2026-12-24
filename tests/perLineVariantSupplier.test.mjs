@@ -313,5 +313,5 @@ test('۶) محدودیت نقش بسته‌بند حفظ می‌شود (عدم �
   const detailSrc = fs.readFileSync('web/src/modules/ordersDetailModal.js', 'utf8');
   assert.match(detailSrc, /!isPacker && ln\.supplier/);
   const wfSrc = fs.readFileSync('web/src/modules/packingWorkflowModal.js', 'utf8');
-  assert.match(wfSrc, /!isPacker && \(ord\.amountToman \|\| ord\.amount\)/);
+  assert.match(wfSrc, /!isPacker && totals/);
 });

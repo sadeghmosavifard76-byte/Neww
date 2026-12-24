@@ -668,8 +668,15 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         });
       });
 
-      // تغییر وضعیت کاری (data-ws) — جلوگیری از لغو بی‌صدای سفارش دارای خط ارسال‌شده
+      // تغییر وضعیت کاری (data-ws) — جلوگیری از دورزدن گردش‌کار یا لغو بی‌صدای سفارش
       const applyWorkStatusChange = (nextWs) => {
+        const isAdminRole = ctx.store.getRoleState?.()?.isAdmin === true || ctx.store.getRoleState?.()?.role === 'admin';
+        if (!isAdminRole && (nextWs === 'sent' || nextWs === 'cancelled')) {
+          showToast('برای ارسال یا لغو سفارش باید از دکمه «پرونده گردش‌کار» اقدام کنید.', 'warn');
+          const sel = body.querySelector('#od-ws');
+          if (sel) sel.value = o.ws || 'review';
+          return;
+        }
         ordersMetaRepo.setOm(o.id, { ws: nextWs });
         ordersMetaRepo.recordEdit(o.id, ctx.store.getState().settings.operatorName, `تغییر وضعیت کاری به ${WORK_STATUSES[nextWs]?.label || nextWs}`);
         ctx.store.update((s) => {

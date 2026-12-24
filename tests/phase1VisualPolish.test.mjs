@@ -212,15 +212,16 @@ test(
 
       // Seed a realistic order with SnappPay + deposit/remaining so both payment pills and action buttons render
       await page.click('[data-today-act="new-order"]');
-      await page.waitForSelector('#order-form', { timeout: 6000 });
-      await page.fill('#of-name', 'مریم سلمانی');
-      await page.fill('#of-phone', '09123456789');
-      await page.fill('#of-product', 'پوتین چرم گاوی طبیعی مدل ۱۴۰۵');
-      await page.fill('#of-amount', '4500000');
-      await page.fill('#of-deposit', '1500000');
-      await page.selectOption('#of-payment', 'snappay');
-      await page.click('#order-form button[type="submit"]');
-      await page.waitForFunction(() => !document.querySelector('#app-dialog')?.open, { timeout: 6000 });
+      await page.waitForSelector('#reg-order-form', { timeout: 6000 });
+      await page.fill('#reg-name', 'مریم سلمانی');
+      await page.fill('#reg-phone', '09123456789');
+      await page.fill('#reg-city', 'تهران');
+      await page.fill('[data-ln-f="name"][data-idx="0"]', 'پوتین چرم گاوی طبیعی مدل ۱۴۰۵');
+      await page.fill('[data-ln-f="unitPrice"][data-idx="0"]', '4500000');
+      await page.fill('#reg-paid', '1500000');
+      await page.selectOption('#reg-pay-method', 'snapppay');
+      await page.click('#reg-submit-btn');
+      await page.waitForFunction(() => !document.querySelector('#wf-v2-register-page'), { timeout: 6000 });
 
       for (const theme of ['light', 'dark']) {
         await page.evaluate((t) => {

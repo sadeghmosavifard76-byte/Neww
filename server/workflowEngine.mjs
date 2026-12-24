@@ -10,6 +10,13 @@
 import crypto from 'node:crypto';
 
 export const WORKFLOW_STAGES = Object.freeze({
+  on_hold_deposit: Object.freeze({
+    key: 'on_hold_deposit',
+    label: 'کنارگذاشته / منتظر تسویه',
+    tab: 'review',
+    tone: 'gold',
+    order: 0,
+  }),
   awaiting_warehouse: Object.freeze({
     key: 'awaiting_warehouse',
     label: 'منتظر بررسی انبار',
@@ -17,58 +24,75 @@ export const WORKFLOW_STAGES = Object.freeze({
     tone: 'warn',
     order: 1,
   }),
+  awaiting_accounting_review: Object.freeze({
+    key: 'awaiting_accounting_review',
+    label: 'در انتظار تأیید مالی',
+    tab: 'review',
+    tone: 'gold',
+    order: 2,
+  }),
   ready_to_pack: Object.freeze({
     key: 'ready_to_pack',
-    label: 'صف بسته‌بندی',
+    label: 'صف بسته‌بندی و ارسال',
     tab: 'pack',
     tone: 'info',
-    order: 2,
+    order: 3,
   }),
   with_seller: Object.freeze({
     key: 'with_seller',
     label: 'نزد فروشنده',
     tab: 'reply',
     tone: 'bad',
-    order: 3,
+    order: 4,
   }),
   awaiting_seller_reply: Object.freeze({
     key: 'awaiting_seller_reply',
     label: 'منتظر پاسخ فروشنده',
     tab: 'reply',
     tone: 'warn',
-    order: 4,
+    order: 5,
   }),
   pending_accounting_approval: Object.freeze({
     key: 'pending_accounting_approval',
-    label: 'منتظر تأیید حسابدار',
+    label: 'منتظر تأیید حسابدار (تغییر/لغو)',
     tab: 'review',
     tone: 'gold',
-    order: 5,
+    order: 6,
   }),
   awaiting_warehouse_recheck: Object.freeze({
     key: 'awaiting_warehouse_recheck',
     label: 'منتظر بررسی مجدد انبار',
     tab: 'review',
     tone: 'info',
-    order: 6,
+    order: 7,
   }),
   shipped_awaiting_close: Object.freeze({
     key: 'shipped_awaiting_close',
-    label: 'ارسال‌شده / منتظر بستن',
+    label: 'ارسال‌شده / پیگیری پس از فروش',
     tab: 'shipped',
     tone: 'ok',
-    order: 7,
+    order: 8,
   }),
   closed: Object.freeze({
     key: 'closed',
     label: 'بسته‌شده',
     tab: 'shipped',
     tone: 'muted',
-    order: 8,
+    order: 9,
   }),
 });
 
 export const WORKFLOW_STAGE_KEYS = Object.freeze(Object.keys(WORKFLOW_STAGES));
+
+/** کلیدهای ماتریس دسترسی مرحله‌ای قابل ویرایش توسط مدیر */
+export const STAGE_ACCESS_KEYS = Object.freeze([
+  'stage_0_create',
+  'stage_1_warehouse',
+  'stage_2_accounting',
+  'stage_3_shipping',
+  'stage_3_post_address',
+  'stage_4_after_sales',
+]);
 
 export const WORKFLOW_REJECT_REASONS = Object.freeze([
   'خرابی یا زدگی کالا',
@@ -81,11 +105,27 @@ export const WORKFLOW_REJECT_REASONS = Object.freeze([
 
 export const DEFAULT_SLA_CONFIG = Object.freeze({
   awaiting_warehouse: 24,
+  awaiting_accounting_review: 12,
   with_seller: 24,
   awaiting_seller_reply: 24,
   pending_accounting_approval: 12,
   awaiting_warehouse_recheck: 24,
   shipped_awaiting_close: 168,
+});
+
+export const DEFAULT_AUTOCLOSE_CONFIG = Object.freeze({
+  enabled: true, // وقتی WORKFLOW_AUTOCLOSE=1 باشد این شرط فعال می‌شود؛ در غیر این صورت زمان‌بند اصلاً اجرا نمی‌شود
+  scope: 'current_year', // 'current_year' | 'post_rollout' | 'all_years' | 'since_date'
+  days: 7,
+  sinceDate: '', // YYYY/MM/DD (شمسی) برای حالت since_date
+  rolloutAt: 0,
+});
+
+export const DEFAULT_REMINDER_CONFIG = Object.freeze({
+  appIntervalMinutes: 10,
+  baleIntervalMinutes: 60,
+  quietStartHour: 22,
+  quietEndHour: 8,
 });
 
 const SELLER_CODE_MAP = Object.freeze({
@@ -179,7 +219,6 @@ export const PACKER_VIEW_ATTACHMENT_KINDS = new Set([
   'product_photo',
   'freight_receipt',
   'delivery_proof',
-  'payment_receipt',
   'invoice',
 ]);
 
@@ -302,16 +341,75 @@ export function canSeeAllOrders(user) {
   return keys.includes('*') || keys.includes('orders.view_all');
 }
 
-export function isOrderVisibleToUser(order, user) {
+/** دسترسی‌های مرحله‌ای پیش‌فرض هر نقش (قابل ویرایش توسط مدیر در پنل تنظیمات) */
+export function getDefaultStageAccessForUser(user) {
+  const wfRole = resolveEffectiveWorkflowRole(user);
+  if (wfRole === 'admin') {
+    return Object.freeze([...STAGE_ACCESS_KEYS]);
+  }
+  if (wfRole === 'accountant') {
+    return Object.freeze(['stage_2_accounting', 'stage_4_after_sales']);
+  }
+  if (wfRole === 'packer') {
+    return Object.freeze(['stage_1_warehouse', 'stage_3_shipping']);
+  }
+  if (wfRole === 'seller') {
+    return Object.freeze(['stage_0_create', 'stage_4_after_sales']);
+  }
+  return Object.freeze([]);
+}
+
+/** استخراج مراحل مجاز یک کاربر از ماتریس مدیر (یا پیش‌فرض نقش اگر هنوز ذخیره نشده باشد) */
+export function getUserStageAccess(user, stageAccessMap = null) {
+  if (!user || typeof user !== 'object') return new Set();
+  if (resolveEffectiveWorkflowRole(user) === 'admin') return new Set(STAGE_ACCESS_KEYS);
+  const uid = String(user.uid || user.id || '').trim();
+  const email = String(user.email || '').trim().toLowerCase();
+  if (stageAccessMap && typeof stageAccessMap === 'object') {
+    const custom = (uid && Array.isArray(stageAccessMap[uid]) ? stageAccessMap[uid] : null)
+      || (email && Array.isArray(stageAccessMap[email]) ? stageAccessMap[email] : null);
+    if (custom) {
+      return new Set(custom.filter((k) => STAGE_ACCESS_KEYS.includes(k)));
+    }
+  }
+  return new Set(getDefaultStageAccessForUser(user));
+}
+
+export function userHasStageKey(user, stageKey, stageAccessMap = null) {
+  return getUserStageAccess(user, stageAccessMap).has(stageKey);
+}
+
+/** تبدیل یک مرحله گردش‌کار به کلید مجوز مرحله‌ای متناظر */
+export function mapWorkflowStageToAccessKey(stage) {
+  if (stage === 'awaiting_warehouse' || stage === 'awaiting_warehouse_recheck') return 'stage_1_warehouse';
+  if (stage === 'awaiting_accounting_review' || stage === 'pending_accounting_approval') return 'stage_2_accounting';
+  if (stage === 'ready_to_pack') return 'stage_3_shipping';
+  if (stage === 'shipped_awaiting_close' || stage === 'closed') return 'stage_4_after_sales';
+  return 'stage_0_create';
+}
+
+export function isOrderVisibleToUser(order, user, stageAccessMap = null) {
   if (!order || !user) return false;
   const wfRole = resolveEffectiveWorkflowRole(user);
   if (wfRole === 'admin' || wfRole === 'accountant' || wfRole === 'packer') return true;
   if (canSeeAllOrders(user)) return true;
   if (wfRole === 'viewer') return true;
   if (wfRole === 'seller') {
-    if (hasExplicitOrderOwner(order)) {
-      return isOrderOwnedByUser(order, user);
+    if (hasExplicitOrderOwner(order) && isOrderOwnedByUser(order, user)) return true;
+    // اگر مدیر دسترسی صریح یکی از مراحل انبار/حسابداری/ارسال/آدرس را به این کاربر داده، پرونده‌های همان مرحله را می‌بیند
+    if (stageAccessMap && order.workflow?.stage) {
+      const needKey = mapWorkflowStageToAccessKey(order.workflow.stage);
+      if (
+        (needKey === 'stage_1_warehouse' || needKey === 'stage_2_accounting' || needKey === 'stage_3_shipping') &&
+        userHasStageKey(user, needKey, stageAccessMap)
+      ) {
+        return true;
+      }
+      if (order.workflow.stage === 'ready_to_pack' && userHasStageKey(user, 'stage_3_post_address', stageAccessMap)) {
+        return true;
+      }
     }
+    if (hasExplicitOrderOwner(order)) return false;
     // سفارش بدون فروشنده که وارد گردش‌کار شده فقط برای مدیر و حسابدار دیده می‌شود
     if (order.workflow && typeof order.workflow === 'object') {
       return false;
@@ -354,6 +452,29 @@ export function deriveWorkflowStage(order) {
   return 'awaiting_warehouse';
 }
 
+/** محاسبه واحد و سرورمحور جمع ردیف‌ها، مبلغ نهایی و مانده سفارش */
+export function computeOrderTotalsServer(order = {}) {
+  const lines = Array.isArray(order.lines) ? order.lines.filter((l) => l && typeof l === 'object' && !l.cancelled) : [];
+  let subtotal = 0;
+  if (lines.length > 0) {
+    for (const ln of lines) {
+      const qty = Math.max(0, Number(ln.qty ?? ln.quantity ?? 1) || 0);
+      const unit = Math.max(0, Number(ln.unitPrice ?? ln.price ?? 0) || 0);
+      subtotal += Math.round(qty * unit);
+    }
+  } else {
+    const qty = Math.max(1, Number(order.qty ?? order.quantity ?? 1) || 1);
+    const unit = Number(order.unitPrice ?? 0) || 0;
+    const rawTotal = Number(order.amountToman ?? order.amount ?? 0) || 0;
+    subtotal = unit > 0 ? Math.round(qty * unit) : Math.max(0, Math.round(rawTotal));
+  }
+  const discount = Math.max(0, Math.round(Number(order.discountAmount ?? order.discount ?? 0) || 0));
+  const finalAmount = Math.max(0, subtotal - discount);
+  const paid = Math.max(0, Math.round(Number(order.paidAmount ?? order.depositAmount ?? order.deposit ?? 0) || 0));
+  const remaining = Math.max(0, finalAmount - paid);
+  return { subtotal, discount, finalAmount, paid, remaining };
+}
+
 export function ensureOrderWorkflow(order, now = Date.now()) {
   const prev = order?.workflow && typeof order.workflow === 'object' ? order.workflow : {};
   const stage = deriveWorkflowStage(order);
@@ -362,18 +483,41 @@ export function ensureOrderWorkflow(order, now = Date.now()) {
     Number.isFinite(Number(prev.stageEnteredAt)) && Number(prev.stageEnteredAt) > 0
       ? Number(prev.stageEnteredAt)
       : Number(order?.updatedAt || order?.createdAt || now);
+  const allEvents = Array.isArray(prev.events) ? prev.events : [];
+  const prevArchive = Array.isArray(prev.eventsArchive) ? prev.eventsArchive : [];
+  // تاریخچه کاملاً ماندگار (Append-only): موارد قدیمی‌تر از ۵۰۰ در آرشیو نگهداری می‌شوند و هرگز حذف نمی‌شوند
+  let events = allEvents;
+  let eventsArchive = prevArchive;
+  if (allEvents.length > 500) {
+    const overflow = allEvents.slice(0, allEvents.length - 500);
+    events = allEvents.slice(-500);
+    eventsArchive = [...prevArchive, ...overflow];
+  }
+  const prevAfter = prev.after_sales && typeof prev.after_sales === 'object' ? prev.after_sales : null;
   return {
     stage,
     wfVersion,
     stageEnteredAt,
     followUpDate: cleanStr(prev.followUpDate || '', 20),
     rejectReason: cleanStr(prev.rejectReason || '', 120),
+    returnTo: WORKFLOW_STAGES[prev.returnTo] ? prev.returnTo : '',
     proposedChange: prev.proposedChange && typeof prev.proposedChange === 'object' ? { ...prev.proposedChange } : null,
     freightInfo: prev.freightInfo && typeof prev.freightInfo === 'object' ? { ...prev.freightInfo } : null,
     broadcast: prev.broadcast && typeof prev.broadcast === 'object' ? { ...prev.broadcast } : null,
     takeoverRequest:
       prev.takeoverRequest && typeof prev.takeoverRequest === 'object' ? { ...prev.takeoverRequest } : null,
-    events: Array.isArray(prev.events) ? prev.events.slice(-500) : [],
+    after_sales: prevAfter
+      ? {
+          satisfaction: cleanStr(prevAfter.satisfaction || '', 30),
+          rating: Number.isFinite(Number(prevAfter.rating)) ? Math.max(0, Math.min(5, Math.round(Number(prevAfter.rating)))) : 0,
+          note: cleanStr(prevAfter.note || '', 500),
+          updatedAt: Number(prevAfter.updatedAt || 0),
+          updatedBy: cleanStr(prevAfter.updatedBy || '', 80),
+          exchange: prevAfter.exchange && typeof prevAfter.exchange === 'object' ? { ...prevAfter.exchange } : null,
+        }
+      : null,
+    events,
+    ...(eventsArchive.length ? { eventsArchive } : {}),
   };
 }
 
@@ -385,6 +529,95 @@ export function sanitizeSlaConfig(raw = {}) {
     out[k] = Number.isFinite(n) && n >= 1 && n <= 720 ? Math.round(n) : defVal;
   }
   return out;
+}
+
+export function sanitizeAutoCloseConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const allowedScopes = new Set(['current_year', 'post_rollout', 'all_years', 'since_date']);
+  const scope = allowedScopes.has(String(src.scope || '')) ? String(src.scope) : DEFAULT_AUTOCLOSE_CONFIG.scope;
+  const nDays = Number(src.days);
+  const days = Number.isFinite(nDays) && nDays >= 1 && nDays <= 90 ? Math.round(nDays) : DEFAULT_AUTOCLOSE_CONFIG.days;
+  const sinceDate = cleanStr(src.sinceDate || '', 20).replace(/-/g, '/');
+  const rolloutAt = Number.isFinite(Number(src.rolloutAt)) && Number(src.rolloutAt) > 0 ? Number(src.rolloutAt) : 0;
+  return {
+    enabled: src.enabled !== false,
+    scope,
+    days,
+    sinceDate: /^\d{4}\/\d{1,2}\/\d{1,2}$/.test(sinceDate) ? sinceDate : '',
+    rolloutAt,
+  };
+}
+
+export function sanitizeReminderConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const clamp = (v, min, max, def) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= min && n <= max ? Math.round(n) : def;
+  };
+  return {
+    appIntervalMinutes: clamp(src.appIntervalMinutes, 5, 240, DEFAULT_REMINDER_CONFIG.appIntervalMinutes),
+    baleIntervalMinutes: clamp(src.baleIntervalMinutes, 10, 720, DEFAULT_REMINDER_CONFIG.baleIntervalMinutes),
+    quietStartHour: clamp(src.quietStartHour, 0, 23, DEFAULT_REMINDER_CONFIG.quietStartHour),
+    quietEndHour: clamp(src.quietEndHour, 0, 23, DEFAULT_REMINDER_CONFIG.quietEndHour),
+  };
+}
+
+export function getCurrentJalaliYear(nowMs = Date.now()) {
+  try {
+    const fmt = new Intl.DateTimeFormat('en-US-u-ca-persian', { year: 'numeric', timeZone: 'Asia/Tehran' });
+    const y = Number(fmt.formatToParts(new Date(nowMs)).find((p) => p.type === 'year')?.value || 0);
+    if (y > 1300 && y < 1550) return y;
+  } catch { /* fallback */ }
+  return 1405;
+}
+
+/** تشخیص مشمول‌بودن سفارش برای بستن خودکار (پیش‌فرض: ارسال کاملِ سال جاری، بدون لغو/تعویض) */
+export function isAutoCloseCandidate(order, autoCloseRaw = DEFAULT_AUTOCLOSE_CONFIG, nowMs = Date.now()) {
+  if (!order || typeof order !== 'object' || order.archived) return false;
+  if (order.status === 'cancelled') return false;
+  const wf = ensureOrderWorkflow(order, nowMs);
+  if (wf.stage !== 'shipped_awaiting_close') return false;
+  if (wf.proposedChange?.cancelRequested) return false;
+  const exStatus = wf.after_sales?.exchange?.status;
+  if (exStatus && exStatus !== 'reshipped' && exStatus !== 'cancelled') return false;
+  if (!isOrderFullyCoveredByParcels(order)) return false;
+
+  const cfg = sanitizeAutoCloseConfig(autoCloseRaw);
+  if (!cfg.enabled) return false;
+
+  const dispatchedAt = Number(wf.freightInfo?.dispatchedAt || 0);
+  const ageRef = dispatchedAt > 0 ? dispatchedAt : Number(wf.stageEnteredAt || 0);
+  if (!ageRef || nowMs - ageRef < cfg.days * 86_400_000) return false;
+
+  if (cfg.scope === 'all_years') return true;
+  if (cfg.scope === 'post_rollout') {
+    if (!cfg.rolloutAt) return false;
+    return dispatchedAt > 0 && dispatchedAt >= cfg.rolloutAt;
+  }
+  if (cfg.scope === 'since_date') {
+    if (!cfg.sinceDate) return false;
+    const minMs = parseJalaliDateToUtcMs(cfg.sinceDate);
+    if (!minMs) return false;
+    const orderRefMs = dispatchedAt || Number(order.createdAt || 0) || parseJalaliDateToUtcMs(order.date || '');
+    return orderRefMs >= minMs;
+  }
+  // پیش‌فرض: فقط سفارش‌های سال جاری (امسال — ۱۴۰۵)
+  const curYear = getCurrentJalaliYear(nowMs);
+  const dateStr = cleanStr(wf.freightInfo?.shipDate || order.date || order.parcel?.date || '', 20).replace(/-/g, '/');
+  const m = dateStr.match(/^(\d{4})\/\d{1,2}\/\d{1,2}/);
+  if (m) return Number(m[1]) === curYear;
+  const refTs = dispatchedAt || Number(order.createdAt || 0) || Number(wf.stageEnteredAt || 0);
+  return refTs > 0 && getCurrentJalaliYear(refTs) === curYear;
+}
+
+export function isQuietHourTehran(nowMs = Date.now(), reminderCfg = DEFAULT_REMINDER_CONFIG) {
+  const cfg = sanitizeReminderConfig(reminderCfg);
+  const tehranHour = new Date(Number(nowMs) + 210 * 60_000).getUTCHours();
+  const s = cfg.quietStartHour;
+  const e = cfg.quietEndHour;
+  if (s === e) return false;
+  if (s > e) return tehranHour >= s || tehranHour < e;
+  return tehranHour >= s && tehranHour < e;
 }
 
 function parseJalaliDateToUtcMs(jDate) {
@@ -433,7 +666,7 @@ function parseJalaliDateToUtcMs(jDate) {
 export function computeOverdueInfo(order, slaConfig = DEFAULT_SLA_CONFIG, now = Date.now()) {
   const wf = ensureOrderWorkflow(order, now);
   const stage = wf.stage;
-  if (stage === 'closed' || stage === 'ready_to_pack') {
+  if (stage === 'closed' || stage === 'ready_to_pack' || stage === 'on_hold_deposit' || stage === 'shipped_awaiting_close') {
     return { overdue: false, ageHours: 0, limitHours: 0, remainingHours: null };
   }
   const sla = sanitizeSlaConfig(slaConfig);
@@ -569,9 +802,25 @@ function sanitizeWorkflowForPacker(wf) {
     stageEnteredAt: wf.stageEnteredAt,
     followUpDate: wf.followUpDate || '',
     rejectReason: redactCustomerPiiForPacker(wf.rejectReason || ''),
+    returnTo: wf.returnTo || '',
     proposedChange: cleanProposed,
     freightInfo: cleanFreight,
     broadcast: cleanBroadcast,
+    after_sales: wf.after_sales
+      ? {
+          satisfaction: wf.after_sales.satisfaction || '',
+          rating: wf.after_sales.rating || 0,
+          exchange: wf.after_sales.exchange
+            ? {
+                status: wf.after_sales.exchange.status || '',
+                targetProduct: wf.after_sales.exchange.targetProduct || '',
+                targetColor: wf.after_sales.exchange.targetColor || '',
+                targetSize: wf.after_sales.exchange.targetSize || '',
+                barcode: wf.after_sales.exchange.barcode || '',
+              }
+            : null,
+        }
+      : null,
     events: cleanEvents,
   };
 }
@@ -614,7 +863,7 @@ export function stripOrderForPacker(order) {
       delete lCopy.buyPrice;
       delete lCopy.unitBuyPrice;
       delete lCopy.supplierId;
-      delete lCopy.supplier;
+      // نام تأمین‌کننده هر ردیف (بدون شماره/آدرس/مالی) برای بسته‌بند/انباردار قابل مشاهده است
       delete lCopy.payableStatus;
       delete lCopy.dueBarcode;
       delete lCopy.dueAt;
@@ -653,14 +902,21 @@ export function stripOrderForPacker(order) {
 }
 
 /** بررسی مجاز بودن انتقال وضعیت و اعمال آن به‌صورت اتمیک با تاریخچه تغییرناپذیر */
-export function applyWorkflowTransition(order, payload = {}, user = {}, { now = Date.now(), verifiedAttachments = [] } = {}) {
+export function applyWorkflowTransition(
+  order,
+  payload = {},
+  user = {},
+  { now = Date.now(), verifiedAttachments = [], stageAccessMap = null } = {}
+) {
   if (!order || typeof order !== 'object') {
     return { ok: false, status: 404, error: 'سفارش یافت نشد.' };
   }
-  const wfRole = resolveEffectiveWorkflowRole(user);
-  if (wfRole === 'guest' || wfRole === 'viewer') {
+  const isSystem = user?.role === 'system';
+  const wfRole = isSystem ? 'system' : resolveEffectiveWorkflowRole(user);
+  if (!isSystem && (wfRole === 'guest' || wfRole === 'viewer')) {
     return { ok: false, status: 403, error: 'نقش شما اجازه تغییر وضعیت این پرونده را ندارد.' };
   }
+  const hasStage = (key) => isSystem || wfRole === 'admin' || userHasStageKey(user, key, stageAccessMap);
 
   const wf = ensureOrderWorkflow(order, now);
   const expectedVer = payload.expectedWfVersion;
@@ -697,30 +953,32 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
   let broadcast = wf.broadcast;
   let proposedChange = wf.proposedChange;
   let freightInfo = wf.freightInfo;
+  let afterSales = wf.after_sales ? { ...wf.after_sales } : null;
   let nextFollowUp = wf.followUpDate;
   let nextRejectReason = wf.rejectReason;
+  let nextReturnTo = wf.returnTo || '';
   const meta = {};
   const orderPatch = {};
 
   switch (action) {
     case 'warehouse_approve': {
-      if (wfRole !== 'packer' && wfRole !== 'admin') {
+      if (wfRole !== 'packer' && wfRole !== 'admin' && !hasStage('stage_1_warehouse')) {
         return { ok: false, status: 403, error: 'فقط مسئول انبار یا مدیر می‌تواند کالا را تأیید کند.' };
       }
       if (!['awaiting_warehouse', 'awaiting_warehouse_recheck'].includes(fromStage)) {
         return { ok: false, status: 400, error: 'تأیید انبار فقط در مرحله «منتظر بررسی انبار» مجاز است.' };
       }
-      toStage = 'ready_to_pack';
+      // تا پیش از تأیید مالی، سفارش به ready_to_pack نمی‌رود و packed=true نمی‌شود
+      toStage = 'awaiting_accounting_review';
       nextRejectReason = '';
       nextFollowUp = '';
+      nextReturnTo = '';
       if (broadcast) broadcast = { ...broadcast, active: false };
-      orderPatch.status = 'packing';
-      orderPatch.packed = true;
       break;
     }
 
     case 'warehouse_reject': {
-      if (wfRole !== 'packer' && wfRole !== 'admin') {
+      if (wfRole !== 'packer' && wfRole !== 'admin' && !hasStage('stage_1_warehouse')) {
         return { ok: false, status: 403, error: 'فقط مسئول انبار یا مدیر می‌تواند عدم تأیید ثبت کند.' };
       }
       if (!['awaiting_warehouse', 'ready_to_pack', 'awaiting_warehouse_recheck'].includes(fromStage)) {
@@ -730,6 +988,7 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
         return { ok: false, status: 400, error: 'لطفاً دلیل یا توضیح مشکل کالا را وارد کنید.' };
       }
       toStage = 'with_seller';
+      nextReturnTo = 'awaiting_warehouse_recheck';
       nextRejectReason = reason || 'مشکل کالا در انبار';
       orderPatch.status = 'pending';
       orderPatch.packed = false;
@@ -780,7 +1039,12 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
       if (!note) {
         return { ok: false, status: 400, error: 'لطفاً نتیجه هماهنگی با مشتری را بنویسید.' };
       }
-      toStage = 'awaiting_warehouse_recheck';
+      // برگشت به همان مرحله‌ای که پرونده را برگردانده بود (حسابداری یا بازبینی انبار)
+      toStage =
+        wf.returnTo === 'awaiting_accounting_review' || wf.returnTo === 'pending_accounting_approval'
+          ? wf.returnTo
+          : 'awaiting_warehouse_recheck';
+      nextReturnTo = '';
       nextFollowUp = '';
       if (broadcast) broadcast = { ...broadcast, active: false };
       break;
@@ -893,27 +1157,70 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
       break;
     }
 
+    case 'hold_deposit': {
+      if (wfRole !== 'seller' && wfRole !== 'accountant' && wfRole !== 'admin') {
+        return { ok: false, status: 403, error: 'اجازه کنارگذاشتن سفارش برای تسویه ندارید.' };
+      }
+      if (!['awaiting_warehouse', 'with_seller', 'awaiting_seller_reply'].includes(fromStage)) {
+        return { ok: false, status: 400, error: 'انتقال به «منتظر تسویه» فقط پیش از تأیید نهایی مجاز است.' };
+      }
+      toStage = 'on_hold_deposit';
+      orderPatch.status = 'pending';
+      orderPatch.packed = false;
+      break;
+    }
+
+    case 'release_deposit_hold': {
+      if (wfRole !== 'seller' && wfRole !== 'accountant' && wfRole !== 'admin') {
+        return { ok: false, status: 403, error: 'اجازه ارسال سفارش از «منتظر تسویه» به انبار ندارید.' };
+      }
+      if (fromStage !== 'on_hold_deposit') {
+        return { ok: false, status: 400, error: 'این سفارش در وضعیت «کنارگذاشته / منتظر تسویه» نیست.' };
+      }
+      toStage = 'awaiting_warehouse';
+      break;
+    }
+
+    case 'accountant_verify_order': {
+      if (wfRole !== 'accountant' && wfRole !== 'admin' && !hasStage('stage_2_accounting')) {
+        return { ok: false, status: 403, error: 'فقط حسابدار یا مدیر مجاز به تأیید مالی اولیه سفارش است.' };
+      }
+      if (fromStage !== 'awaiting_accounting_review') {
+        return { ok: false, status: 400, error: 'این سفارش در مرحله «در انتظار تأیید مالی» نیست.' };
+      }
+      toStage = 'ready_to_pack';
+      nextRejectReason = '';
+      nextReturnTo = '';
+      orderPatch.status = 'packing';
+      orderPatch.packed = true;
+      break;
+    }
+
     case 'accountant_return': {
-      if (wfRole !== 'accountant' && wfRole !== 'admin') {
+      if (wfRole !== 'accountant' && wfRole !== 'admin' && !hasStage('stage_2_accounting')) {
         return { ok: false, status: 403, error: 'فقط حسابدار یا مدیر می‌تواند پرونده را برگرداند.' };
       }
-      if (!['pending_accounting_approval', 'awaiting_warehouse_recheck', 'shipped_awaiting_close'].includes(fromStage)) {
+      if (!['awaiting_accounting_review', 'pending_accounting_approval', 'awaiting_warehouse_recheck', 'shipped_awaiting_close'].includes(fromStage)) {
         return { ok: false, status: 400, error: 'برگرداندن پرونده در این مرحله مجاز نیست.' };
       }
       if (!note) {
         return { ok: false, status: 400, error: 'لطفاً دلیل برگشت به فروشنده را بنویسید.' };
       }
       toStage = 'with_seller';
+      nextReturnTo = fromStage === 'awaiting_accounting_review' ? 'awaiting_accounting_review' : 'pending_accounting_approval';
       nextRejectReason = note.slice(0, 120);
+      orderPatch.packed = false;
+      if (order.status === 'packing') orderPatch.status = 'pending';
       break;
     }
 
     case 'dispatch_ship': {
-      if (wfRole !== 'packer' && wfRole !== 'admin') {
+      if (wfRole !== 'packer' && wfRole !== 'admin' && !hasStage('stage_3_shipping')) {
         return { ok: false, status: 403, error: 'فقط مسئول بسته‌بندی/ارسال یا مدیر می‌تواند ارسال را ثبت کند.' };
       }
-      if (!['ready_to_pack', 'awaiting_warehouse_recheck'].includes(fromStage)) {
-        return { ok: false, status: 400, error: 'ثبت ارسال فقط پس از تأیید انبار/صف بسته‌بندی مجاز است.' };
+      // جلوگیری کامل از دورزدن حسابداری: ارسال فقط از مرحله ready_to_pack مجاز است
+      if (fromStage !== 'ready_to_pack') {
+        return { ok: false, status: 400, error: 'ثبت ارسال فقط پس از تأیید انبار و تأیید مالی (صف بسته‌بندی) مجاز است.' };
       }
       const barcode = cleanStr(payload.barcode || '', 60);
       const carrierId = cleanStr(payload.carrierId || 'post', 40) || 'post';
@@ -958,6 +1265,16 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
             ? isOrderFullyCoveredByParcels(simulatedOrder)
             : true;
       toStage = isFullShip ? 'shipped_awaiting_close' : 'ready_to_pack';
+      // هزینه پست اختیاری: مقدار خالی هرگز هزینه قبلی ذخیره‌شده را پاک نمی‌کند
+      const rawPostage = payload.postageCost;
+      const hasPostageInput = rawPostage !== undefined && rawPostage !== null && String(rawPostage).trim() !== '';
+      const parsedPostage = hasPostageInput && Number.isFinite(Number(rawPostage)) && Number(rawPostage) >= 0
+        ? Math.round(Number(rawPostage))
+        : null;
+      if (parsedPostage !== null) {
+        orderPatch.shippingCost = parsedPostage;
+        orderPatch.postageCost = parsedPostage;
+      }
       freightInfo = {
         carrierId,
         barcode,
@@ -968,6 +1285,7 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
         invoiceIds: safeAtts.filter((a) => a.kind === 'invoice').map((a) => a.id),
         dispatchedAt: now,
         dispatchedBy: cleanStr(user.name || user.email, 80),
+        ...(parsedPostage !== null ? { postageCost: parsedPostage } : (wf.freightInfo?.postageCost !== undefined ? { postageCost: wf.freightInfo.postageCost } : {})),
       };
       if (barcode) {
         orderPatch.barcode = barcode;
@@ -979,6 +1297,7 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
           date: shipDate || order.parcel?.date || '',
           barcode,
           carrierId,
+          ...(parsedPostage !== null ? { postageCost: parsedPostage } : {}),
         };
       }
       orderPatch.status = isFullShip ? 'shipped' : 'packing';
@@ -988,6 +1307,7 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
       meta.carrierId = carrierId;
       meta.barcode = barcode;
       meta.freightWaybill = freightWaybill;
+      if (parsedPostage !== null) meta.postageCost = parsedPostage;
       break;
     }
 
@@ -1001,6 +1321,159 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
       toStage = 'closed';
       if (order.status !== 'cancelled') orderPatch.status = 'delivered';
       if (broadcast) broadcast = { ...broadcast, active: false };
+      break;
+    }
+
+    case 'auto_close': {
+      if (!isSystem) {
+        return { ok: false, status: 403, error: 'بستن خودکار فقط توسط سیستم مجاز است.' };
+      }
+      if (fromStage !== 'shipped_awaiting_close') {
+        return { ok: false, status: 400, error: 'سفارش برای بستن خودکار مناسب نیست.' };
+      }
+      toStage = 'closed';
+      if (order.status !== 'cancelled') orderPatch.status = 'delivered';
+      if (broadcast) broadcast = { ...broadcast, active: false };
+      meta.autoClosed = true;
+      break;
+    }
+
+    case 'reopen_order': {
+      if (wfRole !== 'seller' && wfRole !== 'accountant' && wfRole !== 'admin' && !hasStage('stage_4_after_sales')) {
+        return { ok: false, status: 403, error: 'اجازه بازگشایی پرونده بسته‌شده را ندارید.' };
+      }
+      if (fromStage !== 'closed') {
+        return { ok: false, status: 400, error: 'فقط پرونده‌های بسته‌شده قابل بازگشایی هستند.' };
+      }
+      if (!note) return { ok: false, status: 400, error: 'لطفاً علت بازگشایی پرونده را بنویسید.' };
+      toStage = 'shipped_awaiting_close';
+      if (order.status === 'delivered') orderPatch.status = 'shipped';
+      afterSales = {
+        ...(afterSales || { satisfaction: '', rating: 0, note: '', updatedAt: 0, updatedBy: '', exchange: null }),
+        updatedAt: now,
+        updatedBy: cleanStr(user.name || user.email, 80),
+        reopenedAt: now,
+        reopenReason: note,
+      };
+      break;
+    }
+
+    case 'after_sales_update': {
+      if (wfRole !== 'seller' && wfRole !== 'accountant' && wfRole !== 'admin' && !hasStage('stage_4_after_sales')) {
+        return { ok: false, status: 403, error: 'اجازه ثبت پیگیری پس از فروش را ندارید.' };
+      }
+      if (!['shipped_awaiting_close', 'closed'].includes(fromStage)) {
+        return { ok: false, status: 400, error: 'ثبت رضایت مشتری فقط پس از ارسال سفارش مجاز است.' };
+      }
+      const sat = cleanStr(payload.satisfaction || '', 30);
+      const rating = Number.isFinite(Number(payload.rating)) ? Math.max(0, Math.min(5, Math.round(Number(payload.rating)))) : 0;
+      afterSales = {
+        ...(afterSales || { exchange: null }),
+        satisfaction: sat,
+        rating,
+        note: note || afterSales?.note || '',
+        updatedAt: now,
+        updatedBy: cleanStr(user.name || user.email, 80),
+      };
+      meta.satisfaction = sat;
+      meta.rating = rating;
+      break;
+    }
+
+    case 'exchange_request': {
+      if (wfRole !== 'seller' && wfRole !== 'accountant' && wfRole !== 'admin' && !hasStage('stage_4_after_sales')) {
+        return { ok: false, status: 403, error: 'اجازه ثبت درخواست تعویض را ندارید.' };
+      }
+      if (!['shipped_awaiting_close', 'closed'].includes(fromStage)) {
+        return { ok: false, status: 400, error: 'درخواست تعویض فقط برای سفارش‌های ارسال‌شده مجاز است.' };
+      }
+      const ex = payload.exchange && typeof payload.exchange === 'object' ? payload.exchange : {};
+      const priceDiff = Number.isFinite(Number(ex.priceDiff)) ? Math.round(Number(ex.priceDiff)) : 0;
+      toStage = 'shipped_awaiting_close';
+      if (order.status === 'delivered') orderPatch.status = 'shipped';
+      afterSales = {
+        ...(afterSales || { satisfaction: '', rating: 0, note: '' }),
+        updatedAt: now,
+        updatedBy: cleanStr(user.name || user.email, 80),
+        exchange: {
+          status: 'requested',
+          reason: reason || cleanStr(ex.reason || 'درخواست تعویض', 120),
+          targetProduct: cleanStr(ex.targetProduct || order.product || '', 160),
+          targetColor: cleanStr(ex.targetColor || '', 60),
+          targetSize: cleanStr(ex.targetSize || '', 40),
+          priceDiff,
+          barcode: '',
+          requestedAt: now,
+          requestedBy: cleanStr(user.name || user.email, 80),
+        },
+      };
+      break;
+    }
+
+    case 'exchange_warehouse_check': {
+      if (wfRole !== 'packer' && wfRole !== 'admin' && !hasStage('stage_1_warehouse')) {
+        return { ok: false, status: 403, error: 'فقط مسئول انبار یا مدیر می‌تواند کالای تعویضی را بررسی کند.' };
+      }
+      if (!afterSales?.exchange || afterSales.exchange.status !== 'requested') {
+        return { ok: false, status: 400, error: 'درخواست تعویض فعالی برای بررسی وجود ندارد.' };
+      }
+      afterSales = {
+        ...afterSales,
+        updatedAt: now,
+        updatedBy: cleanStr(user.name || user.email, 80),
+        exchange: {
+          ...afterSales.exchange,
+          status: afterSales.exchange.priceDiff !== 0 ? 'warehouse_checked' : 'accounting_approved',
+          warehouseCheckedAt: now,
+          warehouseCheckedBy: cleanStr(user.name || user.email, 80),
+        },
+      };
+      break;
+    }
+
+    case 'exchange_accounting_approve': {
+      if (wfRole !== 'accountant' && wfRole !== 'admin' && !hasStage('stage_2_accounting')) {
+        return { ok: false, status: 403, error: 'فقط حسابدار یا مدیر می‌تواند مابه‌التفاوت تعویض را تأیید کند.' };
+      }
+      if (!afterSales?.exchange || afterSales.exchange.status !== 'warehouse_checked') {
+        return { ok: false, status: 400, error: 'درخواست تعویض هنوز در انبار بررسی نشده است.' };
+      }
+      afterSales = {
+        ...afterSales,
+        updatedAt: now,
+        updatedBy: cleanStr(user.name || user.email, 80),
+        exchange: {
+          ...afterSales.exchange,
+          status: 'accounting_approved',
+          accountingApprovedAt: now,
+          accountingApprovedBy: cleanStr(user.name || user.email, 80),
+        },
+      };
+      break;
+    }
+
+    case 'exchange_reship': {
+      if (wfRole !== 'packer' && wfRole !== 'admin' && !hasStage('stage_3_shipping')) {
+        return { ok: false, status: 403, error: 'فقط مسئول ارسال یا مدیر می‌تواند ارسال مجدد تعویض را ثبت کند.' };
+      }
+      if (!afterSales?.exchange || afterSales.exchange.status !== 'accounting_approved') {
+        return { ok: false, status: 400, error: 'درخواست تعویض هنوز تأیید نهایی نشده است.' };
+      }
+      const exBarcode = cleanStr(payload.barcode || '', 60);
+      if (!exBarcode) return { ok: false, status: 400, error: 'بارکد ارسال مجدد تعویض الزامی است.' };
+      afterSales = {
+        ...afterSales,
+        updatedAt: now,
+        updatedBy: cleanStr(user.name || user.email, 80),
+        exchange: {
+          ...afterSales.exchange,
+          status: 'reshipped',
+          barcode: exBarcode,
+          reshippedAt: now,
+          reshippedBy: cleanStr(user.name || user.email, 80),
+        },
+      };
+      meta.exchangeBarcode = exBarcode;
       break;
     }
 
@@ -1032,8 +1505,8 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
   const ev = {
     id: eventId('wfe'),
     at: now,
-    actor: cleanStr(user.name || user.email || 'کاربر', 80),
-    actorId: cleanStr(user.uid || user.id || '', 80),
+    actor: isSystem ? 'سیستم' : cleanStr(user.name || user.email || 'کاربر', 80),
+    actorId: isSystem ? 'system' : cleanStr(user.uid || user.id || '', 80),
     actorRole: wfRole,
     action,
     fromStage,
@@ -1045,6 +1518,16 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
     ...(Object.keys(meta).length ? { meta } : {}),
   };
 
+  // تاریخچه تغییرناپذیر با آرشیو بدون حذف رویدادهای قدیمی‌تر از ۵۰۰
+  const combinedEvents = [...wf.events, ev];
+  const prevArchive = Array.isArray(wf.eventsArchive) ? wf.eventsArchive : [];
+  let nextEvents = combinedEvents;
+  let nextArchive = prevArchive;
+  if (combinedEvents.length > 500) {
+    nextArchive = [...prevArchive, ...combinedEvents.slice(0, combinedEvents.length - 500)];
+    nextEvents = combinedEvents.slice(-500);
+  }
+
   const nextWf = {
     ...wf,
     stage: toStage,
@@ -1052,10 +1535,13 @@ export function applyWorkflowTransition(order, payload = {}, user = {}, { now = 
     stageEnteredAt: toStage !== fromStage ? now : wf.stageEnteredAt,
     followUpDate: nextFollowUp,
     rejectReason: nextRejectReason,
+    returnTo: nextReturnTo,
     proposedChange,
     freightInfo,
     broadcast,
-    events: [...wf.events, ev],
+    after_sales: afterSales,
+    events: nextEvents,
+    ...(nextArchive.length ? { eventsArchive: nextArchive } : {}),
   };
 
   const nextOrder = {

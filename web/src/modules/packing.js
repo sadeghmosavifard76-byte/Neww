@@ -48,6 +48,7 @@ import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 const PACKING_PAGE_SIZE = 50;
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
 let pkTab = 'review'; // 'review' | 'pack' | 'reply' | 'shipped'
+let pkReviewFilter = 'all'; // 'all' | 'awaiting_warehouse' | 'on_hold_deposit' | 'awaiting_accounting_review'
 let pkQuery = '';
 let pkDateFilter = '';
 let pkLimit = PACKING_PAGE_SIZE;
@@ -294,10 +295,28 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
   const q = normalizePersian(pkQuery);
   const dFilt = String(pkDateFilter || '').trim();
 
+  const reviewSubCounts = { all: 0, awaiting_warehouse: 0, on_hold_deposit: 0, awaiting_accounting_review: 0 };
+  for (let i = 0; i < activeOrders.length; i += 1) {
+    const o = activeOrders[i];
+    if (o._wfTab !== 'review') continue;
+    reviewSubCounts.all += 1;
+    if (o._wfStage === 'on_hold_deposit') reviewSubCounts.on_hold_deposit += 1;
+    else if (o._wfStage === 'awaiting_accounting_review') reviewSubCounts.awaiting_accounting_review += 1;
+    else reviewSubCounts.awaiting_warehouse += 1;
+  }
+
   const queue = [];
   for (let i = 0; i < activeOrders.length; i += 1) {
     const o = activeOrders[i];
     if (o._wfTab !== pkTab) continue;
+    if (pkTab === 'review' && pkReviewFilter !== 'all') {
+      const stageKey = o._wfStage === 'on_hold_deposit'
+        ? 'on_hold_deposit'
+        : o._wfStage === 'awaiting_accounting_review'
+          ? 'awaiting_accounting_review'
+          : 'awaiting_warehouse';
+      if (stageKey !== pkReviewFilter) continue;
+    }
     if (dFilt && !String(o.date || '').includes(dFilt)) continue;
     if (q) {
       let hay = o._searchHay;
@@ -395,6 +414,15 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
         <button type="button" class="chip ${pkTab === 'reply' ? 'active' : ''}" data-pktab="reply">منتظر پاسخ (${faNumber(tabCounts.reply)})</button>
         <button type="button" class="chip ${pkTab === 'shipped' ? 'active' : ''}" data-pktab="shipped">ارسال‌شده‌ها (${faNumber(tabCounts.shipped)})</button>
       </div>
+
+      ${pkTab === 'review' ? `
+        <div class="chip-bar mob-scroll-chips" role="group" aria-label="زیرفیلتر منتظر بررسی">
+          <button type="button" class="chip ${pkReviewFilter === 'all' ? 'active' : ''}" data-pkrf="all">همه (${faNumber(reviewSubCounts.all)})</button>
+          <button type="button" class="chip ${pkReviewFilter === 'awaiting_warehouse' ? 'active' : ''}" data-pkrf="awaiting_warehouse">بررسی انبار (${faNumber(reviewSubCounts.awaiting_warehouse)})</button>
+          <button type="button" class="chip ${pkReviewFilter === 'awaiting_accounting_review' ? 'active' : ''}" data-pkrf="awaiting_accounting_review">تأیید مالی (${faNumber(reviewSubCounts.awaiting_accounting_review)})</button>
+          <button type="button" class="chip ${pkReviewFilter === 'on_hold_deposit' ? 'active' : ''}" data-pkrf="on_hold_deposit">منتظر تسویه (${faNumber(reviewSubCounts.on_hold_deposit)})</button>
+        </div>
+      ` : ''}
 
       <div class="toolbar pk-search-row">
         <input type="search" class="input search-grow" id="pk-search" placeholder="جستجو (محصول، کد سفارش، شهر${isPacker ? '' : '، مشتری'})..." value="${esc(pkQuery)}" />
@@ -683,6 +711,14 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
   root.querySelectorAll('[data-pktab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       pkTab = btn.dataset.pktab;
+      pkLimit = PACKING_PAGE_SIZE;
+      renderPackingView(root, ctx, { skipMetaFetch: true });
+    });
+  });
+
+  root.querySelectorAll('[data-pkrf]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pkReviewFilter = btn.dataset.pkrf || 'all';
       pkLimit = PACKING_PAGE_SIZE;
       renderPackingView(root, ctx, { skipMetaFetch: true });
     });
