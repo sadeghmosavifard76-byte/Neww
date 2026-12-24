@@ -152,12 +152,13 @@ export function mergeById(localArr = [], remoteArr = []) {
     const remoteTime = Number(item.updatedAt || 0);
     const winner = localTime >= remoteTime ? { ...prev } : { ...item };
     if (prev.archived || item.archived) {
-      const restoredExplicitly =
-        (prev.restoredAt && prev.restoredAt > Math.max(item.archivedAt || 0, remoteTime)) ||
-        (item.restoredAt && item.restoredAt > Math.max(prev.archivedAt || 0, localTime));
-      if (!restoredExplicitly) {
-        winner.archived = true;
-      }
+      const pr = +prev.restoredAt || 0, ir = +item.restoredAt || 0;
+      const pa = +prev.archivedAt || 0, ia = +item.archivedAt || 0;
+      const mr = Math.max(pr, ir), ma = Math.max(pa, ia);
+      if (pr > Math.max(ia, remoteTime) || ir > Math.max(pa, localTime) || (mr > 0 && mr > ma && mr >= Math.max(localTime, remoteTime))) {
+        winner.archived = false;
+        winner.restoredAt = mr;
+      } else winner.archived = true;
     }
     if (prev.deletedAt || item.deletedAt) {
       winner.deletedAt = winner.deletedAt || prev.deletedAt || item.deletedAt;
@@ -247,9 +248,12 @@ async function buildDeltaPayload(state, baseUrl, dirtySections) {
   return { hasChanges, publicPart, privatePart };
 }
 
-async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 'همگام‌سازی دریافت از سرور داکر' } = {}) {
+async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 'همگام‌سازی دریافت از سرور داکر', fullSync = false } = {}) {
   const pub = data?.publicPart || {};
   const priv = data?.privatePart || {};
+  const isFull = Boolean(fullSync && !data?.delta && !data?.partial);
+  const hasArr = (a) => Array.isArray(a) && (a.length > 0 || isFull);
+  const mergeArr = (l, r) => (isFull && !r.length ? [] : mergeById(l, r));
 
   if (pub.ordersMeta) {
     const ordersMetaRepo = await getOrdersMetaRepo();
@@ -257,14 +261,10 @@ async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 
   }
 
   const touchedSections = [];
-  if (Array.isArray(pub.orders) && pub.orders.length) touchedSections.push('orders');
-  if (Array.isArray(pub.parcels) && pub.parcels.length) touchedSections.push('parcels');
-  if (Array.isArray(pub.linkOrders) && pub.linkOrders.length) touchedSections.push('linkOrders');
-  if (Array.isArray(priv.customers) && priv.customers.length) touchedSections.push('customers');
-  if (Array.isArray(priv.calls) && priv.calls.length) touchedSections.push('calls');
-  if (Array.isArray(priv.expenses) && priv.expenses.length) touchedSections.push('expenses');
+  const pubArr = ['orders', 'parcels', 'linkOrders', 'templates'].filter((k) => hasArr(pub[k]));
+  const privArr = ['customers', 'calls', 'expenses'].filter((k) => hasArr(priv[k]));
+  touchedSections.push(...pubArr, ...privArr);
   if (pub.lists && typeof pub.lists === 'object') touchedSections.push('lists');
-  if (Array.isArray(pub.templates) && pub.templates.length) touchedSections.push('templates');
   if (priv.accountingSettings && typeof priv.accountingSettings === 'object') touchedSections.push('accountingSettings');
   if (priv.legacyArchive && typeof priv.legacyArchive === 'object') touchedSections.push('legacyArchive');
 
@@ -273,14 +273,9 @@ async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 
     await store.ensureSectionsLoaded?.(touchedSections);
     store.update(
       (s) => {
-        if (Array.isArray(pub.orders) && pub.orders.length) s.orders = mergeById(s.orders, pub.orders);
-        if (Array.isArray(pub.parcels) && pub.parcels.length) s.parcels = mergeById(s.parcels, pub.parcels);
-        if (Array.isArray(pub.linkOrders) && pub.linkOrders.length) s.linkOrders = mergeById(s.linkOrders, pub.linkOrders);
+        for (const k of pubArr) s[k] = mergeArr(s[k], pub[k]);
+        for (const k of privArr) s[k] = mergeArr(s[k], priv[k]);
         if (pub.lists && typeof pub.lists === 'object') s.lists = { ...s.lists, ...pub.lists };
-        if (Array.isArray(pub.templates) && pub.templates.length) s.templates = mergeById(s.templates, pub.templates);
-        if (Array.isArray(priv.customers) && priv.customers.length) s.customers = mergeById(s.customers, priv.customers);
-        if (Array.isArray(priv.calls) && priv.calls.length) s.calls = mergeById(s.calls, priv.calls);
-        if (Array.isArray(priv.expenses) && priv.expenses.length) s.expenses = mergeById(s.expenses, priv.expenses);
         if (priv.accountingSettings && typeof priv.accountingSettings === 'object') {
           s.accountingSettings = { ...s.accountingSettings, ...priv.accountingSettings };
         }
@@ -547,8 +542,10 @@ export class DockerRestAdapter {
           globalThis.localStorage?.setItem(storageKey, String(data.rev));
           globalThis.localStorage?.setItem(tsStorageKey, String(receivedTs));
         } catch { /* ignore */ }
-        writeRev(this.baseUrl, data.rev);
-        writeSyncTs(this.baseUrl, receivedTs);
+        if (!data?.partial) {
+          writeRev(this.baseUrl, data.rev);
+          writeSyncTs(this.baseUrl, receivedTs);
+        }
       }
       return {
         ok: true,
@@ -597,6 +594,7 @@ export class DockerRestAdapter {
     await applyIncomingSyncData(data, {
       syncedBefore,
       auditLabel: 'همگام‌سازی دریافت از سرور داکر',
+      fullSync: !data?.delta && !data?.partial,
     });
 
     if (Number.isInteger(data?.rev)) {
@@ -622,6 +620,7 @@ export class DockerRestAdapter {
       const state = store.getState();
       const knownRev = readRev(this.baseUrl);
       const dirty = store.getDirtySections ? store.getDirtySections() : ['*'];
+      const pushedDirty = Array.isArray(dirty) ? [...dirty] : [];
       const canUseDelta = !forceFull && knownRev !== null && attempt === 1 && !dirty.includes('*');
 
       let payload;
@@ -657,7 +656,7 @@ export class DockerRestAdapter {
           writeRev(this.baseUrl, res.rev);
           writeSyncTs(this.baseUrl, Number(res.updatedAt) || Date.now());
         }
-        store.clearDirtySections?.();
+        store.clearDirtySections?.(pushedDirty);
         const wm = getRepoWatermarks(this.baseUrl);
         if (cachedCrmMod?.crmRepo) wm.crm = Number(cachedCrmMod.crmRepo.version || 0);
         if (cachedAccMod?.accRepo) wm.acc = Number(cachedAccMod.accRepo.version || 0);

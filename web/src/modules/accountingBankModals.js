@@ -181,7 +181,7 @@ export function openManualCashTxnModal({
         const accId = accEl.value;
         const accName = activeAccounts.find((a) => a.id === accId)?.name || 'حساب';
         const before = balMap.get(accId) ?? 0;
-        const parsed = Money.parseToman(amtEl.value);
+        const parsed = Money.parseToman(amtEl.value, { strictInt: true });
         const amt = parsed.ok ? parsed.value : 0;
         const after = isIn ? before + amt : before - amt;
         const negWarn = !isIn && after < 0 ? '<div class="small bad-text mt-1">⚠️ هشدار: با این برداشت، موجودی حساب منفی می‌شود.</div>' : '';
@@ -457,7 +457,7 @@ export function openSupplierSettlementModal({
 
       body.querySelector('#sv6-fifo-btn')?.addEventListener('click', () => {
         const s = getCurrentSup();
-        const parsed = Money.parseToman(amtEl.value);
+        const parsed = Money.parseToman(amtEl.value, { strictInt: true });
         const amt = parsed.ok && parsed.value > 0 ? parsed.value : Math.max(0, s?.dueBalance ?? 0);
         if (!amt) {
           showToast('ابتدا مبلغ پرداختی را وارد کنید.', 'warn');
@@ -518,7 +518,7 @@ export function openSupplierSettlementModal({
       body.querySelector('#sup-v6-pay-form')?.addEventListener('submit', (ev) => {
         ev.preventDefault();
         if (submitting) return;
-        const parsed = Money.parseToman(amtEl.value);
+        const parsed = Money.parseToman(amtEl.value, { strictInt: true });
         if (!parsed.ok || parsed.value <= 0) {
           showToast('مبلغ پرداختی باید عدد صحیح مثبت باشد.', 'bad');
           return;
@@ -732,7 +732,7 @@ export function openSupplierReceiveMoneyModal({
       body.querySelector('#sup-refund-form')?.addEventListener('submit', (ev) => {
         ev.preventDefault();
         if (submitting) return;
-        const parsed = Money.parseToman(amtEl.value);
+        const parsed = Money.parseToman(amtEl.value, { strictInt: true });
         if (!parsed.ok || parsed.value <= 0) {
           showToast('مبلغ دریافتی باید عدد صحیح مثبت باشد.', 'bad');
           return;
@@ -902,7 +902,7 @@ export function openQuickSupplierDeliveryModal({
         const picked = calcSelectedLines();
         const recTotal = picked.reduce((a, l) => a + l.qtyDelivered * l.unitBuyPrice, 0);
         const rawInv = invAmtEl?.value?.trim();
-        const invParsed = rawInv ? Money.parseToman(rawInv) : { ok: true, value: recTotal };
+        const invParsed = rawInv ? Money.parseToman(rawInv, { strictInt: true }) : { ok: true, value: recTotal };
         const invVal = invParsed.ok ? invParsed.value : recTotal;
         const diff = invVal - recTotal;
         if (!picked.length) {
@@ -1201,7 +1201,7 @@ export function openSupplierChargeModal({
         body.querySelectorAll('[data-sch-mode]').forEach((b) => {
           b.classList.toggle('btn-primary', b.dataset.schMode === mode);
         });
-        const totP = Money.parseToman(totalInp.value);
+        const totP = Money.parseToman(totalInp.value, { strictInt: true });
         const tot = totP.ok ? Math.max(0, totP.value) : 0;
         if (mode === 'none') shareInp.value = '0';
         else if (mode === 'half') shareInp.value = String(Math.round(tot / 2));
@@ -1210,8 +1210,8 @@ export function openSupplierChargeModal({
       };
 
       const updateImpact = () => {
-        const totP = Money.parseToman(totalInp.value);
-        const shP = Money.parseToman(shareInp.value);
+        const totP = Money.parseToman(totalInp.value, { strictInt: true });
+        const shP = Money.parseToman(shareInp.value, { strictInt: true });
         const tot = totP.ok ? Math.max(0, totP.value) : 0;
         const sh = shP.ok ? Math.max(0, shP.value) : 0;
         const profitDelta = sh - tot;

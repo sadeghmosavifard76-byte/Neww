@@ -12,6 +12,7 @@
 import { cleanText } from './security.js';
 import { toLatinDigits, toJalaliISO, jalaliToGregorian } from './jalali.js';
 import { orderAmountToman, detectPaymentMethod } from './crmEngine.js';
+import { deriveOrderLines } from './orderLines.js';
 
 export const ACC_SCHEMA_VERSION = 6;
 export const MAX_SAFE_TOMAN_V6 = 50_000_000_000;
@@ -688,46 +689,70 @@ export function normalizeOrderFinV6(orderId, fin = {}, order = null) {
     ? normalizeChannelKey(base.payChannel || order?.paymentMethod)
     : '';
 
+  const derivedOrderLines = order ? deriveOrderLines(order.id ? order : { ...order, id: orderId }) : [];
+  const derivedById = new Map(derivedOrderLines.map((d) => [d.lineId, d]));
+
   let lines;
   if (Array.isArray(base.lines) && base.lines.length > 0) {
-    lines = base.lines.map((ln, idx) => ({
-      lineId: cleanText(ln?.lineId || `${orderId}_ln_${idx + 1}`, 80),
-      name: cleanText(ln?.name || order?.product || 'کالای سفارش', 120),
-      qty: Math.max(1, Math.trunc(Number(ln?.qty) || 1)),
-      sourcing: SOURCING_MODES.includes(ln?.sourcing) ? ln.sourcing : 'supplier',
-      supplierId: ln?.supplierId ? cleanText(ln.supplierId, 60) : (SOURCING_MODES.includes(ln?.sourcing) && ln.sourcing === 'warehouse' ? null : supplierId || null),
-      warehouseItemId: ln?.warehouseItemId ? cleanText(ln.warehouseItemId, 60) : null,
-      buyPrice: Math.max(0, Math.round(Number(ln?.buyPrice ?? ln?.unitBuyPrice ?? 0))),
-      deliveryState: DELIVERY_STATES.includes(ln?.deliveryState) ? ln.deliveryState : undefined,
-      returnedQty: Math.max(0, Math.trunc(Number(ln?.returnedQty || 0))),
-      ...(SUPPLIER_PAYABLE_STATUSES.includes(ln?.payableStatus) ? { payableStatus: ln.payableStatus } : {}),
-      ...(ln?.dueBarcode ? { dueBarcode: cleanText(ln.dueBarcode, 80) } : {}),
-      ...(ln?.dueAt ? { dueAt: cleanText(ln.dueAt, 40) } : {}),
-      ...(ln?.dueCarrierId ? { dueCarrierId: cleanText(ln.dueCarrierId, 60) } : {}),
-      ...(ln?.unitPrice !== undefined && ln?.unitPrice !== null && ln?.unitPrice !== ''
-        ? { unitPrice: Math.max(0, Math.round(Number(ln.unitPrice) || 0)) }
-        : {}),
-    }));
+    lines = base.lines.map((ln, idx) => {
+      const lineId = cleanText(ln?.lineId || `${orderId}_ln_${idx + 1}`, 80);
+      const dLn = derivedById.get(lineId) || null;
+      const lnColor = cleanText(ln?.color ?? dLn?.color ?? '', 40);
+      const lnSize = cleanText(String(ln?.size ?? dLn?.size ?? ''), 24);
+      const lnSupplier = cleanText(ln?.supplier ?? dLn?.supplier ?? '', 60);
+      return {
+        lineId,
+        name: cleanText(ln?.name || dLn?.name || order?.product || 'کالای سفارش', 120),
+        qty: Math.max(1, Math.trunc(Number(ln?.qty) || 1)),
+        sourcing: SOURCING_MODES.includes(ln?.sourcing) ? ln.sourcing : 'supplier',
+        supplierId: ln?.supplierId ? cleanText(ln.supplierId, 60) : (SOURCING_MODES.includes(ln?.sourcing) && ln.sourcing === 'warehouse' ? null : supplierId || null),
+        warehouseItemId: ln?.warehouseItemId ? cleanText(ln.warehouseItemId, 60) : null,
+        buyPrice: Math.max(0, Math.round(Number(ln?.buyPrice ?? ln?.unitBuyPrice ?? 0))),
+        deliveryState: DELIVERY_STATES.includes(ln?.deliveryState) ? ln.deliveryState : undefined,
+        returnedQty: Math.max(0, Math.trunc(Number(ln?.returnedQty || 0))),
+        ...(lnColor ? { color: lnColor } : {}),
+        ...(lnSize ? { size: lnSize } : {}),
+        ...(lnSupplier ? { supplier: lnSupplier } : {}),
+        ...(SUPPLIER_PAYABLE_STATUSES.includes(ln?.payableStatus) ? { payableStatus: ln.payableStatus } : {}),
+        ...(ln?.dueBarcode ? { dueBarcode: cleanText(ln.dueBarcode, 80) } : {}),
+        ...(ln?.dueAt ? { dueAt: cleanText(ln.dueAt, 40) } : {}),
+        ...(ln?.dueCarrierId ? { dueCarrierId: cleanText(ln.dueCarrierId, 60) } : {}),
+        ...(ln?.unitPrice !== undefined && ln?.unitPrice !== null && ln?.unitPrice !== ''
+          ? { unitPrice: Math.max(0, Math.round(Number(ln.unitPrice) || 0)) }
+          : {}),
+      };
+    });
   } else if (Array.isArray(order?.lines) && order.lines.length > 0) {
     lines = order.lines.map((ln, idx) => {
-      const supStr = cleanText(ln?.supplier || '', 60);
+      const lineId = cleanText(ln?.lineId || `${orderId}_ln_${idx + 1}`, 80);
+      const dLn = derivedById.get(lineId) || derivedOrderLines[idx] || null;
+      const supStr = cleanText(dLn?.supplier ?? ln?.supplier ?? '', 60);
       const isWh = ln?.sourcing === 'warehouse' || /^\s*انبار\s*(خودمان|ما|فروشگاه)\s*$/.test(supStr);
       const srcMode = isWh ? 'warehouse' : 'supplier';
+      const lnColor = cleanText(dLn?.color ?? '', 40);
+      const lnSize = cleanText(String(dLn?.size ?? ''), 24);
       return {
-        lineId: cleanText(ln?.lineId || `${orderId}_ln_${idx + 1}`, 80),
-        name: cleanText(ln?.name || order?.product || 'کالای سفارش', 120),
+        lineId,
+        name: cleanText(ln?.name || dLn?.name || order?.product || 'کالای سفارش', 120),
         qty: Math.max(1, Math.trunc(Number(ln?.qty) || 1)),
         sourcing: srcMode,
         supplierId: srcMode === 'warehouse' ? null : (cleanText(ln?.supplierId || supplierId || '', 60) || null),
         warehouseItemId: null,
         buyPrice: Math.max(0, Math.round(Number(ln?.buyPrice ?? 0))),
         returnedQty: 0,
+        ...(lnColor ? { color: lnColor } : {}),
+        ...(lnSize ? { size: lnSize } : {}),
+        ...(supStr ? { supplier: supStr } : {}),
       };
     });
   } else {
+    const d0 = derivedOrderLines[0] || null;
     const defaultSourcing = SOURCING_MODES.includes(base.sourcing)
       ? base.sourcing
       : (/^\s*انبار\s*(خودمان|ما|فروشگاه)\s*$/.test(String(order?.supplier || '')) ? 'warehouse' : 'supplier');
+    const lnColor = cleanText(d0?.color ?? order?.color ?? '', 40);
+    const lnSize = cleanText(String(d0?.size ?? order?.size ?? ''), 24);
+    const lnSupplier = cleanText(d0?.supplier ?? order?.supplier ?? '', 60);
     lines = [
       {
         lineId: `${orderId}_ln_1`,
@@ -738,6 +763,9 @@ export function normalizeOrderFinV6(orderId, fin = {}, order = null) {
         warehouseItemId: null,
         buyPrice: Math.max(0, buy),
         returnedQty: 0,
+        ...(lnColor ? { color: lnColor } : {}),
+        ...(lnSize ? { size: lnSize } : {}),
+        ...(lnSupplier ? { supplier: lnSupplier } : {}),
       },
     ];
   }

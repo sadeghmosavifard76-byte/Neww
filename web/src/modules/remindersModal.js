@@ -19,7 +19,7 @@ import {
 } from '../core/reminders.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { saveReceiptPhoto } from '../services/photoStore.js';
-import { crmRepo } from '../core/crmEngine.js';
+import { crmRepo, toCanonicalPhone } from '../core/crmEngine.js';
 
 /**
  * پنجره ثبت دریافت قسط (کامل یا جزئی) + رسید بانکی
@@ -96,8 +96,8 @@ export function openInstallmentPaymentModal({
         const f = ev.target.files?.[0];
         if (!f) return;
         try {
-          const id = await saveReceiptPhoto(f, { orderId: order.id, kind: 'installment' });
-          uploadedImgId = id;
+          const saved = await saveReceiptPhoto(f, { orderId: order.id, kind: 'installment' });
+          uploadedImgId = typeof saved === 'string' ? saved : (saved?.id || '');
           const st = body.querySelector('#ip-receipt-status');
           if (st) st.textContent = '✓ تصویر رسید با موفقیت ذخیره شد.';
         } catch (err) {
@@ -223,8 +223,9 @@ export function openInstallmentPlanModal({
                 rows.length
                   ? rows
                       .map((r, idx) => {
-                        const paidAmt = Math.round(Number(r.paidAmount || (r.status === 'paid' ? r.amount : 0)));
-                        const isPaid = r.status === 'paid' || paidAmt >= Number(r.amount || 0);
+                        const rowAmt = Math.max(0, Math.round(Number(r.amount || 0)));
+                        const paidAmt = Math.round(Number(r.paidAmount || (r.status === 'paid' ? rowAmt : 0)));
+                        const isPaid = r.status === 'paid' || (rowAmt > 0 && paidAmt >= rowAmt);
                         return `<div class="panel pad-xs toolbar justify-between gap-xs" data-ip-idx="${idx}">
                           <span class="badge">قسط ${faNumber(idx + 1)}</span>
                           <input class="input ltr w-date" data-ip-date="${idx}" value="${esc(r.dueDate || '')}" ${isPaid ? 'readonly' : ''} aria-label="سررسید قسط" />
@@ -276,9 +277,17 @@ export function openInstallmentPlanModal({
             const unit = root.querySelector('#ipg-unit')?.value || 'months';
             const step = Number(root.querySelector('#ipg-step')?.value || 1);
             const start = root.querySelector('#ipg-start')?.value?.trim() || addJalaliDays(today, 30);
-            const paidExisting = rows.filter((x) => x.status === 'paid');
+            const paidExisting = rows.filter(
+              (x) => x.status === 'paid' || x.status === 'partial' || Math.round(Number(x.paidAmount || 0)) > 0
+            );
             const paidSum = paidExisting.reduce((s, x) => s + Math.round(Number(x.amount || 0)), 0);
             const targetRem = Math.max(0, unallocatedRemaining - paidSum);
+            if (targetRem <= 0) {
+              rows = [...paidExisting];
+              showToast('تمامی مانده در اقساط پرداخت‌شده یا جزئی پوشش داده شده است.', 'warn');
+              render();
+              return;
+            }
             const generated = buildInstallmentSchedule({
               payableRemaining: targetRem,
               count,
@@ -477,20 +486,21 @@ export function openReminderFollowUpModal({ rem, actor = 'کاربر', store = n
             const fullText = `[پیگیری ${rem.orderCode ? `سفارش #${rem.orderCode}` : 'قسط/بیعانه'}] ${result}: ${note}`;
             try {
               crmRepo.mutate((d) => {
-                const ph = rem.customerPhone;
-                if (!d.cx[ph]) d.cx[ph] = { notes: [], expenses: [] };
-                if (!Array.isArray(d.cx[ph].notes)) d.cx[ph].notes = [];
-                d.cx[ph].notes.unshift({
+                const canon = toCanonicalPhone(rem.customerPhone) || rem.customerPhone;
+                if (!d.cd || typeof d.cd !== 'object') d.cd = {};
+                if (!d.cd[canon]) d.cd[canon] = { notes: [] };
+                if (!Array.isArray(d.cd[canon].notes)) d.cd[canon].notes = [];
+                d.cd[canon].notes.unshift({
                   id: `note_${Date.now().toString(36)}`,
                   date: today,
                   text: fullText,
                   by: actor,
                   at: Date.now(),
                 });
-                if (nextDate && !d.rem.some((x) => !x.done && x.phone === ph && x.date === nextDate && x.text === fullText)) {
+                if (nextDate && !d.rem.some((x) => !x.done && x.phone === canon && x.date === nextDate && x.text === fullText)) {
                   d.rem.unshift({
                     id: `rem_${Date.now().toString(36)}`,
-                    phone: ph,
+                    phone: canon,
                     date: nextDate,
                     text: fullText,
                     done: false,

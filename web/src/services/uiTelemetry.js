@@ -82,13 +82,13 @@ export function reportUiEvent({ view, action, ok = true, error = '', ms = 0 } = 
 
 export async function flushUiEvents({ useBeacon = false, fetchImpl = globalThis.fetch } = {}) {
   if (flushing || !queue.length || !canSend()) return 0;
-  const batch = queue.splice(0, MAX_BATCH);
-  const url = `${resolveServerApiBase(storeRef)}/supervisor/client-events`;
   const token = sessionStore.getToken();
   if (!token || typeof fetchImpl !== 'function') return 0;
+  const batch = queue.splice(0, MAX_BATCH);
+  const url = `${resolveServerApiBase(storeRef)}/supervisor/client-events`;
   flushing = true;
   try {
-    await fetchImpl(url, {
+    const res = await fetchImpl(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -98,8 +98,15 @@ export async function flushUiEvents({ useBeacon = false, fetchImpl = globalThis.
       body: JSON.stringify({ events: batch }),
       keepalive: Boolean(useBeacon),
     });
+    if (res && res.ok === false && (res.status >= 500 || res.status === 429)) {
+      queue.unshift(...batch);
+      if (queue.length > MAX_QUEUE) queue.length = MAX_QUEUE;
+      return 0;
+    }
     return batch.length;
   } catch {
+    queue.unshift(...batch);
+    if (queue.length > MAX_QUEUE) queue.length = MAX_QUEUE;
     return 0;
   } finally {
     flushing = false;

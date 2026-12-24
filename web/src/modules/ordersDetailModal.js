@@ -27,7 +27,7 @@ import {
 } from '../core/ordersEngine.js';
 import { toCanonicalPhone, crmRepo } from '../core/crmEngine.js';
 import { calculateCustomerTier, renderTierBadgeButton } from '../core/tiers.js';
-import { RETURN_REASONS, accRepo, SupplierDelivery, SupplierDispatch } from '../core/accountingEngine.js';
+import { RETURN_REASONS, accRepo, SupplierDelivery, SupplierDispatch, Money } from '../core/accountingEngine.js';
 import { calculateOrderPaymentStatus } from '../core/paymentStatus.js';
 import { getOrderPhotos, addOrderPhoto, deleteOrderPhoto, daysUntilPhotoExpiry } from '../services/photoStore.js';
 import { copyToClipboard } from '../services/messaging.js';
@@ -785,7 +785,18 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           return;
         }
         const onlyLineId = lines[0]?.lineId || `${o.id}_ln_1`;
-        const res = commitParcelAttachment(ctx, {
+        const afterAttach = (attRes) => {
+          if (attRes?.undone) {
+            openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
+            return;
+          }
+          ctx.store.update((s) => {
+            const t = s.orders.find((x) => x.id === o.id);
+            if (t) syncLinkOrderBack(s, t);
+          }, `همگام‌سازی لینک سفارش #${o.oc || o.code}`);
+          openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
+        };
+        commitParcelAttachment(ctx, {
           orderId: o.id,
           barcode: bc,
           lineIds: cov.remainingLineIds.length ? cov.remainingLineIds : [onlyLineId],
@@ -793,13 +804,8 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           supplierId: lines[0]?.supplierId || o.supplierId || '',
           date: shipDate,
           source: 'manual',
+          onDone: afterAttach,
         });
-        if (!res?.ok) return;
-        ctx.store.update((s) => {
-          const t = s.orders.find((x) => x.id === o.id);
-          if (t) syncLinkOrderBack(s, t);
-        }, `همگام‌سازی لینک سفارش #${o.oc || o.code}`);
-        openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
       };
 
       body.querySelectorAll('[data-od-detach-bc]').forEach((btn) => {
@@ -843,9 +849,12 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
       const retTypeSel = body.querySelector('#od-ret-type');
       const retRefundInp = body.querySelector('#od-ret-refund');
+      const grossOrdAmt = Math.max(0, Math.round(Number(o.amountToman || 0)));
+      const ordDiscAmt = Math.max(0, Math.min(grossOrdAmt, Math.round(Number(o.discountAmount || 0))));
+      const maxCustomerRefund = Math.max(0, grossOrdAmt - ordDiscAmt);
       retTypeSel?.addEventListener('change', () => {
         if (retTypeSel.value === 'full' && retRefundInp) {
-          retRefundInp.value = String(o.amountToman || 0);
+          retRefundInp.value = String(maxCustomerRefund);
         }
       });
 
@@ -861,14 +870,25 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           retRefundInp?.focus();
           return;
         }
-        const refundAmount = parseAmount(rawRefund || 0);
+        const refundParsed = Money.parseToman(rawRefund || '0', { strictInt: true });
+        if (!refundParsed.ok) {
+          showToast(refundParsed.error || 'مبلغ بازپرداخت باید عدد صحیح تومان بدون اعشار باشد.', 'bad');
+          retRefundInp?.focus();
+          return;
+        }
+        const refundAmount = refundParsed.value;
         const note = cleanText(body.querySelector('#od-ret-note')?.value || '', 240);
         const restocked = Boolean(body.querySelector('#od-ret-restock')?.checked);
         const actor = ctx.store.getState().settings.operatorName || 'کاربر';
         const todayJ = toJalaliISO();
 
-        if (refundAmount < 0 || refundAmount > (o.amountToman || 0)) {
-          showToast('مبلغ بازپرداخت نمی‌تواند منفی یا بیشتر از کل مبلغ سفارش باشد.', 'bad');
+        if (refundAmount < 0 || refundAmount > maxCustomerRefund) {
+          showToast(
+            ordDiscAmt > 0
+              ? `مبلغ بازپرداخت مشتری نمی‌تواند بیشتر از مبلغ پرداختی (${formatToman(maxCustomerRefund)}) باشد.`
+              : 'مبلغ بازپرداخت نمی‌تواند منفی یا بیشتر از کل مبلغ سفارش باشد.',
+            'bad'
+          );
           return;
         }
         returnSubmitting = true;
@@ -914,7 +934,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           d.om[o.id] = {
             ...(d.om[o.id] || {}),
             type: 'return',
-            returnAmount: Math.min(o.amountToman || 0, cumRefund),
+            returnAmount: Math.min(maxCustomerRefund, cumRefund),
             returnReason: reason,
           };
         });

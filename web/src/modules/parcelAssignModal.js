@@ -55,18 +55,50 @@ function restoreUndoSnapshot(ctx, orderId, snap, barcode, prevWs) {
       prc.orderId = '';
       delete prc.lineIds;
     }
+    if (Array.isArray(snap.replacedEntries) && Array.isArray(snap.parcels)) {
+      for (const sp of snap.parcels) {
+        if (!snap.replacedEntries.some((re) => re.existingBarcode === sp.barcode)) continue;
+        const oldPrc = s.parcels.find((p) => p.barcode === sp.barcode);
+        if (oldPrc) {
+          oldPrc.orderId = orderId;
+          oldPrc.lineIds = [...(sp.lineIds || [])];
+        }
+      }
+    }
     t.updatedAt = Date.now();
   }, `واگرد اتصال بارکد ${barcode}`);
   if (prevWs) ordersMetaRepo.setOm(orderId, { ws: prevWs });
   const restoredOrder = ctx.store.getState().orders.find((x) => x.id === orderId) || null;
+  const actor = ctx.store.getState().settings?.operatorName || 'کاربر';
   import('../core/accountingEngine.js')
-    .then(({ accRepo }) =>
+    .then(({ accRepo }) => {
+      if (Array.isArray(snap.replacedEntries) && snap.replacedEntries.length > 0) {
+        const byOldBc = new Map();
+        for (const re of snap.replacedEntries) {
+          if (!byOldBc.has(re.existingBarcode)) {
+            byOldBc.set(re.existingBarcode, { lineIds: [], carrierId: re.carrierId || 'post', date: re.date || '' });
+          }
+          byOldBc.get(re.existingBarcode).lineIds.push(re.lineId);
+        }
+        for (const [oldBc, info] of byOldBc.entries()) {
+          accRepo.registerOrderBarcodeDelivery(orderId, {
+            barcode: oldBc,
+            carrierId: info.carrierId,
+            shippedDate: info.date,
+            lineIds: info.lineIds,
+            order: restoredOrder,
+            replaceExisting: true,
+            actor,
+          });
+        }
+        return;
+      }
       accRepo.revertOrderBarcodeDelivery(orderId, {
         barcode,
         order: restoredOrder,
-        actor: ctx.store.getState().settings?.operatorName || 'کاربر',
-      })
-    )
+        actor,
+      });
+    })
     .catch(() => {});
 }
 
@@ -84,6 +116,7 @@ export function commitParcelAttachment(
     date = '',
     source = 'manual',
     allowOrderIds = null,
+    replaceExisting = false,
     onDone = null,
   } = {}
 ) {
@@ -139,9 +172,70 @@ export function commitParcelAttachment(
     allOrders: state.orders,
     allowOrderIds,
     delayDays,
+    replaceExisting,
   });
   if (!res.ok) {
-    showToast(res.error, 'bad');
+    if (res.needsReplaceConfirm) {
+      openDialog({
+        title: 'جایگزینی بارکد ارسال',
+        html: `
+          <div class="stack gap-sm">
+            <p class="small">${esc(res.error)}</p>
+            <p class="small muted">در صورت جایگزین کردن، بارکد قبلی از این محصول جدا شده و بارکد جدید <strong class="mono ltr">${esc(dup.barcode)}</strong> ثبت می‌شود. این تغییر در تاریخچه ثبت می‌شود و قابل واگرد است.</p>
+            <div class="toolbar justify-end gap-xs">
+              <button type="button" class="btn btn-sm" id="pa-rep-cancel">انصراف</button>
+              <button type="button" class="btn btn-sm btn-danger" id="pa-rep-confirm">جایگزین کردن</button>
+            </div>
+          </div>
+        `,
+        onMount(dBody, dClose) {
+          dBody.querySelector('#pa-rep-cancel')?.addEventListener('click', dClose);
+          dBody.querySelector('#pa-rep-confirm')?.addEventListener('click', () => {
+            dClose();
+            const repRes = commitParcelAttachment(ctx, {
+              orderId,
+              barcode: dup.barcode,
+              lineIds,
+              carrierId: resolvedCarrier,
+              supplierId,
+              date: shipDate,
+              source,
+              allowOrderIds,
+              replaceExisting: true,
+              onDone: null,
+            });
+            if (repRes?.ok && typeof repRes.undo === 'function') {
+              openDialog({
+                title: 'بارکد جایگزین شد ✔',
+                html: `
+                  <div class="stack gap-sm">
+                    <p class="small">بارکد <strong class="mono ltr">${esc(repRes.parcel.barcode)}</strong> جایگزین شد.</p>
+                    <div class="toolbar justify-end gap-xs">
+                      <button type="button" class="btn btn-sm btn-danger" id="pa-rep-undo">↩ واگرد</button>
+                      <button type="button" class="btn btn-sm btn-primary" id="pa-rep-ok">تأیید</button>
+                    </div>
+                  </div>
+                `,
+                onMount(uBody, uClose) {
+                  uBody.querySelector('#pa-rep-undo')?.addEventListener('click', () => {
+                    repRes.undo();
+                    uClose();
+                    showToast('جایگزینی بارکد واگرد شد.', 'ok');
+                    if (typeof onDone === 'function') onDone({ undone: true });
+                  });
+                  uBody.querySelector('#pa-rep-ok')?.addEventListener('click', () => {
+                    uClose();
+                    if (typeof onDone === 'function') onDone(repRes);
+                  });
+                },
+              });
+            }
+          });
+        },
+      });
+    } else {
+      showToast(res.error, 'bad', 4500);
+    }
     return res;
   }
 
@@ -152,6 +246,21 @@ export function commitParcelAttachment(
     if (!Array.isArray(target.history)) target.history = [];
     target.history.unshift(res.historyEntry);
     if (target.history.length > 80) target.history = target.history.slice(0, 80);
+
+    // به‌روزرسانی لیست مرسوله‌ها برای بارکدهای جایگزین‌شده
+    if (Array.isArray(res.replacedBarcodes) && res.replacedBarcodes.length > 0) {
+      for (const oldBc of res.replacedBarcodes) {
+        const stillUsed = (res.patch.parcels || []).find((p) => p.barcode === oldBc);
+        const oldPrc = s.parcels.find((p) => p.barcode === oldBc && p.orderId === orderId);
+        if (oldPrc) {
+          if (stillUsed) oldPrc.lineIds = [...stillUsed.lineIds];
+          else {
+            oldPrc.orderId = '';
+            delete oldPrc.lineIds;
+          }
+        }
+      }
+    }
 
     const existingPrc = s.parcels.find((p) => p.barcode === res.parcel.barcode);
     if (existingPrc) {
@@ -175,14 +284,14 @@ export function commitParcelAttachment(
     }
     if (!s.settings) s.settings = {};
     s.settings.lastCarrierId = resolvedCarrier;
-  }, `${res.isFullShip ? 'ارسال کامل' : 'ارسال جزئی'} سفارش #${order.oc || order.code} (${res.parcel.barcode})`);
+  }, `${replaceExisting && res.replacedBarcodes?.length ? 'جایگزینی بارکد' : res.isFullShip ? 'ارسال کامل' : 'ارسال جزئی'} سفارش #${order.oc || order.code} (${res.parcel.barcode})`);
 
   ordersMetaRepo.setOm(orderId, { ws: res.isFullShip ? 'sent' : 'partial' });
   const cMeta = getCarrierById(resolvedCarrier, state.settings?.carriers);
   ordersMetaRepo.recordEdit(
     orderId,
     actor,
-    `${res.isFullShip ? 'اتصال بارکد کامل' : `ارسال جزئی (${res.coverage.shippedLines} از ${res.coverage.totalLines})`} · ${cMeta.shortLabel || resolvedCarrier}: ${res.parcel.barcode}`
+    `${res.replacedBarcodes?.length ? `جایگزینی بارکد (${res.replacedBarcodes.join('، ')} → ${res.parcel.barcode})` : res.isFullShip ? 'اتصال بارکد کامل' : `ارسال جزئی (${res.coverage.shippedLines} از ${res.coverage.totalLines})`} · ${cMeta.shortLabel || resolvedCarrier}: ${res.parcel.barcode}`
   );
 
   // همگام‌سازی حسابداری به صورت تنبل (اگر ماه باز باشد)
@@ -196,15 +305,18 @@ export function commitParcelAttachment(
           shippedDate: shipDate,
           lineIds: res.parcel.lineIds,
           order: updatedOrder,
+          replaceExisting: Boolean(res.replacedBarcodes?.length),
           actor,
         })
       )
       .catch(() => {});
   }
 
-  const msg = res.isFullShip
-    ? 'بارکد ثبت شد و همه‌ی محصولات ارسال‌شده علامت خوردند ✔'
-    : `ارسال جزئی ثبت شد (${faNumber(res.coverage.shippedLines)} از ${faNumber(res.coverage.totalLines)} محصول)`;
+  const msg = res.replacedBarcodes?.length
+    ? 'بارکد جایگزین شد و پوشش خطوط به‌روز شد ✔'
+    : res.isFullShip
+      ? 'بارکد ثبت شد و همه‌ی محصولات ارسال‌شده علامت خوردند ✔'
+      : `ارسال جزئی ثبت شد (${faNumber(res.coverage.shippedLines)} از ${faNumber(res.coverage.totalLines)} محصول)`;
   showToast(msg, 'ok', 5000);
   if (typeof onDone === 'function') onDone(res);
   return {

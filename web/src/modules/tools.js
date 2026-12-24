@@ -20,6 +20,7 @@ import { accRepo } from '../core/accountingEngine.js';
 import { getCarriersList, validateTrackingTemplate, isBuiltInCarrierId } from '../core/carriers.js';
 import { THEME_PRESETS, readSavedThemePrefs } from '../core/themeEngine.js';
 import { buildAppearanceMarkup, bindAppearanceControls } from '../ui/appearanceModal.js';
+import { parseNumericInput } from '../ui/numericInput.js';
 import {
   renderUnifiedSettingsHeaderHtml,
   bindUnifiedSettingsHeaderEvents,
@@ -1762,6 +1763,19 @@ export function openMemberAccessEditor(
           const finalPerms = Array.from(finalPermSet);
           const serverRole = presetSel.serverRole;
 
+          const prevLocalSnapshot = matchedLocal
+            ? {
+                name: matchedLocal.name,
+                job: matchedLocal.job,
+                email: matchedLocal.email,
+                active: matchedLocal.active,
+                roleKey: matchedLocal.roleKey,
+                canViewPrivate: matchedLocal.canViewPrivate,
+                sections: Array.isArray(matchedLocal.sections) ? [...matchedLocal.sections] : [],
+                permissions: Array.isArray(matchedLocal.permissions) ? [...matchedLocal.permissions] : [],
+              }
+            : null;
+
           if (matchedLocal) {
             ctx.store.update((s) => {
               const target = (s.users || []).find((x) => x.id === matchedLocal.id);
@@ -1815,9 +1829,17 @@ export function openMemberAccessEditor(
               close();
               showToast(r.message, 'warn');
             } else {
+              if (matchedLocal && prevLocalSnapshot) {
+                ctx.store.update((s) => {
+                  const target = (s.users || []).find((x) => x.id === matchedLocal.id);
+                  if (!target) return;
+                  Object.assign(target, prevLocalSnapshot);
+                }, `بازگردانی دسترسی‌های ${prevLocalSnapshot.name || finalName}`);
+                getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
+              }
               saveArmed = false;
               renderEditor();
-              showToast(r.message || 'ذخیره روی سرور انجام نشد؛ فقط تغییرات محلی ثبت شد.', 'bad');
+              showToast(r.message || 'ذخیره روی سرور انجام نشد؛ تغییرات محلی به حالت قبل برگردانده شد.', 'bad');
             }
           } else {
             close();
@@ -2629,7 +2651,8 @@ export async function renderToolsView(root, ctx) {
         enabled: root.querySelector('#dial-enabled').checked,
         side: root.querySelector('#dial-side').value === 'right' ? 'right' : 'left',
       };
-      const lapsedVal = Math.max(7, Math.min(730, Number(root.querySelector('#lapsed-days-in')?.value) || 60));
+      const lapsedParsed = parseNumericInput(root.querySelector('#lapsed-days-in'), { fallback: 60, allowDecimal: false, allowNegative: false });
+      const lapsedVal = Math.max(7, Math.min(730, Math.round(Number.isFinite(lapsedParsed) ? lapsedParsed : 60)));
       s.settings.lapsedBuyerDays = lapsedVal;
     }, 'به‌روزرسانی تنظیمات هشدار و دکمه سریع');
     ctx.actions.applyShellPreferences?.();

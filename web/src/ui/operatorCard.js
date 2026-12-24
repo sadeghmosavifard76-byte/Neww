@@ -265,16 +265,39 @@ export function showUndoOutcomeToast(message, onUndo, onExpire, durationMs = 800
   el.appendChild(btn);
   stack.appendChild(el);
   let settled = false;
-  const timer = setTimeout(() => {
+  let timer = null;
+  const onPageHide = () => finalize();
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') finalize();
+  };
+  const cleanupListeners = () => {
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', onPageHide);
+    }
+    if (typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+  };
+  const finalize = () => {
     if (settled) return;
     settled = true;
+    clearTimeout(timer);
+    cleanupListeners();
     el.remove();
     onExpire?.();
-  }, durationMs);
+  };
+  timer = setTimeout(finalize, durationMs);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', onPageHide);
+  }
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
   btn.addEventListener('click', () => {
     if (settled) return;
     settled = true;
     clearTimeout(timer);
+    cleanupListeners();
     el.remove();
     onUndo?.();
   });
@@ -282,6 +305,7 @@ export function showUndoOutcomeToast(message, onUndo, onExpire, durationMs = 800
     if (settled) return;
     settled = true;
     clearTimeout(timer);
+    cleanupListeners();
     el.remove();
   };
 }

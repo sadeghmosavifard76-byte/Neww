@@ -461,24 +461,45 @@ export function deriveOrderParcels(order) {
   const allLineIds = deriveOrderLines(order).map((l) => l.lineId);
 
   if (Array.isArray(order.parcels) && order.parcels.length > 0) {
-    return order.parcels
-      .filter((p) => p && cleanText(p.barcode || '', 60))
-      .map((p, idx) => ({
+    const deduped = [];
+    const byNormBc = new Map();
+    order.parcels.forEach((p, idx) => {
+      const bc = p ? cleanText(p.barcode || '', 60) : '';
+      if (!bc) return;
+      const key = normBarcodeCmp(bc);
+      const nextLineIds = Array.isArray(p.lineIds) && p.lineIds.length
+        ? [...new Set(p.lineIds.map((id) => cleanText(id, 80)).filter(Boolean))]
+        : [...allLineIds];
+      const existing = byNormBc.get(key);
+      if (existing) {
+        existing.lineIds = [...new Set([...existing.lineIds, ...nextLineIds])];
+        if (!existing.supplierId && p.supplierId) existing.supplierId = cleanText(p.supplierId, 60);
+        if (existing.postageCost === undefined && p.postageCost !== undefined && p.postageCost !== null && p.postageCost !== '') {
+          existing.postageCost = Math.max(0, Math.round(Number(p.postageCost) || 0));
+        }
+        if (existing.notified === true && p.notified !== true) {
+          existing.notified = false;
+        }
+        return;
+      }
+      const entry = {
         id: cleanText(p.id || `${orderId}_prc_${idx + 1}`, 80),
-        barcode: cleanText(p.barcode, 60),
+        barcode: bc,
         carrierId: cleanText(p.carrierId || order.carrierId || 'post', 40) || 'post',
         supplierId: cleanText(p.supplierId || '', 60),
         date: cleanText(p.date || order.date || '', 20),
-        lineIds: Array.isArray(p.lineIds) && p.lineIds.length
-          ? [...new Set(p.lineIds.map((id) => cleanText(id, 80)).filter(Boolean))]
-          : [...allLineIds],
+        lineIds: nextLineIds,
         ...(p.postageCost !== undefined && p.postageCost !== null && p.postageCost !== ''
           ? { postageCost: Math.max(0, Math.round(Number(p.postageCost) || 0)) }
           : {}),
         ...(p.notified !== undefined ? { notified: Boolean(p.notified) } : {}),
         ...(p.notifiedAt ? { notifiedAt: Number(p.notifiedAt) || p.notifiedAt } : {}),
         ...(p.notifiedBy ? { notifiedBy: cleanText(p.notifiedBy, 60) } : {}),
-      }));
+      };
+      byNormBc.set(key, entry);
+      deduped.push(entry);
+    });
+    return deduped;
   }
 
   const legacyBc = cleanText(order.parcel?.barcode || order.barcode || '', 60);
@@ -745,6 +766,7 @@ export function attachParcelToOrderLines(
     allOrders = null,
     allowOrderIds = null,
     delayDays = null,
+    replaceExisting = false,
   } = {}
 ) {
   if (!order || typeof order !== 'object') {
@@ -754,6 +776,7 @@ export function attachParcelToOrderLines(
   if (!cleanBc) return { ok: false, error: 'شماره بارکد خالی است.' };
 
   const lines = deriveOrderLines(order);
+  const lineById = new Map(lines.map((l) => [l.lineId, l]));
   const validLineIdsSet = new Set(lines.map((l) => l.lineId));
   const selectedIds = [...new Set((Array.isArray(lineIds) ? lineIds : []).map((id) => cleanText(id, 80)).filter((id) => validLineIdsSet.has(id)))];
   if (!selectedIds.length) {
@@ -769,10 +792,38 @@ export function attachParcelToOrderLines(
   }
 
   const prevParcels = deriveOrderParcels(order);
+  const cleanBcNorm = normBarcodeCmp(cleanBc);
+  const conflictLines = [];
+  for (const p of prevParcels) {
+    if (normBarcodeCmp(p.barcode) === cleanBcNorm) continue;
+    for (const lid of p.lineIds || []) {
+      if (selectedIds.includes(lid)) {
+        const ln = lineById.get(lid);
+        conflictLines.push({
+          lineId: lid,
+          lineName: ln?.name || lid,
+          existingBarcode: p.barcode,
+          carrierId: p.carrierId || 'post',
+          date: p.date || '',
+        });
+      }
+    }
+  }
+  if (conflictLines.length > 0 && !replaceExisting) {
+    const uniqueBcs = [...new Set(conflictLines.map((c) => c.existingBarcode))];
+    const bcLabel = uniqueBcs.join('، ');
+    return {
+      ok: false,
+      needsReplaceConfirm: true,
+      conflictLines,
+      error: `این محصول قبلاً با بارکد ${bcLabel} ارسال شده است.`,
+    };
+  }
+
   const resolvedDate = cleanText(date || order.date || '', 20);
   const resolvedCarrier = cleanText(carrierId || order.carrierId || 'post', 40) || 'post';
 
-  // حذف خطوط انتخاب‌شده از بسته‌ی قدیمی دیگر (در صورت جایگزینی بارکد یک خط)
+  // حذف خطوط انتخاب‌شده از بسته‌ی قدیمی دیگر (در صورت جایگزینی صریح بارکد یک خط)
   const nextParcels = prevParcels
     .map((p) => ({
       ...p,
@@ -781,7 +832,7 @@ export function attachParcelToOrderLines(
     .filter((p) => p.lineIds.length > 0);
 
   // اگر همین بارکد روی همین سفارش از قبل بوده، خطوط جدید را به همان بسته اضافه کن (بدون ایجاد بسته تکراری)
-  const existingSameBc = nextParcels.find((p) => normBarcodeCmp(p.barcode) === normBarcodeCmp(cleanBc));
+  const existingSameBc = nextParcels.find((p) => normBarcodeCmp(p.barcode) === cleanBcNorm);
   let activeParcel;
   if (existingSameBc) {
     existingSameBc.lineIds = [...new Set([...existingSameBc.lineIds, ...selectedIds])];
@@ -810,7 +861,8 @@ export function attachParcelToOrderLines(
 
   const coverage = computeOrderShipmentCoverage({ ...order, lines, parcels: nextParcels });
   const isFullShip = coverage.status === 'shipped';
-  const prevBarcode = order.parcel?.barcode || order.barcode || '—';
+  const replacedBarcodes = [...new Set(conflictLines.map((c) => c.existingBarcode))];
+  const prevBarcode = replacedBarcodes.length ? replacedBarcodes.join('، ') : (order.parcel?.barcode || order.barcode || '—');
 
   const undoSnapshot = {
     parcels: Array.isArray(order.parcels) ? JSON.parse(JSON.stringify(order.parcels)) : undefined,
@@ -822,6 +874,7 @@ export function attachParcelToOrderLines(
     delay: order.delay ?? null,
     match_reason: order.match_reason || '',
     historyLength: Array.isArray(order.history) ? order.history.length : 0,
+    ...(conflictLines.length ? { replacedEntries: conflictLines } : {}),
   };
 
   const selectedNames = lines
@@ -852,7 +905,11 @@ export function attachParcelToOrderLines(
     at: Date.now(),
     date: resolvedDate,
     by: cleanText(actor || 'کاربر', 60),
-    field: isFullShip ? 'بارکد ارسال (کامل)' : 'بارکد ارسال (جزئی)',
+    field: replacedBarcodes.length
+      ? 'جایگزینی بارکد ارسال'
+      : isFullShip
+        ? 'بارکد ارسال (کامل)'
+        : 'بارکد ارسال (جزئی)',
     from: prevBarcode,
     to: `${activeParcel.barcode} ← [${selectedNames}] (${coverage.shippedLines}/${coverage.totalLines})`,
   };
@@ -863,6 +920,7 @@ export function attachParcelToOrderLines(
     parcel: activeParcel,
     coverage,
     isFullShip,
+    replacedBarcodes,
     historyEntry,
     undoSnapshot,
   };

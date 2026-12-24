@@ -266,15 +266,29 @@ test('۵) یکی بودن جمع خرید، بدهی تأمین‌کنندگان
   assert.equal(bySup.find((g) => g.label === 'الف').sales, 2_000_000);
   assert.equal(bySup.find((g) => g.label === 'ب').sales, 2_000_000);
 
-  // بررسی buildProductStats بر اساس تعداد هر خط
+  // بررسی buildProductStats بر اساس تفکیک خط‌به‌خط هر محصول سفارش
   const pStats = buildProductStats([order], { range: 'all', includePending: true, accData: accData2, catalog: [] });
-  assert.equal(pStats.totals.qty, 1);
-  const firstProd = pStats.allProducts[0];
-  assert.ok(firstProd, 'محصول باید در آمار وجود داشته باشد');
-  assert.equal(firstProd.byColor['عسلی'], 2, 'تعداد رنگ خط دوم باید ۲ ثبت شود');
-  assert.equal(firstProd.byColor['مشکی'], 1, 'تعداد رنگ خط اول باید ۱ ثبت شود');
-  assert.equal(firstProd.bySupplier['الف'], 1, 'تعداد تأمین‌کننده خط اول باید ۱ ثبت شود');
-  assert.equal(firstProd.bySupplier['ب'], 2, 'تعداد تأمین‌کننده خط دوم باید ۲ ثبت شود');
+  assert.equal(pStats.totals.qty, 3, 'جمع تعداد باید برابر مجموع qty خطوط (۱ + ۲ = ۳) باشد');
+  assert.equal(pStats.allProducts.length, 2, 'دو محصول مجزا باید در دو ردیف جدا ثبت شوند');
+  const shoeProd = pStats.allProducts.find((p) => String(p.name).includes('کفش'));
+  const bagProd = pStats.allProducts.find((p) => String(p.name).includes('کیف'));
+  assert.ok(shoeProd, 'ردیف کفش ۱ باید وجود داشته باشد');
+  assert.ok(bagProd, 'ردیف کیف ۲ باید وجود داشته باشد');
+  assert.equal(shoeProd.qty, 1);
+  assert.equal(shoeProd.revenue, 2_000_000);
+  assert.equal(shoeProd.cogs, 1_100_000);
+  assert.equal(shoeProd.byColor['مشکی'], 1);
+  assert.equal(shoeProd.bySize['42'], 1);
+  assert.equal(shoeProd.bySupplier['الف'], 1);
+  assert.equal(shoeProd.byColor['عسلی'] || 0, 0, 'رنگ کیف نباید به کفش نشت کند');
+  assert.equal(shoeProd.bySupplier['ب'] || 0, 0, 'تأمین‌کننده کیف نباید به کفش نشت کند');
+  assert.equal(bagProd.qty, 2);
+  assert.equal(bagProd.revenue, 2_000_000);
+  assert.equal(bagProd.cogs, 1_000_000);
+  assert.equal(bagProd.byColor['عسلی'], 2);
+  assert.equal(bagProd.bySupplier['ب'], 2);
+  assert.equal(bagProd.byColor['مشکی'] || 0, 0, 'رنگ کفش نباید به کیف نشت کند');
+  assert.equal(bagProd.bySupplier['الف'] || 0, 0, 'تأمین‌کننده کفش نباید به کیف نشت کند');
 });
 
 test('۶) محدودیت نقش بسته‌بند حفظ می‌شود (عدم افشای قیمت خرید و تأمین‌کننده)', () => {

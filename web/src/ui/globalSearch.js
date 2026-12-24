@@ -6,6 +6,7 @@
 import { esc, can } from '../core/security.js';
 import { faNumber, formatCodeFa, formatToman, normalizePersian, toLatinDigits } from '../core/jalali.js';
 import { deriveOrderLines } from '../core/orderLines.js';
+import { crmRepo, toCanonicalPhone } from '../core/crmEngine.js';
 import { openDialog, closeDialog, showToast } from './feedback.js';
 import {
   SEARCH_RECENT_KEY,
@@ -328,6 +329,62 @@ export function runUnifiedSearch(query, ctxOrState, { filter = 'all', limit = 30
           payload: { phone: c.phone || '' },
         });
         added += 1;
+      }
+
+      const crmData = ctxOrState?.crmData || crmRepo.getData?.();
+      const cdMap = crmData && typeof crmData.cd === 'object' && crmData.cd ? crmData.cd : null;
+      if (cdMap && added < maxPerType) {
+        const seenCanon = new Set();
+        const matchNote = (entry) => {
+          const notes = Array.isArray(entry?.notes) ? entry.notes : [];
+          return notes.find((n) => {
+            const text = typeof n === 'string' ? n : String(n?.text || n?.note || '');
+            return text && normalizePersian(text).includes(qNorm);
+          });
+        };
+        for (const c of state.customers || []) {
+          if (added >= maxPerType) break;
+          const canon = toCanonicalPhone(c?.phone || c?.displayPhone || '');
+          if (!canon || seenCanon.has(canon)) continue;
+          const hit = matchNote(cdMap[canon]);
+          if (!hit) continue;
+          seenCanon.add(canon);
+          const hitTxt = (typeof hit === 'string' ? hit : String(hit?.text || hit?.note || '')).trim();
+          out.push({
+            type: 'note',
+            id: `ncd_${canon}`,
+            icon: '📝',
+            title: c?.name || c?.displayPhone || c?.phone || 'مشتری',
+            subtitle: hitTxt.slice(0, 90),
+            parentTitle: 'یادداشت پرونده مشتری',
+            reason: 'متن یادداشت',
+            score: 69,
+            payload: { phone: c?.displayPhone || c?.phone || canon },
+          });
+          added += 1;
+        }
+        for (const [rawKey, entry] of Object.entries(cdMap)) {
+          if (added >= maxPerType) break;
+          const canon = toCanonicalPhone(rawKey) || rawKey;
+          if (!canon || seenCanon.has(canon)) continue;
+          const hit = matchNote(entry);
+          if (!hit) continue;
+          seenCanon.add(canon);
+          const hitTxt = (typeof hit === 'string' ? hit : String(hit?.text || hit?.note || '')).trim();
+          const dispPhone = canon.startsWith('98') ? `0${canon.slice(2)}` : canon;
+          out.push({
+            type: 'note',
+            id: `ncd_${canon}`,
+            icon: '📝',
+            title: dispPhone,
+            subtitle: hitTxt.slice(0, 90),
+            parentTitle: 'یادداشت پرونده مشتری',
+            reason: 'متن یادداشت',
+            score: 67,
+            payload: { phone: dispPhone },
+          });
+          added += 1;
+        }
       }
     }
     if (canCrm) {

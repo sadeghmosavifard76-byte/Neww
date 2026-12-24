@@ -362,7 +362,7 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
 
   const formatCostDiffText = (valRaw) => {
     if (!catalogCtx.found || catalogCtx.cost === null) return catalogCtx.warning || '';
-    const parsed = Money.parseToman(valRaw, { allowNegative: false });
+    const parsed = Money.parseToman(valRaw, { allowNegative: false, strictInt: true });
     if (!parsed.ok || parsed.value <= 0) {
       return `قیمت کاتالوگ (${toFaDigits(catalogCtx.from)}): ${fmt(catalogCtx.cost, false)}`;
     }
@@ -430,7 +430,7 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
         if (!hintEl) return;
         const msg = formatCostDiffText(buyInp?.value || '');
         hintEl.textContent = msg;
-        const parsed = Money.parseToman(buyInp?.value || '', { allowNegative: false });
+        const parsed = Money.parseToman(buyInp?.value || '', { allowNegative: false, strictInt: true });
         const hasDiff = catalogCtx.found && parsed.ok && parsed.value > 0 && parsed.value !== catalogCtx.cost;
         hintEl.classList.toggle('warn-text', Boolean(hasDiff || (!catalogCtx.found && catalogCtx.warning)));
         if (badgeEl) {
@@ -460,10 +460,10 @@ export function openOrderFinancialModal(ctx, orderId, onSaved = null) {
 
       body.querySelector('#of-form')?.addEventListener('submit', (ev) => {
         ev.preventDefault();
-        const buy = Money.parseToman(buyInp.value);
-        const ship = Money.parseToman(body.querySelector('#of-ship').value);
-        const pack = Money.parseToman(body.querySelector('#of-pack').value);
-        const other = Money.parseToman(body.querySelector('#of-other').value);
+        const buy = Money.parseToman(buyInp.value, { strictInt: true });
+        const ship = Money.parseToman(body.querySelector('#of-ship').value, { strictInt: true });
+        const pack = Money.parseToman(body.querySelector('#of-pack').value, { strictInt: true });
+        const other = Money.parseToman(body.querySelector('#of-other').value, { strictInt: true });
         const isGiftZero = body.querySelector('#of-gift').checked;
         if (!buy.ok || !ship.ok || !pack.ok || !other.ok) {
           showToast(buy.error || ship.error || pack.error || other.error, 'bad');
@@ -586,7 +586,7 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
             hintEl.classList.toggle('warn-text', Boolean(catalogCtx.warning));
             return;
           }
-          const parsed = Money.parseToman(buyInp?.value || '', { allowNegative: false });
+          const parsed = Money.parseToman(buyInp?.value || '', { allowNegative: false, strictInt: true });
           if (parsed.ok && parsed.value > 0 && parsed.value !== catalogCtx.cost) {
             const delta = parsed.value - catalogCtx.cost;
             hintEl.textContent = `اختلاف با کاتالوگ (${fmt(catalogCtx.cost, false)}): ${delta > 0 ? '+' : ''}${fmt(delta, false)}`;
@@ -617,8 +617,8 @@ function openBulkMissingBuyModal(ctx, missingRows, actor) {
         });
         body.querySelector('#bmb-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
-          const buy = Money.parseToman(buyInp.value);
-          const ship = Money.parseToman(body.querySelector('#bmb-ship').value);
+          const buy = Money.parseToman(buyInp.value, { strictInt: true });
+          const ship = Money.parseToman(body.querySelector('#bmb-ship').value, { strictInt: true });
           if (!buy.ok || !ship.ok) {
             showToast(buy.error || ship.error, 'bad');
             return;
@@ -2934,9 +2934,9 @@ function renderSettingsTab(container, { ctx, state, accData, omMap, summary, rol
       const bpApprox = Money.pctToBp(container.querySelector('#as-bp').value);
       const commDef = Money.pctToBp(container.querySelector('#as-comm').value);
       const minMargin = Money.pctToBp(container.querySelector('#as-minm').value);
-      const eShip = Money.parseToman(container.querySelector('#as-eship').value);
-      const cFloor = Money.parseToman(container.querySelector('#as-cfloor').value);
-      const cCap = Money.parseToman(container.querySelector('#as-ccap').value);
+      const eShip = Money.parseToman(container.querySelector('#as-eship').value, { strictInt: true });
+      const cFloor = Money.parseToman(container.querySelector('#as-cfloor').value, { strictInt: true });
+      const cCap = Money.parseToman(container.querySelector('#as-ccap').value, { strictInt: true });
       if (!bpApprox.ok || !commDef.ok || !minMargin.ok || !eShip.ok || !cFloor.ok || !cCap.ok) {
         return showToast('مقادیر عددی یا درصدی تنظیمات معتبر نیست.', 'bad');
       }

@@ -7,6 +7,7 @@ import { faNumber, toFaDigits } from '../core/jalali.js';
 import { showToast } from '../ui/feedback.js';
 import { renderVideoLoaderHtml } from '../ui/loader.js';
 import { renderLoadMoreFooter, bindProgressiveList } from '../ui/lazyList.js';
+import { accRepo } from '../core/accountingEngine.js';
 import { getCatalogVersion } from './productsCatalog.js';
 import {
   AUDIT_RULES,
@@ -98,13 +99,14 @@ function renderRuleOptionsHtml(report) {
   return allOpt + ruleOpts;
 }
 
-function buildFindingsListHtml(report, filtered) {
+function buildFindingsListHtml(report, filtered, visibleCount = AUDIT_PAGE_SIZE) {
   if (!filtered.length) {
     return `<div class="panel empty-state">
       ${report.totalActive === 0 ? '✅ مورد مشکوک یا خطای حسابداری با تنظیمات فعلی پیدا نشد.' : 'موردی با این فیلتر یافت نشد.'}
     </div>`;
   }
-  const initialSlice = filtered.slice(0, AUDIT_PAGE_SIZE);
+  const initialShown = Math.min(filtered.length, Math.max(AUDIT_PAGE_SIZE, visibleCount));
+  const initialSlice = filtered.slice(0, initialShown);
   const cardsHtml = initialSlice.map(renderFindingCard).join('');
   const footerHtml = renderLoadMoreFooter({
     buttonId: 'aud-load-more',
@@ -144,6 +146,7 @@ export function renderAccountingAuditPanel(container, shared) {
     omMap,
     rev: state?.rev || 0,
     catalogVersion: getCatalogVersion(),
+    accVersion: accRepo.version,
   };
 
   const cachedReport = getCachedAccountingAudit(auditParams);
@@ -270,7 +273,7 @@ export function renderAccountingAuditPanel(container, shared) {
     if (ruleSelectEl) ruleSelectEl.innerHTML = renderRuleOptionsHtml(report);
   };
 
-  const renderFindingsListOnly = () => {
+  const renderFindingsListOnly = (visibleCount = AUDIT_PAGE_SIZE) => {
     const report = meta.report;
     if (!listEl || !report) return;
     if (meta.cleanupLazy) {
@@ -278,15 +281,16 @@ export function renderAccountingAuditPanel(container, shared) {
       meta.cleanupLazy = null;
     }
     const filtered = filterFindings(report);
+    const shownCount = Math.min(filtered.length, Math.max(AUDIT_PAGE_SIZE, visibleCount));
     meta.filteredCount = filtered.length;
-    listEl.innerHTML = buildFindingsListHtml(report, filtered);
-    if (filtered.length > AUDIT_PAGE_SIZE) {
+    listEl.innerHTML = buildFindingsListHtml(report, filtered, shownCount);
+    if (filtered.length > shownCount) {
       const wrap = listEl.querySelector('#aud-cards-wrap');
       meta.cleanupLazy = bindProgressiveList({
         root: listEl,
         buttonSelector: '#aud-load-more',
         items: filtered,
-        initialShown: AUDIT_PAGE_SIZE,
+        initialShown: shownCount,
         step: AUDIT_PAGE_SIZE,
         onAppendSlice: (slice) => {
           if (wrap && typeof wrap.insertAdjacentHTML === 'function') {
@@ -315,6 +319,7 @@ export function renderAccountingAuditPanel(container, shared) {
       omMap,
       rev: state?.rev || 0,
       catalogVersion: getCatalogVersion(),
+      accVersion: accRepo.version,
     };
     const refreshBtn = container.querySelector('#aud-refresh-btn');
     if (refreshBtn) refreshBtn.disabled = true;
@@ -396,8 +401,8 @@ export function renderAccountingAuditPanel(container, shared) {
       } else {
         card?.remove();
         const wrap = listEl.querySelector('#aud-cards-wrap');
-        if (wrap && wrap.children.length === 0) {
-          renderFindingsListOnly();
+        if (wrap && (wrap.children.length === 0 || listEl.querySelector('#aud-load-more'))) {
+          renderFindingsListOnly(wrap.children.length);
         }
       }
       showToast('به‌عنوان بررسی‌شده ثبت شد.', 'ok');

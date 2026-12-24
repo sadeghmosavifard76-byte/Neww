@@ -278,35 +278,42 @@ export function initFloatingWidget(ctx) {
 
   const getActiveUserKey = () => {
     try {
-      const u = ctx?.store?.getRoleState?.() || sessionStore?.getSession?.()?.user || null;
+      const u = sessionStore?.getUser?.() || ctx?.store?.getRoleState?.() || null;
       return u?.id || u?.email || u?.username ? u : null;
     } catch {
       return null;
     }
   };
-  const activeUser = getActiveUserKey();
-  const cfgKey = getWidgetStorageKey(STORAGE_CFG, activeUser);
-  const selKey = getWidgetStorageKey(STORAGE_SEL, activeUser);
-  const posKey = getWidgetStorageKey(STORAGE_POS, activeUser);
+  let currentUserKey = '';
+  const cfg = resolveWidgetConfig(null);
+  let selectedIds = [...DEFAULT_SELECTED];
+  const pos = { side: 'right', x: null, y: 0.52 };
 
-  // بارگذاری تنظیمات اختصاصی کاربر (پیش‌فرض روشن؛ با fallback از کلید قدیمی)
-  const savedCfg = readStorage(cfgKey, null) ?? readStorage(STORAGE_CFG, null);
-  const cfg = resolveWidgetConfig(savedCfg);
+  function loadUserPrefs(userObj = getActiveUserKey()) {
+    const nextKey = getWidgetStorageKey('__uid__', userObj);
+    const cfgKey = getWidgetStorageKey(STORAGE_CFG, userObj);
+    const selKey = getWidgetStorageKey(STORAGE_SEL, userObj);
+    const posKey = getWidgetStorageKey(STORAGE_POS, userObj);
 
-  const savedSel = readStorage(selKey, null) ?? readStorage(STORAGE_SEL, null);
-  let selectedIds = Array.isArray(savedSel)
-    ? savedSel.filter((id) => CATALOG_MAP.has(id)).slice(0, MAX_ITEMS)
-    : [...DEFAULT_SELECTED];
-  if (!selectedIds.length && savedSel === null) {
-    selectedIds = [...DEFAULT_SELECTED];
+    const savedCfg = readStorage(cfgKey, null) ?? readStorage(STORAGE_CFG, null);
+    Object.assign(cfg, resolveWidgetConfig(savedCfg));
+
+    const savedSel = readStorage(selKey, null) ?? readStorage(STORAGE_SEL, null);
+    selectedIds = Array.isArray(savedSel)
+      ? savedSel.filter((id) => CATALOG_MAP.has(id)).slice(0, MAX_ITEMS)
+      : [...DEFAULT_SELECTED];
+    if (!selectedIds.length && savedSel === null) {
+      selectedIds = [...DEFAULT_SELECTED];
+    }
+
+    const savedPos = readStorage(posKey, null) ?? readStorage(STORAGE_POS, null);
+    pos.side = savedPos?.side === 'left' ? 'left' : 'right';
+    pos.x = typeof savedPos?.x === 'number' ? savedPos.x : null;
+    pos.y = typeof savedPos?.y === 'number' ? clamp(savedPos.y, 0.14, 0.74) : 0.52;
+    currentUserKey = nextKey;
   }
 
-  const savedPos = readStorage(posKey, null) ?? readStorage(STORAGE_POS, null);
-  const pos = {
-    side: savedPos?.side === 'left' ? 'left' : 'right',
-    x: typeof savedPos?.x === 'number' ? savedPos.x : null,
-    y: typeof savedPos?.y === 'number' ? clamp(savedPos.y, 0.14, 0.74) : 0.52,
-  };
+  loadUserPrefs(getActiveUserKey());
 
   let isOpen = false;
   let sheetOpen = false;
@@ -587,6 +594,7 @@ export function initFloatingWidget(ctx) {
   }
 
   function openRadial() {
+    syncActiveUser();
     if (isOpen) return;
     isOpen = true;
     wake();
@@ -932,6 +940,7 @@ export function initFloatingWidget(ctx) {
 
   function toggleSheet(open, tabName) {
     if (open) {
+      syncActiveUser();
       closeRadial();
       if (tabName) sheetTab = tabName;
       sheetOpen = true;
@@ -1050,6 +1059,23 @@ export function initFloatingWidget(ctx) {
     placeButton(false);
   });
 
+  function syncActiveUser() {
+    const u = getActiveUserKey();
+    const nextKey = getWidgetStorageKey('__uid__', u);
+    if (nextKey === currentUserKey) return false;
+    loadUserPrefs(u);
+    closeRadial();
+    toggleSheet(false);
+    applyThemeVars();
+    placeButton(false);
+    syncBadge();
+    wake();
+    return true;
+  }
+
+  ctx?.store?.subscribe?.(() => syncActiveUser());
+  sessionStore?.onExpired?.(() => syncActiveUser());
+
   // راه‌اندازی اولیه
   applyThemeVars();
   placeButton(false);
@@ -1062,7 +1088,11 @@ export function initFloatingWidget(ctx) {
       closeRadial();
       toggleSheet(false);
     },
-    syncBadge,
+    syncBadge: () => {
+      syncActiveUser();
+      syncBadge();
+    },
+    syncActiveUser,
   };
 
   return controller;

@@ -67,11 +67,12 @@ test('پرامپت ۲ مرحله ۵: آزمون جامع انتها به انت�
   const calcWithPost = Calc.calculateOrderFinancial(orderSd, { pct: { vat: 0, tax: 0 } }, finWithPostDisc, {}, 5500, { platformConfigs });
   assert.equal(calcWithPost.commission, 400_000, 'کسر تخفیف پس از فروش جداگانه روی کارمزد اعمال می‌شود');
 
-  // بررسی مرجوعی جزئی (۵۰٪ از قیمت اصلی)
-  const orderHalfRet = { ...orderSd, returns: [{ refundAmount: 2_500_000 }] };
+  // بررسی مرجوعی جزئی (۵۰٪ از قیمت اصلی) با تفکیک صریح مبنای ناخالص و مبلغ واقعی برگشتی به مشتری
+  const orderHalfRet = { ...orderSd, returns: [{ refundAmount: 2_000_000, grossReturned: 2_500_000, basis: 'gross' }] };
   const calcRet = Calc.calculateOrderFinancial(orderHalfRet, { pct: { vat: 0, tax: 0 } }, fin1, {}, 5500, { platformConfigs });
   assert.equal(calcRet.netSales, 2_250_000, 'مبنا در مرجوعی ۵۰٪ باید نصف شود');
   assert.equal(calcRet.commission, 225_000, 'کارمزد در مرجوعی ۵۰٪ باید نصف شود');
+  assert.equal(calcRet.customerRefundAmount, 2_000_000, 'مبلغ واقعی برگشتی به مشتری در مرجوعی ۵۰٪ باید ۲,۰۰۰,۰۰۰ باشد');
 
   // ۲) سفارش نقدی با بیعانه و عدم دوباره‌شماری تراکنش نقدی در syncOrdersCashTxns
   const cashOrd = {

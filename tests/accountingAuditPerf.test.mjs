@@ -13,6 +13,7 @@ import {
   restoreAuditFinding,
 } from '../web/src/modules/accountingAudit.js';
 import { AUDIT_PAGE_SIZE, renderAccountingAuditPanel } from '../web/src/modules/accountingAuditPanel.js';
+import { accRepo } from '../web/src/core/accountingEngine.js';
 import { getCatalogVersion } from '../web/src/modules/productsCatalog.js';
 import {
   buildCatalogIndex,
@@ -290,7 +291,14 @@ test('accountingAuditPanel shows immediate loading on cold cache, renders 30 car
   assert.equal((cCold.innerHTML.match(/data-aud-card="/g) || []).length, 0);
 
   // Warm cache -> renders only 30 cards + load more footer
-  runAccountingAudit({ orders, accData, omMap: {}, rev: 10, catalogVersion: getCatalogVersion() });
+  runAccountingAudit({
+    orders,
+    accData,
+    omMap: {},
+    rev: 10,
+    catalogVersion: getCatalogVersion(),
+    accVersion: accRepo.version,
+  });
   const cWarm = makeContainer();
   renderAccountingAuditPanel(cWarm, {
     ctx: {},

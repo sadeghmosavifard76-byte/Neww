@@ -25,6 +25,19 @@ const FORBIDDEN_EXT_RE = /\.(svg|svgz|html?|xhtml|js|mjs|cjs|ts|php\d?|phtml|exe
 const authThumbCache = new Map();
 let coverMapCache = null;
 
+/** پاک‌سازی و ابطال کش بندانگشتی و کاور محصولات هنگام خروج یا انقضای نشست */
+export function clearProductPhotosCache() {
+  for (const objUrl of authThumbCache.values()) {
+    try { URL.revokeObjectURL(objUrl); } catch { /* ignore */ }
+  }
+  authThumbCache.clear();
+  coverMapCache = null;
+}
+
+sessionStore.onExpired?.(() => {
+  clearProductPhotosCache();
+});
+
 function getAuthHeaders(extra = {}) {
   const token = sessionStore.getToken?.() || '';
   return {
@@ -213,6 +226,10 @@ export async function fetchProductCovers(store, { force = false } = {}) {
       method: 'GET',
       headers: getAuthHeaders(),
     });
+    if (res.status === 401) {
+      sessionStore.clear('unauthorized');
+      return {};
+    }
     if (!res.ok) return {};
     const json = await res.json();
     coverMapCache = json?.covers && typeof json.covers === 'object' ? json.covers : {};
@@ -306,6 +323,10 @@ export async function fetchProductPhotoBlobUrl(store, photoUrl) {
   if (authThumbCache.has(raw)) return authThumbCache.get(raw);
   const base = resolveServerApiBase(store).replace(/\/api\/v1\/?$/, '');
   const res = await fetch(`${base}${raw}`, { method: 'GET', headers: getAuthHeaders() });
+  if (res.status === 401) {
+    sessionStore.clear('unauthorized');
+    return '';
+  }
   if (!res.ok) return '';
   const blob = await res.blob();
   const objUrl = URL.createObjectURL(blob);

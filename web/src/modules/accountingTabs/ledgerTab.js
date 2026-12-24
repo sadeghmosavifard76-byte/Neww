@@ -235,8 +235,8 @@ export function renderLedgerTab(container, shared) {
         body.querySelector('#manual-jrn-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
           if (submitting) return;
-          const dAmt = Money.parseToman(body.querySelector('#mj-d-amt').value);
-          const cAmt = Money.parseToman(body.querySelector('#mj-c-amt').value);
+          const dAmt = Money.parseToman(body.querySelector('#mj-d-amt').value, { strictInt: true });
+          const cAmt = Money.parseToman(body.querySelector('#mj-c-amt').value, { strictInt: true });
           if (!dAmt.ok || !cAmt.ok) {
             showToast(dAmt.error || cAmt.error, 'bad');
             return;

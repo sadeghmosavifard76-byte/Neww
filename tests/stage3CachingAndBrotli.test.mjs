@@ -75,10 +75,10 @@ test('Stage 3: Brotli static/JSON compression and immutable ?v= caching headers'
     assert.equal(htmlRes.headers['cache-control'], 'no-cache');
     assert.equal(htmlRes.headers['content-encoding'], 'br');
     const htmlText = zlib.brotliDecompressSync(htmlRes.body).toString('utf8');
-    assert.match(htmlText, /app\.js\?v=9\.2/);
+    assert.match(htmlText, /app\.js\?v=9\.3/);
 
     // 2. Versioned JS gets immutable cache + Brotli
-    const jsImm = await httpGetRaw(`${baseUrl}/src/app.js?v=9.2`, { 'Accept-Encoding': 'br, gzip' });
+    const jsImm = await httpGetRaw(`${baseUrl}/src/app.js?v=9.3`, { 'Accept-Encoding': 'br, gzip' });
     assert.equal(jsImm.status, 200);
     assert.equal(jsImm.headers['cache-control'], 'public, max-age=31536000, immutable');
     assert.equal(jsImm.headers['content-encoding'], 'br');
@@ -92,7 +92,7 @@ test('Stage 3: Brotli static/JSON compression and immutable ?v= caching headers'
     assert.ok(zlib.gunzipSync(jsGz.body).toString('utf8').length > 10000);
 
     // 4. Versioned CSS gets immutable cache + Brotli
-    const cssImm = await httpGetRaw(`${baseUrl}/styles/components.css?v=9.2`, { 'Accept-Encoding': 'br' });
+    const cssImm = await httpGetRaw(`${baseUrl}/styles/components.css?v=9.3`, { 'Accept-Encoding': 'br' });
     assert.equal(cssImm.status, 200);
     assert.equal(cssImm.headers['cache-control'], 'public, max-age=31536000, immutable');
     assert.equal(cssImm.headers['content-encoding'], 'br');

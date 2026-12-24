@@ -65,11 +65,14 @@ function classifyProfileStage(p) {
   if (activeOrders.length >= 2 || Number(p?.successfulCount || 0) >= 2) {
     return 'loyal';
   }
-  if (deliveredOrders.length >= 1 || Number(p?.successfulCount || 0) === 1 || p?.isBuyer) {
+  if (deliveredOrders.length >= 1 || Number(p?.successfulCount || 0) === 1) {
     return 'buyer';
   }
   if (inFlightOrders.length >= 1 || activeOrders.length >= 1) {
     return 'in_progress';
+  }
+  if (p?.isBuyer) {
+    return 'buyer';
   }
   if (hasOpenFollowup) {
     return 'followup';

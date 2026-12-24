@@ -41,6 +41,7 @@ import {
 } from '../core/ordersEngine.js';
 import {
   accRepo,
+  Money,
   computeSharedDiscountBreakdown,
   computeOrderAdjustmentDelta,
 } from '../core/accountingEngine.js';
@@ -2715,9 +2716,38 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         const postalCode = body.querySelector('#of-postal').value.trim();
         const rawOrderIdForLines = existing?.id || uid('ord');
 
+        const rawDiscStr = body.querySelector('#of-discount-amount')?.value || '';
+        const strictChecks = [
+          { raw: rawDepositStr, el: body.querySelector('#of-deposit'), label: 'بیعانه' },
+          { raw: rawShipCostStr, el: body.querySelector('#of-shipcost'), label: 'هزینه ارسال' },
+          { raw: rawDiscStr, el: body.querySelector('#of-discount-amount'), label: 'تخفیف' },
+        ];
+        if (!multi) {
+          strictChecks.push({ raw: body.querySelector('#of-amount').value, el: body.querySelector('#of-amount'), label: 'مبلغ سفارش' });
+          if (canSeeAccCost) strictChecks.push({ raw: rawBuyCostStr, el: buyInp, label: 'قیمت خرید' });
+        } else if (linesListEl) {
+          linesListEl.querySelectorAll('[data-ln-price]').forEach((el) => {
+            strictChecks.push({ raw: el.value, el, label: 'قیمت فروش ردیف' });
+          });
+          if (canSeeAccCost) {
+            linesListEl.querySelectorAll('[data-ln-buy]').forEach((el) => {
+              strictChecks.push({ raw: el.value, el, label: 'قیمت خرید ردیف' });
+            });
+          }
+        }
+        for (const chk of strictChecks) {
+          if (!String(chk.raw ?? '').trim()) continue;
+          const p = Money.parseToman(chk.raw, { strictInt: true });
+          if (!p.ok) {
+            showToast(`${chk.label}: ${p.error}`, 'bad');
+            chk.el?.focus();
+            return;
+          }
+        }
+
         let product = cleanText(body.querySelector('#of-product').value, 140);
-        let amount = parseAmount(body.querySelector('#of-amount').value);
-        let buyCost = canSeeAccCost ? parseAmount(rawBuyCostStr) : Math.max(0, Number(accFin?.buy ?? o.accounting?.buyCost ?? 0));
+        let amount = Money.parseToman(body.querySelector('#of-amount').value, { strictInt: true }).value;
+        let buyCost = canSeeAccCost ? Money.parseToman(rawBuyCostStr, { strictInt: true }).value : Math.max(0, Number(accFin?.buy ?? o.accounting?.buyCost ?? 0));
         let sups = parseSuppliersList(
           selectedSuppliers.length ? selectedSuppliers : (body.querySelector('#of-suppliers-val')?.value || body.querySelector('#of-suppliers')?.value || ''),
           ''
@@ -3319,7 +3349,7 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
                 const target = s.orders[targetIdx];
                 const targetBc = partialCtx.barcode || target.parcel?.barcode || target.barcode || '';
                 if (Array.isArray(target.parcels) && target.parcels.length && targetBc) {
-                  s.orders[targetIdx] = markParcelBarcodeNotified(target, targetBc, { actor, at: Date.now() });
+                  markParcelBarcodeNotified(target, targetBc, { actor, at: Date.now() });
                 } else {
                   target.barcodeNotified = true;
                   target.barcodeNotifiedAt = Date.now();

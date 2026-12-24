@@ -149,8 +149,9 @@ export async function previewSafeDataCleanup({
   const legacyKvFreedBytes = canDeleteLegacyKv ? legacyKv.bytes : 0;
 
   // ۴) کلیدهای منسوخ localStorage
+  const backend = store.getStorageBackend?.();
   const canDropLegacyMainState =
-    Boolean(legacyKv.liveExists) || store.getStorageBackend?.() === 'indexeddb';
+    Boolean(legacyKv.liveExists) || backend === 'indexeddb' || backend === 'indexeddb-chunked';
   const deadLsEntries = getDeadLocalStorageKeys(localStorageRef, canDropLegacyMainState);
   const deadLsBytes = deadLsEntries.reduce((sum, e) => sum + e.bytes, 0);
 
@@ -438,10 +439,11 @@ export async function commitSafeDataCleanup(
       : { deleted: false, bytes: 0 };
 
   // پاک‌سازی کلیدهای منسوخ localStorage
+  const backend = store.getStorageBackend?.();
   const canDropLegacyMainState =
     Boolean(legacyKvRes.deleted) ||
     (typeof store.inspectLegacyKvRecord === 'function' && (await store.inspectLegacyKvRecord()).liveExists) ||
-    store.getStorageBackend?.() === 'indexeddb';
+    backend === 'indexeddb' || backend === 'indexeddb-chunked';
   const deadLsEntries = getDeadLocalStorageKeys(localStorageRef, canDropLegacyMainState);
   let deadLsRemovedCount = 0;
   let deadLsFreedBytes = 0;
@@ -491,7 +493,7 @@ export async function commitSafeDataCleanup(
         }
       },
       '',
-      dirtySections
+      dirtySections.length ? dirtySections : null
     );
   }
 
@@ -526,6 +528,7 @@ export async function commitSafeDataCleanup(
   if (totalRemoved > 0) {
     store.update(() => {}, `پاک‌سازی امن داده‌های اضافی (${totalRemoved} مورد کم‌ریسک)`, ['auditLog']);
   }
+  await store.flushPersistence?.();
 
   const afterPreview = await previewSafeDataCleanup({
     store,

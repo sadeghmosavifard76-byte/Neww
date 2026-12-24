@@ -385,10 +385,14 @@ export async function writeChangedChunks(
   }
 
   // هرگز بخش بارگذاری‌نشده (deferred) را با آرایه خالی رونویسی نکن!
+  const unloadedOrderTargets = new Set();
   if (loadedDeferred) {
     for (const name of DEFERRED_CHUNK_SECTIONS) {
       if (chunksToWrite.has(name) && !loadedDeferred.has(name)) {
         chunksToWrite.delete(name);
+        if (name === 'orders_history' || name === 'orders_archived') {
+          unloadedOrderTargets.add(name);
+        }
       }
     }
   }
@@ -397,7 +401,8 @@ export async function writeChangedChunks(
   if (
     chunksToWrite.has('orders_pending') ||
     chunksToWrite.has('orders_history') ||
-    chunksToWrite.has('orders_archived')
+    chunksToWrite.has('orders_archived') ||
+    unloadedOrderTargets.size > 0
   ) {
     splitOrd = splitOrders(state.orders || []);
   }
@@ -417,6 +422,28 @@ export async function writeChangedChunks(
       else if (name === 'orders_archived') data = splitOrd.archived;
       else data = state[name];
       objStore.put({ key: chunkKeyFor(name), rev, updatedAt, data });
+    }
+
+    // اگر سفارشی پیش از بارگذاری کامل به history یا archived منتقل شده، با رکورد قبلی IDB ادغام کن تا گم نشود
+    if (splitOrd && unloadedOrderTargets.size > 0) {
+      const mergeMovedOrders = (chunkName, movedList) => {
+        if (!Array.isArray(movedList) || !movedList.length) return;
+        const key = chunkKeyFor(chunkName);
+        const req = objStore.get(key);
+        req.onsuccess = () => {
+          const existing = Array.isArray(req.result?.data) ? req.result.data : [];
+          const byId = new Map();
+          for (const o of existing) if (o?.id) byId.set(o.id, o);
+          for (const o of movedList) if (o?.id) byId.set(o.id, o);
+          objStore.put({ key, rev, updatedAt, data: Array.from(byId.values()) });
+        };
+      };
+      if (unloadedOrderTargets.has('orders_history')) {
+        mergeMovedOrders('orders_history', splitOrd.history);
+      }
+      if (unloadedOrderTargets.has('orders_archived')) {
+        mergeMovedOrders('orders_archived', splitOrd.archived);
+      }
     }
 
     if (writeAll) {

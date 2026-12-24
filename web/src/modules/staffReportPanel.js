@@ -156,6 +156,14 @@ export async function mountStaffReportPanel(hostEl, ctx, opts = {}) {
       if (isOwner) reqs.push(fetch(`${base}/admin/bale-links`, { headers: authHeaders }));
       const [repRes, baleRes] = await Promise.all(reqs);
       const repJson = await repRes.json().catch(() => null);
+      if (repRes.status === 401 || baleRes?.status === 401) {
+        sessionStore.clear('unauthorized');
+        hostEl.innerHTML = `<div class="panel pad-sm">
+          <h3>🔒 نشست منقضی شد</h3>
+          <p class="small muted mt-1">مدت اعتبار نشست شما به پایان رسیده است؛ لطفاً دوباره وارد حساب خود شوید.</p>
+        </div>`;
+        return;
+      }
       if (!repRes.ok) {
         hostEl.innerHTML = `<div class="panel pad-sm">
           <h3>🔒 دسترسی محدود</h3>
@@ -390,6 +398,11 @@ export async function mountStaffReportPanel(hostEl, ctx, opts = {}) {
           body: JSON.stringify({ userName, userEmail }),
         });
         const j = await res.json().catch(() => null);
+        if (res.status === 401) {
+          sessionStore.clear('unauthorized');
+          showToast('نشست منقضی شده است؛ لطفاً دوباره وارد شوید.', 'warn');
+          return;
+        }
         if (!res.ok || !j?.ok) {
           showToast(j?.error || 'صدور کد اتصال ناموفق بود.', 'bad');
           return;
@@ -409,6 +422,11 @@ export async function mountStaffReportPanel(hostEl, ctx, opts = {}) {
             headers: { ...authHeaders, 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: btn.dataset.srBaleRevoke }),
           });
+          if (res.status === 401) {
+            sessionStore.clear('unauthorized');
+            showToast('نشست منقضی شده است؛ لطفاً دوباره وارد شوید.', 'warn');
+            return;
+          }
           if (res.ok) showToast('اتصال همکار قطع شد.', 'ok');
           loadAndRender();
         } catch {
@@ -424,6 +442,11 @@ export async function mountStaffReportPanel(hostEl, ctx, opts = {}) {
             headers: { ...authHeaders, 'Content-Type': 'application/json' },
             body: JSON.stringify({ codeId: btn.dataset.srCodeRevoke }),
           });
+          if (res.status === 401) {
+            sessionStore.clear('unauthorized');
+            showToast('نشست منقضی شده است؛ لطفاً دوباره وارد شوید.', 'warn');
+            return;
+          }
           if (res.ok) showToast('کد اتصال لغو شد.', 'ok');
           loadAndRender();
         } catch {

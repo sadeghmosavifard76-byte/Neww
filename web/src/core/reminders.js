@@ -300,29 +300,57 @@ function computeDuePlatformSettlements(orders, accData, omMap, receivables) {
   // محاسبه سبک در صورتی که reports آماده پاس داده نشده باشد
   const instKeys = new Set(getInstallmentPlatformKeys(accData));
   const grouped = new Map();
+  const unsettledIdsByPlat = new Map();
+  const settledSumByPlat = new Map();
   for (const o of orders || []) {
     if (!o || o.archived) continue;
     const om = omMap?.[o.id] || {};
     const fin = accData?.orderFin?.[o.id] || {};
     if (om.cancelled || o.status === 'cancelled' || o.status === 'canceled' || om.depositOnly) continue;
-    if (fin.settleStatus === 'settled') continue;
     const ch = normalizeChannelKey(fin.payChannel || om.payment || o.paymentMethod);
     if (!instKeys.has(ch)) continue;
     const pay = calculateOrderPaymentStatus(o, om, fin, { platformConfigs: accData?.platformConfigs, settings: accData?.settings });
     if (pay.platformReceivable <= 0) continue;
+    if (fin.settleStatus === 'settled') {
+      settledSumByPlat.set(ch, (settledSumByPlat.get(ch) || 0) + pay.platformReceivable);
+      continue;
+    }
     const cur = grouped.get(ch) || { amount: 0, earliestDate: o.date || '' };
     cur.amount += pay.platformReceivable;
     if (o.date && (!cur.earliestDate || o.date < cur.earliestDate)) cur.earliestDate = o.date;
     grouped.set(ch, cur);
+    if (!unsettledIdsByPlat.has(ch)) unsettledIdsByPlat.set(ch, new Set());
+    unsettledIdsByPlat.get(ch).add(o.id);
   }
-  const confirmedByPlat = new Map();
+  const confirmedAllocatedToUnsettled = new Map();
+  const legacyConfirmedByPlat = new Map();
   for (const st of accData?.settlements || []) {
     if (!st || st.deletedAt || st.status !== 'confirmed') continue;
     const k = normalizeChannelKey(st.platform);
-    confirmedByPlat.set(k, (confirmedByPlat.get(k) || 0) + Math.round(Number(st.amount || 0)));
+    const stAmt = Math.round(Number(st.amount || 0));
+    if (Array.isArray(st.allocations) && st.allocations.length > 0) {
+      const unsettledSet = unsettledIdsByPlat.get(k);
+      let allocTotal = 0;
+      let allocToUnsettled = 0;
+      for (const al of st.allocations) {
+        const alAmt = Math.round(Number(al?.amount || 0));
+        if (alAmt <= 0) continue;
+        allocTotal += alAmt;
+        if (unsettledSet?.has(al.orderId)) allocToUnsettled += alAmt;
+      }
+      const unallocated = Math.max(0, stAmt - allocTotal);
+      confirmedAllocatedToUnsettled.set(
+        k,
+        (confirmedAllocatedToUnsettled.get(k) || 0) + allocToUnsettled + unallocated
+      );
+    } else {
+      legacyConfirmedByPlat.set(k, (legacyConfirmedByPlat.get(k) || 0) + stAmt);
+    }
   }
   for (const [k, info] of grouped.entries()) {
-    const netRem = Math.max(0, info.amount - (confirmedByPlat.get(k) || 0));
+    const legacyExcess = Math.max(0, (legacyConfirmedByPlat.get(k) || 0) - (settledSumByPlat.get(k) || 0));
+    const deducted = (confirmedAllocatedToUnsettled.get(k) || 0) + legacyExcess;
+    const netRem = Math.max(0, info.amount - deducted);
     if (netRem <= 0) continue;
     const cfg = (accData?.platformConfigs || []).find((p) => p && !p.deletedAt && normalizeChannelKey(p.key) === k);
     const cycleDays = cfg?.settleCycle === 'monthly' ? 30 : 7;

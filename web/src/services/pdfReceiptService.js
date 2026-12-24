@@ -73,8 +73,9 @@ async function loadPdfLib() {
 async function scanImageBarcodes(pdfjs, buffer) {
   if (typeof BarcodeDetector === 'undefined') return [];
   const out = [];
+  let doc = null;
   try {
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer.slice(0)), isEvalSupported: false }).promise;
+    doc = await pdfjs.getDocument({ data: new Uint8Array(buffer.slice(0)), isEvalSupported: false }).promise;
     const det = new BarcodeDetector({ formats: ['code_128', 'itf', 'code_39'] });
     const seen = new Set();
     for (let i = 1; i <= Math.min(doc.numPages, 40); i += 1) {
@@ -94,6 +95,8 @@ async function scanImageBarcodes(pdfjs, buffer) {
     }
   } catch {
     /* بدون نتیجه */
+  } finally {
+    try { await doc?.destroy?.(); } catch { /* نادیده */ }
   }
   return out;
 }
@@ -230,10 +233,12 @@ async function readPostReceiptPdf(buffer) {
   const lines = [];
   let unknown = 0;
   let lost = 0;
+  let r = null;
+  let keepDocForSnap = false;
   try {
     const pdfjs = await loadPdfjs();
     await loadPdfLib();
-    const r = await PDFX.read(pdfjs, new Uint8Array(buffer.slice(0)));
+    r = await PDFX.read(pdfjs, new Uint8Array(buffer.slice(0)));
     unknown = r.unk.length;
     lost = r.lost.length;
     if (r.rows.some((x) => x.barcode && x.name)) {
@@ -262,16 +267,28 @@ async function readPostReceiptPdf(buffer) {
       }
       const boxes = new Map(r.rows.filter((x) => x.barcode && x.box).map((x) => [x.barcode, { page: x.page, box: x.box, x0: x.nameX0 }]));
       const snapCache = new Map();
+      const docRef = r.doc;
+      let disposed = false;
+      const dispose = async () => {
+        if (disposed) return;
+        disposed = true;
+        try { await docRef?.destroy?.(); } catch { /* نادیده */ }
+      };
       const snap = async (barcode) => {
         const info = boxes.get(barcode);
-        if (!info || !r.doc) return '';
-        if (!snapCache.has(barcode)) snapCache.set(barcode, renderRowSnap(r.doc, info));
+        if (!info || !docRef || disposed) return '';
+        if (!snapCache.has(barcode)) snapCache.set(barcode, renderRowSnap(docRef, info));
         return snapCache.get(barcode);
       };
-      return { rawText: lines.join('\n'), unknown, lost, snap, extras };
+      if (boxes.size && docRef) keepDocForSnap = true;
+      return { rawText: lines.join('\n'), unknown, lost, snap, extras, dispose };
     }
   } catch {
     // اگر خواندن با PDFX نشد، خواندن متنی pdf.js امتحان می‌شود
+  } finally {
+    if (!keepDocForSnap) {
+      try { await r?.doc?.destroy?.(); } catch { /* نادیده */ }
+    }
   }
   try {
     const text = await extractTextWithPdfJs(buffer);
@@ -314,6 +331,7 @@ export async function extractReceiptFromFile(file) {
       unknown: post.unknown,
       lost: post.lost,
       snap: post.snap || null,
+      dispose: post.dispose || null,
       extras: post.extras || {},
       imageOnly: Boolean(post.imageOnly),
     };

@@ -1156,18 +1156,47 @@ export const Calc = Object.freeze({
       ? Math.max(0, Math.min(10000, Math.trunc(Number(order.platformDiscountShareBp ?? orderFin?.platformDiscountShareBp ?? 0) || 0)))
       : 0;
     let sharedDiscountInfo = null;
+    let sharedDiscountReturnInfo = null;
+    let customerRefundAmount = returnAmount;
+    let grossReturnedAmount = returnAmount;
     let netSales = gross - returnAmount;
     if (sharedDiscountAmount > 0 && gross > 0) {
+      const feePreview = Fees.resolveFeeBp(payKey, order.date, extraCtx?.platformConfigs || null, settings);
       sharedDiscountInfo = computeSharedDiscountBreakdown({
         grossPrice: gross,
         discountAmount: sharedDiscountAmount,
         platformShareBp: sharedDiscountShareBp,
+        commissionRateBp: feePreview.feeBp,
       });
       if (returnAmount > 0) {
-        const retRatioBp = Math.min(10000, Math.round((returnAmount / gross) * 10000));
-        const retInfo = computeSharedDiscountReturnBreakdown(sharedDiscountInfo, retRatioBp);
-        netSales = Math.max(0, sharedDiscountInfo.settlementBase - retInfo.settlementBaseReversed);
+        const retItems = Array.isArray(order.returns) ? order.returns : [];
+        const hasExplicitGrossItem = retItems.some(
+          (rt) => rt && (rt.basis === 'gross' || Number(rt.grossReturned) > 0)
+        );
+        const explicitGrossSum = hasExplicitGrossItem
+          ? retItems.reduce((acc, rt) => acc + Money.roundMoney(rt?.grossReturned || rt?.refundAmount || 0), 0)
+          : 0;
+        const isGrossBasis = om.returnAmountBasis === 'gross' || orderFin?.returnAmountBasis === 'gross' || hasExplicitGrossItem;
+        const basisAmount = hasExplicitGrossItem && explicitGrossSum > 0 ? explicitGrossSum : returnAmount;
+        let retRatioBp = 0;
+        if (isGrossBasis) {
+          retRatioBp = Math.min(10000, Math.round((Math.min(gross, basisAmount) / gross) * 10000));
+        } else if (sharedDiscountInfo.customerPays > 0) {
+          retRatioBp = returnAmount >= sharedDiscountInfo.customerPays
+            ? 10000
+            : Math.min(10000, Math.round((returnAmount / sharedDiscountInfo.customerPays) * 10000));
+        } else {
+          retRatioBp = 10000;
+        }
+        sharedDiscountReturnInfo = computeSharedDiscountReturnBreakdown(sharedDiscountInfo, retRatioBp);
+        customerRefundAmount = isGrossBasis
+          ? sharedDiscountReturnInfo.customerRefund
+          : Math.min(sharedDiscountInfo.customerPays, returnAmount);
+        grossReturnedAmount = sharedDiscountReturnInfo.grossReturned;
+        netSales = Math.max(0, sharedDiscountInfo.settlementBase - sharedDiscountReturnInfo.settlementBaseReversed);
       } else {
+        customerRefundAmount = 0;
+        grossReturnedAmount = 0;
         netSales = sharedDiscountInfo.settlementBase;
       }
     }
@@ -1235,6 +1264,10 @@ export const Calc = Object.freeze({
       gross,
       cancelledGross: 0,
       returnAmount,
+      customerRefundAmount,
+      grossReturnedAmount,
+      sharedDiscountBreakdown: sharedDiscountInfo,
+      sharedDiscountReturnBreakdown: sharedDiscountReturnInfo,
       netSales,
       depositToman,
       paidAmount: payStatus.paid,
@@ -2178,7 +2211,11 @@ export const Ledger = Object.freeze({
     const depositPaid = Math.min(r.gross, Math.max(0, Money.roundMoney(r.depositToman || 0)));
     const remainingOpen = Math.max(0, Money.roundMoney(r.remainingDeposit || 0));
     const explicitRefund = Math.max(0, Money.roundMoney(fin.cashRefundAmount || 0));
-    const returnRefund = explicitRefund > 0 ? explicitRefund : Math.max(0, Money.roundMoney(r.returnAmount || 0));
+    const returnRefund = explicitRefund > 0
+      ? explicitRefund
+      : r.sharedDiscountBreakdown
+        ? Math.max(0, Money.roundMoney(r.customerRefundAmount || 0))
+        : Math.max(0, Money.roundMoney(r.returnAmount || 0));
 
     // اگر مشتری بیعانه داده و هنوز مانده دارد، فقط بیعانه وارد حساب شده است
     if (depositPaid > 0 && remainingOpen > 0) {
@@ -6054,7 +6091,7 @@ export class AccountingRepository {
    * ثبت خودکار و ایدمپوتنت تحویل به محض ثبت بارکد روی سفارش (گام ۶ مسیر ۱)
    * ثبت مجدد بارکد روی همان سفارش هرگز بدهی را دوباره‌شماری نمی‌کند.
    */
-  registerOrderBarcodeDelivery(orderId, { barcode = '', carrierId = '', shippedDate = '', lineIds = null, order = null, actor = 'سیستم' } = {}) {
+  registerOrderBarcodeDelivery(orderId, { barcode = '', carrierId = '', shippedDate = '', lineIds = null, order = null, actor = 'سیستم', replaceExisting = false } = {}) {
     const cleanOid = cleanText(orderId || order?.id || '', 80);
     const cleanBc = cleanText(toLatinDigits(String(barcode || order?.parcel?.barcode || order?.barcode || '')).trim(), 80);
     if (!cleanOid || !cleanBc) return { updated: false, alreadyDue: false };
@@ -6088,6 +6125,7 @@ export class AccountingRepository {
     if (
       isLineScoped &&
       prev &&
+      !replaceExisting &&
       targetSupplierLines.length > 0 &&
       targetSupplierLines.every((l) => l.dueBarcode === cleanBc && (l.payableStatus === 'due' || l.payableStatus === 'paid'))
     ) {
@@ -6101,7 +6139,7 @@ export class AccountingRepository {
       if (ln.sourcing === 'warehouse') {
         return {
           ...ln,
-          dueBarcode: ln.dueBarcode || cleanBc,
+          dueBarcode: replaceExisting ? cleanBc : (ln.dueBarcode || cleanBc),
           dueAt: ln.dueAt || dueDate,
           dueCarrierId: resolvedCarrier || ln.dueCarrierId || '',
         };

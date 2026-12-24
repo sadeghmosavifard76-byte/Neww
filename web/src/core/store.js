@@ -1043,10 +1043,9 @@ export class AppStore {
     this.#hydrateDone = true;
     const queued = this.#preHydrateQueue;
     this.#preHydrateQueue = [];
-    for (const q of queued) {
-      try {
-        this.update(q.mutator, q.auditAction, q.sectionHints);
-      } catch {
+    if (result === true) {
+      for (const q of queued) {
+        try { this.update(q.mutator, q.auditAction, q.sectionHints); } catch {}
       }
     }
     return result;
@@ -1105,6 +1104,8 @@ export class AppStore {
           return true;
         }
       }
+
+      if (chunkMeta) await deleteKvRecord('chunk:meta').catch(() => {});
 
       let rec = await readKvRecordFromDb(db, LIVE_STATE_KV_KEY);
       let migratedLegacyKey = false;
@@ -1420,6 +1421,7 @@ export class AppStore {
           tx.onerror = () => reject(tx.error);
         });
       } catch {
+        return false;
       }
     }
     await this.pruneSnapshots(MAX_SNAPSHOTS);

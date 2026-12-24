@@ -4,6 +4,25 @@
  */
 
 import { sessionStore, safeUrl } from './security.js';
+import { resolveServerApiBase } from '../ui/invitePage.js';
+
+let boundWorkflowStore = null;
+
+export function setWorkflowApiStore(store) {
+  boundWorkflowStore = store || null;
+}
+
+function buildWorkflowUrl(path, store = boundWorkflowStore) {
+  const raw = String(path || '');
+  const base = resolveServerApiBase(store);
+  if (raw.startsWith('/api/v1/')) {
+    return `${base}${raw.slice('/api/v1'.length)}`;
+  }
+  if (raw.startsWith('/')) {
+    return `${base}${raw}`;
+  }
+  return `${base}/${raw}`;
+}
 
 export const WORKFLOW_STAGES = Object.freeze({
   awaiting_warehouse: Object.freeze({ key: 'awaiting_warehouse', label: 'منتظر بررسی انبار', tab: 'review', tone: 'warn', order: 1 }),
@@ -191,9 +210,9 @@ function getAuthHeaders(extra = {}) {
   };
 }
 
-async function apiJson(url, { method = 'GET', body } = {}) {
+async function apiJson(path, { method = 'GET', body, store = boundWorkflowStore } = {}) {
   const headers = getAuthHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : {});
-  const res = await fetch(url, {
+  const res = await fetch(buildWorkflowUrl(path, store), {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -208,40 +227,45 @@ async function apiJson(url, { method = 'GET', body } = {}) {
 }
 
 export const workflowApi = Object.freeze({
-  getOverview: () => apiJson('/api/v1/workflow/overview'),
-  getBroadcasts: () => apiJson('/api/v1/workflow/broadcasts'),
-  getOrder: (orderId) => apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}`),
-  transition: (orderId, payload) =>
+  getOverview: (store) => apiJson('/api/v1/workflow/overview', { store }),
+  getBroadcasts: (store) => apiJson('/api/v1/workflow/broadcasts', { store }),
+  getOrder: (orderId, store) => apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}`, { store }),
+  transition: (orderId, payload, store) =>
     apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}/transition`, {
       method: 'POST',
       body: payload,
+      store,
     }),
-  requestTakeover: (orderId, note = '') =>
+  requestTakeover: (orderId, note = '', store) =>
     apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}/takeover-request`, {
       method: 'POST',
       body: { note },
+      store,
     }),
-  decideTakeover: (orderId, approve, note = '') =>
+  decideTakeover: (orderId, approve, note = '', store) =>
     apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}/takeover-decide`, {
       method: 'POST',
       body: { approve: Boolean(approve), note },
+      store,
     }),
-  uploadAttachment: ({ orderId, kind, fileName, dataBase64, hideFromPacker = false }) =>
+  uploadAttachment: ({ orderId, kind, fileName, dataBase64, hideFromPacker = false }, store) =>
     apiJson('/api/v1/workflow/attachments', {
       method: 'POST',
       body: { orderId, kind, fileName, dataBase64, hideFromPacker: Boolean(hideFromPacker) },
+      store,
     }),
-  getSettings: () => apiJson('/api/v1/workflow/settings'),
-  saveSettings: (sla) =>
+  getSettings: (store) => apiJson('/api/v1/workflow/settings', { store }),
+  saveSettings: (sla, store) =>
     apiJson('/api/v1/workflow/settings', {
       method: 'PUT',
       body: { sla },
+      store,
     }),
-  async fetchAttachmentBlob(url) {
+  async fetchAttachmentBlob(url, store = boundWorkflowStore) {
     if (!url || !String(url).startsWith('/api/v1/workflow/attachments/')) {
       throw new Error('مسیر پیوست نامعتبر است.');
     }
-    const res = await fetch(url, { headers: getAuthHeaders() });
+    const res = await fetch(buildWorkflowUrl(url, store), { headers: getAuthHeaders() });
     if (!res.ok) throw new Error('دریافت فایل ممکن نشد.');
     return res.blob();
   },

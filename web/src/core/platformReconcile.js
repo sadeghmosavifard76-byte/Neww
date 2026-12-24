@@ -61,6 +61,10 @@ export function parsePlatformNumber(raw, { isRial = false, allowNegative = false
     .trim();
 
   if (!s) return { ok: true, value: 0, empty: true };
+  // اعداد با جداکننده هزارگان نقطه‌ای (مثل 120.000 یا 1.250.000)
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) {
+    s = s.replace(/\./g, '');
+  }
   if (!/^-?\d+(\.\d+)?$/.test(s)) {
     return { ok: false, error: `فرمت عدد نامعتبر: ${cleanText(raw, 40)}` };
   }
@@ -324,6 +328,7 @@ export function mapSpreadsheetToPlatformSales(
       grossAmount,
       feeAmount,
       netAmount,
+      feeSpecified: !(feeParsed.empty && netParsed.empty),
       customerName,
       customerPhone,
       customerRef,
@@ -602,7 +607,12 @@ export function matchPlatformSales(
     if (matched) {
       usedOrderIds.add(matched.orderId);
       const amountDiff = saleGross - matched.netSales;
-      const feeDiff = saleFee - matched.expectedFee;
+      const feeMissing =
+        sale.feeSpecified === false
+        || sale.feeAmount === null
+        || sale.feeAmount === undefined
+        || (typeof sale.feeAmount === 'string' && sale.feeAmount.trim() === '');
+      const feeDiff = feeMissing ? 0 : saleFee - matched.expectedFee;
       let matchStatus = 'matched';
       if (amountDiff !== 0) {
         matchStatus = 'amount_diff';

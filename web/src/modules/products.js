@@ -1030,6 +1030,11 @@ export function renderProductsView(root, ctx) {
   else if (uiState.tab === 'cleanup') bodyHtml = renderCleanupTab(stats, state, { canViewMoney, canEdit });
   else bodyHtml = renderStatsTab(stats, { canViewMoney });
 
+  const prevActive = typeof document !== 'undefined' ? document.activeElement : null;
+  const hadSearchFocus = Boolean(prevActive && prevActive.id === 'prod-search' && root.contains?.(prevActive));
+  const selStart = hadSearchFocus && typeof prevActive.selectionStart === 'number' ? prevActive.selectionStart : null;
+  const selEnd = hadSearchFocus && typeof prevActive.selectionEnd === 'number' ? prevActive.selectionEnd : null;
+
   root.innerHTML = `
     <div class="prod-page">
       <div class="prod-top-chips" role="tablist" aria-label="بخش‌های محصولات">
@@ -1041,6 +1046,19 @@ export function renderProductsView(root, ctx) {
       ${bodyHtml}
     </div>
   `;
+
+  if (hadSearchFocus) {
+    const nextSearch = root.querySelector('#prod-search');
+    if (nextSearch) {
+      nextSearch.focus?.();
+      if (selStart !== null && selEnd !== null && typeof nextSearch.setSelectionRange === 'function') {
+        const len = String(nextSearch.value || '').length;
+        try {
+          nextSearch.setSelectionRange(Math.min(selStart, len), Math.min(selEnd, len));
+        } catch { /* برخی inputها از setSelectionRange پشتیبانی نمی‌کنند */ }
+      }
+    }
+  }
 
   const rerender = () => renderProductsView(root, ctx);
 

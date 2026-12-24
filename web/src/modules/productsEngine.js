@@ -1160,15 +1160,127 @@ export function buildProductStats(orders, {
     const p = res.parsed;
     const groupKey = p.key;
 
+    const allocateIntByWeights = (totalInt, weights) => {
+      const target = Money.roundMoney(totalInt || 0);
+      const n = weights.length;
+      if (n === 0) return [];
+      const sumW = weights.reduce((s, w) => s + Math.max(0, Number(w) || 0), 0);
+      if (sumW <= 0) {
+        const base = Math.trunc(target / n);
+        const rem = target - base * n;
+        return weights.map((_, idx) => base + (idx < Math.abs(rem) ? Math.sign(rem) : 0));
+      }
+      const raw = weights.map((w) => (target * Math.max(0, Number(w) || 0)) / sumW);
+      const floored = raw.map((v) => Math.trunc(v));
+      let diff = target - floored.reduce((s, v) => s + v, 0);
+      const orderIdx = raw
+        .map((v, idx) => ({ idx, frac: Math.abs(v - floored[idx]) }))
+        .sort((a, b) => b.frac - a.frac);
+      for (let k = 0; k < Math.abs(diff); k += 1) {
+        floored[orderIdx[k % n].idx] += Math.sign(diff);
+      }
+      return floored;
+    };
+
+    const ordLines = deriveOrderLines(o, accData?.orderFin?.[o.id] || null);
+    const itemsToRecord = [];
+    if (ordLines.length > 1) {
+      const rawLineSales = ordLines.map((ln) => {
+        const lnQty = Math.max(1, Math.trunc(Number(ln.qty) || 1));
+        return lnQty * Math.max(0, Money.roundMoney(ln.unitPrice || 0));
+      });
+      const lineSalesAlloc = allocateIntByWeights(res.effectiveSale, rawLineSales);
+      const lineExtraAlloc = allocateIntByWeights(res.extraCosts, lineSalesAlloc);
+      const lineParsedList = ordLines.map((ln) => {
+        const lp = parseProduct(ln.name || o.product, { colorsList, knownModels, catalog });
+        const lCat = resolveCatalogItem(lp, catalog);
+        return { lp, lCat };
+      });
+      const explicitLineCosts = ordLines.map((ln, idx) => {
+        const lnQty = Math.max(1, Math.trunc(Number(ln.qty) || 1));
+        const bp = Money.roundMoney(ln.buyPrice || 0);
+        if (bp > 0) return lnQty * bp;
+        const cc = resolveCatalogCostAtDate(lineParsedList[idx].lCat, o.date);
+        return cc !== null ? lnQty * cc.cost : null;
+      });
+      const allLinesHaveCost = explicitLineCosts.every((c) => c !== null);
+      const fallbackCostsAlloc = !allLinesHaveCost && res.costKnown
+        ? allocateIntByWeights(res.effectiveCost, lineSalesAlloc)
+        : null;
+
+      for (let li = 0; li < ordLines.length; li += 1) {
+        const ln = ordLines[li];
+        const lnQty = Math.max(1, Math.trunc(Number(ln.qty) || 1));
+        const { lp, lCat } = lineParsedList[li];
+        const lSale = lineSalesAlloc[li];
+        const lExtra = lineExtraAlloc[li];
+        const lCostKnown = allLinesHaveCost || Boolean(fallbackCostsAlloc);
+        const lCost = allLinesHaveCost
+          ? explicitLineCosts[li]
+          : fallbackCostsAlloc
+            ? fallbackCostsAlloc[li]
+            : null;
+        const lGrossProfit = lCostKnown ? lSale - lCost : null;
+        const lNetProfit = lCostKnown ? lSale - lCost - lExtra : null;
+        const lMarginBp = lCostKnown && lSale > 0 ? Math.round(((lSale - lCost) / lSale) * 10000) : null;
+        itemsToRecord.push({
+          parsed: lp,
+          catItem: lCat,
+          groupKey: lp.key,
+          qty: lnQty,
+          sale: lSale,
+          cost: lCost,
+          costKnown: lCostKnown,
+          grossProfit: lGrossProfit,
+          netProfit: lNetProfit,
+          belowCost: lCostKnown && lSale > 0 && lSale < lCost,
+          lowMargin: lCostKnown && lSale > 0 && lSale >= lCost && lMarginBp < MIN_MARGIN_WARN_BP,
+          unitPrice: Money.roundMoney(ln.unitPrice || 0),
+          color: ln.color || 'نامشخص',
+          size: ln.size || 'نامشخص',
+          supplier: normalizeSupplierName(ln.supplier || lCat?.supplier || '') || 'نامشخص',
+          label: ln.name || o.product || '',
+          isSingleOrderUnit: Money.roundMoney(ln.unitPrice || 0) >= UNIT_PRICE_MIN_TOMAN,
+        });
+      }
+    } else {
+      const ln0 = ordLines[0];
+      const lnQty = Math.max(1, Math.trunc(Number(ln0?.qty) || 1));
+      itemsToRecord.push({
+        parsed: p,
+        catItem: res.catalogItem,
+        groupKey,
+        qty: 1,
+        variantQty: lnQty,
+        sale: res.effectiveSale,
+        cost: res.effectiveCost,
+        costKnown: res.costKnown,
+        grossProfit: res.grossProfit,
+        netProfit: res.netProfit,
+        belowCost: res.belowCost,
+        lowMargin: res.lowMargin,
+        unitPrice: res.effectiveSale,
+        color: ln0?.color || p.color || o.color || 'نامشخص',
+        size: ln0?.size || p.size || o.size || 'نامشخص',
+        supplier: normalizeSupplierName(ln0?.supplier || o.supplier || res.catalogItem?.supplier || '') || 'نامشخص',
+        label: o.product || '',
+        isSingleOrderUnit: res.effectiveSale >= UNIT_PRICE_MIN_TOMAN && splitMultiProductText(o.product).length === 1,
+      });
+    }
+
     if (dNorm && dNorm >= slowCutoff && (!isPending || includePending)) {
-      recent90QtyByKey.set(groupKey, (recent90QtyByKey.get(groupKey) || 0) + 1);
+      for (const it of itemsToRecord) {
+        recent90QtyByKey.set(it.groupKey, (recent90QtyByKey.get(it.groupKey) || 0) + it.qty);
+      }
     }
 
     if (inPrev) {
-      prevTotalQty += 1;
-      prevTotalRev += res.effectiveSale;
-      prevQtyByKey.set(groupKey, (prevQtyByKey.get(groupKey) || 0) + 1);
-      prevRevByKey.set(groupKey, (prevRevByKey.get(groupKey) || 0) + res.effectiveSale);
+      for (const it of itemsToRecord) {
+        prevTotalQty += it.qty;
+        prevTotalRev += it.sale;
+        prevQtyByKey.set(it.groupKey, (prevQtyByKey.get(it.groupKey) || 0) + it.qty);
+        prevRevByKey.set(it.groupKey, (prevRevByKey.get(it.groupKey) || 0) + it.sale);
+      }
     }
 
     if (!inRange) continue;
@@ -1184,145 +1296,133 @@ export function buildProductStats(orders, {
       });
     }
 
-    totalQty += 1;
+    const ym = dNorm ? dNorm.slice(0, 7) : 'نامشخص';
+    if (!monthlyMap.has(ym)) {
+      monthlyMap.set(ym, { ym, qty: 0, revenue: 0, cogs: 0, grossProfit: 0, netProfit: 0 });
+    }
+    const mEntry = monthlyMap.get(ym);
+
     totalRev += res.effectiveSale;
+    mEntry.revenue += res.effectiveSale;
     if (res.costKnown) {
-      totalCogsKnown += res.effectiveCost;
-      totalSalesWithCost += res.effectiveSale;
-      totalGrossProfitKnown += res.grossProfit;
-      totalNetProfitKnown += res.netProfit;
       ordersWithCostCount += 1;
       if (res.belowCost) belowCostOrdersCount += 1;
     } else {
       ordersMissingCostCount += 1;
     }
 
-    const ym = dNorm ? dNorm.slice(0, 7) : 'نامشخص';
-    if (!monthlyMap.has(ym)) {
-      monthlyMap.set(ym, { ym, qty: 0, revenue: 0, cogs: 0, grossProfit: 0, netProfit: 0 });
-    }
-    const mEntry = monthlyMap.get(ym);
-    mEntry.qty += 1;
-    mEntry.revenue += res.effectiveSale;
-    if (res.costKnown) {
-      mEntry.cogs += res.effectiveCost;
-      mEntry.grossProfit += res.grossProfit;
-      mEntry.netProfit += res.netProfit;
-    }
-
-    let entry = prodMap.get(groupKey);
-    if (!entry) {
-      const catItem = res.catalogItem;
-      const latestCostObj = resolveCatalogCostAtDate(catItem, today);
-      entry = {
-        key: groupKey,
-        kind: p.kind,
-        name: catItem?.name || (p.kind === 'generic' ? `${p.category || 'کفش'} (بدون مدل)` : p.kind === 'bag' ? p.key.replace(/^bag:/, '') : p.displayName),
-        code: catItem?.code || p.code || '',
-        category: catItem?.category || p.category || 'سایر محصولات',
-        reviewReason: p.reviewReason || '',
-        catalogId: catItem?.id || null,
-        hasCatalogItem: Boolean(catItem),
-        currentCost: latestCostObj ? latestCostObj.cost : null,
-        currentCostFrom: latestCostObj ? latestCostObj.from : '',
-        qty: 0,
-        revenue: 0,
-        minPrice: Infinity,
-        maxPrice: -Infinity,
-        lastPrice: 0,
-        lastDate: '',
-        firstDate: '',
-        cogs: 0,
-        salesWithCost: 0,
-        grossProfit: 0,
-        netProfit: 0,
-        costKnownOrders: 0,
-        missingCostOrders: 0,
-        belowCostCount: 0,
-        lowMarginCount: 0,
-        shippedCount: 0,
-        deliveredCount: 0,
-        pendingCount: 0,
-        byColor: {},
-        bySize: {},
-        byVariant: {},
-        unitPricesRaw: [],
-        bySeller: {},
-        bySupplier: {},
-        byCity: {},
-        byMonth: {},
-        sampleOrders: [],
-      };
-      prodMap.set(groupKey, entry);
-    }
-
-    entry.qty += 1;
-    entry.revenue += res.effectiveSale;
-    if (res.effectiveSale < entry.minPrice) entry.minPrice = res.effectiveSale;
-    if (res.effectiveSale > entry.maxPrice) entry.maxPrice = res.effectiveSale;
-    if (!entry.firstDate || (dNorm && dNorm < entry.firstDate)) entry.firstDate = dNorm;
-    if (!entry.lastDate || (dNorm && dNorm >= entry.lastDate)) {
-      entry.lastDate = dNorm;
-      entry.lastPrice = res.effectiveSale;
-    }
-
-    if (res.costKnown) {
-      entry.cogs += res.effectiveCost;
-      entry.salesWithCost += res.effectiveSale;
-      entry.grossProfit += res.grossProfit;
-      entry.netProfit += res.netProfit;
-      entry.costKnownOrders += 1;
-      if (res.belowCost) entry.belowCostCount += 1;
-      if (res.lowMargin) entry.lowMarginCount += 1;
-    } else {
-      entry.missingCostOrders += 1;
-    }
-
-    if (o.status === 'delivered') entry.deliveredCount += 1;
-    else if (o.status === 'shipped' || o.shipStatus === 'shipped') entry.shippedCount += 1;
-    else if (isPending) entry.pendingCount += 1;
-
-    const ordLines = deriveOrderLines(o, accData?.orderFin?.[o.id] || null);
-    if (ordLines.length > 1) {
-      for (const ln of ordLines) {
-        const lnQty = Math.max(1, Math.trunc(Number(ln.qty) || 1));
-        const vColor = ln.color || 'نامشخص';
-        const vSize = ln.size || 'نامشخص';
-        bumpMap(entry.byColor, vColor, lnQty);
-        bumpMap(entry.bySize, vSize, lnQty);
-        bumpMap(entry.byVariant, `${vColor}|${vSize}`, lnQty);
-        bumpMap(entry.bySupplier, normalizeSupplierName(ln.supplier || res.catalogItem?.supplier || '') || 'نامشخص', lnQty);
+    for (const it of itemsToRecord) {
+      totalQty += it.qty;
+      mEntry.qty += it.qty;
+      if (it.costKnown) {
+        totalCogsKnown += it.cost;
+        totalSalesWithCost += it.sale;
+        totalGrossProfitKnown += it.grossProfit;
+        totalNetProfitKnown += it.netProfit;
+        mEntry.cogs += it.cost;
+        mEntry.grossProfit += it.grossProfit;
+        mEntry.netProfit += it.netProfit;
       }
-    } else {
-      const ln0 = ordLines[0];
-      const lnQty = Math.max(1, Math.trunc(Number(ln0?.qty) || 1));
-      const vColor = ln0?.color || p.color || o.color || 'نامشخص';
-      const vSize = ln0?.size || p.size || o.size || 'نامشخص';
-      bumpMap(entry.byColor, vColor, lnQty);
-      bumpMap(entry.bySize, vSize, lnQty);
-      bumpMap(entry.byVariant, `${vColor}|${vSize}`, lnQty);
-      bumpMap(entry.bySupplier, normalizeSupplierName(ln0?.supplier || o.supplier || res.catalogItem?.supplier || '') || 'نامشخص', lnQty);
-    }
-    if (res.effectiveSale >= UNIT_PRICE_MIN_TOMAN && splitMultiProductText(o.product).length === 1) {
-      entry.unitPricesRaw.push(res.effectiveSale);
-    }
-    bumpMap(entry.bySeller, o.seller || 'نامشخص');
-    bumpMap(entry.byCity, o.city || 'نامشخص');
-    bumpMap(entry.byMonth, ym);
 
-    if (entry.sampleOrders.length < 30) {
-      entry.sampleOrders.push({
-        id: o.id,
-        code: o.code || o.id,
-        date: dNorm || o.date || '',
-        customerName: o.customerName || '',
-        product: o.product || '',
-        amount: res.effectiveSale,
-        cost: res.effectiveCost,
-        costSource: res.costSource,
-        profit: res.netProfit,
-        belowCost: res.belowCost,
-      });
+      let entry = prodMap.get(it.groupKey);
+      if (!entry) {
+        const catItem = it.catItem;
+        const ip = it.parsed;
+        const latestCostObj = resolveCatalogCostAtDate(catItem, today);
+        entry = {
+          key: it.groupKey,
+          kind: ip.kind,
+          name: catItem?.name || (ip.kind === 'generic' ? `${ip.category || 'کفش'} (بدون مدل)` : ip.kind === 'bag' ? ip.key.replace(/^bag:/, '') : ip.displayName),
+          code: catItem?.code || ip.code || '',
+          category: catItem?.category || ip.category || 'سایر محصولات',
+          reviewReason: ip.reviewReason || '',
+          catalogId: catItem?.id || null,
+          hasCatalogItem: Boolean(catItem),
+          currentCost: latestCostObj ? latestCostObj.cost : null,
+          currentCostFrom: latestCostObj ? latestCostObj.from : '',
+          qty: 0,
+          revenue: 0,
+          minPrice: Infinity,
+          maxPrice: -Infinity,
+          lastPrice: 0,
+          lastDate: '',
+          firstDate: '',
+          cogs: 0,
+          salesWithCost: 0,
+          grossProfit: 0,
+          netProfit: 0,
+          costKnownOrders: 0,
+          missingCostOrders: 0,
+          belowCostCount: 0,
+          lowMarginCount: 0,
+          shippedCount: 0,
+          deliveredCount: 0,
+          pendingCount: 0,
+          byColor: {},
+          bySize: {},
+          byVariant: {},
+          unitPricesRaw: [],
+          bySeller: {},
+          bySupplier: {},
+          byCity: {},
+          byMonth: {},
+          sampleOrders: [],
+        };
+        prodMap.set(it.groupKey, entry);
+      }
+
+      entry.qty += it.qty;
+      entry.revenue += it.sale;
+      if (it.sale < entry.minPrice) entry.minPrice = it.sale;
+      if (it.sale > entry.maxPrice) entry.maxPrice = it.sale;
+      if (!entry.firstDate || (dNorm && dNorm < entry.firstDate)) entry.firstDate = dNorm;
+      if (!entry.lastDate || (dNorm && dNorm >= entry.lastDate)) {
+        entry.lastDate = dNorm;
+        entry.lastPrice = it.sale;
+      }
+
+      if (it.costKnown) {
+        entry.cogs += it.cost;
+        entry.salesWithCost += it.sale;
+        entry.grossProfit += it.grossProfit;
+        entry.netProfit += it.netProfit;
+        entry.costKnownOrders += 1;
+        if (it.belowCost) entry.belowCostCount += 1;
+        if (it.lowMargin) entry.lowMarginCount += 1;
+      } else {
+        entry.missingCostOrders += 1;
+      }
+
+      if (o.status === 'delivered') entry.deliveredCount += 1;
+      else if (o.status === 'shipped' || o.shipStatus === 'shipped') entry.shippedCount += 1;
+      else if (isPending) entry.pendingCount += 1;
+
+      const vQty = it.variantQty ?? it.qty;
+      bumpMap(entry.byColor, it.color, vQty);
+      bumpMap(entry.bySize, it.size, vQty);
+      bumpMap(entry.byVariant, `${it.color}|${it.size}`, vQty);
+      bumpMap(entry.bySupplier, it.supplier, vQty);
+      if (it.isSingleOrderUnit) {
+        entry.unitPricesRaw.push(it.unitPrice);
+      }
+      bumpMap(entry.bySeller, o.seller || 'نامشخص');
+      bumpMap(entry.byCity, o.city || 'نامشخص');
+      bumpMap(entry.byMonth, ym, it.qty);
+
+      if (entry.sampleOrders.length < 30) {
+        entry.sampleOrders.push({
+          id: o.id,
+          code: o.code || o.id,
+          date: dNorm || o.date || '',
+          customerName: o.customerName || '',
+          product: it.label,
+          amount: it.sale,
+          cost: it.cost,
+          costSource: res.costSource,
+          profit: it.netProfit,
+          belowCost: it.belowCost,
+        });
+      }
     }
   }
 

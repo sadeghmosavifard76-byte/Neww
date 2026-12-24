@@ -38,7 +38,10 @@ async function api(path, options = {}) {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
   });
-  if (res.status === 401) throw Object.assign(new Error('unauthorized'), { status: 401 });
+  if (res.status === 401) {
+    sessionStore.clear('unauthorized');
+    throw Object.assign(new Error('unauthorized'), { status: 401 });
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
@@ -229,7 +232,11 @@ async function loop() {
       }
     } catch (err) {
       fails += 1;
-      if (err?.status === 401) { await new Promise((r) => setTimeout(r, 15000)); continue; }
+      if (err?.status === 401) {
+        running = false;
+        hideBanner();
+        return;
+      }
       await new Promise((r) => setTimeout(r, Math.min(30000, 2000 * fails)));
     }
   }

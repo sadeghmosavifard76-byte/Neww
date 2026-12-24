@@ -25,6 +25,8 @@ export const EMPTY_CRM_SNAPSHOT = Object.freeze({
   cd: {},
   codes: { customers: {}, orders: {}, nextCustomerCode: 1001, nextOrderCode: 1001 },
   pbxCalls: [],
+  promises: [],
+  dailyHandled: {},
 });
 
 export const EMPTY_ORDERS_META_SNAPSHOT = Object.freeze({
@@ -56,11 +58,13 @@ export function buildFullResetBackupJson(storeInstance) {
  * مرحله ۱: دانلود فایل پشتیبان JSON از کل داده‌های فعلی + ذخیره اسنپ‌شات برگشت در IndexedDB
  */
 export async function downloadPreResetBackup(storeInstance, { downloadFn = downloadBlob } = {}) {
+  await storeInstance.ensureAllLoaded?.();
   const fileName = `emperor-full-backup-before-reset-${toJalaliISO().replace(/\//g, '-')}.json`;
   const json = buildFullResetBackupJson(storeInstance);
   await storeInstance.saveSnapshot?.('pre-full-reset', {
     crmData: crmRepo.exportSnapshot(),
     ordersMeta: ordersMetaRepo.exportSnapshot(),
+    accData: accRepo.exportSnapshot(),
   });
   if (typeof downloadFn === 'function') {
     downloadFn(fileName, json, 'application/json;charset=utf-8');
@@ -148,6 +152,8 @@ export async function executeFullWipe({
   adapter = null,
   crm = crmRepo,
   ordersMeta = ordersMetaRepo,
+  acc = accRepo,
+  wipeAccounting = false,
   session = sessionStore,
 } = {}) {
   if (!storeInstance) {
@@ -171,6 +177,9 @@ export async function executeFullWipe({
 
   crm.importSnapshot(EMPTY_CRM_SNAPSHOT, { merge: false });
   ordersMeta.importSnapshot(EMPTY_ORDERS_META_SNAPSHOT, { merge: false });
+  if (wipeAccounting && typeof acc?.replaceFromVerifiedBackup === 'function') {
+    acc.replaceFromVerifiedBackup({ settings: acc.exportSnapshot()?.settings }, 'پاک‌سازی کامل');
+  }
   await storeInstance.flushPersistence?.();
 
   // ۴) پاک‌سازی سرور (فقط وقتی وارد شده، حالت rest است، سرور در دسترس است و نقش admin باشد)

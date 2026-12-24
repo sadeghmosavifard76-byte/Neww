@@ -750,8 +750,8 @@ export function renderReceivablesTab(container, shared) {
         body.querySelector('#rec-settle-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
           if (submitting) return;
-          const amt = Money.parseToman(body.querySelector('#st-amt').value);
-          const fee = Money.parseToman(body.querySelector('#st-fee').value);
+          const amt = Money.parseToman(body.querySelector('#st-amt').value, { strictInt: true });
+          const fee = Money.parseToman(body.querySelector('#st-fee').value, { strictInt: true });
           const dt = body.querySelector('#st-date').value.trim();
           if (!amt.ok || !fee.ok) {
             showToast(amt.error || fee.error, 'bad');

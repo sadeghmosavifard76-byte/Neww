@@ -497,7 +497,7 @@ export function openSettlementEntryModal({
       };
 
       const computeCurrentAllocations = () => {
-        const parsed = Money.parseToman(amtInp.value);
+        const parsed = Money.parseToman(amtInp.value, { strictInt: true });
         const amtVal = parsed.ok ? parsed.value : 0;
         const pend = getPendingForPlatform(platSel.value);
         if (allocMode === 'manual') {
@@ -535,7 +535,7 @@ export function openSettlementEntryModal({
       };
 
       const refreshPreviews = () => {
-        const parsed = Money.parseToman(amtInp.value);
+        const parsed = Money.parseToman(amtInp.value, { strictInt: true });
         const amtVal = parsed.ok ? parsed.value : 0;
         const allocRes = computeCurrentAllocations();
 
@@ -626,7 +626,7 @@ export function openSettlementEntryModal({
       let submitting = false;
       const persistSettlement = (confirmNow) => {
         if (submitting) return;
-        const amtParsed = Money.parseToman(amtInp.value);
+        const amtParsed = Money.parseToman(amtInp.value, { strictInt: true });
         if (!amtParsed.ok || amtParsed.value <= 0) {
           showToast(amtParsed.ok ? 'مبلغ واریزی باید بزرگ‌تر از صفر باشد.' : amtParsed.error, 'bad');
           return;

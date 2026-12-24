@@ -13,6 +13,18 @@ const FORBIDDEN_EXT_RX = /\.(svg|svgz|html?|xhtml|js|mjs|cjs|php\d?|exe|dll|bat|
 
 const authBlobUrlCache = new Map();
 
+/** پاک‌سازی و ابطال تمام Object URLهای کش‌شده چت هنگام خروج یا انقضای نشست */
+export function clearChatMediaCache() {
+  for (const objUrl of authBlobUrlCache.values()) {
+    try { URL.revokeObjectURL(objUrl); } catch { /* ignore */ }
+  }
+  authBlobUrlCache.clear();
+}
+
+sessionStore.onExpired?.(() => {
+  clearChatMediaCache();
+});
+
 function getAuthHeaders(store, extra = {}) {
   const token = sessionStore.getToken?.() || '';
   return {
@@ -123,6 +135,10 @@ export async function fetchAuthenticatedAttachmentUrl(store, rawUrl) {
     method: 'GET',
     headers: getAuthHeaders(store),
   });
+  if (res.status === 401) {
+    sessionStore.clear('unauthorized');
+    throw new Error('نشست شما منقضی شده است؛ لطفاً دوباره وارد شوید.');
+  }
   if (!res.ok) throw new Error(res.status === 403 ? 'اجازه دیدن این فایل را ندارید.' : 'دریافت فایل ناموفق بود.');
   const blob = await res.blob();
   const objUrl = URL.createObjectURL(blob);

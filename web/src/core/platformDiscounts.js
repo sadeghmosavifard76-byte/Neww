@@ -352,6 +352,7 @@ export function previewDiscountBatch({
   const platformSalesByOrderId = new Map();
   for (const ps of accData?.platformSales || []) {
     if (ps && !ps.deletedAt && ps.matchedOrderId && ps.matchStatus !== 'ignored') {
+      if (normalizeChannelKey(ps.platform) !== platKey) continue;
       platformSalesByOrderId.set(ps.matchedOrderId, ps);
     }
   }
@@ -363,8 +364,16 @@ export function previewDiscountBatch({
     const gross = orderGrossToman(ord);
     const feeRes = Fees.resolveFeeBp(platKey, ord.date, accData?.platformConfigs || null, effectiveSettings);
     const ps = platformSalesByOrderId.get(ord.id) || null;
-    const hasRealFee = Boolean(ps && Number.isFinite(Number(ps.feeAmount)) && Number(ps.feeAmount) >= 0);
-    const baseCommission = hasRealFee ? roundToman(ps.feeAmount) : Math.round((netSales * feeRes.feeBp) / 10000);
+    const rawPsFee = ps?.feeAmount;
+    const hasRealFee = Boolean(
+      ps
+      && rawPsFee !== null
+      && rawPsFee !== undefined
+      && String(rawPsFee).trim() !== ''
+      && Number.isFinite(Number(rawPsFee))
+      && Number(rawPsFee) >= 0
+    );
+    const baseCommission = hasRealFee ? roundToman(rawPsFee) : Math.round((netSales * feeRes.feeBp) / 10000);
     const existingDiscount = Math.max(0, roundToman(fin.platformDiscount || 0));
     const commissionBefore = baseCommission - existingDiscount;
     const buy = Math.max(0, roundToman(fin.buy ?? ord.accounting?.buyCost ?? 0));
@@ -375,9 +384,10 @@ export function previewDiscountBatch({
     const totalCosts = buy + ship + pack + other + prevCost;
     const vat = Math.round((Math.max(0, netSales) * Number(effectiveSettings?.pct?.vat || 0)) / 10000);
     const taxBp = Number(effectiveSettings?.pct?.tax || 0);
-    const taxBase = effectiveSettings?.taxOn === 'sales' ? Math.max(0, netSales) : Math.max(0, netSales - baseCommission - totalCosts);
-    const tax = Math.round((taxBase * taxBp) / 10000);
-    const profitBefore = netSales - commissionBefore - tax - vat - totalCosts;
+    const taxOnSales = effectiveSettings?.taxOn === 'sales';
+    const taxBaseBefore = taxOnSales ? Math.max(0, netSales) : Math.max(0, netSales - commissionBefore - totalCosts);
+    const taxBefore = Math.round((taxBaseBefore * taxBp) / 10000);
+    const profitBefore = netSales - commissionBefore - taxBefore - vat - totalCosts;
     const receivableBefore = Math.max(0, netSales - commissionBefore);
     const isSettled = isOrderSettledInAccData(ord.id, accData);
     const parsedOrdDate = parseJalaliV6(ord.date);
@@ -398,6 +408,10 @@ export function previewDiscountBatch({
       commissionBefore,
       receivableBefore,
       profitBefore,
+      totalCosts,
+      vat,
+      taxBp,
+      taxOnSales,
       isSettled,
       closedPeriod,
       platformOrderRef: fin.platformOrderRef || ps?.platformOrderRef || ord.platformOrderRef || '',
@@ -473,7 +487,11 @@ export function previewDiscountBatch({
     }
     const commissionAfter = it.commissionBefore - amount;
     const receivableAfter = it.receivableBefore + amount;
-    const profitAfter = it.profitBefore + amount;
+    const taxBaseAfter = it.taxOnSales
+      ? Math.max(0, it.netSales)
+      : Math.max(0, it.netSales - commissionAfter - it.totalCosts);
+    const taxAfter = Math.round((taxBaseAfter * it.taxBp) / 10000);
+    const profitAfter = it.netSales - commissionAfter - taxAfter - it.vat - it.totalCosts;
     return {
       orderId: it.orderId,
       code: it.code,
@@ -549,7 +567,7 @@ export function previewDiscountBatch({
     totals: {
       ordersCount: previewRows.length,
       totalDiscount: computedTotal,
-      profitDelta: computedTotal,
+      profitDelta: previewRows.reduce((s, r) => s + (r.profitAfter - r.profitBefore), 0),
       receivableDelta: computedTotal,
       settledCreditTotal,
       openReceivableDelta,

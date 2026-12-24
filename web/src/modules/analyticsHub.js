@@ -318,8 +318,19 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
   const renderTeamTab = () => {
     const allCalls = collectUnifiedCalls(state, crmData);
     const crmReports = Array.isArray(state.calls) ? state.calls : [];
-    const allOrders = Array.isArray(state.orders) ? state.orders : [];
+    const allOrders = Array.isArray(enriched) ? enriched : [];
     const allTasks = Array.isArray(state.teamChat?.tasks) ? state.teamChat.tasks : [];
+
+    const teamSellerMap = new Map();
+    for (const o of allOrders) {
+      if (!o || o.archived || o.cancelled || o.om?.cancelled || o.ws === 'cancelled' || o.depositOnly || o.om?.depositOnly) continue;
+      const d = String(o.date || '').slice(0, 10);
+      if (rangeFrom && d < rangeFrom) continue;
+      if (rangeTo && d > rangeTo) continue;
+      const sellerKey = o.seller || 'نامشخص';
+      teamSellerMap.set(sellerKey, (teamSellerMap.get(sellerKey) || 0) + Number(o.amountToman || o.amount || o.total || 0));
+    }
+    const teamSellerList = Array.from(teamSellerMap.entries()).sort((a, b) => b[1] - a[1]);
 
     const staffSet = new Map();
     const registerStaff = (name) => {
@@ -329,7 +340,7 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
       staffSet.set(key, clean);
     };
     if (isAdmin) {
-      for (const [sName] of stats.sellerList || []) registerStaff(sName);
+      for (const [sName] of teamSellerList) registerStaff(sName);
       for (const op of callBundle?.operatorStats || []) registerStaff(op?.operator);
       for (const c of allCalls) registerStaff(c?.operator);
       for (const t of allTasks) {
@@ -373,12 +384,12 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
       let ordersCount = 0;
       let ordersAmount = 0;
       for (const o of allOrders) {
-        if (!o || o.cancelled) continue;
+        if (!o || o.archived || o.cancelled || o.om?.cancelled || o.ws === 'cancelled' || o.depositOnly || o.om?.depositOnly) continue;
         const d = String(o.date || '').slice(0, 10);
         if (!d || d < fromIso || d > toIso) continue;
         if (matchesTarget(o.seller) || matchesTarget(o.createdBy)) {
           ordersCount += 1;
-          ordersAmount += Number(o.amount || o.total || 0);
+          ordersAmount += Number(o.amountToman || o.amount || o.total || 0);
         }
       }
       let tasksDone = 0;
@@ -406,7 +417,7 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
       </div>`;
 
     const filtered = filterTeamMetricsForActor({
-      sellerList: stats.sellerList,
+      sellerList: teamSellerList,
       operatorStats: callBundle?.operatorStats || [],
       actorName: targetPerson,
       isAdmin: isAdmin && !targetPerson,
@@ -704,6 +715,14 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
   else if (activeTab === 'staff_mgr') tabBodyHtml = '<div id="an-staff-mgr-host"></div>';
   else tabBodyHtml = renderOrdersSalesTab();
 
+  const isReversedRange = Boolean(
+    rangeFrom &&
+    rangeTo &&
+    JALALI_DATE_RX.test(rangeFrom) &&
+    JALALI_DATE_RX.test(rangeTo) &&
+    rangeFrom > rangeTo
+  );
+
   root.innerHTML = `
     <div class="ws-link-strip" aria-label="بخش‌های مرتبط">
       <button type="button" class="ws-link-pill active" data-ws-nav="analytics">📊 تحلیل و گزارش‌ها</button>
@@ -722,6 +741,7 @@ export function renderAnalyticsHubView(root, ctx, engineDeps) {
           ${rangeFrom || rangeTo ? '<button type="button" class="btn btn-sm" id="an-reset">پاک‌سازی</button>' : '<button type="button" class="btn btn-sm" id="an-reset" hidden>پاک‌سازی</button>'}
         </div>
       </div>
+      ${isReversedRange ? '<p class="small pill pill-warn mt-1" id="an-range-warn" role="alert">بازه تاریخ معکوس است: تاریخ شروع نباید بعد از تاریخ پایان باشد.</p>' : ''}
     </section>
 
     <div class="an-tabs-wrap">

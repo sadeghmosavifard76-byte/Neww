@@ -1133,7 +1133,8 @@ export async function renderDataBackupView(root, ctx) {
     renderDataBackupView(root, ctx);
   });
 
-  root.querySelector('#bk-dl-json')?.addEventListener('click', () => {
+  root.querySelector('#bk-dl-json')?.addEventListener('click', async () => {
+    await ctx.store.ensureAllLoaded?.();
     exportFullBackupJson(ctx.store.getState());
     showToast('فایل پشتیبان دانلود شد.', 'ok');
   });
@@ -1300,11 +1301,16 @@ export async function renderDataBackupView(root, ctx) {
   root.querySelectorAll('[data-rest-ord]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.restOrd;
+      const now = Date.now();
       ordersMetaRepo.setArchived(id, false, state.settings.operatorName);
       ctx.store.update((s) => {
         const o = s.orders.find((x) => x.id === id);
-        if (o) o.archived = false;
-      }, 'بازگردانی سفارش از بایگانی');
+        if (o) {
+          o.archived = false;
+          o.restoredAt = now;
+          o.updatedAt = now;
+        }
+      }, 'بازگردانی سفارش از بایگانی', ['orders']);
       showToast('سفارش از بایگانی بازگردانی شد.', 'ok');
     });
   });
@@ -1312,10 +1318,15 @@ export async function renderDataBackupView(root, ctx) {
   root.querySelectorAll('[data-rest-cus]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.restCus;
+      const now = Date.now();
       ctx.store.update((s) => {
         const c = s.customers.find((x) => x.id === id);
-        if (c) c.archived = false;
-      }, 'بازگردانی مشتری از بایگانی');
+        if (c) {
+          c.archived = false;
+          c.restoredAt = now;
+          c.updatedAt = now;
+        }
+      }, 'بازگردانی مشتری از بایگانی', ['customers']);
       showToast('مشتری از بایگانی بازگردانی شد.', 'ok');
     });
   });
@@ -1393,11 +1404,13 @@ export async function renderDataBackupView(root, ctx) {
   root.querySelector('#db-import-excel')?.addEventListener('click', () => {
     ctx.actions.openExcelImport?.();
   });
-  root.querySelector('#db-export-orders-csv')?.addEventListener('click', () => {
+  root.querySelector('#db-export-orders-csv')?.addEventListener('click', async () => {
+    await ctx.store.ensureAllLoaded?.();
     exportOrdersToCsv(ctx.store.getState().orders.filter((o) => !o.archived));
     showToast('فایل اکسل سفارش‌ها دانلود شد.', 'ok');
   });
-  root.querySelector('#db-export-customers-csv')?.addEventListener('click', () => {
+  root.querySelector('#db-export-customers-csv')?.addEventListener('click', async () => {
+    await ctx.store.ensureAllLoaded?.();
     const profiles = buildAllCustomerProfiles(ctx.store.getState());
     exportCrm18Csv(profiles);
     showToast('فایل اکسل مشتری‌ها دانلود شد.', 'ok');

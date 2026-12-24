@@ -131,12 +131,32 @@ async function unzipTextEntries(buffer) {
     } else if (method === 8 && typeof DecompressionStream !== 'undefined') {
       const ds = new DecompressionStream('deflate-raw');
       const stream = new Blob([rawSlice]).stream().pipeThrough(ds);
-      const outBuf = await new Response(stream).arrayBuffer();
-      totalDecompressed += outBuf.byteLength;
-      if (totalDecompressed > MAX_DECOMPRESSED_XML_BYTES) {
-        throw new Error('حجم بازشده فایل اکسل بیش از حد مجاز امنیتی است.');
+      const reader = stream.getReader();
+      const chunks = [];
+      let entryBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || !value.byteLength) continue;
+          entryBytes += value.byteLength;
+          totalDecompressed += value.byteLength;
+          if (entryBytes > MAX_DECOMPRESSED_XML_BYTES || totalDecompressed > MAX_DECOMPRESSED_XML_BYTES) {
+            await reader.cancel();
+            throw new Error('حجم بازشده فایل اکسل بیش از حد مجاز امنیتی است.');
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
       }
-      entries.set(name, decoder.decode(outBuf));
+      const out = new Uint8Array(entryBytes);
+      let offset = 0;
+      for (const ch of chunks) {
+        out.set(ch, offset);
+        offset += ch.byteLength;
+      }
+      entries.set(name, decoder.decode(out));
     }
   }
   return entries;

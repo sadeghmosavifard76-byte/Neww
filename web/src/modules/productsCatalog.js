@@ -51,8 +51,55 @@ export function migrateCatalogItems(catalog) {
   return catalog;
 }
 
+const FORBIDDEN_SEED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+let lastPersistError = null;
+let persistErrorHandler = null;
+
+export function getLastPersistError() {
+  return lastPersistError;
+}
+
+export function setPersistErrorHandler(fn) {
+  persistErrorHandler = typeof fn === 'function' ? fn : null;
+}
+
+function isQuotaExceededError(err) {
+  return Boolean(
+    err && (
+      err.name === 'QuotaExceededError' ||
+      err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      err.code === 22 ||
+      err.code === 1014
+    )
+  );
+}
+
+function hasUnsafeSeedKey(val) {
+  const s = String(val || '').trim();
+  if (!s) return false;
+  if (FORBIDDEN_SEED_KEYS.has(s)) return true;
+  return s.split(/[.:/]/).some((part) => FORBIDDEN_SEED_KEYS.has(part));
+}
+
+function hasUnsafeOwnKeysDeep(value, seen = new WeakSet()) {
+  if (!value || typeof value !== 'object') return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  const ownKeys = Object.getOwnPropertyNames(value);
+  for (const k of ownKeys) {
+    if (FORBIDDEN_SEED_KEYS.has(k)) return true;
+    const child = value[k];
+    if (child && typeof child === 'object' && hasUnsafeOwnKeysDeep(child, seen)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function persistAccData(accData, auditEntry = null) {
-  if (!accData || typeof accData !== 'object') return;
+  if (!accData || typeof accData !== 'object') {
+    return { ok: false, quotaExceeded: false, error: null };
+  }
   if (auditEntry) {
     if (!Array.isArray(accData.audit)) accData.audit = [];
     accData.audit.unshift({
@@ -66,18 +113,32 @@ export function persistAccData(accData, auditEntry = null) {
       after: auditEntry.after ? JSON.parse(JSON.stringify(auditEntry.after)) : null,
     });
   }
+  let result = { ok: true, quotaExceeded: false, error: null };
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(ACC_STORAGE_KEY, JSON.stringify(accData));
     }
-  } catch {
-    // نادیده گرفتن خطای پر شدن حافظه محلی
+    lastPersistError = null;
+  } catch (err) {
+    const quotaExceeded = isQuotaExceededError(err);
+    lastPersistError = { quotaExceeded, error: err, at: Date.now(), key: ACC_STORAGE_KEY };
+    result = { ok: false, quotaExceeded, error: err };
+    console.warn(
+      quotaExceeded
+        ? 'ذخیره کاتالوگ محصولات انجام نشد: حافظه محلی مرورگر پر شده است (QuotaExceededError).'
+        : 'خطا در ذخیره کاتالوگ محصولات در حافظه محلی.',
+      err?.message || err
+    );
+    if (persistErrorHandler) {
+      try { persistErrorHandler(lastPersistError); } catch { /* خطای هندلر نباید جریان را بشکند */ }
+    }
   }
   if (accRepo && typeof accRepo.version === 'number') {
     accRepo.version += 1;
   }
   catalogVersion += 1;
   clearProductStatsCache();
+  return result;
 }
 
 export function loadCatalog(accDataOverride = null) {
@@ -726,13 +787,41 @@ export function importCatalogSeed(seedItems, { actor = 'کاربر', accDataOver
     }
     const key = cleanText(raw.key || '', 120);
     const name = cleanText(raw.name || '', 120);
-    if (!key || !name || existingKeys.has(key)) {
+    const rawId = cleanText(raw.id || '', 80);
+    const rawVariantConfig = raw.variantConfig && typeof raw.variantConfig === 'object' ? raw.variantConfig : undefined;
+    if (
+      !key ||
+      !name ||
+      existingKeys.has(key) ||
+      hasUnsafeSeedKey(key) ||
+      hasUnsafeSeedKey(rawId) ||
+      hasUnsafeOwnKeysDeep(rawVariantConfig)
+    ) {
       skipped += 1;
       continue;
     }
     existingKeys.add(key);
+    const safeActor = cleanText(actor, 60);
+    const priceHistory = Array.isArray(raw.priceHistory)
+      ? raw.priceHistory
+          .map((p) => {
+            if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+            if (p.price === '' || p.price === null || p.price === undefined) return null;
+            const numPrice = Number(p.price);
+            if (!Number.isFinite(numPrice) || numPrice < 0) return null;
+            const normFrom = normalizeJalaliDate(p.from || '');
+            if (!normFrom || !/^\d{4}\/\d{2}\/\d{2}$/.test(normFrom)) return null;
+            return {
+              price: Math.round(numPrice),
+              from: normFrom,
+              note: cleanText(p.note || '', 200),
+              by: cleanText(p.by || safeActor, 60),
+            };
+          })
+          .filter(Boolean)
+      : [];
     const item = {
-      id: cleanText(raw.id || '', 80) || `cat_${now.toString(36)}_${added}_${Math.random().toString(36).slice(2, 6)}`,
+      id: rawId || `cat_${now.toString(36)}_${added}_${Math.random().toString(36).slice(2, 6)}`,
       key,
       name,
       aliases: Array.isArray(raw.aliases) ? raw.aliases.map((a) => cleanText(a, 100)).filter(Boolean) : [],
@@ -742,14 +831,12 @@ export function importCatalogSeed(seedItems, { actor = 'کاربر', accDataOver
       note: cleanText(raw.note || '', 300),
       active: raw.active !== false,
       costHistory: [], // عمداً خالی — قیمت خرید حدس زده نمی‌شود
-      priceHistory: Array.isArray(raw.priceHistory)
-        ? raw.priceHistory.filter((p) => p && Number.isFinite(Number(p.price)) && Number(p.price) >= 0)
-        : [],
-      variantConfig: raw.variantConfig && typeof raw.variantConfig === 'object' ? raw.variantConfig : undefined,
+      priceHistory,
+      variantConfig: rawVariantConfig,
       variants: [],
       createdAt: now,
       updatedAt: now,
-      updatedBy: cleanText(actor, 60),
+      updatedBy: safeActor,
     };
     ensureProductVariantDefaults(item);
     if (item.variantConfig) {

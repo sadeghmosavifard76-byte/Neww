@@ -9,7 +9,8 @@
  */
 
 import { esc, cleanText, hasPermission } from '../core/security.js';
-import { faNumber, faOrderCode, toJalaliISO } from '../core/jalali.js';
+import { faNumber, faOrderCode, toJalaliISO, toLatinDigits } from '../core/jalali.js';
+import { deriveOrderLines } from '../core/orderLines.js';
 import { accRepo, SupplierDelivery, SupplierDispatch } from '../core/accountingEngine.js';
 import { downloadBlob } from '../services/importExport.js';
 import { copyToClipboard } from '../services/messaging.js';
@@ -57,11 +58,28 @@ export function openSupplierDispatchModal({
     submitting: false,
   };
 
-  const getEligibleLines = () =>
-    SupplierDispatch.collectDispatchEligibleLines(state?.orders || [], accData, omMap, {
+  const getEligibleLines = () => {
+    const raw = SupplierDispatch.collectDispatchEligibleLines(state?.orders || [], accData, omMap, {
       supplierId: formState.supplierId,
       includeAlreadyDispatched: formState.includeAlreadyDispatched,
     });
+    const derivedCache = new Map();
+    return raw.map((ln) => {
+      const ord = ordersById.get(ln.orderId);
+      if (!ord) return ln;
+      if (!derivedCache.has(ord.id)) {
+        const lines = deriveOrderLines(ord, accData?.orderFin?.[ord.id] || null);
+        derivedCache.set(ord.id, new Map(lines.map((d) => [d.lineId, d])));
+      }
+      const dLn = derivedCache.get(ord.id)?.get(ln.lineId);
+      if (!dLn) return ln;
+      return {
+        ...ln,
+        color: cleanText(dLn.color ?? ln.color ?? '', 40),
+        size: cleanText(String(dLn.size ?? ln.size ?? ''), 24),
+      };
+    });
+  };
 
   const seedSelection = () => {
     formState.selectedLineIds.clear();
@@ -382,7 +400,8 @@ export function openSupplierDispatchModal({
             return;
           }
           const isInboundFreight = formState.deliveryMode === 'to_us' && formState.toUsSubMode === 'freight_to_us';
-          const parsedCartons = Math.max(0, Math.trunc(Number(String(formState.cartonCount || '').trim()) || 0));
+          const rawCartons = toLatinDigits(String(formState.cartonCount || '')).trim();
+          const parsedCartons = /^\d+$/.test(rawCartons) ? Math.max(0, Number(rawCartons)) : 0;
           if (isInboundFreight && parsedCartons <= 0) {
             showToast('برای باربری کارتنی، تعداد کارتن را وارد کنید.', 'bad');
             root.querySelector('#sdm-cartons')?.focus();

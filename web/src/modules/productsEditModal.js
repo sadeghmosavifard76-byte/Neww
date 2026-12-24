@@ -314,16 +314,27 @@ export function openBulkPriceUpdateModal(ctx, { onSaved = null } = {}) {
         }
       });
 
-      body.querySelector('#bk-apply')?.addEventListener('click', () => {
+      let applying = false;
+      const applyBtn = body.querySelector('#bk-apply');
+      applyBtn?.addEventListener('click', () => {
+        if (applying || applyBtn.disabled) return;
         const opts = readOpts();
         if (!Number.isFinite(opts.value) || opts.value === 0) {
           showToast('مقدار معتبر (درصد یا مبلغ غیرصفر) وارد کنید.', 'bad');
           return;
         }
-        const res = applyBulkSupplierCostPct(opts);
-        showToast(res.count ? `${faNumber(res.count)} محصول به‌روزرسانی شد (قابل برگشت).` : 'موردی تغییر نکرد.', res.count ? 'ok' : 'warn');
-        close();
-        if (typeof onSaved === 'function') onSaved();
+        applying = true;
+        applyBtn.disabled = true;
+        try {
+          const res = applyBulkSupplierCostPct(opts);
+          showToast(res.count ? `${faNumber(res.count)} محصول به‌روزرسانی شد (قابل برگشت).` : 'موردی تغییر نکرد.', res.count ? 'ok' : 'warn');
+          close();
+          if (typeof onSaved === 'function') onSaved();
+        } catch (err) {
+          applying = false;
+          applyBtn.disabled = false;
+          throw err;
+        }
       });
     },
   });

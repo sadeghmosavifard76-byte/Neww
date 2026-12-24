@@ -185,7 +185,7 @@ export function openPlatformDiscountModal({
                         <span>مبالغ فایل به ریال است (تبدیل ÷۱۰)</span>
                       </label>
                     </div>
-                    ${uploadedFileName ? `<div class="small ok-text">✓ فایل بارگذاری شد: ${esc(uploadedFileName)} (${faNumber(uploadedRows?.length || 0)} ردیف)</div>` : ''}
+                    ${uploadedFileName ? `<div class="toolbar justify-between gap-xs small ok-text"><span>✓ فایل بارگذاری شد: ${esc(uploadedFileName)} (${faNumber(uploadedRows?.length || 0)} ردیف)</span><button type="button" class="btn btn-xs btn-soft" id="pdisc-clear-file">✕ پاک‌سازی فایل</button></div>` : ''}
                     <div class="field">
                       <label for="pdisc-paste">یا چسباندن لیست (هر سطر: کد سفارش پلتفرم [فاصله یا تب] مبلغ تخفیف)</label>
                       <textarea class="textarea ltr" id="pdisc-paste" rows="4" placeholder="SNAP-9001  250000&#10;SNAP-9002  180000">${esc(pastedText)}</textarea>
@@ -235,11 +235,25 @@ export function openPlatformDiscountModal({
         });
         root.querySelector('#pdisc-plat')?.addEventListener('change', () => {
           syncFormFields();
+          selectedOrderIds = [];
           currentPreview = null;
           render();
         });
+        root.querySelector('#pdisc-from')?.addEventListener('change', () => {
+          syncFormFields();
+          selectedOrderIds = [];
+          currentPreview = null;
+          if (splitMode === 'selected') render();
+        });
+        root.querySelector('#pdisc-to')?.addEventListener('change', () => {
+          syncFormFields();
+          selectedOrderIds = [];
+          currentPreview = null;
+          if (splitMode === 'selected') render();
+        });
         root.querySelector('#pdisc-split')?.addEventListener('change', () => {
           syncFormFields();
+          selectedOrderIds = [];
           currentPreview = null;
           render();
         });
@@ -262,6 +276,12 @@ export function openPlatformDiscountModal({
           } catch (err) {
             showToast(err?.message || 'خطا در خواندن فایل اکسل', 'bad');
           }
+        });
+        root.querySelector('#pdisc-clear-file')?.addEventListener('click', () => {
+          uploadedRows = null;
+          uploadedFileName = '';
+          currentPreview = null;
+          render();
         });
 
         root.querySelector('#pdisc-preview-form')?.addEventListener('submit', (ev) => {

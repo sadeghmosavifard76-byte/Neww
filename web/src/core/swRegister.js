@@ -52,7 +52,7 @@ export function registerAppServiceWorker() {
   });
 
   navigator.serviceWorker
-    .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+    .register('/sw.js?v=9.3', { scope: '/', updateViaCache: 'none' })
     .then((reg) => {
       const offer = (worker) => {
         if (!navigator.serviceWorker.controller) return;

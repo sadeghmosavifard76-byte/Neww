@@ -5,7 +5,7 @@
  * - ویزارد سه‌مرحله‌ای «➕ همکار جدید» با ۵ کارت نقش بزرگ
  * - عدم دست‌کاری در APIهای موجود (/admin/users, /admin/sessions, /admin/invites, /admin/audit)
  */
-import { esc, cleanText, safeJsonParse, sessionStore } from '../core/security.js';
+import { esc, cleanText, safeJsonParse, sessionStore, ROLE_PRESETS } from '../core/security.js';
 import { faNumber } from '../core/jalali.js';
 import { openDialog, showToast } from '../ui/feedback.js';
 import { resolveServerApiBase } from '../ui/invitePage.js';
@@ -517,15 +517,26 @@ export function openNewColleagueWizard({
         busy = true;
         try {
           const id = prefillMember?.id || `usr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+          const preset = ROLE_PRESETS[draftRoleKey] || ROLE_PRESETS.operator || {};
+          const basePermissions = Array.isArray(preset.permissions)
+            ? preset.permissions.filter((k) => k && k !== '*')
+            : [];
+          const baseSections = Array.isArray(preset.sections) && preset.sections.length
+            ? [...preset.sections]
+            : (draftRoleKey === 'accountant' ? ['o', 'priv', 'v2'] : ['o', 'v2', 'w1']);
           const newUser = {
             id,
             name: draftName,
             job: PRESET_SHORT_LABELS[draftRoleKey] || 'همکار',
             email: draftEmail,
             roleKey: draftRoleKey,
-            canViewPrivate: draftRoleKey === 'accountant' || draftRoleKey === 'crm_only',
-            sections: draftRoleKey === 'accountant' ? ['o', 'priv', 'v2'] : ['o', 'v2', 'w1'],
-            permissions: [],
+            canViewPrivate:
+              draftRoleKey === 'accountant' ||
+              draftRoleKey === 'crm_only' ||
+              baseSections.includes('priv') ||
+              basePermissions.includes('priv.view'),
+            sections: baseSections,
+            permissions: basePermissions,
             active: true,
           };
           ctx.store.update((s) => {

@@ -722,7 +722,12 @@ async function pollLiveChatEvents() {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
-      if (res.status === 401 || res.status === 403) {
+      if (res.status === 401) {
+        pollRunning = false;
+        sessionStore.clear('unauthorized');
+        break;
+      }
+      if (res.status === 403) {
         await new Promise((r) => setTimeout(r, 20000));
         continue;
       }

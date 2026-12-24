@@ -129,8 +129,9 @@ function isOrderClosedOrShipped(order) {
 
 function isOrderExcluded(order, om) {
   if (!order || order.archived) return true;
-  if (String(order.status || '').toLowerCase() === 'cancelled') return true;
-  if (om?.depositOnly) return true;
+  const st = String(order.status || '').toLowerCase();
+  if (st === 'cancelled' || st === 'canceled') return true;
+  if (om?.cancelled || om?.del || om?.depositOnly) return true;
   return false;
 }
 
@@ -145,6 +146,10 @@ function getManualOrderBuy(order, fin) {
 }
 
 function getOrderAmount(order) {
+  const rial = Number(order?.amountRial || 0);
+  if (Number.isFinite(rial) && rial > 0) return Money.roundMoney(rial / 10);
+  const toman = Number(order?.amountToman || 0);
+  if (Number.isFinite(toman) && toman > 0) return Money.roundMoney(toman);
   const val = Number(order?.amount ?? order?.total ?? 0);
   return Number.isFinite(val) ? Money.roundMoney(val) : 0;
 }
@@ -191,7 +196,7 @@ function normalizeObjRef(v) {
   return EMPTY_OBJ;
 }
 
-function buildCacheSignature({ orders, catalog, orderFin, omMap, today, rev, catalogVersion, settings }) {
+function buildCacheSignature({ orders, catalog, orderFin, omMap, today, rev, catalogVersion, accVersion, settings }) {
   const ordersArr = Array.isArray(orders) ? orders : EMPTY_ARR;
   const catArr = Array.isArray(catalog) ? catalog : EMPTY_ARR;
   const finObj = normalizeObjRef(orderFin);
@@ -202,6 +207,7 @@ function buildCacheSignature({ orders, catalog, orderFin, omMap, today, rev, cat
       today,
       rev,
       catalogVersion,
+      accVersion,
       ordersLen: ordersArr.length,
       catLen: catArr.length,
       finLen,
@@ -240,12 +246,13 @@ export function getCachedAccountingAudit({
   todayIso = '',
   rev = 0,
   catalogVersion = 0,
+  accVersion = 0,
 } = {}) {
   const today = normalizeJalaliDate(todayIso) || normalizeJalaliDate(toJalaliISO()) || toJalaliISO();
   const settings = normalizeAuditSettings(accData?.auditSettings);
   const catalog = Array.isArray(accData?.productCatalog) ? accData.productCatalog : EMPTY_ARR;
   const orderFin = accData?.orderFin && typeof accData.orderFin === 'object' ? accData.orderFin : EMPTY_OBJ;
-  const sig = buildCacheSignature({ orders, catalog, orderFin, omMap, today, rev, catalogVersion, settings });
+  const sig = buildCacheSignature({ orders, catalog, orderFin, omMap, today, rev, catalogVersion, accVersion, settings });
   return isCacheHit(sig) ? cachedAuditResult : null;
 }
 
@@ -288,13 +295,13 @@ export function syncReportDismissState(report, rawAuditSettings) {
   return report;
 }
 
-function prepareAuditInputs({ orders, accData, omMap, todayIso, rev, catalogVersion }) {
+function prepareAuditInputs({ orders, accData, omMap, todayIso, rev, catalogVersion, accVersion }) {
   const today = normalizeJalaliDate(todayIso) || normalizeJalaliDate(toJalaliISO()) || toJalaliISO();
   const settings = normalizeAuditSettings(accData?.auditSettings);
   const catalog = Array.isArray(accData?.productCatalog) ? accData.productCatalog : EMPTY_ARR;
   const orderFin = accData?.orderFin && typeof accData.orderFin === 'object' ? accData.orderFin : EMPTY_OBJ;
   const normOmMap = normalizeObjRef(omMap);
-  const sig = buildCacheSignature({ orders, catalog, orderFin, omMap: normOmMap, today, rev, catalogVersion, settings });
+  const sig = buildCacheSignature({ orders, catalog, orderFin, omMap: normOmMap, today, rev, catalogVersion, accVersion, settings });
   return {
     today,
     settings,
@@ -744,8 +751,9 @@ export function runAccountingAudit({
   todayIso = '',
   rev = 0,
   catalogVersion = 0,
+  accVersion = 0,
 } = {}) {
-  const prepared = prepareAuditInputs({ orders, accData, omMap, todayIso, rev, catalogVersion });
+  const prepared = prepareAuditInputs({ orders, accData, omMap, todayIso, rev, catalogVersion, accVersion });
   if (isCacheHit(prepared.sig)) return cachedAuditResult;
 
   const ctx = createAuditContext(prepared);
@@ -812,12 +820,13 @@ export async function runAccountingAuditAsync({
   todayIso = '',
   rev = 0,
   catalogVersion = 0,
+  accVersion = 0,
 } = {}, {
   preferWorker = true,
   chunkSize = 150,
   signal = null,
 } = {}) {
-  const prepared = prepareAuditInputs({ orders, accData, omMap, todayIso, rev, catalogVersion });
+  const prepared = prepareAuditInputs({ orders, accData, omMap, todayIso, rev, catalogVersion, accVersion });
   if (isCacheHit(prepared.sig)) return cachedAuditResult;
 
   if (preferWorker && prepared.orders.length >= 200 && typeof Worker === 'function') {
@@ -848,6 +857,7 @@ export async function runAccountingAuditAsync({
               todayIso: prepared.today,
               rev,
               catalogVersion,
+              accVersion,
             },
           });
         });
