@@ -265,7 +265,9 @@ export function mapRowsToDraftOrders(rows, defaults = {}) {
   const mapPaymentCellToKey = (rawPay) => {
     const pNorm = normalizePersian(rawPay).toLowerCase();
     if (!pNorm) return '';
-    if (pNorm.includes('اسنپ') || pNorm.includes('snappay') || pNorm.includes('اقساط') || pNorm.includes('ترب') || pNorm.includes('دیجی')) return 'snappay';
+    if (pNorm.includes('ترب') || pNorm.includes('torob')) return 'torobpay';
+    if (pNorm.includes('دیجی') || pNorm.includes('digi')) return 'digipay';
+    if (pNorm.includes('اسنپ') || pNorm.includes('snapp') || pNorm.includes('اقساط')) return 'snappay';
     if (pNorm.includes('درگاه') || pNorm.includes('اینترنت') || pNorm.includes('gateway') || pNorm.includes('آنلاین')) return 'gateway';
     if (pNorm.includes('بیعانه') || pNorm.includes('دومرحله') || pNorm.includes('deposit')) return 'deposit';
     if (pNorm.includes('محل') || pNorm.includes('cod') || pNorm.includes('تحویل')) return 'cod';

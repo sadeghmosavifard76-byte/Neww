@@ -656,6 +656,10 @@ export class DockerRestAdapter {
           writeRev(this.baseUrl, res.rev);
           writeSyncTs(this.baseUrl, Number(res.updatedAt) || Date.now());
         }
+        const assignedOrderCodes = res?.assignedOrderCodes || null;
+        if (assignedOrderCodes) {
+          (await import('./orderCodeSync.js')).applyAssignedOrderCodes(store, assignedOrderCodes, pushedDirty);
+        }
         store.clearDirtySections?.(pushedDirty);
         const wm = getRepoWatermarks(this.baseUrl);
         if (cachedCrmMod?.crmRepo) wm.crm = Number(cachedCrmMod.crmRepo.version || 0);
@@ -667,6 +671,7 @@ export class DockerRestAdapter {
           rev: res?.rev,
           delta: sentDelta,
           resolvedConflict: attempt > 1,
+          ...(assignedOrderCodes ? { assignedOrderCodes } : {}),
           message:
             attempt > 1
               ? 'تغییرات دو دستگاه با هم ادغام و روی سرور ذخیره شد.'

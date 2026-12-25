@@ -26,6 +26,7 @@ import {
   toLatinDigits,
 } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
+import { resolveCatalogPriceAtDate } from './productsEngine.js';
 import {
   WORK_STATUSES,
   SHIP_STATUSES,
@@ -1260,27 +1261,18 @@ export function resolveDefaultProductPrices(
           buyDate = String(lastC.from || '');
         }
       }
-      if (buyPrice === null && Array.isArray(catHit.priceHistory) && catHit.priceHistory.length) {
-        const validP = catHit.priceHistory
-          .filter((r) => r && Number.isFinite(Number(r.price)) && Number(r.price) > 0)
-          .sort((a, b) => String(a.from || '').localeCompare(String(b.from || '')));
-        if (validP.length) {
-          const lastP = validP[validP.length - 1];
-          buyPrice = Math.round(Number(lastP.price));
-          buySource = 'catalog';
-          buyDate = String(lastP.from || '');
-        }
-      }
       const directBuy = Math.round(Number(catHit.buyPrice ?? catHit.purchasePrice ?? 0));
       if (buyPrice === null && Number.isFinite(directBuy) && directBuy > 0) {
         buyPrice = directBuy;
         buySource = 'catalog';
       }
     }
-    const catSale = Math.round(Number(catHit.salePrice ?? 0));
+    const listed = resolveCatalogPriceAtDate(catHit, toJalaliISO());
+    const catSale = Math.round(Number(listed?.price || catHit.salePrice || 0));
     if (Number.isFinite(catSale) && catSale > 0) {
       salePrice = catSale;
       saleSource = 'catalog';
+      saleDate = listed?.price ? String(listed.from || '') : '';
     }
   }
 
@@ -3356,11 +3348,13 @@ export function openMessageCenterModal(ctx, { order = null, phone = '', name = '
                 const target = s.orders[targetIdx];
                 const targetBc = partialCtx.barcode || target.parcel?.barcode || target.barcode || '';
                 if (Array.isArray(target.parcels) && target.parcels.length && targetBc) {
+                  // تابع، target را درجا تغییر می‌دهد؛ خروجی‌اش نباید جای سفارش بنشیند
                   markParcelBarcodeNotified(target, targetBc, { actor, at: Date.now() });
                 } else {
                   target.barcodeNotified = true;
                   target.barcodeNotifiedAt = Date.now();
                   target.barcodeNotifiedBy = actor;
+                  target.updatedAt = Date.now();
                 }
               }
             }

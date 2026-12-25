@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { computeTelefonchySummary, renderTelefonchyTabHtml } from '../web/src/modules/crmTelefonchyTab.js';
 import { collectUnifiedCalls } from '../web/src/core/crmAnalytics.js';
 import { computeTodayStats } from '../web/src/modules/today.js';
+import { toJalaliISO } from '../web/src/core/jalali.js';
 
 test('آمار عمومی تماس‌ها برای pbxCalls نام اپراتور را با pbxCallOperator و منصوری هماهنگ می‌کند', () => {
   const unified = collectUnifiedCalls(
@@ -50,10 +51,11 @@ test('تب تلفنچی: ساعت‌های شلوغ، بی‌پاسخ بدون �
 });
 
 test('صفحه امروز تماس‌های بی‌پاسخ بدون پیگیری تلفنچی را در آمار پیگیری حساب می‌کند', () => {
+  const todayIso = toJalaliISO();
   const baseState = { rev: 1, updatedAt: 1, orders: [], calls: [], linkOrders: [], customers: [] };
   const crmData = {
     pbxCalls: [
-      { id: 'x1', phone: '09120000033', date: '1405/09/25', time: '10:00', direction: 'inbound', missed: true },
+      { id: 'x1', phone: '09120000033', date: todayIso, time: '10:00', direction: 'inbound', missed: true },
     ],
   };
   const s1 = computeTodayStats(baseState, null, crmData);
@@ -61,7 +63,7 @@ test('صفحه امروز تماس‌های بی‌پاسخ بدون پیگیر�
   assert.equal(s1.unfollowedPbxCount, 1);
 
   const s2 = computeTodayStats(
-    { ...baseState, rev: 2, calls: [{ id: 'c2', phone: '09120000033', date: '1405/09/25', time: '11:00', followUpDone: true, missed: false }] },
+    { ...baseState, rev: 2, calls: [{ id: 'c2', phone: '09120000033', date: todayIso, time: '11:00', followUpDone: true, missed: false }] },
     null,
     crmData
   );

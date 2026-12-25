@@ -305,9 +305,12 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
 
       // Invalid phone rejected
       await clearToasts(page);
+      await page.click('#reg-cust-card');
+      await page.waitForSelector('#reg-cust-sheet-bd:not([hidden])', { timeout: 4000 });
       await page.fill('#reg-name', 'خریدار آزمایشی یک');
       await page.fill('#reg-phone', '1234');
       await page.fill('#reg-city', 'تهران');
+      await page.click('#reg-cust-save');
       await page.fill('[data-ln-f="name"][data-idx="0"]', 'کفش دربی آزمایشی');
       await page.fill('[data-ln-f="unitPrice"][data-idx="0"]', '2500000');
       await page.click('#reg-submit-btn');
@@ -316,7 +319,9 @@ test('Playwright E2E: all pages, buttons, forms, validation, persistence & 4-rol
 
       // Negative amount rejected
       await clearToasts(page);
+      await page.waitForSelector('#reg-cust-sheet-bd:not([hidden])', { timeout: 4000 });
       await page.fill('#reg-phone', '09120001122');
+      await page.click('#reg-cust-save');
       await page.evaluate(() => {
         const el = document.querySelector('[data-ln-f="unitPrice"][data-idx="0"]');
         el.value = '-500000';

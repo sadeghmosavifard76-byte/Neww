@@ -213,13 +213,16 @@ test(
       // Seed a realistic order with SnappPay + deposit/remaining so both payment pills and action buttons render
       await page.click('[data-today-act="new-order"]');
       await page.waitForSelector('#reg-order-form', { timeout: 6000 });
+      await page.click('#reg-cust-card');
+      await page.waitForSelector('#reg-cust-sheet-bd:not([hidden])', { timeout: 4000 });
       await page.fill('#reg-name', 'مریم سلمانی');
       await page.fill('#reg-phone', '09123456789');
       await page.fill('#reg-city', 'تهران');
+      await page.click('#reg-cust-save');
       await page.fill('[data-ln-f="name"][data-idx="0"]', 'پوتین چرم گاوی طبیعی مدل ۱۴۰۵');
       await page.fill('[data-ln-f="unitPrice"][data-idx="0"]', '4500000');
       await page.fill('#reg-paid', '1500000');
-      await page.selectOption('#reg-pay-method', 'snapppay');
+      await page.selectOption('#reg-pay-method', 'snappay');
       await page.click('#reg-submit-btn');
       await page.waitForFunction(() => !document.querySelector('#wf-v2-register-page'), { timeout: 6000 });
 

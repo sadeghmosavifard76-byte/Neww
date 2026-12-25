@@ -587,3 +587,50 @@ test('workflow API E2E: RBAC, packer privacy, seller isolation, broadcast takeov
     await s.stop();
   }
 });
+
+test('ثبت سفارش جدید از sync: شمارهٔ سفارش یکتا از سرور، amount ناخالص و تخفیف جدا، وضعیت اولیه اجباری', async () => {
+  const s = await startServer(tmp());
+  try {
+    const admin = await login(s, OWNER.email, OWNER.password);
+    const fereshte = await makeUser(s, admin.accessToken, { email: 'fereshte-reg@wf.test', name: 'فرشته', role: 'staff' });
+    const rev0 = (await s.call('GET', '/api/v1/sync/snapshot', { token: admin.accessToken })).json.rev;
+    const seed = await s.call('PUT', '/api/v1/sync/snapshot', {
+      token: admin.accessToken,
+      body: { expectedRev: rev0, delta: true, publicPart: { orders: [{ id: 'ord_old', oc: 4001, customerName: 'قدیمی', phone: '09120000001', product: 'کفش', amount: 1000000, seller: 'بهار', status: 'pending' }] } },
+    });
+    assert.equal(seed.status, 200, JSON.stringify(seed.json));
+
+    const rev1 = (await s.call('GET', '/api/v1/sync/snapshot', { token: fereshte.token })).json.rev;
+    const push = await s.call('PUT', '/api/v1/sync/snapshot', {
+      token: fereshte.token,
+      body: {
+        expectedRev: rev1,
+        delta: true,
+        publicPart: {
+          orders: [{
+            id: 'ord_new', oc: 4001, customerName: 'مشتری جدید', phone: '09120000002', product: 'کیف',
+            lines: [{ lineId: 'ord_new_ln_1', name: 'کیف', qty: 2, unitPrice: 1000000 }],
+            discountAmount: 200000, paidAmount: 500000, seller: 'فرشته', sellerUserId: fereshte.id,
+            status: 'shipped', packed: true, shipStatus: 'shipped', barcode: '123456',
+          }],
+        },
+      },
+    });
+    assert.equal(push.status, 200, JSON.stringify(push.json));
+    const snap = await s.call('GET', '/api/v1/sync/snapshot', { token: admin.accessToken });
+    const orders = snap.json.publicPart.orders;
+    const o = orders.find((x) => x.id === 'ord_new');
+    assert.ok(o, 'سفارش جدید ذخیره شد');
+    assert.ok(Number(o.oc) > 4001, `شمارهٔ تکراری باید عوض شود، گرفت: ${o.oc}`);
+    assert.equal(new Set(orders.map((x) => x.oc)).size, orders.length, 'شماره‌ها یکتا');
+    assert.equal(o.amount, 2000000, 'amount باید ناخالص (قبل از تخفیف) باشد');
+    assert.equal(o.discountAmount, 200000);
+    assert.equal(o.remaining, 1300000);
+    assert.equal(o.status, 'pending');
+    assert.equal(o.packed, false);
+    assert.equal(o.barcode, undefined);
+    assert.equal(o.workflow.stage, 'awaiting_warehouse');
+  } finally {
+    await s.stop();
+  }
+});

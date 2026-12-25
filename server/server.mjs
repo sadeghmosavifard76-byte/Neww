@@ -783,7 +783,105 @@ function mergeRowsByIdDelta(prevList, nextList) {
   return [...byId.values(), ...extras];
 }
 
-function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, { delta = false } = {}) {
+function allocatePendingOrderCodes(prevPublic = {}, prevById = new Map(), merged = {}, assignedOut = null) {
+  const prevCodesObj = isPlainObject(prevPublic?.ordersMeta?.codes) ? prevPublic.ordersMeta.codes : {};
+  const nextOrdersMeta = isPlainObject(merged?.ordersMeta) ? { ...merged.ordersMeta } : {};
+  const nextCodesObj = isPlainObject(nextOrdersMeta.codes) ? { ...nextOrdersMeta.codes } : { ...prevCodesObj };
+  const orderCodesMap = new Map();
+  if (isPlainObject(prevCodesObj.orderCodes)) {
+    for (const [k, v] of Object.entries(prevCodesObj.orderCodes)) {
+      if (Number.isInteger(Number(v)) && Number(v) > 0) orderCodesMap.set(k, Number(v));
+    }
+  }
+  if (isPlainObject(nextCodesObj.orderCodes)) {
+    for (const [k, v] of Object.entries(nextCodesObj.orderCodes)) {
+      if (Number.isInteger(Number(v)) && Number(v) > 0) orderCodesMap.set(k, Number(v));
+    }
+  }
+
+  const usedCodes = new Set();
+  let maxCode = 1000;
+  for (const v of orderCodesMap.values()) {
+    usedCodes.add(v);
+    if (v > maxCode) maxCode = v;
+  }
+  const collectUsed = (arr) => {
+    if (!Array.isArray(arr)) return;
+    for (const o of arr) {
+      if (!o || typeof o !== 'object') continue;
+      const c = Number(o.code);
+      if (Number.isInteger(c) && c > 0) {
+        usedCodes.add(c);
+        if (c > maxCode) maxCode = c;
+      }
+      const oc = Number(o.oc);
+      if (Number.isInteger(oc) && oc > 0) {
+        usedCodes.add(oc);
+        if (oc > maxCode) maxCode = oc;
+      }
+    }
+  };
+  collectUsed(prevPublic?.orders);
+  collectUsed(merged?.orders);
+
+  let nextOc = Math.max(
+    1001,
+    Number(prevCodesObj.nextOc) || 0,
+    Number(nextCodesObj.nextOc) || 0,
+    maxCode + 1
+  );
+
+  let changed = false;
+  const isSafeId = (id) => typeof id === 'string' && id.length > 0 && id !== '__proto__' && id !== 'constructor' && id !== 'prototype';
+
+  for (const ord of Array.isArray(merged?.orders) ? merged.orders : []) {
+    if (!ord || typeof ord !== 'object' || !isSafeId(ord.id)) continue;
+    const prevOrd = prevById.get(ord.id);
+    const prevValidCode = prevOrd && Number.isInteger(Number(prevOrd.code)) && Number(prevOrd.code) > 0
+      ? Number(prevOrd.code)
+      : (orderCodesMap.has(ord.id) ? orderCodesMap.get(ord.id) : 0);
+    const incomingCode = Number(ord.code);
+    const hasValidIncoming = Number.isInteger(incomingCode) && incomingCode > 0;
+    const wantsAllocation = ord.pendingServerCode === true || !hasValidIncoming;
+
+    if (prevValidCode > 0 && (wantsAllocation || ord.pendingServerCode === true)) {
+      ord.code = prevValidCode;
+      ord.oc = prevValidCode;
+      delete ord.pendingServerCode;
+      if (assignedOut) assignedOut[ord.id] = prevValidCode;
+      changed = true;
+      continue;
+    }
+
+    if (wantsAllocation) {
+      while (usedCodes.has(nextOc)) nextOc += 1;
+      const code = nextOc;
+      nextOc += 1;
+      usedCodes.add(code);
+      ord.code = code;
+      ord.oc = code;
+      delete ord.pendingServerCode;
+      orderCodesMap.set(ord.id, code);
+      if (assignedOut) assignedOut[ord.id] = code;
+      changed = true;
+    } else {
+      delete ord.pendingServerCode;
+    }
+  }
+
+  if (changed) {
+    const cleanOrderCodes = Object.create(null);
+    for (const [k, v] of orderCodesMap.entries()) {
+      if (isSafeId(k)) cleanOrderCodes[k] = v;
+    }
+    nextCodesObj.orderCodes = cleanOrderCodes;
+    nextCodesObj.nextOc = nextOc;
+    nextOrdersMeta.codes = nextCodesObj;
+    merged.ordersMeta = nextOrdersMeta;
+  }
+}
+
+function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, { delta = false, assignedOrderCodes = null } = {}) {
   const wfRole = resolveEffectiveWorkflowRole(user);
   // حسابدار، مسئول بسته‌بندی و مشاهده‌گر حق بازنویسی سفارش‌ها از مسیر sync را ندارند (تغییرات گردش‌کار فقط از /api/v1/workflow/*)
   if (user.role !== 'admin' && (wfRole === 'packer' || !canRole(user, 'orders', 'edit'))) {
@@ -792,9 +890,12 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
 
   const incomingPublic = keepShape(prevPublic, rawIncoming);
   const merged = { ...prevPublic, ...incomingPublic };
+  const prevOrdersByIdForCodes = new Map(
+    (Array.isArray(prevPublic.orders) ? prevPublic.orders : []).filter((o) => o && o.id).map((o) => [o.id, o])
+  );
 
   if (Array.isArray(prevPublic.orders) && Array.isArray(incomingPublic.orders)) {
-    const prevById = new Map(prevPublic.orders.filter((o) => o && o.id).map((o) => [o.id, o]));
+    const prevById = prevOrdersByIdForCodes;
     const nextById = new Map(incomingPublic.orders.filter((o) => o && o.id).map((o) => [o.id, { ...o }]));
     const hideFin = !canRole(user, 'accounting', 'edit');
     const isSeller = wfRole === 'seller';
@@ -829,8 +930,11 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
           delete nextOrd.carrierId;
           const totals = computeOrderTotalsServer(nextOrd);
           if (totals.finalAmount > 0 || (Array.isArray(nextOrd.lines) && nextOrd.lines.length > 0)) {
-            nextOrd.amountToman = totals.finalAmount;
-            nextOrd.amount = totals.finalAmount;
+            // قرارداد حسابداری: amount = مبلغ ناخالص (قبل از تخفیف)؛ تخفیف جدا در discountAmount است و حسابداری خودش کم می‌کند
+            nextOrd.amountToman = totals.subtotal;
+            nextOrd.amount = totals.subtotal;
+            nextOrd.grossPrice = totals.subtotal;
+            nextOrd.discountAmount = totals.discount;
             nextOrd.remaining = totals.remaining;
           }
           const wantsHold = nextOrd.holdForDeposit === true;
@@ -995,6 +1099,10 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
       }
     }
     merged.ordersMeta = { ...(delta ? prevPublic.ordersMeta : {}), ...incomingPublic.ordersMeta, om: safeOm };
+  }
+
+  if (Array.isArray(merged.orders)) {
+    allocatePendingOrderCodes(prevPublic, prevOrdersByIdForCodes, merged, assignedOrderCodes);
   }
 
   // سفارش‌های لینکی و مرسوله‌ها فقط حذف نرم دارند
@@ -4693,6 +4801,7 @@ async function handleApi(req, res, pathname) {
 
     let nextPublic;
     let nextPrivate;
+    const assignedOrderCodes = Object.create(null);
     if (isReset) {
       const incPub = isPlainObject(body.publicPart) ? stripDangerousKeys(body.publicPart) : {};
       const incPriv = isPlainObject(body.privatePart) ? stripDangerousKeys(body.privatePart) : {};
@@ -4740,7 +4849,7 @@ async function handleApi(req, res, pathname) {
     } else {
       nextPublic =
         body.publicPart && typeof body.publicPart === 'object'
-          ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart, user, { delta: isDelta })
+          ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart, user, { delta: isDelta, assignedOrderCodes })
           : prev.publicPart || {};
 
       nextPrivate =
@@ -4782,7 +4891,15 @@ async function handleApi(req, res, pathname) {
         });
       }
     }
-    return sendJson(req, res, 200, { ok: true, rev: next.rev, updatedAt: next.updatedAt, delta: isDelta, reset: isReset });
+    const hasAssignedCodes = Object.keys(assignedOrderCodes).length > 0;
+    return sendJson(req, res, 200, {
+      ok: true,
+      rev: next.rev,
+      updatedAt: next.updatedAt,
+      delta: isDelta,
+      reset: isReset,
+      ...(hasAssignedCodes ? { assignedOrderCodes } : {}),
+    });
   }
 
   // وضعیت اتصال Supabase (فقط مدیر و حسابدار — بدون افشای کلیدها)

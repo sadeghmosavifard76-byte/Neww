@@ -1376,6 +1376,23 @@ export function splitTasteValues(raw, isExcludes = false) {
 
 let PROFILES_MEMO = { key: '', value: null };
 
+let accountingDataProvider = null;
+
+export function registerAccountingDataProvider(fn) {
+  accountingDataProvider = typeof fn === 'function' ? fn : null;
+  PROFILES_MEMO = { key: '', value: null };
+}
+
+function resolveAccountingContext(appState) {
+  if (appState?.accounting) {
+    return { data: appState.accounting, version: appState.accounting.version || 0 };
+  }
+  const snap = accountingDataProvider ? accountingDataProvider() : null;
+  return snap?.data
+    ? { data: snap.data, version: `p${snap.version || 0}` }
+    : { data: null, version: 0 };
+}
+
 function profilesKey(appState) {
   return [
     appState.rev,
@@ -1384,7 +1401,7 @@ function profilesKey(appState) {
     (appState.customers || []).length,
     (appState.calls || []).length,
     appState?.settings?.lapsedBuyerDays,
-    appState?.accounting?.version || 0,
+    resolveAccountingContext(appState).version,
     crmRepo.version,
     toJalaliISO(),
   ].join('|');
@@ -1693,7 +1710,7 @@ function mapDominantKey(map) {
 
 function buildAllCustomerProfilesUncached(appState) {
   const data = crmRepo.getData();
-  const accounting = appState?.accounting || null;
+  const accounting = resolveAccountingContext(appState).data;
   const rawOrders = appState.orders || EMPTY_ARR;
   const orders = [];
   for (let i = 0; i < rawOrders.length; i += 1) {

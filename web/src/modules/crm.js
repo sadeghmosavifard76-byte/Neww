@@ -8,6 +8,7 @@
  */
 
 import { esc, cleanText, uid, safeUrl, hasPermission, sessionStore } from '../core/security.js';
+import '../core/accountingEngine.js';
 import { parseNumericInput } from '../ui/numericInput.js';
 import {
   faNumber,

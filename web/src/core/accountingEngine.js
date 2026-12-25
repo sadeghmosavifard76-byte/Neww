@@ -28,8 +28,9 @@ import {
   sanitizeDelegatedRecordForAssignee,
   normalizeIdentityToken,
 } from './delegationSecurity.js';
+import { APP_CONFIG } from '../../config/app.config.js';
 import { toLatinDigits, faNumber, faOrderCode, formatToman, toJalaliISO, normalizePersian, jalaliToGregorian } from './jalali.js';
-import { crmRepo, orderAmountToman, detectPaymentMethod, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone, detectColorAndSize } from './crmEngine.js';
+import { crmRepo, registerAccountingDataProvider, orderAmountToman, detectPaymentMethod, normalizeSupplierName, daysBetweenJalali, toCanonicalPhone, formatDisplayPhone, detectColorAndSize } from './crmEngine.js';
 import { calculateOrderPaymentStatus } from './paymentStatus.js';
 import { Reconcile } from './platformReconcile.js';
 import { SupplierDelivery } from './supplierDelivery.js';
@@ -986,6 +987,33 @@ function createSeedAccountingData() {
     ],
   };
   return migrateAccData(seedRaw, { defaultSettings: createDefaultSettings() });
+}
+
+function createEmptyAccountingData() {
+  const openingDate = `${toJalaliISO().slice(0, 7)}/01`;
+  const account = (id, name, kind, sortOrder) => ({
+    id, name, kind, bankName: '', last4: '', ownerName: 'فروشگاه', openingBalance: 0, openingDate,
+    currency: 'toman', active: true, sortOrder, note: '', reconciledBalance: null, reconciledAt: '',
+  });
+  return migrateAccData(
+    {
+      schemaVersion: ACC_SCHEMA_VERSION,
+      settings: createDefaultSettings(),
+      orderFin: {}, expenses: [], suppliers: [],
+      accounts: [
+        account('acc_seed_cash', 'صندوق نقدی', 'cash', 10),
+        account('acc_seed_bank', 'حساب بانکی اصلی', 'bank', 20),
+        account('acc_seed_wallet', 'کیف پول پلتفرم', 'platform_wallet', 30),
+      ],
+      payments: [], cheques: [], journal: [], inventory: [], periods: {},
+      audit: [{ id: newUuid(), at: Date.now(), by: 'سیستم', action: 'init', entity: 'accounting', entityId: 'v6', before: null, after: { version: ACC_SCHEMA_VERSION } }],
+    },
+    { defaultSettings: createDefaultSettings() }
+  );
+}
+
+function createBaseAccountingData() {
+  return APP_CONFIG.features.enableSampleDataOnEmpty ? createSeedAccountingData() : createEmptyAccountingData();
 }
 
 /* ============================================================================
@@ -3825,20 +3853,20 @@ export class AccountingRepository {
     try {
       const raw = localStorage.getItem(ACC_STORAGE_KEY) || localStorage.getItem(ACC_LEGACY_STORAGE_KEY_V5);
       if (!raw) {
-        const seed = createSeedAccountingData();
+        const seed = createBaseAccountingData();
         this.#persist(seed);
         return seed;
       }
       const parsed = safeJsonParse(raw, null);
       if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
-        const seed = createSeedAccountingData();
+        const seed = createBaseAccountingData();
         this.#persist(seed);
         return seed;
       }
       const def = createDefaultSettings();
       const migrated = migrateAccData(
         {
-          ...createSeedAccountingData(),
+          ...createBaseAccountingData(),
           ...parsed,
           settings: {
             ...def,
@@ -3856,7 +3884,7 @@ export class AccountingRepository {
       }
       return migrated;
     } catch {
-      return createSeedAccountingData();
+      return createBaseAccountingData();
     }
   }
 
@@ -8395,7 +8423,7 @@ export class AccountingRepository {
     }
     const migrated = migrateAccData(
       {
-        ...createSeedAccountingData(),
+        ...createBaseAccountingData(),
         ...verifiedData,
         audit: Array.from(mergedAuditMap.values()).sort((a, b) => (b.at || 0) - (a.at || 0)),
       },
@@ -8728,6 +8756,8 @@ export function computeOrderAdjustmentDelta(prev = {}, next = {}) {
 }
 
 export const accRepo = new AccountingRepository();
+
+registerAccountingDataProvider(() => ({ data: accRepo.getData(), version: accRepo.version }));
 
 export function getAccountingContextHelpers() {
   const crmData = crmRepo.getData();

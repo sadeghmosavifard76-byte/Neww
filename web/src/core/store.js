@@ -56,6 +56,8 @@ export const PAYMENT_METHODS = Object.freeze({
   gateway: 'درگاه اینترنتی',
   deposit: 'بیعانه / پرداخت دومرحله‌ای',
   snappay: 'اسنپ‌پی / اقساطی',
+  digipay: 'دیجی‌پی',
+  torobpay: 'ترب‌پی',
   cod: 'پرداخت در محل',
   cash: 'نقدی حضوری',
 });

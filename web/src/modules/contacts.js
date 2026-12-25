@@ -22,6 +22,7 @@ import {
   resolveCallTargetInfo,
 } from '../core/crmEngine.js';
 import { getCachedCallAnalyticsBundle } from '../core/crmAnalytics.js';
+import '../core/accountingEngine.js';
 import { openDialog, showToast, pushOverlayHistory } from '../ui/feedback.js';
 import { contactActionsHtml } from '../ui/contactActions.js';
 import {

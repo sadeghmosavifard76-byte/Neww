@@ -545,7 +545,7 @@ test('پشتیبانی ویس/عکس چت، حفظ چت پشتیبانی در ch
     ],
     orderFinMap: {},
   });
-  assert.equal(prices.buyPrice, 1200000);
+  assert.equal(prices.buyPrice, null);
   assert.equal(prices.salePrice, 3200000);
 
   const ordersSrc = fs.readFileSync('web/src/modules/orders.js', 'utf8');

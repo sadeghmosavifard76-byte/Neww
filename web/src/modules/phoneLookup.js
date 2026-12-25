@@ -21,6 +21,7 @@ import {
   formatDisplayPhone,
 } from '../core/crmEngine.js';
 import { ORDER_STATUSES } from '../core/store.js';
+import '../core/accountingEngine.js';
 import { computeOrderShipmentCoverage } from '../core/orderLines.js';
 import { renderTierBadgeButton } from '../core/tiers.js';
 import { buildMessengerUrl } from '../services/messaging.js';
