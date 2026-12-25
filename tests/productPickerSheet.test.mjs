@@ -76,7 +76,7 @@ test('Static invariants: dynamic import, no forbidden edits, CSP-safe HTML, star
   assert.ok(ppJs.includes('loadCatalog('), 'Must reuse loadCatalog from productsCatalog.js');
   assert.ok(ppJs.includes("pushOverlayHistory('product-picker')"), 'Must call pushOverlayHistory for Android Back');
   assert.ok(ppJs.includes('محصولی پیدا نشد'), 'Must render empty-state message');
-  assert.ok(css.includes('.pp-sheet') && css.includes('[data-theme="dark"] .pp-backdrop'), 'Must include light & dark .pp-* CSS');
+  assert.ok(css.includes('.pp-sheet') && css.includes('.pp-backdrop') && !css.includes('[data-theme="dark"] .pp-backdrop'), 'Must include theme-token .pp-* CSS without dark override');
 
   // Verify static startup graph stays strictly < 185,000 bytes
   const seen = new Set();

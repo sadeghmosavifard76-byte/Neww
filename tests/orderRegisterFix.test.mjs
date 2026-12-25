@@ -113,10 +113,11 @@ test('Static invariants: CSP, no type="number", no emojis, dark mode CSS & all 8
   assert.ok(js.includes('id="reg-discount-plan"'), 'Must render #reg-discount-plan select');
   assert.ok(js.includes('id="reg-discount-preview"'), 'Must render #reg-discount-preview box');
 
-  // Dedicated .ro-* CSS + dark mode rules
+  // Dedicated .ro-* CSS mapped to themeEngine tokens (no separate dark override needed)
   assert.ok(css.includes('.wf-v2-overlay.ro-page'), 'Missing .wf-v2-overlay.ro-page CSS');
-  assert.ok(css.includes('[data-theme="dark"] .wf-v2-overlay.ro-page'), 'Missing dark mode .ro-page theme variables');
-  assert.ok(css.includes('[data-theme="dark"] .ro-footer'), 'Missing dark mode footer styles');
+  assert.ok(css.includes('--ro-bg: var(--bg);') && css.includes('--ro-card: var(--surface);'), 'Expected .ro-page to map to theme tokens');
+  assert.equal(css.includes('[data-theme="dark"] .wf-v2-overlay.ro-page'), false, 'Dark mode override for .ro-page should be removed');
+  assert.equal(css.includes('[data-theme="dark"] .ro-footer'), false, 'Dark mode override for .ro-footer should be removed');
 });
 
 test('Pure helpers: buildPaymentMethodOptions, validateRegisterLines, calcRegisterTotals', async () => {
