@@ -76,7 +76,9 @@ test('Static CSS audit: .ro-*, .pp-*, and .aisup-* use only theme tokens with no
   const css = fs.readFileSync('web/styles/components.css', 'utf8');
 
   const aisupCss = extractCssSection(css, '.aisup-root {', '/* Order Form Smart Pickers');
-  const roPpCss = extractCssSection(css, '.wf-v2-overlay.ro-page {', '\n\n\n\n\n');
+  const roPpStart = css.indexOf('.wf-v2-overlay.ro-page {');
+  assert.ok(roPpStart >= 0, 'Could not find .wf-v2-overlay.ro-page {');
+  const roPpCss = css.slice(roPpStart);
 
   // Verify no duplicate .pp-backdrop definitions
   const ppBackdropMatches = css.match(/^\.pp-backdrop\s*\{/gm) || [];
@@ -355,7 +357,6 @@ test(
             helper.checkEl('.ro-sec-head', 4.5),
             helper.checkEl('.ro-add-prod-btn', 4.0),
             helper.checkEl('.ro-foot-submit', 4.5),
-            helper.checkEl('.ro-foot-back', 4.0),
             helper.checkEl('.ro-cust-avatar', 3.0),
           ].filter(Boolean);
           return {

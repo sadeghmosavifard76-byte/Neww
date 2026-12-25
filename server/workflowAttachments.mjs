@@ -17,6 +17,8 @@ import {
   PACKER_VIEW_ATTACHMENT_KINDS,
   resolveEffectiveWorkflowRole,
   isOrderOwnedByUser,
+  deriveWorkflowStage,
+  isAccountingStageOrLater,
 } from './workflowEngine.mjs';
 
 export const WF_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -152,7 +154,13 @@ export function canUploadWorkflowAttachment(user, order, kind) {
 
 export function canDownloadWorkflowAttachment(user, record, order) {
   const wfRole = resolveEffectiveWorkflowRole(user);
-  if (wfRole === 'admin' || wfRole === 'accountant') return true;
+  if (wfRole === 'admin') return true;
+  if (wfRole === 'accountant') {
+    if (record.kind === 'payment_receipt' || record.kind === 'invoice') {
+      if (!order || !isAccountingStageOrLater(deriveWorkflowStage(order))) return false;
+    }
+    return true;
+  }
   if (wfRole === 'packer') {
     if (record.hideFromPacker === true) return false;
     return PACKER_VIEW_ATTACHMENT_KINDS.has(record.kind);

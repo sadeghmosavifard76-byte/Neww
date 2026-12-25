@@ -32,22 +32,23 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
   });
 }
 
-export function buildCarrierOptionsHtml(selectedId = 'post', customOrSettings = null, { includeEmpty = false, emptyLabel = 'انتخاب شرکت حمل' } = {}) {
+export function buildCarrierOptionsHtml(selectedId = 'post', customOrSettings = null, { includeEmpty = false, emptyLabel = 'انتخاب شرکت حمل', withIcon = true } = {}) {
   const carriers = getEnabledCarriers(customOrSettings);
   const sel = String(selectedId || (includeEmpty ? '' : 'post'));
   const opts = [];
   if (includeEmpty) {
     opts.push(`<option value="" ${!sel ? 'selected' : ''}>${esc(emptyLabel)}</option>`);
   }
+  const fmtLabel = (c) => (withIcon ? `${esc(c.icon || '🚚')} ${esc(c.label)}` : esc(c.label));
   for (const c of carriers) {
     opts.push(
-      `<option value="${esc(c.id)}" ${sel === c.id ? 'selected' : ''}>${esc(c.icon || '🚚')} ${esc(c.label)}</option>`
+      `<option value="${esc(c.id)}" ${sel === c.id ? 'selected' : ''}>${fmtLabel(c)}</option>`
     );
   }
   if (sel && !carriers.some((c) => c.id === sel)) {
     const fallback = getCarrierById(sel, customOrSettings);
     if (fallback && fallback.id === sel) {
-      opts.push(`<option value="${esc(fallback.id)}" selected>${esc(fallback.icon || '🚚')} ${esc(fallback.label)}</option>`);
+      opts.push(`<option value="${esc(fallback.id)}" selected>${fmtLabel(fallback)}</option>`);
     }
   }
   return opts.join('');

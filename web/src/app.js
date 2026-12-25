@@ -1104,6 +1104,7 @@ async function bootstrap() {
           refreshConnectionBadge();
           renderCurrentView();
           import('./ui/androidSetupWizard.js').then((m) => m.syncAndroidAccountSession?.(ctx)).catch(() => {});
+          chatAlertsMod?.refreshMyTasks?.({triggerAlert:1,reason:'login'});
         });
     }
   });
@@ -1127,6 +1128,7 @@ async function bootstrap() {
             refreshConnectionBadge();
             renderCurrentView();
             import('./ui/androidSetupWizard.js').then((m) => m.maybeOpenAndroidSetupWizard(ctx)).catch(() => {});
+            chatAlertsMod?.refreshMyTasks?.({triggerAlert:1,reason:'login'});
             return;
           }
           const adapter = getActiveAdapter();

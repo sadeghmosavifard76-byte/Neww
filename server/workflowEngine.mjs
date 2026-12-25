@@ -901,6 +901,175 @@ export function stripOrderForPacker(order) {
   return copy;
 }
 
+export const ACCOUNTING_VISIBLE_STAGES = Object.freeze(new Set([
+  'awaiting_accounting_review',
+  'pending_accounting_approval',
+  'awaiting_warehouse_recheck',
+  'ready_to_pack',
+  'shipped_awaiting_close',
+  'closed',
+]));
+
+export function isAccountingStageOrLater(stage) {
+  return ACCOUNTING_VISIBLE_STAGES.has(String(stage || ''));
+}
+
+const SELLER_HIDDEN_COST_KEYS = Object.freeze([
+  'accounting',
+  'buyCost',
+  'buy',
+  'cost',
+  'profit',
+  'netProfit',
+  'grossProfit',
+  'marginBp',
+  'costOverride',
+  'costSource',
+  'costFromDate',
+  'platformFee',
+  'platformPct',
+  'platformReceivable',
+]);
+
+const DOSSIER_FINANCIAL_KEYS = Object.freeze([
+  ...PACKER_HIDDEN_FINANCIAL_KEYS,
+  ...PACKER_HIDDEN_INLINE_DOC_KEYS,
+  'amount',
+  'amountToman',
+  'price',
+  'unitPrice',
+  'total',
+  'totalAmount',
+  'finalAmount',
+  'subtotal',
+  'cost',
+  'platformPct',
+]);
+
+function stripSellerCostMeta(wf) {
+  if (!wf || typeof wf !== 'object') return wf;
+  const cleanEvents = (Array.isArray(wf.events) ? wf.events : []).map((ev) => {
+    if (!ev || typeof ev !== 'object' || !ev.meta) return ev;
+    const m = { ...ev.meta };
+    for (const k of ['buyCost', 'buy', 'cost', 'profit', 'netProfit', 'grossProfit', 'marginBp', 'platformFee', 'platformPct', 'platformReceivable']) {
+      delete m[k];
+    }
+    return { ...ev, meta: m };
+  });
+  return { ...wf, events: cleanEvents };
+}
+
+function stripWorkflowReceiptsForHiddenStage(wf) {
+  if (!wf || typeof wf !== 'object') return wf;
+  const filterAtts = (arr) =>
+    (Array.isArray(arr) ? arr : []).filter((a) => a && a.kind !== 'payment_receipt' && a.kind !== 'invoice');
+  const cleanEvents = (Array.isArray(wf.events) ? wf.events : []).map((ev) => ({
+    ...ev,
+    attachments: filterAtts(ev.attachments),
+    meta: ev.meta ? Object.fromEntries(Object.entries(ev.meta).filter(([k]) => !['priceDiff', 'newAmount', 'postageCost', 'buyCost', 'profit', 'platformFee'].includes(k))) : undefined,
+  }));
+  const cleanProposed = wf.proposedChange
+    ? {
+        product: wf.proposedChange.product || '',
+        color: wf.proposedChange.color || '',
+        size: wf.proposedChange.size || '',
+        cancelRequested: Boolean(wf.proposedChange.cancelRequested),
+      }
+    : null;
+  return { ...wf, proposedChange: cleanProposed, events: cleanEvents };
+}
+
+/** پالایش سخت‌گیرانه پرونده سفارش بر اساس نقش و مرحله (سمت سرور) */
+export function redactOrderForWorkflowDossier(order, wfRole, { canPostAddr = false } = {}) {
+  if (!order || typeof order !== 'object') return order;
+  const role = String(wfRole || '').trim().toLowerCase();
+  const wf = ensureOrderWorkflow(order);
+
+  if (role === 'admin') {
+    return { ...order, workflow: wf };
+  }
+
+  if (role === 'seller') {
+    const copy = { ...order, workflow: stripSellerCostMeta(wf) };
+    for (const k of SELLER_HIDDEN_COST_KEYS) {
+      if (k in copy) delete copy[k];
+    }
+    if (Array.isArray(copy.lines)) {
+      copy.lines = copy.lines.map((ln) => {
+        if (!ln || typeof ln !== 'object') return ln;
+        const lCopy = { ...ln };
+        for (const k of ['buyPrice', 'unitBuyPrice', 'cost', 'buyCost', 'profit', 'netProfit', 'grossProfit', 'marginBp', 'payableStatus', 'dueBarcode', 'dueAt', 'dueCarrierId']) {
+          delete lCopy[k];
+        }
+        return lCopy;
+      });
+    }
+    return copy;
+  }
+
+  if (role === 'packer') {
+    const base = stripOrderForPacker({ ...order, workflow: wf });
+    for (const k of DOSSIER_FINANCIAL_KEYS) {
+      if (k in base) delete base[k];
+    }
+    if (Array.isArray(base.lines)) {
+      base.lines = base.lines.map((ln) => {
+        if (!ln || typeof ln !== 'object') return ln;
+        const lCopy = { ...ln };
+        for (const k of ['unitPrice', 'price', 'total', 'subtotal', 'discount', 'discountAmount', 'buyPrice', 'unitBuyPrice', 'cost', 'buyCost', 'profit']) {
+          delete lCopy[k];
+        }
+        return lCopy;
+      });
+    }
+    if (base.workflow && typeof base.workflow === 'object') {
+      base.workflow = {
+        ...base.workflow,
+        freightInfo: base.workflow.freightInfo
+          ? Object.fromEntries(Object.entries(base.workflow.freightInfo).filter(([k]) => k !== 'postageCost'))
+          : null,
+        events: (Array.isArray(base.workflow.events) ? base.workflow.events : []).map((ev) => ({
+          ...ev,
+          attachments: (Array.isArray(ev.attachments) ? ev.attachments : []).filter(
+            (a) => a && a.kind !== 'payment_receipt' && a.hideFromPacker !== true
+          ),
+        })),
+      };
+    }
+    return {
+      ...base,
+      phone: '***',
+      displayPhone: '***',
+      address: canPostAddr ? (order.address || '***') : '***',
+      postalCode: canPostAddr ? (order.postalCode || '***') : '***',
+      postal_code: canPostAddr ? (order.postal_code || '***') : '***',
+    };
+  }
+
+  if (role === 'accountant') {
+    if (isAccountingStageOrLater(wf.stage)) {
+      return { ...order, workflow: wf };
+    }
+    const copy = { ...order, workflow: stripWorkflowReceiptsForHiddenStage(wf) };
+    for (const k of DOSSIER_FINANCIAL_KEYS) {
+      if (k in copy) delete copy[k];
+    }
+    if (Array.isArray(copy.lines)) {
+      copy.lines = copy.lines.map((ln) => {
+        if (!ln || typeof ln !== 'object') return ln;
+        const lCopy = { ...ln };
+        for (const k of ['unitPrice', 'price', 'total', 'subtotal', 'discount', 'discountAmount', 'buyPrice', 'unitBuyPrice', 'cost', 'buyCost', 'profit', 'netProfit', 'grossProfit', 'marginBp']) {
+          delete lCopy[k];
+        }
+        return lCopy;
+      });
+    }
+    return copy;
+  }
+
+  return order;
+}
+
 /** بررسی مجاز بودن انتقال وضعیت و اعمال آن به‌صورت اتمیک با تاریخچه تغییرناپذیر */
 export function applyWorkflowTransition(
   order,
@@ -1317,6 +1486,9 @@ export function applyWorkflowTransition(
       }
       if (fromStage === 'closed') {
         return { ok: false, status: 400, error: 'این پرونده قبلاً بسته شده است.' };
+      }
+      if (fromStage !== 'shipped_awaiting_close') {
+        return { ok: false, status: 400, error: 'بستن نهایی پرونده فقط پس از ثبت ارسال مجاز است.' };
       }
       toStage = 'closed';
       if (order.status !== 'cancelled') orderPatch.status = 'delivered';

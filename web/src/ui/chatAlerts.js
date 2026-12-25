@@ -7,7 +7,8 @@
  */
 
 import { esc, sessionStore, resolveUserDisplayName, hasPermission } from '../core/security.js';
-import { faNumber } from '../core/jalali.js';
+import { faNumber, formatCodeFa } from '../core/jalali.js';
+import { workflowApi, resolveClientWorkflowRole } from '../core/orderWorkflow.js';
 import { playNotificationChime } from './jalaliPicker.js';
 import { resolveServerApiBase } from './invitePage.js';
 
@@ -37,6 +38,7 @@ let unreadCounts = {}; // scopeKey -> count
 let seenMsgIds = new Set();
 let seededFromState = false;
 let unsubStore = null;
+let unsubExpired = null;
 
 export function normalizeChatAccountName(raw) {
   return String(raw || '')
@@ -683,13 +685,17 @@ export function handleIncomingWorkflowEvent(wf, deps = null) {
   currentBanner = mergeBannerPayload(currentBanner, payload);
   renderBanner(currentBanner);
 
-  if (state?.settings?.alerts?.sound !== false) {
-    playNotificationChime('chat');
-  }
-  try {
-    navigator.vibrate?.([90, 50, 90]);
-  } catch {
-    // ignore unsupported vibration
+  if (state?.settings?.alerts?.enabled !== false) {
+    if (state?.settings?.alerts?.sound !== false) {
+      playNotificationChime('chat');
+    }
+    try {
+      if (state?.settings?.alerts?.vibrate !== false) {
+        navigator.vibrate?.([90, 50, 90]);
+      }
+    } catch {
+      // ignore unsupported vibration
+    }
   }
   triggerBrowserNotification(payload);
   return true;
@@ -742,6 +748,7 @@ async function pollLiveChatEvents() {
           const evType = String(ev?.type || '').toLowerCase();
           if (evType === 'workflow' && ev.workflow) {
             handleIncomingWorkflowEvent(ev.workflow);
+            refreshMyTasks({ triggerAlert: true, reason: 'live' }).catch(() => {});
             continue;
           }
           if (evType !== 'chat' || !ev.chat || !canChat) continue;
@@ -764,15 +771,335 @@ async function pollLiveChatEvents() {
   }
 }
 
+/* ============================================================================
+ * اعلان شناور «کار من» (Stage 2)
+ * ============================================================================ */
+const MY_TASKS_SNOOZE_PREFIX = 'emperor_my_tasks_snooze_v1_';
+const MY_TASKS_SNOOZE_MS = 10 * 60 * 1000;
+const MY_TASKS_POLL_MS = 60 * 1000;
+
+const MT_ICO_BOX = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>';
+const MT_ICO_TRUCK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>';
+const MT_ICO_CALC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="8.01" y2="11"/><line x1="12" y1="11" x2="12.01" y2="11"/><line x1="16" y1="11" x2="16.01" y2="11"/><line x1="8" y1="15" x2="8.01" y2="15"/><line x1="12" y1="15" x2="12.01" y2="15"/><line x1="16" y1="15" x2="16.01" y2="15"/></svg>';
+const MT_ICO_USER = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+const MT_ICO_CLOCK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+const MT_ICO_CLOCK_SM = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+const MT_ICO_BELL_SM = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+const MT_ICO_OPEN = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5-7 7 7 7"/></svg>';
+
+let myTasksItems = [];
+let myTasksFloatEl = null;
+let myTasksLastSig = '';
+let myTasksFetching = false;
+let myTasksSnoozeTimer = 0;
+let myTasksPollTimer = 0;
+let myTasksObserver = null;
+let myTasksVisHandler = null;
+let myTasksFocusHandler = null;
+let myTasksWfUpdatedHandler = null;
+let myTasksRefreshQueued = false;
+
+export function formatWaitingFa(ms) {
+  const safeMs = Math.max(0, Number(ms) || 0);
+  const mins = Math.floor(safeMs / 60000);
+  if (mins < 1) return 'کمتر از ۱ دقیقه';
+  if (mins < 60) return `${faNumber(mins)} دقیقه`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours < 24) {
+    return remMins > 0 ? `${faNumber(hours)} ساعت و ${faNumber(remMins)} دقیقه` : `${faNumber(hours)} ساعت`;
+  }
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${faNumber(days)} روز و ${faNumber(remHours)} ساعت` : `${faNumber(days)} روز`;
+}
+
+function getStageIconSvg(stage, overdue = false) {
+  if (overdue && (stage === 'shipped_awaiting_close' || stage === 'closed')) return MT_ICO_CLOCK;
+  if (stage === 'awaiting_warehouse' || stage === 'awaiting_warehouse_recheck') return MT_ICO_BOX;
+  if (stage === 'ready_to_pack') return MT_ICO_TRUCK;
+  if (stage === 'awaiting_accounting_review' || stage === 'pending_accounting_approval') return MT_ICO_CALC;
+  if (stage === 'with_seller' || stage === 'awaiting_seller_reply' || stage === 'on_hold_deposit') return MT_ICO_USER;
+  return MT_ICO_CLOCK;
+}
+
+function getMyTasksSnoozeUntil(nowMs = Date.now()) {
+  try {
+    const raw = localStorage.getItem(getStorageKey(MY_TASKS_SNOOZE_PREFIX));
+    const until = Number(raw || 0);
+    if (until > 0 && until <= nowMs) {
+      localStorage.removeItem(getStorageKey(MY_TASKS_SNOOZE_PREFIX));
+      return 0;
+    }
+    return until;
+  } catch {
+    return 0;
+  }
+}
+
+export function snoozeMyTasks(durationMs = MY_TASKS_SNOOZE_MS, nowMs = Date.now()) {
+  const until = nowMs + Math.max(1000, Number(durationMs) || MY_TASKS_SNOOZE_MS);
+  try {
+    localStorage.setItem(getStorageKey(MY_TASKS_SNOOZE_PREFIX), String(until));
+  } catch { /* ignore */ }
+  clearTimeout(myTasksSnoozeTimer);
+  myTasksSnoozeTimer = window.setTimeout(() => {
+    clearMyTasksSnooze();
+  }, Math.max(1000, until - nowMs));
+  renderMyTasksFloat({ animate: false });
+  return until;
+}
+
+export function clearMyTasksSnooze() {
+  clearTimeout(myTasksSnoozeTimer);
+  myTasksSnoozeTimer = 0;
+  try {
+    localStorage.removeItem(getStorageKey(MY_TASKS_SNOOZE_PREFIX));
+  } catch { /* ignore */ }
+  renderMyTasksFloat({ animate: true });
+}
+
+export function hasBlockingOverlay() {
+  if (typeof document === 'undefined') return false;
+  const selectors = [
+    '#login-gate',
+    '#wf-v2-register-page',
+    '#wf-dossier-page',
+    '.pp-backdrop',
+    '.dialog-backdrop',
+    '.modal-backdrop',
+    '.scanner-overlay',
+    '.camera-overlay',
+    '#qr-scanner-modal',
+    '#barcode-scanner-modal',
+    '[data-camera-open="1"]',
+    'dialog.app-dialog[open]',
+    '[role="dialog"]',
+  ];
+  for (const sel of selectors) {
+    const els = document.querySelectorAll(sel);
+    for (const el of els) {
+      if (!el || el.id === 'my-tasks-float' || el.closest?.('#my-tasks-float')) continue;
+      if (el.hidden) continue;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+function ensureMyTasksFloatEl() {
+  if (myTasksFloatEl && myTasksFloatEl.isConnected) return myTasksFloatEl;
+  const el = document.createElement('aside');
+  el.id = 'my-tasks-float';
+  el.className = 'my-tasks-float';
+  el.setAttribute('aria-live', 'polite');
+  el.hidden = true;
+  document.body.appendChild(el);
+  myTasksFloatEl = el;
+  return el;
+}
+
+function hideMyTasksFloat() {
+  if (!myTasksFloatEl) return;
+  myTasksFloatEl.hidden = true;
+  myTasksFloatEl.classList.remove('is-open', 'is-pill', 'is-entering');
+}
+
+function playMyTasksAlertFeedback(state, overdue = false) {
+  if (state?.settings?.alerts?.enabled === false) return;
+  if (state?.settings?.alerts?.sound !== false) {
+    playNotificationChime('chat');
+  }
+  try {
+    if (state?.settings?.alerts?.vibrate !== false) {
+      navigator.vibrate?.(overdue ? [110, 60, 110] : [75, 45, 75]);
+    }
+  } catch { /* ignore */ }
+}
+
+export function setMyTasksItemsForRender(items, { animate = false } = {}) {
+  myTasksItems = Array.isArray(items) ? items : [];
+  renderMyTasksFloat({ animate });
+}
+
+export function renderMyTasksFloat({ animate = false } = {}) {
+  if (typeof document === 'undefined') return;
+  if (!myTasksItems.length || hasBlockingOverlay()) {
+    hideMyTasksFloat();
+    return;
+  }
+  const el = ensureMyTasksFloatEl();
+  const now = Date.now();
+  const snoozeUntil = getMyTasksSnoozeUntil(now);
+  const count = myTasksItems.length;
+
+  if (snoozeUntil > now) {
+    el.className = 'my-tasks-float is-pill is-open';
+    el.innerHTML = `
+      <button type="button" class="mt-pill-btn" data-mt-expand="1" aria-label="نمایش کار من">
+        <span class="mt-pill-ico" aria-hidden="true">${MT_ICO_BELL_SM}</span>
+        <span>کار من</span>
+        <span class="mt-pill-count">${faNumber(count)}</span>
+      </button>
+    `;
+    el.querySelector('[data-mt-expand]')?.addEventListener('click', () => {
+      clearMyTasksSnooze();
+    });
+    el.hidden = false;
+    return;
+  }
+
+  const top = myTasksItems[0];
+  const ocLabel = top.oc ? `#${formatCodeFa(top.oc)}` : '';
+  const moreCount = count - 1;
+  const waitText = formatWaitingFa(top.waitingMs || (top.stageEnteredAt ? now - top.stageEnteredAt : 0));
+  const stageIco = getStageIconSvg(top.stage, Boolean(top.overdue));
+
+  el.className = `my-tasks-float is-card is-open${top.overdue ? ' is-overdue' : ''}${animate ? ' is-entering' : ''}`;
+  el.innerHTML = `
+    <div class="mt-top">
+      <div class="mt-stage-ico" aria-hidden="true">${stageIco}</div>
+      <div class="mt-meta">
+        <div class="mt-title-row">
+          <strong class="mt-title">پرونده ${esc(ocLabel)} منتظر شماست</strong>
+          ${moreCount > 0 ? `<span class="mt-more">+${faNumber(moreCount)} دیگر</span>` : ''}
+        </div>
+        <div class="mt-sub">
+          <span class="mt-customer">${esc(top.customerName || 'مشتری')}</span>
+          <span class="mt-dot" aria-hidden="true">·</span>
+          <span class="mt-wait">${MT_ICO_CLOCK_SM}<span>${esc(waitText)}</span></span>
+        </div>
+        <div class="mt-reason">${esc(top.reason || top.stageLabel || 'نیازمند اقدام شما')}</div>
+      </div>
+    </div>
+    <div class="mt-actions">
+      <button type="button" class="mt-btn-open" data-mt-open="${esc(top.orderId)}">${MT_ICO_OPEN}<span>باز کردن پرونده</span></button>
+      <button type="button" class="mt-btn-snooze" data-mt-snooze="1">بعداً</button>
+    </div>
+  `;
+
+  el.querySelector('[data-mt-snooze]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    snoozeMyTasks(MY_TASKS_SNOOZE_MS);
+  });
+  el.querySelector('[data-mt-open]')?.addEventListener('click', async (e) => {
+    const orderId = e.currentTarget?.dataset?.mtOpen || '';
+    if (!orderId || !ctxRef) return;
+    hideMyTasksFloat();
+    try {
+      const { openOrderWorkflowModal } = await import('../modules/packingWorkflowModal.js');
+      await openOrderWorkflowModal(ctxRef, orderId, {
+        onUpdated: () => {
+          refreshMyTasks({ triggerAlert: false, reason: 'action' }).catch(() => {});
+        },
+      });
+    } finally {
+      refreshMyTasks({ triggerAlert: false, reason: 'close' }).catch(() => {});
+    }
+  });
+  el.hidden = false;
+}
+
+export async function refreshMyTasks({ triggerAlert = false, reason = '' } = {}) {
+  if (typeof document === 'undefined' || !ctxRef?.store) return [];
+  const state = ctxRef.store.getState?.() || {};
+  const roleState = ctxRef.store.getRoleState?.() || null;
+  const wfRole = resolveClientWorkflowRole(roleState);
+  if (
+    !sessionStore.isAuthenticated?.() ||
+    state?.settings?.backendMode !== 'rest' ||
+    wfRole === 'guest' ||
+    wfRole === 'viewer'
+  ) {
+    myTasksItems = [];
+    myTasksLastSig = '';
+    hideMyTasksFloat();
+    return [];
+  }
+  if (reason === 'login' && !pollRunning && typeof fetch === 'function') {
+    pollLiveChatEvents().catch(() => {});
+  }
+  if (myTasksFetching) {
+    myTasksRefreshQueued = true;
+    return myTasksItems;
+  }
+  myTasksFetching = true;
+  try {
+    const res = await workflowApi.getMyTasks(ctxRef.store);
+    if (!res?.ok) return myTasksItems;
+    const nextItems = Array.isArray(res.data?.items) ? res.data.items : [];
+    const nextSig = nextItems.map((it) => `${it.orderId}:${it.stage}`).join('|');
+    const hadNew = Boolean(nextItems.length && nextSig !== myTasksLastSig);
+    const shouldAlert = Boolean(
+      nextItems.length &&
+      triggerAlert &&
+      (hadNew || reason === 'login' || reason === 'visibility') &&
+      getMyTasksSnoozeUntil() <= Date.now() &&
+      !hasBlockingOverlay()
+    );
+    myTasksItems = nextItems;
+    myTasksLastSig = nextSig;
+    renderMyTasksFloat({ animate: shouldAlert });
+    if (shouldAlert) {
+      playMyTasksAlertFeedback(state, Boolean(nextItems[0]?.overdue));
+    }
+    return myTasksItems;
+  } catch {
+    return myTasksItems;
+  } finally {
+    myTasksFetching = false;
+    if (myTasksRefreshQueued) {
+      myTasksRefreshQueued = false;
+      window.setTimeout(() => {
+        refreshMyTasks({ triggerAlert: false, reason: 'queued' }).catch(() => {});
+      }, 200);
+    }
+  }
+}
+
 export function startChatAlerts(ctx) {
   ctxRef = ctx;
   if (started) return;
   started = true;
   if (typeof document !== 'undefined') {
     baseTitle = document.title.replace(/^\([۰-۹0-9]+\)\s*پیام جدید\s*—\s*/, '') || 'امپراطور پنل';
-    document.addEventListener('visibilitychange', () => {
+    myTasksVisHandler = () => {
       syncBadgeAndTitle({ pulse: false });
-    });
+      if (!document.hidden) {
+        refreshMyTasks({ triggerAlert: true, reason: 'visibility' }).catch(() => {});
+      }
+    };
+    myTasksFocusHandler = () => {
+      if (!document.hidden) {
+        refreshMyTasks({ triggerAlert: false, reason: 'focus' }).catch(() => {});
+      }
+    };
+    myTasksWfUpdatedHandler = () => {
+      refreshMyTasks({ triggerAlert: false, reason: 'action' }).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', myTasksVisHandler);
+    window.addEventListener('focus', myTasksFocusHandler);
+    window.addEventListener('emperor:workflow-updated', myTasksWfUpdatedHandler);
+
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      myTasksObserver = new MutationObserver(() => {
+        if (!myTasksItems.length) return;
+        const blocked = hasBlockingOverlay();
+        if (blocked && myTasksFloatEl && !myTasksFloatEl.hidden) {
+          hideMyTasksFloat();
+        } else if (!blocked && (!myTasksFloatEl || myTasksFloatEl.hidden)) {
+          renderMyTasksFloat({ animate: false });
+        }
+      });
+      myTasksObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['hidden', 'open', 'style', 'class', 'data-camera-open'],
+      });
+    }
   }
   if (ctx?.store?.getState) {
     seedAndScanStore(ctx.store.getState());
@@ -780,8 +1107,27 @@ export function startChatAlerts(ctx) {
   if (ctx?.store?.subscribe) {
     unsubStore = ctx.store.subscribe((nextState) => seedAndScanStore(nextState));
   }
+  if (typeof sessionStore.onExpired === 'function' && !unsubExpired) {
+    unsubExpired = sessionStore.onExpired(() => {
+      myTasksItems = [];
+      myTasksLastSig = '';
+      hideMyTasksFloat();
+      hideChatAlertBanner();
+    });
+  }
   if (typeof fetch === 'function') {
     pollLiveChatEvents().catch(() => {});
+    refreshMyTasks({ triggerAlert: true, reason: 'login' }).catch(() => {});
+    if (typeof window !== 'undefined') {
+      const remSnooze = getMyTasksSnoozeUntil() - Date.now();
+      if (remSnooze > 0) {
+        myTasksSnoozeTimer = window.setTimeout(() => clearMyTasksSnooze(), remSnooze);
+      }
+      myTasksPollTimer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        refreshMyTasks({ triggerAlert: true, reason: 'poll' }).catch(() => {});
+      }, MY_TASKS_POLL_MS);
+    }
   }
 }
 
@@ -792,6 +1138,33 @@ export function stopChatAlerts() {
     unsubStore();
     unsubStore = null;
   }
+  if (typeof unsubExpired === 'function') {
+    unsubExpired();
+    unsubExpired = null;
+  }
+  if (myTasksVisHandler && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', myTasksVisHandler);
+    myTasksVisHandler = null;
+  }
+  if (myTasksFocusHandler && typeof window !== 'undefined') {
+    window.removeEventListener('focus', myTasksFocusHandler);
+    myTasksFocusHandler = null;
+  }
+  if (myTasksWfUpdatedHandler && typeof window !== 'undefined') {
+    window.removeEventListener('emperor:workflow-updated', myTasksWfUpdatedHandler);
+    myTasksWfUpdatedHandler = null;
+  }
+  if (myTasksObserver) {
+    myTasksObserver.disconnect();
+    myTasksObserver = null;
+  }
+  clearTimeout(myTasksSnoozeTimer);
+  myTasksSnoozeTimer = 0;
+  clearInterval(myTasksPollTimer);
+  myTasksPollTimer = 0;
+  myTasksItems = [];
+  myTasksLastSig = '';
+  hideMyTasksFloat();
   hideChatAlertBanner();
   seenMsgIds.clear();
   unreadCounts = {};

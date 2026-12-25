@@ -259,6 +259,7 @@ async function apiJson(path, { method = 'GET', body, store = boundWorkflowStore 
 
 export const workflowApi = Object.freeze({
   getOverview: (store) => apiJson('/api/v1/workflow/overview', { store }),
+  getMyTasks: (store) => apiJson('/api/v1/workflow/my-tasks', { store }),
   getBroadcasts: (store) => apiJson('/api/v1/workflow/broadcasts', { store }),
   getOrder: (orderId, store) => apiJson(`/api/v1/workflow/orders/${encodeURIComponent(orderId)}`, { store }),
   transition: (orderId, payload, store) =>

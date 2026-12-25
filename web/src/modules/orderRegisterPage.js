@@ -521,7 +521,6 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
             <span class="ro-foot-total-val" id="reg-foot-final">۰ تومان</span>
           </div>
         </div>
-        <button type="button" class="ro-foot-back" id="reg-cancel-btn"><span>بازگشت</span> ${ICON_BACK}</button>
       </div>
     </footer>
 
@@ -922,7 +921,6 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
   paidEl.addEventListener('input', updateSummary);
 
   overlay.querySelector('#reg-close-btn').addEventListener('click', () => requestClose());
-  overlay.querySelector('#reg-cancel-btn').addEventListener('click', () => requestClose());
 
   const uploadReceiptsToServer = async (orderId, filesToUpload) => {
     const failed = [];

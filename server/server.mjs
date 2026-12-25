@@ -90,6 +90,8 @@ import {
   hasExplicitOrderOwner,
   stripOrderForPacker,
   redactCustomerPiiForPacker,
+  isAccountingStageOrLater,
+  redactOrderForWorkflowDossier,
   applyWorkflowTransition,
 } from './workflowEngine.mjs';
 import { createWorkflowAttachmentStore } from './workflowAttachments.mjs';
@@ -3351,19 +3353,8 @@ async function handleApi(req, res, pathname) {
     const readStageAccess = (db) => (db?.publicPart?.workflowSettings?.stageAccess && typeof db.publicPart.workflowSettings.stageAccess === 'object' ? db.publicPart.workflowSettings.stageAccess : {});
     const getOrders = (db) => (Array.isArray(db?.publicPart?.orders) ? db.publicPart.orders : []);
     const sanitizeOrderOut = (ord, stageAccessMap = null) => {
-      if (wfRole === 'packer') {
-        const s = stripOrderForPacker(ord);
-        const canPostAddr = stageAccessMap && userHasStageKey(user, 'stage_3_post_address', stageAccessMap);
-        return {
-          ...s,
-          phone: '***',
-          displayPhone: '***',
-          address: canPostAddr ? (ord.address || '***') : '***',
-          postalCode: canPostAddr ? (ord.postalCode || '***') : '***',
-          postal_code: canPostAddr ? (ord.postal_code || '***') : '***',
-        };
-      }
-      return ord;
+      const canPostAddr = wfRole === 'packer' && Boolean(stageAccessMap && userHasStageKey(user, 'stage_3_post_address', stageAccessMap));
+      return redactOrderForWorkflowDossier(ord, wfRole, { canPostAddr });
     };
     const computeUnassignedStages = (stageAccessMap = {}) => {
       const counts = Object.fromEntries(STAGE_ACCESS_KEYS.map((k) => [k, 0]));
@@ -3566,6 +3557,105 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 200, { ok: true, counts, overdue: overdue.slice(0, 100), takeovers, sla });
     }
 
+    // ۳-ب) کارهای منتظر اقدام همین کاربر («اعلان شناور کار من») با رعایت کامل حریم هر نقش
+    if (pathname === '/api/v1/workflow/my-tasks' && req.method === 'GET') {
+      const db = readDb();
+      const sla = readSla(db);
+      const stageAccess = readStageAccess(db);
+      const now = Date.now();
+      const orders = getOrders(db);
+      const items = [];
+      for (const o of orders) {
+        if (!o || o.archived) continue;
+        const wf = ensureOrderWorkflow(o, now);
+        const st = wf.stage;
+        if (st === 'closed') continue;
+
+        let reason = '';
+        let matches = false;
+        const ov = computeOverdueInfo(o, sla, now);
+
+        if (wfRole === 'packer') {
+          if (st === 'awaiting_warehouse') {
+            matches = true;
+            reason = 'بررسی موجودی و تأیید اقلام';
+          } else if (st === 'awaiting_warehouse_recheck') {
+            matches = true;
+            reason = 'بررسی مجدد موجودی پس از تغییر';
+          } else if (st === 'ready_to_pack') {
+            matches = true;
+            reason = 'بسته‌بندی و ثبت ارسال';
+          }
+        } else if (wfRole === 'accountant') {
+          if (st === 'awaiting_accounting_review') {
+            matches = true;
+            reason = 'بررسی مالی و تأیید رسید';
+          } else if (st === 'pending_accounting_approval') {
+            matches = true;
+            reason = wf.proposedChange?.cancelRequested
+              ? 'بررسی درخواست لغو سفارش'
+              : 'بررسی مالی تغییر مدل سفارش';
+          }
+        } else if (wfRole === 'seller') {
+          if (!isOrderVisibleToUser(o, user)) continue;
+          if (st === 'with_seller') {
+            matches = true;
+            reason = wf.rejectReason
+              ? `برگشت انبار: ${String(wf.rejectReason).slice(0, 60)}`
+              : 'برگشت انبار؛ هماهنگی با مشتری';
+          } else if (st === 'awaiting_seller_reply') {
+            matches = true;
+            reason = 'پیگیری و پاسخ به یادداشت انبار';
+          } else if (st === 'on_hold_deposit') {
+            matches = true;
+            reason = 'پیگیری تکمیل تسویه / بیعانه';
+          }
+        } else if (wfRole === 'admin') {
+          if (ov.overdue) {
+            matches = true;
+            const stLabel = WORKFLOW_STAGES[st]?.label || st;
+            const toFa = (v) => String(v ?? '').replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+            reason = `دیرکرد در مرحله «${stLabel}» (${toFa(ov.ageHours)} از ${toFa(ov.limitHours)} ساعت)`;
+          }
+        }
+
+        if (!matches) continue;
+        const safeOrder = sanitizeOrderOut(o, stageAccess);
+        const stageEnteredAt = Number(wf.stageEnteredAt || o.createdAt || now);
+        const waitingMs = Math.max(0, now - stageEnteredAt);
+        const safeReason = wfRole === 'packer' ? redactCustomerPiiForPacker(reason) : reason;
+
+        items.push({
+          orderId: o.id,
+          oc: o.oc || o.code || '',
+          stage: st,
+          stageLabel: WORKFLOW_STAGES[st]?.label || st,
+          customerName: safeOrder.customerName || 'مشتری',
+          city: safeOrder.city || '',
+          product: safeOrder.product || '',
+          reason: safeReason,
+          stageEnteredAt,
+          waitingMs,
+          overdue: Boolean(ov.overdue),
+          ageHours: ov.ageHours,
+          limitHours: ov.limitHours,
+          order: safeOrder,
+        });
+      }
+
+      items.sort((a, b) => {
+        if (Boolean(a.overdue) !== Boolean(b.overdue)) return a.overdue ? -1 : 1;
+        return (b.waitingMs || 0) - (a.waitingMs || 0);
+      });
+
+      return sendJson(req, res, 200, {
+        ok: true,
+        role: wfRole,
+        count: items.length,
+        items: items.slice(0, 50),
+      });
+    }
+
     // ۴) آپلود امن پیوست گردش‌کار
     if (pathname === '/api/v1/workflow/attachments' && req.method === 'POST') {
       const body = await readJsonBody(req, 12 * 1024 * 1024);
@@ -3645,11 +3735,15 @@ async function handleApi(req, res, pathname) {
       const sla = readSla(db);
       const wf = ensureOrderWorkflow(ord);
       const safeOrder = sanitizeOrderOut({ ...ord, workflow: wf }, stageAccessMap);
+      const canSeeTotals =
+        wfRole === 'admin' ||
+        wfRole === 'seller' ||
+        (wfRole === 'accountant' && isAccountingStageOrLater(wf.stage));
       return sendJson(req, res, 200, {
         ok: true,
         order: safeOrder,
         workflow: safeOrder.workflow,
-        totals: wfRole === 'packer' ? undefined : computeOrderTotalsServer(ord),
+        totals: canSeeTotals ? computeOrderTotalsServer(ord) : undefined,
         overdue: computeOverdueInfo({ ...ord, workflow: wf }, sla),
       });
     }
@@ -3725,12 +3819,15 @@ async function handleApi(req, res, pathname) {
         });
       } catch { /* خطای رویداد زنده نباید ثبت اصلی را متوقف کند */ }
       const safeOrder = sanitizeOrderOut(resTr.order, stageAccessMap);
+      const safeEvent = Array.isArray(safeOrder.workflow?.events)
+        ? safeOrder.workflow.events[safeOrder.workflow.events.length - 1]
+        : resTr.event;
       return sendJson(req, res, 200, {
         ok: true,
         rev: next.rev,
         order: safeOrder,
         workflow: safeOrder.workflow,
-        event: resTr.event,
+        event: safeEvent,
       });
     }
 
@@ -3884,7 +3981,8 @@ async function handleApi(req, res, pathname) {
           preview: ev.reason,
         });
       } catch { /* ignore */ }
-      return sendJson(req, res, 200, { ok: true, rev: next.rev, order: orders[idx], approved: approve });
+      const safeDecOrder = sanitizeOrderOut(orders[idx], readStageAccess(next));
+      return sendJson(req, res, 200, { ok: true, rev: next.rev, order: safeDecOrder, approved: approve });
     }
 
     return sendJson(req, res, 404, { error: 'مسیر گردش‌کار یافت نشد.' });

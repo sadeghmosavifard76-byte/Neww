@@ -317,14 +317,16 @@ test(
             const split2 = Array.from(document.querySelectorAll('.ro-split-2 > *')).map((c) => Math.round(c.getBoundingClientRect().top));
             const footSub = document.querySelector('#reg-submit-btn').getBoundingClientRect();
             const footTot = document.querySelector('.ro-foot-total').getBoundingClientRect();
-            const footBk = document.querySelector('#reg-cancel-btn').getBoundingClientRect();
+            const hasFootBack = Boolean(document.querySelector('#reg-cancel-btn'));
+            const hasHeaderBack = Boolean(document.querySelector('#reg-close-btn'));
             return {
               scrollOk: (ov?.scrollWidth || 0) <= window.innerWidth && (body?.scrollWidth || 0) <= (body?.clientWidth || 0) + 1,
               custSameRow: custCols.length === 2 && Math.abs(custCols[0] - custCols[1]) <= 4,
               maxProdH: Math.max(...prods),
               split2SameRow: split2.length === 2 && Math.abs(split2[0] - split2[1]) <= 4,
               footSameRow: Math.abs(footSub.top - footTot.top) <= 6,
-              footBackSeparate: footBk.top >= footSub.bottom - 2,
+              hasFootBack,
+              hasHeaderBack,
             };
           });
           assert.equal(m.scrollOk, true, `Horizontal overflow at ${theme}/${w}`);
@@ -332,7 +334,8 @@ test(
           assert.ok(m.maxProdH <= 155, `Product card height ${m.maxProdH}px > 155px at ${theme}/${w}`);
           assert.equal(m.split2SameRow, true, `Payment & Discount must stay side-by-side at ${theme}/${w}`);
           assert.equal(m.footSameRow, true, `Submit & Total must stay side-by-side at ${theme}/${w}`);
-          assert.equal(m.footBackSeparate, true, `Back pill must stay on separate row at ${theme}/${w}`);
+          assert.equal(m.hasFootBack, false, `Bottom back button must be removed at ${theme}/${w}`);
+          assert.equal(m.hasHeaderBack, true, `Header back button must remain present at ${theme}/${w}`);
         }
       }
 

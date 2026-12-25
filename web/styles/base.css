@@ -121,6 +121,13 @@ button, input, select, textarea {
 
 button {
   cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.btn, .chip, [role="button"] {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 :focus-visible {
