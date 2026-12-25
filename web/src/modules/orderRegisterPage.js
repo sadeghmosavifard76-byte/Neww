@@ -246,6 +246,9 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
       return;
     }
     const custSheet = overlay.querySelector('#reg-cust-sheet-bd');
+    if (document.getElementById('pp-sheet-bd')) {
+      return;
+    }
     if (custSheet && !custSheet.hidden) {
       custSheet.hidden = true;
       if (fromPopState) pushOverlayHistory('order-register');
@@ -282,12 +285,14 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
 
   const onKeyDown = (ev) => {
     if (ev.key === 'Escape') {
+      if (document.getElementById('pp-sheet-bd')) return;
       ev.preventDefault();
       requestClose();
     }
   };
   const onPopState = () => {
     if (allowHistoryPop) return;
+    if (document.getElementById('pp-sheet-bd')) return;
     requestClose({ fromPopState: true });
   };
   document.addEventListener('keydown', onKeyDown);
@@ -414,7 +419,10 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
         </summary>
         <div class="ro-sec-body">
           <div id="reg-lines-wrap" class="ro-lines-stack">${renderLinesHtml()}</div>
-          <button type="button" class="ro-add-prod-btn" id="reg-add-line">${ICON_PLUS} <span>افزودن محصول</span></button>
+          <div class="ro-add-actions">
+            <button type="button" class="ro-add-prod-btn" id="reg-add-line">${ICON_PLUS} <span>افزودن محصول</span></button>
+            <button type="button" class="ro-pick-prod-btn" id="reg-pick-products">${ICON_BAG} <span>انتخاب از لیست محصولات</span></button>
+          </div>
         </div>
       </details>
 
@@ -879,6 +887,24 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
     wireAllInputs();
     updateCounters();
     updateSummary();
+  });
+
+  overlay.querySelector('#reg-pick-products').addEventListener('click', async () => {
+    const mod = await import('./productPickerSheet.js');
+    mod.openProductPickerSheet({
+      store: ctx.store,
+      onConfirm: (picked) => {
+        const merged = mod.mergePickedProductsIntoLines(lines, picked);
+        if (!merged.length) return;
+        lines.splice(0, lines.length, ...merged);
+        linesWrap.innerHTML = renderLinesHtml();
+        bindLineInputs();
+        wireAllInputs();
+        updateCounters();
+        updateSummary();
+        lines.forEach((_, idx) => { applyThumbForLine(idx); });
+      },
+    });
   });
 
   payMethodEl.addEventListener('change', () => {
