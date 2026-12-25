@@ -1372,14 +1372,26 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         if (o.archived) {
           showBusy('در حال بازگردانی سفارش…', archBtn);
           try {
-            ordersMetaRepo.setOm(o.id, { del: false, dby: '' });
+            const now = Date.now();
+            ordersMetaRepo.setOm(o.id, { del: false, dby: '', restoredAt: now });
+            let restoredOrd = null;
             ctx.store.update((s) => {
               const t = s.orders.find((x) => x.id === o.id);
               if (t) {
                 t.archived = false;
                 t.archivedBy = '';
+                t.restoredAt = now;
+                t.updatedAt = now;
+                restoredOrd = t;
               }
             }, `بازگردانی سفارش #${o.oc || o.code} از بایگانی`);
+            if (restoredOrd && !accRepo.isPeriodClosed(restoredOrd.date || o.date)) {
+              accRepo.rebuildCashTxnsForOrder(o.id, {
+                order: restoredOrd,
+                omMap: { [o.id]: ordersMetaRepo.getOm(o.id) },
+                actor,
+              });
+            }
             showToast('سفارش از بایگانی بازگردانی شد.', 'ok');
             openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
           } finally {
@@ -1392,13 +1404,16 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             () => {
               showBusy('در حال بایگانی سفارش…', archBtn);
               try {
-                ordersMetaRepo.setOm(o.id, { del: true, dby: actor });
+                const now = Date.now();
+                ordersMetaRepo.setOm(o.id, { del: true, dby: actor, archivedAt: now });
                 ordersMetaRepo.recordEdit(o.id, actor, 'انتقال سفارش به بایگانی');
                 ctx.store.update((s) => {
                   const t = s.orders.find((x) => x.id === o.id);
                   if (t) {
                     t.archived = true;
                     t.archivedBy = actor;
+                    t.archivedAt = now;
+                    t.updatedAt = now;
                   }
                 }, `بایگانی سفارش #${o.oc || o.code}`);
                 close();

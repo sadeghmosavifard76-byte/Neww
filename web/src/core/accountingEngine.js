@@ -2236,7 +2236,10 @@ export const Ledger = Object.freeze({
 
     // ۳) فروش نقدی / کارت / پوز / فروش هوایی (بدون انبار یا تأمین‌کننده)
     const posFeeMode = accData?.settings?.posFeeMode === 'separate' ? 'separate' : 'net';
-    const depositPaid = Math.min(r.gross, Math.max(0, Money.roundMoney(r.depositToman || 0)));
+    const cashSaleCeiling = r.sharedDiscountBreakdown
+      ? Math.max(0, Money.roundMoney(r.sharedDiscountBreakdown.customerPays))
+      : r.gross;
+    const depositPaid = Math.min(cashSaleCeiling, Math.max(0, Money.roundMoney(r.depositToman || 0)));
     const remainingOpen = Math.max(0, Money.roundMoney(r.remainingDeposit || 0));
     const explicitRefund = Math.max(0, Money.roundMoney(fin.cashRefundAmount || 0));
     const returnRefund = explicitRefund > 0
@@ -2273,7 +2276,7 @@ export const Ledger = Object.freeze({
       return sum + Math.max(0, Money.roundMoney(t.amount || 0));
     }, 0);
 
-    const cashBaseGross = Math.max(0, r.gross - depositPaid - installmentPaid);
+    const cashBaseGross = Math.max(0, cashSaleCeiling - depositPaid - installmentPaid);
     if (posFeeMode === 'separate') {
       if (cashBaseGross > 0) {
         desired.push(makeTxn('cash_sale', 'in', cashBaseGross, cashAccId, `فروش نقدی/کارت سفارش ${codeLabel} — ${order.product || ''}`));

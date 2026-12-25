@@ -303,12 +303,28 @@ export function openPlatformImportModal({ state, accData, omMap, actor, masked, 
         if (!file) return;
         try {
           const parsed = await readSpreadsheetFile(file);
-          if (!parsed?.rows?.length) {
+          let headers = [];
+          let rows = [];
+          if (Array.isArray(parsed)) {
+            const nonEmpty = parsed.filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
+            if (nonEmpty.length > 1) {
+              headers = nonEmpty[0].map((h, i) => String(h ?? '').trim() || `col_${i + 1}`);
+              rows = nonEmpty.slice(1).map((r) => {
+                const obj = {};
+                headers.forEach((h, i) => { obj[h] = r[i] ?? ''; });
+                return obj;
+              });
+            }
+          } else if (Array.isArray(parsed?.rows)) {
+            rows = parsed.rows;
+            headers = parsed.headers || Object.keys(rows[0] || {});
+          }
+          if (!rows.length) {
             showToast('فایل انتخاب‌شده ردیف داده‌ای ندارد.', 'warn');
             return;
           }
-          rawHeaders = parsed.headers || Object.keys(parsed.rows[0] || {});
-          rawRows = parsed.rows;
+          rawHeaders = headers;
+          rawRows = rows;
           renderMappingUI();
           showToast(`${faNumber(rawRows.length)} ردیف از فایل خوانده شد. نگاشت ستون‌ها را بررسی و تطبیق را اجرا کنید.`, 'ok');
         } catch (err) {

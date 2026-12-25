@@ -70,6 +70,7 @@ export function openPlatformDiscountModal({
   let closedPeriodMode = 'block';
   let adjustmentDate = today;
   let reason = '';
+  let applying = false;
 
   const fmt = (v) => Money.format(v, { masked });
 
@@ -162,7 +163,6 @@ export function openPlatformDiscountModal({
                           ${
                             bulkCandidates.length
                               ? bulkCandidates
-                                  .slice(0, 80)
                                   .map((o) => {
                                     const checked = selectedOrderIds.includes(o.id) ? 'checked' : '';
                                     return `<label class="toolbar gap-xs small">
@@ -267,9 +267,23 @@ export function openPlatformDiscountModal({
           const file = ev.target.files?.[0];
           if (!file) return;
           try {
-            const { readSpreadsheetToRows } = await import('../services/xlsxService.js');
-            const parsed = await readSpreadsheetToRows(file);
-            uploadedRows = parsed.rows || [];
+            const { readSpreadsheetFile } = await import('../services/xlsxService.js');
+            const parsed = await readSpreadsheetFile(file);
+            if (Array.isArray(parsed)) {
+              const nonEmpty = parsed.filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
+              if (nonEmpty.length > 1) {
+                const headers = nonEmpty[0].map((h, i) => String(h ?? '').trim() || `col_${i + 1}`);
+                uploadedRows = nonEmpty.slice(1).map((r) => {
+                  const obj = {};
+                  headers.forEach((h, i) => { obj[h] = r[i] ?? ''; });
+                  return obj;
+                });
+              } else {
+                uploadedRows = [];
+              }
+            } else {
+              uploadedRows = Array.isArray(parsed?.rows) ? parsed.rows : [];
+            }
             uploadedFileName = file.name;
             showToast(`فایل ${file.name} با ${faNumber(uploadedRows.length)} سطر خوانده شد.`, 'ok');
             render();
@@ -343,7 +357,7 @@ export function openPlatformDiscountModal({
 
         root.querySelector('#pdisc-apply-form')?.addEventListener('submit', (ev) => {
           ev.preventDefault();
-          if (!currentPreview) return;
+          if (applying || !currentPreview) return;
           reason = root.querySelector('#pdisc-reason')?.value || reason;
           const adjDateEl = root.querySelector('#pdisc-adj-date');
           if (adjDateEl) adjustmentDate = adjDateEl.value.trim();
@@ -354,6 +368,9 @@ export function openPlatformDiscountModal({
             showToast('لطفاً تیک تأیید نهایی پیش‌نمایش را فعال کنید.', 'warn');
             return;
           }
+          const applyBtn = ev.currentTarget?.querySelector('button[type="submit"]');
+          applying = true;
+          if (applyBtn) applyBtn.disabled = true;
           try {
             const batch = accRepo.applyDiscountBatch(currentPreview, {
               role,
@@ -369,6 +386,8 @@ export function openPlatformDiscountModal({
             );
             close();
           } catch (err) {
+            applying = false;
+            if (applyBtn) applyBtn.disabled = false;
             showToast(err?.message || 'خطا در اعمال دسته تخفیف', 'bad');
           }
         });

@@ -270,6 +270,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
   const wfRole = resolveClientWorkflowRole(role);
   const isPacker = isClientPackerRole(role);
   const isAdminOrAcc = wfRole === 'admin' || wfRole === 'accountant';
+  const isServerConnected = state.settings?.backendMode === 'rest' && sessionStore.isAuthenticated();
   const canWarehouseQuickAct = wfRole === 'packer' || wfRole === 'admin';
   const canPack = can(role, 'w.pack') || can(role, 'packing.update');
   const canPrintLabel = !isPacker && can(role, 'o.print');
@@ -397,7 +398,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
           <p class="muted small">منتظر بررسی: ${faNumber(tabCounts.review)} · آماده بسته‌بندی: ${faNumber(tabCounts.pack)} · منتظر پاسخ: ${faNumber(tabCounts.reply)}</p>
         </div>
         <div class="toolbar pk-top-actions">
-          ${isAdminOrAcc ? '<button type="button" class="btn btn-sm" id="pk-sla-btn">⏱ زمان مجاز</button>' : ''}
+          ${isAdminOrAcc && isServerConnected ? '<button type="button" class="btn btn-sm" id="pk-sla-btn">⏱ زمان مجاز</button>' : ''}
           <button type="button" class="btn btn-sm btn-primary" id="pk-scan-btn">📷 اسکن بارکد</button>
           <div class="mob-kebab-wrap">
             <button type="button" class="btn btn-sm mob-kebab-btn" id="pk-kebab-btn" aria-label="امکانات بیشتر صف ارسال" aria-expanded="false">⋮</button>

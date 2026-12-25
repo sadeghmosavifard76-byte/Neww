@@ -580,6 +580,7 @@ function fillVersionInfo(el) {
     });
   };
   render(0);
+  if (/(?:^|\.)github\.io$/i.test(window.location?.hostname || '')) return;
   fetch('/version.json', { cache: 'no-store' })
     .then((r) => (r.ok ? r.json() : null))
     .then((j) => render(Number(j?.builtAt) || 0))

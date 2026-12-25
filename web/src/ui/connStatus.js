@@ -69,6 +69,7 @@ export async function paintConnBadge({ isLocal, cached, authed }) {
 
 async function fetchVersion() {
   try {
+    if (/(?:^|\.)github\.io$/i.test(window.location?.hostname || '')) return null;
     const r = await fetch('/version.json', { cache: 'no-store' });
     return r.ok ? await r.json() : null;
   } catch {

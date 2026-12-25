@@ -169,8 +169,8 @@ export function computeStaffManagementReport(
   for (const bl of baleLinks || []) if (bl?.userName) addName(bl.userName);
   for (const t of tasks) if (t?.assignee) addName(t.assignee);
   for (const o of orders) if (o?.seller) addName(o.seller);
-  for (const c of calls) if (c?.operator) addName(c.operator);
-  for (const p of promises) if (p?.operator) addName(p.operator);
+  for (const c of calls) if (c?.operator || c?.op) addName(c.operator || c.op);
+  for (const p of promises) if (p?.operator || p?.op) addName(p.operator || p.op);
   for (const m of teamMessages) if (m?.sender) addName(m.sender);
 
   const actorMatchesName = (actorRaw, name) => {
@@ -254,8 +254,8 @@ export function computeStaffManagementReport(
     const act = { orderCreate: 0, orderEdit: 0, call: 0, chat: 0, login: 0, errors: 0 };
     let prevTotal = 0;
 
-    const myCalls = calls.filter((c) => operatorMatches(c?.operator, name));
-    const myPbx = pbxCalls.filter((c) => operatorMatches(c?.operator, name));
+    const myCalls = calls.filter((c) => operatorMatches(c?.operator || c?.op, name));
+    const myPbx = pbxCalls.filter((c) => operatorMatches(c?.operator || c?.op, name));
     let answeredCalls = 0;
     let missedCalls = 0;
     let noResultCalls = 0;
@@ -299,7 +299,7 @@ export function computeStaffManagementReport(
     const answerRatePct = calcPct(answeredCalls, answeredCalls + missedCalls);
     const callTrendPct = calcTrendPct(callsThisWeek, callsPrevWeek);
 
-    const myPromises = promises.filter((p) => operatorMatches(p?.operator, name));
+    const myPromises = promises.filter((p) => operatorMatches(p?.operator || p?.op, name));
     const openPromises = myPromises.filter((p) => !p.done && p.status !== 'done' && p.status !== 'kept');
     const keptPromises = myPromises.filter((p) => p.done || p.status === 'done' || p.status === 'kept').length;
     const overduePromises = openPromises.filter((p) => {

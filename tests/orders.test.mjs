@@ -95,6 +95,13 @@ test('مرحله ۴: اعتبارسنجی فرم سفارش (تاریخ شمسی
   const badDate = validateOrderInput({ customerName: 'نرگس', product: 'کیف', date: '1405/13/40', amount: 1000000 });
   assert.equal(badDate.ok, false);
 
+  const badNonLeap = validateOrderInput({ customerName: 'نرگس', product: 'کیف', date: '1404/12/30', amount: 1000000 });
+  assert.equal(badNonLeap.ok, false);
+  const okEsf29 = validateOrderInput({ customerName: 'نرگس', product: 'کیف', date: '1404/12/29', amount: 1000000 });
+  assert.equal(okEsf29.ok, true);
+  const okLeap1403 = validateOrderInput({ customerName: 'نرگس', product: 'کیف', date: '1403/12/30', amount: 1000000 });
+  assert.equal(okLeap1403.ok, true);
+
   const negAmt = validateOrderInput({ customerName: 'نرگس', product: 'کیف', date: '1405/02/10', amount: -500 });
   assert.equal(negAmt.ok, false);
 

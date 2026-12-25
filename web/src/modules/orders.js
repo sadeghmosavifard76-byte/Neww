@@ -1053,12 +1053,15 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carrier
     showBarcode: false,
     wrapperClass: 'oc-lines-list',
   });
+  const prodSummaryText = linesCardView.lines.length
+    ? `📦 ${faNumber(linesCardView.cov.totalLines)} محصول (${faNumber(linesCardView.cov.shippedLines)} از ${faNumber(linesCardView.cov.totalLines)} ارسال‌شده)`
+    : prodLine;
   const productPriceHtml = `
     <div class="oc-prod-row">
-      <span class="oc-prod-title">${esc(prodLine)}</span>
+      <span class="oc-prod-title">${esc(prodSummaryText)}</span>
       <strong class="oc-prod-price">${formatToman(pay.gross)}</strong>
     </div>
-    ${linesCardView.fullHtml}
+    ${linesCardView.listHtml}
   `;
 
   const ordCarrier = bc ? getCarrierById(resolveOrderCarrierId(o), carriersList) : null;

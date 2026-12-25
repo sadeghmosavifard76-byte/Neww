@@ -14,6 +14,7 @@ import {
   toLatinDigits,
   normalizePersian,
   toJalaliISO,
+  jalaliToGregorian,
   validateIranPostBarcode,
 } from './jalali.js';
 import {
@@ -261,9 +262,16 @@ export function validateOrderInput({
   if (!/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(cleanDate)) {
     return { ok: false, error: 'تاریخ سفارش باید به فرمت شمسی YYYY/MM/DD باشد (مثلاً 1405/09/20).' };
   }
-  const [, mo, da] = cleanDate.split('/').map(Number);
-  if (mo < 1 || mo > 12 || da < 1 || da > (mo <= 6 ? 31 : 30)) {
+  const [yr, mo, da] = cleanDate.split('/').map(Number);
+  if (yr < 1000 || yr > 2000 || mo < 1 || mo > 12 || da < 1 || da > (mo <= 6 ? 31 : 30)) {
     return { ok: false, error: 'ماه یا روز تاریخ شمسی معتبر نیست.' };
+  }
+  if (mo === 12 && da === 30) {
+    const [gy, gm, gd] = jalaliToGregorian(yr, 12, 30);
+    const roundTrip = toJalaliISO(new Date(gy, gm - 1, gd, 12));
+    if (roundTrip !== `${yr}/12/30`) {
+      return { ok: false, error: `سال ${yr} کبیسه نیست و اسفند ۳۰ روزه ندارد.` };
+    }
   }
   if (!cleanText(customerName, 80)) {
     return { ok: false, error: 'نام مشتری الزامی است.' };

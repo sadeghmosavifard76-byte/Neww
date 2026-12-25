@@ -64,7 +64,22 @@
 
           <h3>۲. مجوزهای اندروید و دسترسی‌ها</h3>
           <p>
-            امپراطور پنل صرفاً از حداقل مجوزهای ضروری (<code>INTERNET</code> و <code>ACCESS_NETWORK_STATE</code>) استفاده می‌کند. این برنامه به مخاطبین، تاریخچه تماس‌ها یا صندوق پیامک دستگاه دسترسی ندارد و برای انتخاب فایل صرفاً از انتخابگر استاندارد سیستم اندروید (با انتخاب مستقیم کاربر) استفاده می‌کند.
+            امپراطور پنل تمام مجوزهای اعلام‌شده در <code>AndroidManifest.xml</code> را صرفاً برای قابلیت‌های زیر به کار می‌برد (سخت‌افزارهای دوربین و میکروفون غیرالزامی هستند):
+          </p>
+          <ul>
+            <li><strong><code>INTERNET</code>:</strong> ارتباط با سرور اختصاصی معرفی‌شده توسط کاربر (همگام‌سازی سفارش‌ها، چت تیمی و استعلام زنده تماس در <code>LiveApiClient.kt</code> و <code>ServerConfigStore.kt</code>) و نمایش صفحات برنامه داخل <code>WebView</code>.</li>
+            <li><strong><code>ACCESS_NETWORK_STATE</code>:</strong> اعلام‌شده برای بررسی وضعیت اتصال شبکه در ارتباط با سرور اختصاصی کاربر.</li>
+            <li><strong><code>FOREGROUND_SERVICE</code> و <code>FOREGROUND_SERVICE_SPECIAL_USE</code>:</strong> اجرای سرویس پیش‌زمینه <code>CallMonitorService</code> فقط وقتی کاربر قابلیت «پایش تماس‌های ورودی فروشگاه» را روشن کرده باشد تا اطلاعات مشتری هنگام تماس نمایش داده شود.</li>
+            <li><strong><code>POST_NOTIFICATIONS</code>:</strong> نمایش اعلان تماس‌های ورودی، پیام‌های چت تیمی و وضعیت سرویس پایش تماس در <code>LiveNotifications.kt</code> (درخواست مجوز زمان اجرا در <code>EmperorWebView.kt</code>).</li>
+            <li><strong><code>SYSTEM_ALERT_WINDOW</code> (اختیاری):</strong> نمایش حباب شناور روی سایر برنامه‌ها هنگام تماس ورودی مشتری (<code>FloatingBubbleManager.kt</code>). در صورت ندادن این مجوز، اعلان heads-up استاندارد نمایش داده می‌شود.</li>
+            <li><strong><code>RECEIVE_BOOT_COMPLETED</code>:</strong> پس از روشن‌شدن مجدد گوشی، فقط در صورتی که کاربر قبلاً پایش تماس و اتصال سرور را فعال کرده باشد، <code>CallMonitorService</code> را دوباره اجرا می‌کند (<code>BootReceiver.kt</code>).</li>
+            <li><strong><code>RECORD_AUDIO</code>:</strong> فقط هنگام درخواست میکروفون از سوی صفحات مورداعتماد برنامه (مبدا سرور کاربر یا دارایی محلی) با مجوز زمان اجرا درخواست می‌شود (<code>EmperorWebView.kt</code>).</li>
+            <li><strong><code>MODIFY_AUDIO_SETTINGS</code>:</strong> اعلام‌شده برای مدیریت مسیر و حالت صدا در کنار امکانات صوتی وب داخل <code>WebView</code>.</li>
+            <li><strong><code>CAMERA</code>:</strong> فقط برای اسکن بارکد/QR یا گرفتن عکس مستقیم با دوربین هنگام انتخاب فایل توسط کاربر (<code>isCaptureEnabled</code> در <code>EmperorWebView.kt</code>). عکس‌ها از طریق <code>FileProvider</code> با دسترسی موقت تحویل داده می‌شوند.</li>
+            <li><strong>سرویس اختیاری <code>BIND_NOTIFICATION_LISTENER_SERVICE</code> (<code>PortSipNotificationListener</code>):</strong> به‌صورت پیش‌فرض خاموش است و فقط با فعال‌سازی صریح کاربر برای استخراج موقت شماره تماس ورودی از اعلان‌های <code>PortSIP</code> استفاده می‌شود. هیچ متن اعلانی در حافظه، فایل یا لاگ ذخیره نمی‌شود.</li>
+          </ul>
+          <p>
+            این برنامه به مخاطبین، تاریخچه تماس‌ها یا صندوق پیامک دستگاه دسترسی ندارد و برای انتخاب فایل‌های عادی از انتخابگر استاندارد سیستم اندروید (با اقدام مستقیم کاربر) استفاده می‌کند.
           </p>
 
           <hr class="divider" />
@@ -99,7 +114,22 @@
             <strong>Optional Self-Hosted Sync:</strong> If the user explicitly configures their own private server URL inside Server Settings, data is synced exclusively between the user's device and their own server.
           </p>
           <p>
-            <strong>Permissions:</strong> Emperor Panel requests only <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code>. Document import uses the standard Android system file picker initiated directly by the user. Emperor Panel does not access device contacts, SMS, or call logs.
+            <strong>Permissions:</strong> Below are all permissions declared in <code>AndroidManifest.xml</code> and why they are used (camera and microphone hardware are optional):
+          </p>
+          <ul>
+            <li><strong><code>INTERNET</code>:</strong> Connects to the user's self-hosted server (order sync, team chat, and live call lookup via <code>LiveApiClient.kt</code> and <code>ServerConfigStore.kt</code>) and loads app pages inside <code>WebView</code>.</li>
+            <li><strong><code>ACCESS_NETWORK_STATE</code>:</strong> Declared for network-state awareness when communicating with the user's server.</li>
+            <li><strong><code>FOREGROUND_SERVICE</code> &amp; <code>FOREGROUND_SERVICE_SPECIAL_USE</code>:</strong> Runs <code>CallMonitorService</code> only when the user enables store incoming-call monitoring to display customer context.</li>
+            <li><strong><code>POST_NOTIFICATIONS</code>:</strong> Posts notifications for incoming calls, team chat alerts, and the call-monitor service status (<code>LiveNotifications.kt</code>; runtime prompt in <code>EmperorWebView.kt</code>).</li>
+            <li><strong><code>SYSTEM_ALERT_WINDOW</code> (optional):</strong> Shows a floating call bubble over other apps (<code>FloatingBubbleManager.kt</code>). If denied, a standard heads-up notification is used instead.</li>
+            <li><strong><code>RECEIVE_BOOT_COMPLETED</code>:</strong> Restarts <code>CallMonitorService</code> after reboot only if call monitoring and server sync were already enabled by the user (<code>BootReceiver.kt</code>).</li>
+            <li><strong><code>RECORD_AUDIO</code>:</strong> Requested at runtime only when a trusted origin (the user's server or local assets) requests microphone capture inside <code>WebView</code> (<code>EmperorWebView.kt</code>).</li>
+            <li><strong><code>MODIFY_AUDIO_SETTINGS</code>:</strong> Declared for audio routing/state compatibility with in-WebView audio features.</li>
+            <li><strong><code>CAMERA</code>:</strong> Requested at runtime only for QR/barcode scanning or direct camera capture (<code>isCaptureEnabled</code> in <code>EmperorWebView.kt</code>); captured photos are shared temporarily through <code>FileProvider</code>.</li>
+            <li><strong>Optional <code>BIND_NOTIFICATION_LISTENER_SERVICE</code> (<code>PortSipNotificationListener</code>):</strong> Disabled by default. Only if explicitly enabled by the user, it temporarily extracts an incoming phone number from <code>PortSIP</code> notifications; notification text is never stored or logged.</li>
+          </ul>
+          <p>
+            Standard document import uses the Android system file picker initiated directly by the user. Emperor Panel does not access device contacts, SMS, or call logs.
           </p>
           <p>
             <strong>Data Control &amp; Deletion:</strong> Users can export encrypted backups at any time and can delete all local data by clearing app storage or uninstalling the app.

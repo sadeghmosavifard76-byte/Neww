@@ -543,7 +543,8 @@ function customPrivateKeyAllowed(key, user) {
   if (key === 'customers') return canRole(user, 'customers', 'view') || canRole(user, 'accounting', 'view');
   if (key === 'calls') return canRole(user, 'calls', 'view');
   if (key === 'crmData') return canRole(user, 'calls', 'view') || canRole(user, 'customers', 'view') || canRole(user, 'accounting', 'view');
-  if (key === 'teamChat' || key === 'supportChat') return canRole(user, 'teamChat', 'view');
+  if (key === 'teamChat') return canRole(user, 'teamChat', 'view');
+  if (key === 'supportChat') return !isPackerUser(user) && canRole(user, 'teamChat', 'view');
   return false;
 }
 
@@ -590,16 +591,16 @@ export function filterLiveCallsStrict(rows, user) {
   if (canViewAllOperators(user)) return rows;
   const mine = normOp(user?.name);
   if (!mine) return [];
-  return rows.filter((r) => r && typeof r === 'object' && operatorMatches(normOp(r.operator), mine));
+  return rows.filter((r) => r && typeof r === 'object' && operatorMatches(normOp(r.operator || r.op), mine));
 }
 export function filterRowsByOperator(rows, user) {
   if (!Array.isArray(rows)) return rows;
   if (canViewAllOperators(user)) return rows;
   const mine = normOp(user?.name);
-  if (!mine) return rows.filter((r) => r && UNATTRIBUTED_OPERATORS.has(normOp(r.operator)));
+  if (!mine) return rows.filter((r) => r && UNATTRIBUTED_OPERATORS.has(normOp(r.operator || r.op)));
   return rows.filter((r) => {
     if (!r || typeof r !== 'object') return false;
-    const op = normOp(r.operator);
+    const op = normOp(r.operator || r.op);
     return UNATTRIBUTED_OPERATORS.has(op) || operatorMatches(op, mine);
   });
 }
@@ -774,8 +775,7 @@ export function isSectionAllowedInGetSnapshot(sectionKey, roleOrUser, { hasScope
       sectionKey === 'linkOrders' ||
       sectionKey === 'lists' ||
       sectionKey === 'ordersMeta' ||
-      sectionKey === 'teamChat' ||
-      sectionKey === 'supportChat'
+      sectionKey === 'teamChat'
     );
   }
   if (role === 'accountant') {

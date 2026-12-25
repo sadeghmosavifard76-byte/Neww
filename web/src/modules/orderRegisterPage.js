@@ -10,8 +10,11 @@
 import { esc, sessionStore } from '../core/security.js';
 import { faNumber, toFaDigits, formatToman, parseAmount, toJalaliISO } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
-import { toCanonicalPhone, buildAllCustomerProfiles } from '../core/crmEngine.js';
+import { toCanonicalPhone, buildAllCustomerProfiles, crmRepo } from '../core/crmEngine.js';
+import { autoTagOrder, ordersMetaRepo } from '../core/ordersEngine.js';
 import { accRepo, computeSharedDiscountBreakdown } from '../core/accountingEngine.js';
+import { syncOrderFinFromOrderLines } from '../core/orderLines.js';
+import { syncLinkOrderBack } from './ordersLinkModal.js';
 import { workflowApi, fileToBase64, resolveClientWorkflowRole } from '../core/orderWorkflow.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { fetchProductCovers, fetchProductPhotoBlobUrl } from '../services/productPhotosApi.js';
@@ -159,6 +162,11 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
   let productCoversByName = new Map();
   let failedReceipts = [];
   let savedOrderObj = null;
+  let postSaveCustomerDone = false;
+  let postSaveMetaDone = false;
+  let postSaveFinDone = false;
+  let postSaveCashDone = false;
+  let linkOrderApproved = false;
   let serverConfirmed = false;
   let isSubmitting = false;
   let submittedDone = false;
@@ -1029,11 +1037,12 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
       ? Math.max(0, Math.min(10000, Math.trunc(Number(discountPlanEl.selectedOptions?.[0]?.dataset?.shareBp) || 0)))
       : 0;
     const nowTs = Date.now();
-    const newId = `ord_${nowTs}_${Math.random().toString(36).slice(2, 7)}`;
+    const actorName = String(user?.name || user?.email || ctx.store.getState().settings?.operatorName || 'فروشنده');
+    const newId = savedOrderObj?.id || `ord_${nowTs}_${Math.random().toString(36).slice(2, 7)}`;
     const firstLn = validLines[0];
 
     // شماره سفارش هرگز روی گوشی با nextOrderCode() تولید نمی‌شود؛ سرور آن را یکتا تخصیص می‌دهد
-    const orderObj = {
+    const orderObj = savedOrderObj || {
       id: newId,
       oc: 0,
       code: 0,
@@ -1059,7 +1068,7 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
       discountPlanId: discPlanId,
       platformDiscountShareBp: discShareBp,
       paidAmount: totals.paid,
-      deposit: totals.paid,
+      deposit: holdForDeposit ? totals.paid : 0,
       remaining: totals.remaining,
       paymentMethod: payMethodEl.value,
       seller: overlay.querySelector('#reg-seller').value.trim() || defaultSeller,
@@ -1104,13 +1113,70 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
 
     showBusy('در حال ثبت سفارش...');
     try {
-      ctx.store.update((s) => {
-        if (!Array.isArray(s.orders)) s.orders = [];
-        s.orders.unshift(orderObj);
-      }, `ثبت سفارش جدید برای ${customer.name}`);
-      savedOrderObj = orderObj;
+      // ۱) ذخیره سفارش (idempotent در صورت تلاش مجدد)
+      if (!savedOrderObj) {
+        ctx.store.update((s) => {
+          if (!Array.isArray(s.orders)) s.orders = [];
+          const autoTags = autoTagOrder(orderObj, s.orders);
+          if (autoTags && typeof autoTags === 'object') Object.assign(orderObj, autoTags);
+          s.orders.unshift(orderObj);
+        }, `ثبت سفارش جدید برای ${customer.name}`);
+        savedOrderObj = orderObj;
+      }
 
-      // اگر کاربر وارد سرور است، ابتدا ثبت روی سرور تأیید شود، سپس رسیدها آپلود شوند
+      // ۲) ایجاد یا تکمیل رکورد مشتری (یکتا و بدون تکرار)
+      if (!postSaveCustomerDone) {
+        let custRec = null;
+        ctx.store.update((s) => {
+          const target = s.orders.find((x) => x.id === orderObj.id) || orderObj;
+          custRec = ctx.store.ensureCustomerForOrder(target);
+          if (custRec?.code >= 1001) orderObj.customerCode = custRec.code;
+        }, `تخصیص مشتری برای سفارش ${customer.name}`);
+        if (canonPhone && custRec?.code >= 1001) {
+          crmRepo.setCustomerCode(canonPhone, custRec.code);
+        }
+        postSaveCustomerDone = true;
+      }
+
+      // ۳) کد سفارش و متادیتای om
+      if (!postSaveMetaDone) {
+        ordersMetaRepo.ensureOrderCodes(ctx.store.getState().orders);
+        if (linkOrder?.acc_code) {
+          const reserved = ordersMetaRepo.reserveSpecificOrderCode(orderObj.id, linkOrder.acc_code);
+          if (reserved) orderObj.code = reserved;
+        }
+        ordersMetaRepo.setOm(orderObj.id, {
+          ws: holdForDeposit ? 'on_hold_deposit' : 'review',
+          rt: '',
+          dpo: holdForDeposit,
+        });
+        const noteText = getNoteRaw().trim();
+        if (noteText) ordersMetaRepo.setNote(orderObj.id, { s: ordersMetaRepo.getNote(orderObj.id).s, t: noteText });
+        ordersMetaRepo.recordEdit(orderObj.id, actorName, 'ثبت سفارش جدید');
+        postSaveMetaDone = true;
+      }
+
+      // ۴ و ۵) همگام‌سازی orderFin و ثبت تراکنش نقدی (در ماه باز و بدون تکرار)
+      const periodClosed = accRepo.isPeriodClosed(orderObj.date);
+      if (!postSaveFinDone && !periodClosed) {
+        syncOrderFinFromOrderLines({
+          order: orderObj,
+          accRepo,
+          orderDate: orderObj.date,
+          actor: actorName,
+        });
+        postSaveFinDone = true;
+      }
+      if (!postSaveCashDone && !periodClosed) {
+        accRepo.rebuildCashTxnsForOrder(orderObj.id, {
+          order: orderObj,
+          omMap: { [orderObj.id]: ordersMetaRepo.getOm(orderObj.id) },
+          actor: actorName,
+        });
+        postSaveCashDone = true;
+      }
+
+      // ۶) اگر کاربر وارد سرور است، ابتدا ثبت روی سرور تأیید شود، سپس linkOrder و رسیدها انجام شوند
       const isAuthed = sessionStore.isAuthenticated();
       const adapter = isAuthed ? getActiveAdapter() : null;
       if (isAuthed && adapter?.push) {
@@ -1122,9 +1188,36 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
             orderObj.code = srvCode;
             orderObj.oc = srvCode;
             delete orderObj.pendingServerCode;
+            ordersMetaRepo.reserveSpecificOrderCode(orderObj.id, srvCode);
+            ctx.store.update((s) => {
+              const t = s.orders.find((x) => x.id === orderObj.id);
+              if (t) {
+                t.code = srvCode;
+                t.oc = srvCode;
+                delete t.pendingServerCode;
+              }
+            }, `دریافت شماره سفارش #${srvCode}`);
           }
         } catch {
           serverConfirmed = false;
+        }
+      }
+
+      // ۷) تأیید linkOrder فقط پس از تأیید سرور
+      if (serverConfirmed && linkOrder && !linkOrderApproved) {
+        ctx.store.update((s) => {
+          const lo = Array.isArray(s.linkOrders) ? s.linkOrders.find((x) => x.id === linkOrder.id) : null;
+          if (lo) {
+            lo.status = 'approved';
+            lo.order_id = orderObj.id;
+            lo.reviewed_by = actorName;
+            lo.reviewed_at = Date.now();
+            syncLinkOrderBack(s, orderObj);
+          }
+        }, `تأیید سفارش لینکی برای ${customer.name}`);
+        linkOrderApproved = true;
+        if (adapter?.push) {
+          try { await adapter.push(); } catch { /* ignore follow-up sync failure */ }
         }
       }
 

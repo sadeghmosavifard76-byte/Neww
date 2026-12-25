@@ -885,8 +885,20 @@ function allocatePendingOrderCodes(prevPublic = {}, prevById = new Map(), merged
 
 function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, { delta = false, assignedOrderCodes = null } = {}) {
   const wfRole = resolveEffectiveWorkflowRole(user);
-  // حسابدار، مسئول بسته‌بندی و مشاهده‌گر حق بازنویسی سفارش‌ها از مسیر sync را ندارند (تغییرات گردش‌کار فقط از /api/v1/workflow/*)
-  if (user.role !== 'admin' && (wfRole === 'packer' || !canRole(user, 'orders', 'edit'))) {
+  // مسئول بسته‌بندی فقط مجاز به ادغام ایمن بخش parcels است؛ سفارش‌ها و سایر کلیدها دست‌نخورده می‌مانند
+  if (user.role !== 'admin' && (wfRole === 'packer' || isPackerUser(user))) {
+    const incomingPublic = stripDangerousKeys(isPlainObject(rawIncoming) ? rawIncoming : {});
+    if (Array.isArray(incomingPublic.parcels)) {
+      const prevParcels = Array.isArray(prevPublic.parcels) ? prevPublic.parcels : [];
+      const nextParcels = delta
+        ? mergeRowsByIdDelta(prevParcels, incomingPublic.parcels)
+        : keepMissingRows(prevParcels, incomingPublic.parcels);
+      return { ...prevPublic, parcels: nextParcels };
+    }
+    return prevPublic;
+  }
+  // حسابدار و مشاهده‌گر حق بازنویسی سفارش‌ها از مسیر sync را ندارند (تغییرات گردش‌کار فقط از /api/v1/workflow/*)
+  if (user.role !== 'admin' && !canRole(user, 'orders', 'edit')) {
     return prevPublic;
   }
 
@@ -937,7 +949,19 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
             nextOrd.amount = totals.subtotal;
             nextOrd.grossPrice = totals.subtotal;
             nextOrd.discountAmount = totals.discount;
-            nextOrd.remaining = totals.remaining;
+            const rawPaid = Number(nextOrd.paidAmount);
+            const rawDeposit = Number(nextOrd.deposit);
+            const rawDepositAmt = Number(nextOrd.depositAmount);
+            const clampPay = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(totals.finalAmount, Math.round(v))) : 0);
+            if ('paidAmount' in nextOrd) nextOrd.paidAmount = clampPay(rawPaid);
+            if ('deposit' in nextOrd) nextOrd.deposit = clampPay(rawDeposit);
+            if ('depositAmount' in nextOrd) nextOrd.depositAmount = clampPay(rawDepositAmt);
+            const effectivePaid = Math.max(
+              'paidAmount' in nextOrd ? Number(nextOrd.paidAmount) || 0 : 0,
+              'deposit' in nextOrd ? Number(nextOrd.deposit) || 0 : 0,
+              'depositAmount' in nextOrd ? Number(nextOrd.depositAmount) || 0 : 0
+            );
+            nextOrd.remaining = Math.max(0, totals.finalAmount - effectivePaid);
           }
           const wantsHold = nextOrd.holdForDeposit === true;
           delete nextOrd.holdForDeposit;
@@ -979,12 +1003,16 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
             if (lockedKey in prevOrd) nextOrd[lockedKey] = prevOrd[lockedKey];
             else delete nextOrd[lockedKey];
           }
-          // قفل مبالغ و ردیف‌ها پس از تأیید انبار یا حسابداری
+          // قفل کامل سفارش‌های تأییدشده/بسته: به‌جای فهرست ممنوع، فقط کلیدهای غیرمالی مجاز پذیرفته می‌شوند
           const prevStage = prevOrd.workflow?.stage || '';
           if (LOCKED_WF_STAGES.has(prevStage)) {
-            for (const finKey of ['amount', 'amountToman', 'discount', 'discountAmount', 'lines']) {
-              if (finKey in prevOrd) nextOrd[finKey] = prevOrd[finKey];
+            const ALLOWED_LOCKED_SELLER_KEYS = ['notes', 'manualNote', 'followUpDate', 'followUpNote', 'tags', 'flagged', 'updatedAt'];
+            const lockedCopy = { ...prevOrd };
+            for (const allowKey of ALLOWED_LOCKED_SELLER_KEYS) {
+              if (allowKey in nextOrd) lockedCopy[allowKey] = nextOrd[allowKey];
             }
+            nextById.set(id, lockedCopy);
+            continue;
           }
         }
       }
@@ -1137,33 +1165,101 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
     return prevPrivate;
   }
 
-  // کارمند و مسئول بسته‌بندی فقط مجاز به ارسال پیام در چت تیمی/پشتیبانی هستند و سایر بخش‌های خصوصی سرور دست‌نخورده می‌مانند
-  if (roleName === 'staff' || roleName === 'packer') {
+  // کارمند و مسئول بسته‌بندی: برای بسته‌بند، پشتیبانی و کانال ch_support کاملاً بسته است
+  if (roleName === 'staff' || roleName === 'packer' || isPackerUser(user)) {
+    const isPackerActor = roleName === 'packer' || isPackerUser(user);
     const cleanChat = stripDangerousKeys(isPlainObject(rawIncoming) ? rawIncoming : {});
     const mergedStaffPriv = { ...prevPrivate };
     if (canRole(user, 'teamChat', 'create')) {
       if (isPlainObject(cleanChat.teamChat)) {
-        mergedStaffPriv.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, cleanChat.teamChat, { forceSender: user.name, forceSenderId: user.uid || '' });
+        const incTeam = isPackerActor
+          ? {
+              ...cleanChat.teamChat,
+              ...(Array.isArray(cleanChat.teamChat.channels)
+                ? { channels: cleanChat.teamChat.channels.filter((ch) => ch && String(ch.id || '').toLowerCase() !== 'ch_support') }
+                : {}),
+              ...(Array.isArray(cleanChat.teamChat.messages)
+                ? { messages: cleanChat.teamChat.messages.filter((m) => m && String(m.channelId || '').toLowerCase() !== 'ch_support') }
+                : {}),
+            }
+          : cleanChat.teamChat;
+        mergedStaffPriv.teamChat = mergeChatObjectAppendOnly(prevPrivate.teamChat, incTeam, { forceSender: user.name, forceSenderId: user.uid || '' });
       }
-      if (isPlainObject(cleanChat.supportChat)) {
+      if (!isPackerActor && isPlainObject(cleanChat.supportChat)) {
         mergedStaffPriv.supportChat = mergeChatObjectAppendOnly(prevPrivate.supportChat, cleanChat.supportChat);
       }
     }
-    // کاربر با مجوز «ثبت تماس» (crm.create): گزارش تماس‌ها فقط افزوده می‌شود (حذف/بازنویسی ممکن نیست)
-    // و crmData بدون تماس‌های خطی (pbxCalls که فقط وبهوک سرور می‌نویسد) پذیرفته می‌شود.
-    if (user && user.customRules && canRole(user, 'calls', 'create')) {
-      if (Array.isArray(cleanChat.calls)) {
-        const prevCalls = Array.isArray(prevPrivate.calls) ? prevPrivate.calls : [];
-        const seen = new Set(prevCalls.map((c) => c && c.id));
-        const added = cleanChat.calls.filter((c) => c && typeof c === 'object' && c.id && !seen.has(c.id));
-        mergedStaffPriv.calls = [...added, ...prevCalls];
+    if (!isPackerActor && roleName === 'staff') {
+      // ویرایش مشتری با مجوز customers.edit به‌صورت دلتای مبتنی بر id (غیرمخرب)
+      if (canRole(user, 'customers', 'edit') && Array.isArray(cleanChat.customers)) {
+        const prevCustomers = Array.isArray(prevPrivate.customers) ? prevPrivate.customers : [];
+        mergedStaffPriv.customers = mergeRowsByIdDelta(prevCustomers, cleanChat.customers);
       }
-      if (isPlainObject(cleanChat.crmData)) {
-        const prevCrm = isPlainObject(prevPrivate.crmData) ? prevPrivate.crmData : {};
-        const nextCrm = { ...cleanChat.crmData };
-        if ('pbxCalls' in prevCrm) nextCrm.pbxCalls = prevCrm.pbxCalls;
-        else delete nextCrm.pbxCalls;
-        mergedStaffPriv.crmData = nextCrm;
+      // کاربر با مجوز «ثبت تماس» (crm.create): ادغام کلیدبه‌کلید و غیرمخرب crmData و افزودن تماس‌ها
+      if (user && user.customRules && canRole(user, 'calls', 'create')) {
+        if (Array.isArray(cleanChat.calls)) {
+          const prevCalls = Array.isArray(prevPrivate.calls) ? prevPrivate.calls : [];
+          const seen = new Set(prevCalls.map((c) => c && c.id));
+          const added = cleanChat.calls.filter((c) => c && typeof c === 'object' && c.id && !seen.has(c.id));
+          mergedStaffPriv.calls = [...added, ...prevCalls];
+        }
+        if (isPlainObject(cleanChat.crmData)) {
+          const prevCrm = isPlainObject(prevPrivate.crmData) ? prevPrivate.crmData : {};
+          const incCrm = cleanChat.crmData;
+          const nextCrm = { ...prevCrm };
+          const userPermKeys = Array.isArray(user.perms?.keys) ? user.perms.keys : Array.isArray(user.permissions) ? user.permissions : [];
+          const canAllOps = userPermKeys.includes('*') || userPermKeys.includes('crm.view_all');
+          if (Array.isArray(incCrm.promises)) {
+            const prevPromises = Array.isArray(prevCrm.promises) ? prevCrm.promises : [];
+            const byId = new Map();
+            const extras = [];
+            for (const row of prevPromises) {
+              if (row && typeof row === 'object' && row.id) byId.set(row.id, row);
+              else if (row !== undefined) extras.push(row);
+            }
+            for (const row of incCrm.promises) {
+              if (!row || typeof row !== 'object' || !row.id) continue;
+              const existing = byId.get(row.id);
+              if (!existing) {
+                byId.set(row.id, { ...row, operator: row.operator || row.op || user.name || '' });
+              } else if (canAllOps || operatorMatches(existing.operator || existing.op, user.name)) {
+                const prevTs = Number(existing.updatedAt || existing.at || 0);
+                const incTs = Number(row.updatedAt || row.at || 0);
+                if (!prevTs || incTs >= prevTs) {
+                  byId.set(row.id, { ...existing, ...row, operator: existing.operator || existing.op || row.operator || '' });
+                }
+              }
+            }
+            nextCrm.promises = [...byId.values(), ...extras];
+          }
+          for (const mapKey of ['om', 'crm', 'cx', 'cd']) {
+            if (isPlainObject(incCrm[mapKey])) {
+              nextCrm[mapKey] = { ...(isPlainObject(prevCrm[mapKey]) ? prevCrm[mapKey] : {}), ...incCrm[mapKey] };
+            }
+          }
+          if (isPlainObject(incCrm.codes)) {
+            const prevCodes = isPlainObject(prevCrm.codes) ? prevCrm.codes : {};
+            const incCodes = incCrm.codes;
+            nextCrm.codes = {
+              ...prevCodes,
+              ...incCodes,
+              ...(isPlainObject(prevCodes.customers) || isPlainObject(incCodes.customers)
+                ? { customers: { ...(isPlainObject(prevCodes.customers) ? prevCodes.customers : {}), ...(isPlainObject(incCodes.customers) ? incCodes.customers : {}) } }
+                : {}),
+              ...(isPlainObject(prevCodes.orders) || isPlainObject(incCodes.orders)
+                ? { orders: { ...(isPlainObject(prevCodes.orders) ? prevCodes.orders : {}), ...(isPlainObject(incCodes.orders) ? incCodes.orders : {}) } }
+                : {}),
+              nextCustomerCode: Math.max(Number(prevCodes.nextCustomerCode) || 1001, Number(incCodes.nextCustomerCode) || 1001),
+              nextOrderCode: Math.max(Number(prevCodes.nextOrderCode) || 1001, Number(incCodes.nextOrderCode) || 1001),
+            };
+          }
+          if (Array.isArray(incCrm.rem)) {
+            nextCrm.rem = mergeRowsByIdDelta(Array.isArray(prevCrm.rem) ? prevCrm.rem : [], incCrm.rem);
+          }
+          if ('pbxCalls' in prevCrm) nextCrm.pbxCalls = prevCrm.pbxCalls;
+          else delete nextCrm.pbxCalls;
+          mergedStaffPriv.crmData = nextCrm;
+        }
       }
     }
     return mergedStaffPriv;
@@ -2032,7 +2128,9 @@ function resolveCdrOperator(ownNumber) {
 }
 
 function ingestCdrCall(call) {
-  call.op = resolveCdrOperator(call.extPhone);
+  const opName = resolveCdrOperator(call.extPhone);
+  call.op = opName;
+  call.operator = opName;
   const db = readDb();
   const priv = db.privatePart || {};
   const crmData = priv.crmData && typeof priv.crmData === 'object' ? priv.crmData : {};
@@ -4945,6 +5043,27 @@ async function handleApi(req, res, pathname) {
         auditLog: [resetLogEntry, ...prevLog].slice(0, 1000),
       };
     } else {
+      if (isPackerUser(user) || normalizeRoleName(user) === 'packer') {
+        const incPriv = isPlainObject(body.privatePart) ? body.privatePart : {};
+        // حضور خالی/پیش‌فرض supportChat در payload (کلاینت بسته‌بند) خطا نیست؛ فقط محتوای واقعی رد می‌شود و ادغام آن را نادیده می‌گیرد
+        const supIn = incPriv.supportChat;
+        const hasSupportWrite = isPlainObject(supIn) && Object.values(supIn).some((v) => (Array.isArray(v) ? v.length > 0 : isPlainObject(v) ? Object.keys(v).length > 0 : false));
+        const incTeam = isPlainObject(incPriv.teamChat) ? incPriv.teamChat : null;
+        const prevMsgIds = new Set((Array.isArray(prev.privatePart?.teamChat?.messages) ? prev.privatePart.teamChat.messages : []).map((m) => m?.id).filter(Boolean));
+        const prevChIds = new Set((Array.isArray(prev.privatePart?.teamChat?.channels) ? prev.privatePart.teamChat.channels : []).map((c) => c?.id).filter(Boolean));
+        const hasNewChSupportMsg = Boolean(
+          incTeam && Array.isArray(incTeam.messages) &&
+          incTeam.messages.some((m) => m && String(m.channelId || '').toLowerCase() === 'ch_support' && (!m.id || !prevMsgIds.has(m.id)))
+        );
+        const hasNewChSupportChannel = Boolean(
+          incTeam && Array.isArray(incTeam.channels) &&
+          incTeam.channels.some((c) => c && String(c.id || '').toLowerCase() === 'ch_support' && !prevChIds.has(c.id))
+        );
+        if (hasSupportWrite || hasNewChSupportMsg || hasNewChSupportChannel) {
+          auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: 'PUT:/sync/snapshot:supportChat', ip: clientIp(req) });
+          return sendJson(req, res, 403, { error: 'نقش بسته‌بندی مجاز به دسترسی یا ارسال پیام در بخش پشتیبانی نیست.' });
+        }
+      }
       nextPublic =
         body.publicPart && typeof body.publicPart === 'object'
           ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart, user, { delta: isDelta, assignedOrderCodes })
