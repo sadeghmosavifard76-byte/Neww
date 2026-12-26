@@ -129,7 +129,7 @@ test('Stage 3 & 4 source guards: store, backendAdapter, dataBackup, fullReset, d
 
   const adapterSrc = fs.readFileSync(path.resolve('web/src/services/backendAdapter.js'), 'utf8');
   assert.match(adapterSrc, /if \(!data\?\.partial\) \{\s*writeRev/);
-  assert.match(adapterSrc, /store\.clearDirtySections\?\.\(pushedDirty\)/);
+  assert.match(adapterSrc, /commitPush\(sn,\s*pushedDirty/);
   assert.match(adapterSrc, /fullSync: !data\?\.delta && !data\?\.partial/);
 
   const backupSrc = fs.readFileSync(path.resolve('web/src/modules/dataBackup.js'), 'utf8');

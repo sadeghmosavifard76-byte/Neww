@@ -105,6 +105,7 @@ test(
       await page.fill('#gate-pass', cred.pass);
       await page.click('#gate-btn');
       await page.waitForFunction(() => Boolean(document.querySelector('#view-root > *')), { timeout: 15000 });
+      await page.waitForSelector('.hc-dial', { state: 'visible', timeout: 8000 });
 
       // Force 6 header controls visible simultaneously to stress-test 360px
       const report = await page.evaluate(() => {

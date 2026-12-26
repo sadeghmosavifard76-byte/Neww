@@ -329,10 +329,11 @@ export function normalizeOrderPurchaseLines(order, fin = {}) {
 export function computeOrderLinesDeliveryState(order, fin = {}, activeDeliveries = [], om = {}) {
   const lines = normalizeOrderPurchaseLines(order, fin);
   const isOrderCancelled = Boolean(om?.cancelled || order?.status === 'cancelled' || order?.status === 'canceled');
+  // om.type='return' records a customer refund in CRM; it is not proof that goods
+  // were returned to the supplier. Only explicit supplier-return records affect supplier debt.
   const isOrderReturned = Boolean(
-    om?.type === 'return' ||
     fin?.returnedToSupplierAt ||
-    (Array.isArray(order?.returns) && order.returns.length > 0 && order.returns.every((rt) => rt.returnedToSupplier))
+    (Array.isArray(order?.returns) && order.returns.length > 0 && order.returns.every((rt) => rt?.returnedToSupplier === true))
   );
   const barcode = cleanText(String(order?.parcel?.barcode || order?.barcode || ''), 80);
   const barcodeDate = cleanText(order?.parcel?.date || order?.parcel?.shippedAt || fin?.supplierDueAt || order?.date || '', 20);
@@ -655,7 +656,14 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
         if (!isCancelled) {
           sup.ordersCount += 1;
           sup.profit += orderProfit;
-          if (om.type === 'return' || om.type === 'exchange') sup.returnCount += 1;
+          const hasSupplierReturn = lineStates.some((lineState) => {
+            const lineSupplierId = cleanText(lineState.supplierId || '', 80);
+            const sameSupplier = lineSupplierId && sup.id
+              ? lineSupplierId === sup.id
+              : normalizeSupName(lineState.supplier || o.supplier || '') === normalizeSupName(sup.name || '');
+            return sameSupplier && (Number(lineState.returnedQty || 0) > 0 || lineState.deliveryState === 'returned_to_supplier');
+          });
+          if (hasSupplierReturn) sup.returnCount += 1;
         } else {
           sup.cancelledOrdersCount += 1;
         }

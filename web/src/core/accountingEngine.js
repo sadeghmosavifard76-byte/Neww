@@ -2144,18 +2144,39 @@ export const Ledger = Object.freeze({
     if (!entry || !Dates.isValidJalaliDate(entry.date)) {
       return { ok: false, error: 'تاریخ سند شمسی معتبر نیست.' };
     }
-    if (!Array.isArray(entry.lines) || entry.lines.length < 2) {
-      return { ok: false, error: 'هر سند باید حداقل دو ردیف بدهکار و بستانکار داشته باشد.' };
+    if (!Array.isArray(entry.lines) || entry.lines.length < 2 || entry.lines.length > 100) {
+      return { ok: false, error: 'هر سند باید بین ۲ تا ۱۰۰ ردیف داشته باشد.' };
     }
+
+    // Manual journals must use the controlled chart of accounts. A balanced
+    // journal with a typo/unknown account is still an invalid accounting entry.
+    const validAccounts = new Set(CHART_OF_ACCOUNTS.map((account) => account.key));
     let debit = 0;
     let credit = 0;
-    for (const ln of entry.lines) {
-      const d = Money.roundMoney(ln.debit || 0);
-      const c = Money.roundMoney(ln.credit || 0);
-      if (d < 0 || c < 0) return { ok: false, error: 'مبالغ سند نمی‌تواند منفی باشد.' };
-      if (!ln.account) return { ok: false, error: 'حساب همه ردیف‌ها باید مشخص باشد.' };
+    for (let index = 0; index < entry.lines.length; index += 1) {
+      const ln = entry.lines[index];
+      if (!ln || typeof ln !== 'object' || Array.isArray(ln)) {
+        return { ok: false, error: `ردیف ${index + 1} سند معتبر نیست.` };
+      }
+      if (typeof ln.account !== 'string' || !validAccounts.has(ln.account)) {
+        return { ok: false, error: `کد حساب ردیف ${index + 1} در سرفصل‌های حسابداری تعریف نشده است.` };
+      }
+
+      // Do not round or coerce journal values here. Rounding floats silently
+      // changes the user's input and can make an invalid source look balanced.
+      const d = ln.debit === undefined || ln.debit === null ? 0 : ln.debit;
+      const c = ln.credit === undefined || ln.credit === null ? 0 : ln.credit;
+      if (!Number.isSafeInteger(d) || !Number.isSafeInteger(c) || d < 0 || c < 0 || d > MAX_SAFE_TOMAN || c > MAX_SAFE_TOMAN) {
+        return { ok: false, error: `مبلغ ردیف ${index + 1} باید عدد صحیح تومان و در محدوده مجاز باشد.` };
+      }
+      if ((d > 0 && c > 0) || (d === 0 && c === 0)) {
+        return { ok: false, error: `ردیف ${index + 1} باید فقط یک طرف (بدهکار یا بستانکار) با مبلغ مثبت داشته باشد.` };
+      }
       debit += d;
       credit += c;
+      if (!Number.isSafeInteger(debit) || !Number.isSafeInteger(credit)) {
+        return { ok: false, error: 'جمع مبالغ سند از محدوده عددی امن بیشتر است.' };
+      }
     }
     if (debit <= 0 || debit !== credit) {
       return {
@@ -2311,12 +2332,39 @@ export const Ledger = Object.freeze({
   /**
    * بازسازی ایدمپوتنت تراکنش‌های نقدی یک سفارش (reverse + re-post، هرگز تکراری نمی‌سازد) — گام ۵ بند ۱
    */
-  rebuildCashTxnsForOrder(orderId, { order = null, accData = null, omMap = {}, actor = 'سیستم', now = Date.now() } = {}) {
+  rebuildCashTxnsForOrder(orderId, {
+    order = null,
+    accData = null,
+    omMap = {},
+    actor = 'سیستم',
+    now = Date.now(),
+    restoreInstallments = false,
+  } = {}) {
     const cleanOid = cleanText(orderId || order?.id || '', 80);
     const list = Array.isArray(accData?.cashTxns) ? accData.cashTxns.map((t) => ({ ...t })) : [];
     if (!cleanOid) return { cashTxns: list, changed: false, reversedCount: 0, postedCount: 0 };
 
     const orderSourceTypes = new Set(['cash_sale', 'deposit', 'pos_fee', 'refund']);
+    const shouldReverseInstallments = Boolean(
+      order &&
+      (order.archived || order.status === 'cancelled' || order.status === 'canceled' || omMap?.[cleanOid]?.cancelled)
+    );
+    const installmentPaymentTxnIds = new Set(
+      (accData?.orderFin?.[cleanOid]?.installments || [])
+        .flatMap((inst) => [
+          inst?.cashTxnId,
+          ...(Array.isArray(inst?.paymentHistory) ? inst.paymentHistory.map((payment) => payment?.cashTxnId) : []),
+        ])
+        .filter((id) => typeof id === 'string' && id)
+    );
+    const shouldRestoreInstallments = Boolean(
+      restoreInstallments &&
+      order &&
+      !order.archived &&
+      order.status !== 'cancelled' &&
+      order.status !== 'canceled' &&
+      !omMap?.[cleanOid]?.cancelled
+    );
     const desired = order ? Ledger.computeOrderCashTxns(order, accData, omMap, { actor, now }) : [];
     const desiredByKey = new Map(desired.map((d) => [d.idempotencyKey, d]));
 
@@ -2327,7 +2375,46 @@ export const Ledger = Object.freeze({
 
     for (let i = 0; i < list.length; i += 1) {
       const t = list[i];
-      if (!t || !t.source || !orderSourceTypes.has(t.source.type) || t.source.id !== cleanOid) continue;
+      if (!t || !t.source) continue;
+
+      // پرداخت اقساط در رکورد مستقل با شناسه‌ی orderId:installmentId:sequence ثبت می‌شود.
+      // فقط هنگام لغو/بایگانی سفارش همان اقساط برگشت می‌خورند؛ ویرایش عادی نباید آن‌ها را حذف کند.
+      if (
+        t.source.type === 'installment' &&
+        String(t.source.id || '').startsWith(`${cleanOid}:`)
+      ) {
+        if (shouldReverseInstallments && !t.deletedAt) {
+          list[i] = {
+            ...t,
+            deletedAt: now,
+            status: 'reversed',
+            version: (t.version || 1) + 1,
+            updatedAt: now,
+            updatedBy: cleanText(actor, 60),
+          };
+          changed = true;
+          reversedCount += 1;
+        } else if (
+          shouldRestoreInstallments &&
+          t.deletedAt &&
+          t.status === 'reversed' &&
+          installmentPaymentTxnIds.has(t.id)
+        ) {
+          list[i] = {
+            ...t,
+            deletedAt: null,
+            status: 'confirmed',
+            version: (t.version || 1) + 1,
+            updatedAt: now,
+            updatedBy: cleanText(actor, 60),
+          };
+          changed = true;
+          postedCount += 1;
+        }
+        continue;
+      }
+
+      if (!orderSourceTypes.has(t.source.type) || t.source.id !== cleanOid) continue;
       const key = t.idempotencyKey || buildCashTxnIdempotencyKey(t.source);
       const want = desiredByKey.get(key);
 
@@ -5950,12 +6037,13 @@ export class AccountingRepository {
   /**
    * بازسازی ایدمپوتنت تراکنش‌های نقدی یک سفارش (reverse + re-post، هرگز تکراری نمی‌شود) — گام ۵ بند ۱
    */
-  rebuildCashTxnsForOrder(orderId, { order = null, omMap = {}, actor = 'سیستم', silent = false } = {}) {
+  rebuildCashTxnsForOrder(orderId, { order = null, omMap = {}, actor = 'سیستم', silent = false, restoreInstallments = false } = {}) {
     const res = Ledger.rebuildCashTxnsForOrder(orderId, {
       order,
       accData: this.#data,
       omMap,
       actor,
+      restoreInstallments,
       now: Date.now(),
     });
     if (!res.changed) return res;
@@ -6978,6 +7066,23 @@ export class AccountingRepository {
         },
         { updateExisting: true }
       ).list;
+    } else {
+      // If the paid-now flag is switched off, reverse the original idempotent
+      // cash entry instead of leaving a stale bank/cash outflow behind.
+      const sourceId = `purchase_${rec.id}`;
+      this.#data.cashTxns = (this.#data.cashTxns || []).map((txn) => {
+        if (!txn || txn.source?.type !== 'supplier_payment' || txn.source?.id !== sourceId || txn.deletedAt) {
+          return txn;
+        }
+        return {
+          ...txn,
+          deletedAt: now,
+          status: 'reversed',
+          version: (txn.version || 1) + 1,
+          updatedAt: now,
+          updatedBy: cleanText(actor, 60),
+        };
+      });
     }
 
     this.#pushUndo(prev ? 'ویرایش خرید انبار' : 'ثبت خرید عمده انبار', () => {

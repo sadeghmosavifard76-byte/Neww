@@ -512,6 +512,11 @@ export function createProductPhotoStore({ dataDir }) {
     const mime = q === 'original' ? hit.rec.mime : (ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg');
     const dlBase = sanitizeDownloadBase(hit.rec.productCode || hit.rec.productName || hit.rec.productKey);
     const downloadName = `${dlBase}-${idxNum}${ext}`;
+    const isJpeg = ext.toLowerCase() === '.jpg' || ext.toLowerCase() === '.jpeg' || mime === 'image/jpeg';
+    if (isJpeg) {
+      const cleanBuf = stripJpegMetadata(fs.readFileSync(fp));
+      return { ok: true, filePath: fp, buffer: cleanBuf, size: cleanBuf.length, mime, downloadName, rec: hit.rec, quality: q };
+    }
     return { ok: true, filePath: fp, size: st.size, mime, downloadName, rec: hit.rec, quality: q };
   }
 
@@ -524,7 +529,7 @@ export function createProductPhotoStore({ dataDir }) {
     for (const p of list) {
       const f = getPhotoFile(p.id, quality);
       if (!f.ok) continue;
-      entries.push({ name: f.downloadName, data: fs.readFileSync(f.filePath) });
+      entries.push({ name: f.downloadName, data: f.buffer || fs.readFileSync(f.filePath) });
     }
     if (!entries.length) return { ok: false, status: 404, error: 'فایل‌های عکس در دسترس نیستند.' };
     const dlBase = sanitizeDownloadBase(list[0].productCode || list[0].productName || key);

@@ -47,6 +47,15 @@ function formatFaGrouping(rawVal) {
   return `${isNeg ? '-' : ''}${toFaDigits(Number(digits).toLocaleString('en-US'))}`;
 }
 
+export function validateRegisterPayment(totals) {
+  const paid = Math.max(0, Math.round(Number(totals?.paid) || 0));
+  const finalAmount = Math.max(0, Math.round(Number(totals?.finalAmount) || 0));
+  if (paid > finalAmount) {
+    return { ok: false, error: 'مبلغ پرداختی نمی‌تواند بیشتر از مبلغ نهایی سفارش باشد.' };
+  }
+  return { ok: true };
+}
+
 export function calcRegisterTotals(lines, discountInput, discountType, paidVal) {
   let subtotal = 0;
   for (const ln of lines) {
@@ -1016,6 +1025,12 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
     }
 
     const totals = calcRegisterTotals(validLines, parseAmount(discountEl.value), discountTypeEl.value, parseAmount(paidEl.value));
+    const paymentCheck = validateRegisterPayment(totals);
+    if (!paymentCheck.ok) {
+      showToast(paymentCheck.error, 'warn');
+      paidEl.focus();
+      return;
+    }
     const hasZeroPriced = totals.finalAmount === 0 || validLines.some((l) => (Number(l.unitPrice) || 0) === 0);
     if (hasZeroPriced) {
       const okZero = await askConfirm({

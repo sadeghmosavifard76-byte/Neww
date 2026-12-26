@@ -8,7 +8,8 @@
  * - پیوست‌های محرمانه با fetch + Bearer خوانده و هنگام بستن آزاد (revoke) می‌شوند
  */
 
-import { esc, sessionStore } from '../core/security.js';
+import { esc, sessionStore, can } from '../core/security.js';
+import { PAYMENT_METHODS } from '../core/store.js';
 import { faNumber, formatCodeFa, formatToman, parseAmount } from '../core/jalali.js';
 import {
   WORKFLOW_STAGES,
@@ -48,6 +49,7 @@ const ACCOUNTING_STAGES = new Set([
 // SVG Icons (no emojis)
 const ICON_BACK = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
 const ICON_USER = '<svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z"/></svg>';
+const ICON_MESSAGE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/></svg>';
 const ICON_PHONE = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.34 1.77.65 2.6a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.48-1.22a2 2 0 0 1 2.11-.45c.83.31 1.7.53 2.6.65A2 2 0 0 1 22 16.92z"/></svg>';
 const ICON_PIN = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>';
 const ICON_CART = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></svg>';
@@ -190,13 +192,20 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
 
   showBusy('در حال دریافت پرونده...');
   let serverData = null;
+  let myStageAccess = [];
   try {
-    const res = await workflowApi.getOrder(orderId);
+    const [res, settingsRes] = await Promise.all([
+      workflowApi.getOrder(orderId),
+      wfRole === 'seller' ? workflowApi.getSettings(ctx.store) : Promise.resolve(null),
+    ]);
     if (!res.ok) {
       showToast(res.data?.error || 'دریافت پرونده سفارش ناموفق بود.', 'bad');
       return;
     }
     serverData = res.data;
+    if (wfRole === 'seller' && settingsRes?.ok && Array.isArray(settingsRes.data?.myStageAccess)) {
+      myStageAccess = settingsRes.data.myStageAccess;
+    }
   } catch {
     showToast('خطا در ارتباط با سرور.', 'bad');
     return;
@@ -214,24 +223,35 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
   const isPacker = wfRole === 'packer';
   const isSeller = wfRole === 'seller';
   const isAdminOrAcc = isAdmin || isAccountant;
+  const hasStage = (key) => isAdmin || myStageAccess.includes(key);
+  const canUseWarehouseStage = isPacker || isAdmin || (isSeller && hasStage('stage_1_warehouse'));
+  const canUseAccountingStage = isAdminOrAcc || (isSeller && hasStage('stage_2_accounting'));
+  const canUseShippingStage = isPacker || isAdmin || (isSeller && hasStage('stage_3_shipping'));
+  const canUseAfterSalesStage = isAdminOrAcc || (isSeller && hasStage('stage_4_after_sales'));
   const isAccStageOrLater = ACCOUNTING_STAGES.has(wf.stage);
   const canSeeFinancialCard = !isPacker && (isAdmin || isSeller || (isAccountant && isAccStageOrLater));
   const canSeeCostAndProfit = isAdmin || (isAccountant && isAccStageOrLater);
   const canSeeReceipts = !isPacker && (isAdmin || isSeller || (isAccountant && isAccStageOrLater));
 
-  const canWarehouseAct = (isPacker || isAdmin) &&
-    ['awaiting_warehouse', 'ready_to_pack', 'awaiting_warehouse_recheck', 'awaiting_seller_reply'].includes(wf.stage);
-  const canDispatch = (isPacker || isAdmin) && wf.stage === 'ready_to_pack';
-  const canAccVerify = isAdminOrAcc && wf.stage === 'awaiting_accounting_review';
+  const canWarehouseAct = (
+    (isPacker || isAdmin) &&
+    ['awaiting_warehouse', 'ready_to_pack', 'awaiting_warehouse_recheck', 'awaiting_seller_reply'].includes(wf.stage)
+  ) || (
+    isSeller && hasStage('stage_1_warehouse') &&
+    ['awaiting_warehouse', 'awaiting_warehouse_recheck'].includes(wf.stage)
+  );
+  const canDispatch = canUseShippingStage && wf.stage === 'ready_to_pack';
+  const canAccVerify = canUseAccountingStage && wf.stage === 'awaiting_accounting_review';
   const canAccApprove = isAdminOrAcc && wf.stage === 'pending_accounting_approval';
-  const canAccReturn = isAdminOrAcc &&
-    ['awaiting_accounting_review', 'pending_accounting_approval', 'awaiting_warehouse_recheck', 'shipped_awaiting_close'].includes(wf.stage);
+  const canAccReturn = isAdminOrAcc
+    ? ['awaiting_accounting_review', 'pending_accounting_approval', 'awaiting_warehouse_recheck', 'shipped_awaiting_close'].includes(wf.stage)
+    : (isSeller && hasStage('stage_2_accounting') && ['awaiting_accounting_review', 'pending_accounting_approval'].includes(wf.stage));
   // بستن نهایی پرونده فقط پس از ارسال (shipped_awaiting_close)
   const canAccClose = isAdminOrAcc && wf.stage === 'shipped_awaiting_close';
   const canSellerAct = (isSeller || isAdminOrAcc) &&
     ['with_seller', 'awaiting_seller_reply'].includes(wf.stage);
   const canReleaseHold = (isSeller || isAdminOrAcc) && wf.stage === 'on_hold_deposit';
-  const canAfterSales = ['shipped_awaiting_close', 'closed'].includes(wf.stage);
+  const canAfterSales = canUseAfterSalesStage && ['shipped_awaiting_close', 'closed'].includes(wf.stage);
 
   const totals = canSeeFinancialCard ? (serverData?.totals || null) : null;
   const ex = wf.after_sales?.exchange || null;
@@ -244,6 +264,16 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
 
   const rawPhone = String(ord.displayPhone || ord.phone || '').trim();
   const phoneMasked = isPacker || !rawPhone || rawPhone === '***';
+  const role = roleState;
+  const canCustomerProfile = !isPacker && !phoneMasked && can(role, 'customers.view');
+  const canSms = !isPacker && !phoneMasked && (can(role, 'o.sms') || can(role, 'orders.message'));
+  const customerName = String(ord.customerName || 'مشتری');
+  const customerNameHtml = canCustomerProfile
+    ? `<button type="button" class="wfd-cust-name-btn" data-wfd-profile>${esc(customerName)}</button>`
+    : `<span class="wfd-cust-name-static">${esc(customerName)}</span>`;
+  const customerMessageHtml = canSms
+    ? `<button type="button" class="wfd-cust-msg-btn" data-wfd-message aria-label="ارسال پیام" title="ارسال پیام">${ICON_MESSAGE}</button>`
+    : '';
   const followupText = buildCustomerFollowupText(ord, {
     reason: wf.rejectReason || wf.broadcast?.reason || '',
     note: wf.broadcast?.note || '',
@@ -261,7 +291,7 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
   const profitNum = canSeeCostAndProfit ? Number(ord.profit ?? ord.netProfit ?? ord.grossProfit ?? 0) : 0;
   const hasProfitField = canSeeCostAndProfit && (ord.profit !== undefined || ord.netProfit !== undefined || ord.grossProfit !== undefined);
   const platformFeeNum = canSeeCostAndProfit ? (Number(ord.platformFee || 0) || 0) : 0;
-  const postageNum = !isPacker ? (Number(ord.postageCost ?? wf.freightInfo?.postageCost ?? 0) || 0) : 0;
+  const postageNum = isAdminOrAcc ? (Number(ord.postageCost ?? wf.freightInfo?.postageCost ?? 0) || 0) : 0;
   const discountPct = totals && totals.subtotal > 0 && totals.discount > 0
     ? Math.round((totals.discount / totals.subtotal) * 100)
     : 0;
@@ -320,9 +350,11 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
         <label for="wf-wh-photo">عکس محصول (اختیاری)</label>
         <input class="input" type="file" id="wf-wh-photo" accept="image/jpeg,image/png,image/webp" multiple />
       </div>
-      <div class="wfd-btn-row">
-        <button type="button" class="wfd-btn-sec wfd-btn-sm" data-wf-act="warehouse_note">${ICON_EDIT} <span>یادداشت / تأخیر</span></button>
-      </div>
+      ${(isPacker || isAdmin) ? `
+        <div class="wfd-btn-row">
+          <button type="button" class="wfd-btn-sec wfd-btn-sm" data-wf-act="warehouse_note">${ICON_EDIT} <span>یادداشت / تأخیر</span></button>
+        </div>
+      ` : ''}
     `);
   }
 
@@ -391,7 +423,7 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
           <label for="wf-dp-waybill">شماره بارنامه</label>
           <input class="input ltr mono" id="wf-dp-waybill" placeholder="شماره بارنامه" />
         </div>
-        ${!isPacker ? `
+        ${isAdmin ? `
           <div class="field">
             <label for="wf-dp-postage">هزینه ارسال (تومان)</label>
             <input class="input ltr" id="wf-dp-postage" inputmode="numeric" placeholder="85000" />
@@ -482,6 +514,8 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
   } else if (canAccApprove) {
     footerBtns.push(`<button type="button" class="wfd-btn-primary" data-wf-act="accountant_approve">${ICON_CHECK} <span>تأیید تغییر / لغو</span></button>`);
     footerBtns.push(`<button type="button" class="wfd-btn-sec" data-wf-act="accountant_return">${ICON_RETURN} <span>برگشت</span></button>`);
+  } else if (canAccReturn) {
+    footerBtns.push(`<button type="button" class="wfd-btn-sec" data-wf-act="accountant_return">${ICON_RETURN} <span>برگشت</span></button>`);
   } else if (canSellerAct) {
     footerBtns.push(`<button type="button" class="wfd-btn-primary" data-wf-act="seller_reply">${ICON_CHECK} <span>تأیید مشتری و ارسال</span></button>`);
   } else if (canAccClose) {
@@ -530,7 +564,7 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
       <details class="wfd-card" open>
         <summary class="wfd-card-head">
           <span class="wfd-card-title">${ICON_CALC} <span>جزئیات مالی</span></span>
-          <span class="wfd-card-badge">${ord.payMethod ? esc(ord.payMethod) : ''} <span class="wfd-chev">${ICON_CHEV}</span></span>
+          <span class="wfd-card-badge">${ord.paymentMethod ? esc(PAYMENT_METHODS[ord.paymentMethod] || ord.paymentMethod) : ''} <span class="wfd-chev">${ICON_CHEV}</span></span>
         </summary>
         <div class="wfd-card-body">
           <div class="wfd-fin-grid">
@@ -677,9 +711,9 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
               <strong>وضعیت تعویض: ${esc(ex.status === 'requested' ? 'درخواست ثبت شد' : ex.status === 'warehouse_checked' ? 'بررسی انبار شد' : ex.status === 'accounting_approved' ? 'تأیید مالی شد' : 'ارسال مجدد انجام شد')}</strong>
               <div class="small muted">${esc(ex.reason || '')} ${ex.targetSize ? `· ${esc(ex.targetSize)}` : ''} ${ex.barcode ? `· بارکد: ${esc(ex.barcode)}` : ''}</div>
               <div class="wfd-btn-row">
-                ${ex.status === 'requested' && (isPacker || isAdmin) ? `<button type="button" class="wfd-btn-primary wfd-btn-sm" data-wf-act="exchange_warehouse_check">${ICON_CHECK} <span>بررسی انبار</span></button>` : ''}
-                ${ex.status === 'warehouse_checked' && isAdminOrAcc ? `<button type="button" class="wfd-btn-primary wfd-btn-sm" data-wf-act="exchange_accounting_approve">${ICON_CHECK} <span>تأیید مالی تعویض</span></button>` : ''}
-                ${ex.status === 'accounting_approved' && (isPacker || isAdmin) ? `<input class="input ltr" id="wf-ex-barcode" placeholder="بارکد ارسال مجدد" /><button type="button" class="wfd-btn-primary wfd-btn-sm" data-wf-act="exchange_reship">${ICON_SEND} <span>ثبت ارسال مجدد</span></button>` : ''}
+                ${ex.status === 'requested' && canUseWarehouseStage ? `<button type="button" class="wfd-btn-primary wfd-btn-sm" data-wf-act="exchange_warehouse_check">${ICON_CHECK} <span>بررسی انبار</span></button>` : ''}
+                ${ex.status === 'warehouse_checked' && canUseAccountingStage ? `<button type="button" class="wfd-btn-primary wfd-btn-sm" data-wf-act="exchange_accounting_approve">${ICON_CHECK} <span>تأیید مالی تعویض</span></button>` : ''}
+                ${ex.status === 'accounting_approved' && canUseShippingStage ? `<input class="input ltr" id="wf-ex-barcode" placeholder="بارکد ارسال مجدد" /><button type="button" class="wfd-btn-primary wfd-btn-sm" data-wf-act="exchange_reship">${ICON_SEND} <span>ثبت ارسال مجدد</span></button>` : ''}
               </div>
             </div>
           ` : (!isPacker ? `
@@ -760,7 +794,7 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
         <div class="wfd-cust-col">
           <span class="wfd-cust-avatar" aria-hidden="true">${ICON_USER}</span>
           <div class="wfd-cust-meta">
-            <span class="wfd-cust-name">${esc(ord.customerName || 'مشتری')}</span>
+            <div class="wfd-cust-name-row">${customerNameHtml}${customerMessageHtml}</div>
             <span class="wfd-cust-sub ${phoneMasked ? '' : 'is-ltr'}">${phoneMasked ? `${ICON_PIN} <span>${esc(ord.city || '—')}</span>` : `${ICON_PHONE} <span>${esc(rawPhone)}</span>`}</span>
           </div>
         </div>
@@ -873,6 +907,8 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
     }
   };
   const onPopState = () => {
+    // A nested dialog/profile has just consumed Back; keep this dossier open.
+    if (window.history?.state?.__empOverlay === 'workflow-dossier') return;
     close({ fromPopState: true });
   };
 
@@ -891,7 +927,7 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
     productCoverUrls.clear();
     overlay.remove();
     if (!fromPopState && !keepHistory) {
-      clearOverlayHistoryTag();
+      clearOverlayHistoryTag('workflow-dossier');
     }
     if (activeDossierCleanup === cleanup) activeDossierCleanup = null;
   };
@@ -958,6 +994,42 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
   overlay.querySelector('#wf-copy-msg')?.addEventListener('click', async () => {
     const ok = await copyToClipboard(followupText);
     showToast(ok ? 'متن آماده کپی شد' : 'کپی انجام نشد.', ok ? 'ok' : 'warn');
+  });
+
+  const canUseCustomerAction = (permission) => {
+    const currentRole = ctx.store.getRoleState?.();
+    const currentWfRole = resolveClientWorkflowRole(currentRole);
+    const currentPhone = String(ord.displayPhone || ord.phone || '').trim();
+    if (currentWfRole === 'packer' || !currentPhone || currentPhone === '***') return false;
+    if (permission === 'message') return can(currentRole, 'o.sms') || can(currentRole, 'orders.message');
+    return can(currentRole, 'customers.view');
+  };
+
+  overlay.querySelector('[data-wfd-profile]')?.addEventListener('click', async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!canCustomerProfile || !canUseCustomerAction('profile')) return;
+    try {
+      const { openCustomerProfileModal } = await import('./customerProfileModal.js');
+      openCustomerProfileModal(ctx, rawPhone);
+    } catch {
+      showToast('باز کردن پروفایل مشتری ممکن نشد.', 'bad');
+    }
+  });
+
+  overlay.querySelector('[data-wfd-message]')?.addEventListener('click', async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!canSms || !canUseCustomerAction('message')) return;
+    try {
+      const { openMessageCenterModal } = await import('./orders.js');
+      pushOverlayHistory('dialog', { force: true });
+      openMessageCenterModal(ctx, { order: ord, phone: rawPhone, name: customerName });
+      if (!document.getElementById('app-dialog')?.open) clearOverlayHistoryTag('dialog');
+    } catch {
+      clearOverlayHistoryTag('dialog');
+      showToast('باز کردن پنجره ارسال پیام ممکن نشد.', 'bad');
+    }
   });
 
   overlay.querySelector('#wf-share-photo')?.addEventListener('click', async () => {

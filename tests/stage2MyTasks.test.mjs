@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { applyWorkflowTransition, computeOrderTotalsServer } from '../server/workflowEngine.mjs';
 
 let chromium = null;
 try { ({ chromium } = await import('playwright-core')); } catch { chromium = null; }
@@ -453,4 +454,150 @@ test('Stage 2 UI + Screenshots: floating My Tasks card, 10-min snooze pill, over
     if (browser) await browser.close();
     await s.stop();
   }
+});
+
+
+test('Next10 Bug 6: explicitly assigned seller stage access is visible and permits only that stage action', { timeout: 30000 }, async () => {
+  const s = await startServer(tmp());
+  try {
+    const admin = await loginApi(s, OWNER.email, OWNER.password);
+    const acc = await loginApi(s, ACC.email, ACC.password);
+    const sellerA = await makeUser(s, admin.accessToken, { email: 'stage-a@s2.test', name: 'فروشنده مرحله‌ای', role: 'staff' });
+    const sellerB = await makeUser(s, admin.accessToken, { email: 'stage-b@s2.test', name: 'مالک سفارش', role: 'staff' });
+    const packer = await makeUser(s, admin.accessToken, { email: 'stage-pk@s2.test', name: 'انباردار', role: 'packer' });
+    await seedOrders(s, admin.accessToken, sellerA, sellerB, packer, acc);
+
+    const dbPath = path.join(s.dataDir, 'db.json');
+    const db = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+    db.publicPart.orders.push({
+      id: 'mt_explicit_stage',
+      oc: 20999,
+      code: '20999',
+      customerName: 'مشتری مرحله‌ای',
+      phone: '09120009999',
+      seller: sellerB.name,
+      ownerUserId: sellerB.id,
+      status: 'pending',
+      product: 'کفش آزمایشی',
+      amountToman: 2500000,
+      buyCost: 1500000,
+      lines: [{ lineId: 'ln_stage', name: 'کفش آزمایشی', qty: 1, unitPrice: 2500000, buyPrice: 1500000 }],
+      workflow: { stage: 'awaiting_warehouse', wfVersion: 1, stageEnteredAt: Date.now(), events: [] },
+    });
+    fs.writeFileSync(dbPath, JSON.stringify(db));
+
+    const settings = await s.call('PUT', '/api/v1/workflow/settings', {
+      token: admin.accessToken,
+      body: { stageAccess: { [sellerA.id]: ['stage_1_warehouse'] } },
+    });
+    assert.equal(settings.status, 200, JSON.stringify(settings.json));
+
+    const visible = await s.call('GET', '/api/v1/workflow/orders/mt_explicit_stage', { token: sellerA.token });
+    assert.equal(visible.status, 200, JSON.stringify(visible.json));
+    assert.equal(visible.json.order.buyCost, undefined, 'Stage assignment must not expose hidden supplier cost');
+
+    const tasks = await s.call('GET', '/api/v1/workflow/my-tasks', { token: sellerA.token });
+    assert.equal(tasks.status, 200);
+    assert.ok(tasks.json.items.some((item) => item.orderId === 'mt_explicit_stage'), 'Assigned stage must appear in seller my-tasks');
+    const overview = await s.call('GET', '/api/v1/workflow/overview', { token: sellerA.token });
+    assert.equal(overview.status, 200);
+    assert.ok(overview.json.counts.review >= 1, 'Overview must count orders in the seller’s assigned stage');
+
+    const ownerWithoutStage = await s.call('POST', '/api/v1/workflow/orders/mt_explicit_stage/transition', {
+      token: sellerB.token,
+      body: { action: 'warehouse_approve', expectedWfVersion: 1 },
+    });
+    assert.equal(ownerWithoutStage.status, 403, 'Order ownership alone must not grant warehouse-stage actions');
+
+    const approved = await s.call('POST', '/api/v1/workflow/orders/mt_explicit_stage/transition', {
+      token: sellerA.token,
+      body: { action: 'warehouse_approve', expectedWfVersion: 1 },
+    });
+    assert.equal(approved.status, 200, JSON.stringify(approved.json));
+    assert.equal(approved.json.workflow.stage, 'awaiting_accounting_review');
+
+    const tasksAfter = await s.call('GET', '/api/v1/workflow/my-tasks', { token: sellerA.token });
+    assert.equal(tasksAfter.json.items.some((item) => item.orderId === 'mt_explicit_stage'), false, 'Stage assignment must stop exposing the order after it leaves the assigned stage');
+
+    const outOfStage = await s.call('POST', '/api/v1/workflow/orders/mt_explicit_stage/transition', {
+      token: sellerA.token,
+      body: { action: 'accountant_verify_order', expectedWfVersion: 2 },
+    });
+    assert.equal(outOfStage.status, 403, 'Stage 1 assignment must not grant stage 2 actions');
+  } finally {
+    await s.stop();
+  }
+});
+
+test('Next10 Bug 7: accountant price approval updates line totals; ambiguous multi-line price changes are rejected', () => {
+  const accountant = { id: 'acc-1', email: 'accountant@test.local', role: 'accountant', name: 'حسابدار' };
+  const singleLineOrder = {
+    id: 'price-one',
+    amount: 1000000,
+    amountToman: 1000000,
+    grossPrice: 1000000,
+    discountAmount: 100000,
+    lines: [{ lineId: 'line-1', name: 'کیف', qty: 1, unitPrice: 1000000 }],
+    workflow: {
+      stage: 'pending_accounting_approval',
+      wfVersion: 1,
+      events: [],
+      proposedChange: { priceDiff: 500000, diffKind: 'extra', product: 'کیف جدید' },
+    },
+  };
+  const approved = applyWorkflowTransition(
+    singleLineOrder,
+    { action: 'accountant_approve', expectedWfVersion: 1 },
+    accountant,
+    { now: 123456789 },
+  );
+  assert.equal(approved.ok, true, approved.error);
+  assert.equal(approved.order.lines[0].unitPrice, 1500000);
+  assert.equal(approved.order.grossPrice, 1500000);
+  assert.equal(approved.order.amount, 1500000);
+  assert.equal(computeOrderTotalsServer(approved.order).subtotal, 1500000);
+
+  const multiLineOrder = {
+    id: 'price-many',
+    amount: 3000000,
+    amountToman: 3000000,
+    lines: [
+      { lineId: 'line-a', name: 'کیف', qty: 1, unitPrice: 1000000 },
+      { lineId: 'line-b', name: 'کفش', qty: 1, unitPrice: 2000000 },
+    ],
+    workflow: {
+      stage: 'pending_accounting_approval',
+      wfVersion: 1,
+      events: [],
+      proposedChange: { priceDiff: 500000, diffKind: 'extra' },
+    },
+  };
+  const ambiguous = applyWorkflowTransition(
+    multiLineOrder,
+    { action: 'accountant_approve', expectedWfVersion: 1 },
+    accountant,
+    { now: 123456790 },
+  );
+  assert.equal(ambiguous.ok, false, 'Server must not guess which line a total price difference belongs to');
+  assert.equal(ambiguous.status, 400);
+});
+
+test('Next10 Bug 7: packing dossier displays the Persian payment label from paymentMethod, not the obsolete payMethod field', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'web/src/modules/packingWorkflowModal.js'), 'utf8');
+  assert.match(source, /PAYMENT_METHODS\[ord\.paymentMethod\]/);
+  assert.doesNotMatch(source, /ord\.payMethod\s*\?/);
+});
+
+
+test('Next10 Bug 6: dossier UI fetches per-user stage access and shows only exact-stage seller actions', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'web/src/modules/packingWorkflowModal.js'), 'utf8');
+  assert.match(source, /workflowApi\.getSettings\(ctx\.store\)/);
+  assert.match(source, /myStageAccess\.includes\(key\)/);
+  assert.match(source, /isSeller && hasStage\('stage_1_warehouse'\)/);
+  assert.match(source, /isSeller && hasStage\('stage_2_accounting'\)/);
+  assert.match(source, /isSeller && hasStage\('stage_3_shipping'\)/);
+  assert.match(source, /isSeller && hasStage\('stage_4_after_sales'\)/);
+  assert.match(source, /const postageNum = isAdminOrAcc/);
+  assert.match(source, /\$\{isAdmin \? `/);
+  assert.match(source, /\(isPacker \|\| isAdmin\) \? `/);
 });

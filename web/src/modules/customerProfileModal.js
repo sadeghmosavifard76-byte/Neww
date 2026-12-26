@@ -36,7 +36,7 @@ import { calculateOrderPaymentStatus, renderPaymentStatusPillsHtml } from '../co
 import { accRepo, EXPENSE_CATEGORIES, Reminders } from '../core/accountingEngine.js';
 import { buildMessengerUrl, copyToClipboard } from '../services/messaging.js';
 import { attachTomanFormatter, attachJalaliPickers } from '../ui/jalaliPicker.js';
-import { showToast, showBusy, hideBusy } from '../ui/feedback.js';
+import { showToast, showBusy, hideBusy, pushOverlayHistory, clearOverlayHistoryTag } from '../ui/feedback.js';
 import { contactActionsHtml } from '../ui/contactActions.js';
 import {
   QUICK_OUTCOMES,
@@ -50,6 +50,8 @@ import { deriveOrderLines, computeOrderShipmentCoverage, getLineBarcodeMap } fro
 
 let activeProfileDialog = null;
 let activeProfilePhone = '';
+let activeProfileHistoryOpen = false;
+let profileHistoryPopped = false;
 let timelineFilter = 'all';
 let timelineLimit = 50;
 
@@ -226,11 +228,29 @@ export function openCustomerProfileModal(ctx, phoneOrRaw) {
     });
     activeProfileDialog.addEventListener('close', () => {
       activeProfilePhone = '';
+      if (profileHistoryPopped) {
+        profileHistoryPopped = false;
+        activeProfileHistoryOpen = false;
+        return;
+      }
+      if (activeProfileHistoryOpen) {
+        activeProfileHistoryOpen = false;
+        clearOverlayHistoryTag('customer-profile');
+      }
+    });
+    window.addEventListener('popstate', () => {
+      if (!activeProfileDialog?.open || !activeProfileHistoryOpen) return;
+      profileHistoryPopped = true;
+      activeProfileDialog.close();
     });
     document.body.appendChild(activeProfileDialog);
   }
 
   activeProfilePhone = canon;
+  if (!activeProfileDialog.open) {
+    pushOverlayHistory('customer-profile', { force: true });
+    activeProfileHistoryOpen = true;
+  }
   renderProfileIntoDialog(activeProfileDialog, canon, ctx);
   if (!activeProfileDialog.open) {
     activeProfileDialog.showModal();

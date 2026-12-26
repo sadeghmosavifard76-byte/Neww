@@ -6,6 +6,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   Calc,
@@ -372,4 +374,92 @@ test('گام ۶ — تسویه جزئی و تخصیص FIFO روی چند رسی�
       ),
     PeriodLockedError
   );
+});
+
+
+test('Next10 Bug 5: customer refund metadata must not be counted as a return to the supplier', () => {
+  createFreshSupplierEnv();
+  const order = {
+    id: 'ord_customer_return_only',
+    code: 9901,
+    date: '1405/01/10',
+    customerName: 'مشتری مرجوعی',
+    product: 'کیف چرم',
+    amount: 1500000,
+    supplier: 'کارگاه تبریز',
+    lines: [{
+      lineId: 'ln_customer_return_only',
+      name: 'کیف چرم',
+      qty: 1,
+      sourcing: 'supplier',
+      supplierId: 'sup_kargah_1',
+      buyPrice: 500000,
+    }],
+    returns: [{ id: 'ret_customer', refundAmount: 1500000, returnedToSupplier: false }],
+  };
+  accRepo.saveOrderFin(order.id, order.date, {
+    buy: 500000,
+    supplierId: 'sup_kargah_1',
+    sourcing: 'supplier',
+    lines: [{
+      lineId: 'ln_customer_return_only',
+      name: 'کیف چرم',
+      qty: 1,
+      sourcing: 'supplier',
+      supplierId: 'sup_kargah_1',
+      buyPrice: 500000,
+    }],
+  }, { actor: 'مدیر' });
+  accRepo.saveSupplierDelivery({
+    supplierId: 'sup_kargah_1',
+    deliveredAt: '1405/01/11',
+    lines: [{ orderId: order.id, lineId: 'ln_customer_return_only', qtyDelivered: 1, unitBuyPrice: 500000 }],
+  }, { actor: 'انباردار' });
+
+  const omMap = { [order.id]: { type: 'return', returnAmount: 1500000, returnReason: 'مرجوعی مشتری' } };
+  const ledger = SupplierDelivery.computeSupplierLedgersV6([order], accRepo.getData(), omMap)
+    .find((item) => item.id === 'sup_kargah_1');
+  assert.ok(ledger);
+  assert.equal(ledger.totalReturnedAfterDelivery, 0, 'Customer refund must not reduce supplier debt');
+  assert.equal(ledger.returnCount, 0, 'Customer refund must not increase supplier-return count');
+  assert.equal(ledger.dueBalance, 500000, 'Supplier debt remains payable until an explicit supplier return is recorded');
+});
+
+test('Next10 Bug 5: turning paidNow off reverses the prior supplier-purchase cash transaction', () => {
+  createFreshSupplierEnv();
+  const first = accRepo.saveSupplierPurchase({
+    supplierId: 'sup_kargah_1',
+    items: [{ name: 'کمربند چرم', qty: 2, unitCost: 600000 }],
+    paidNow: true,
+    paidFromAccountId: 'acc_bank_1',
+    date: '1405/01/12',
+  }, { actor: 'مدیر' });
+
+  const before = accRepo.getData().cashTxns.find(
+    (txn) => txn.source?.type === 'supplier_payment' && txn.source?.id === `purchase_${first.id}` && !txn.deletedAt
+  );
+  assert.ok(before, 'Initial paidNow purchase must create an active cash transaction');
+
+  accRepo.saveSupplierPurchase({
+    id: first.id,
+    supplierId: 'sup_kargah_1',
+    items: [{ name: 'کمربند چرم', qty: 2, unitCost: 600000 }],
+    paidNow: false,
+    date: '1405/01/12',
+  }, { expectedVersion: first.version, actor: 'مدیر' });
+
+  const after = accRepo.getData().cashTxns.find(
+    (txn) => txn.source?.type === 'supplier_payment' && txn.source?.id === `purchase_${first.id}`
+  );
+  assert.ok(after, 'Reversed transaction must remain in the audit history');
+  assert.ok(after.deletedAt, 'Turning paidNow off must mark the previous cash transaction reversed');
+  assert.equal(after.status, 'reversed');
+});
+
+test('Next10 Bug 5: inbound dispatch receive calculation uses the real customer-return map', () => {
+  const modalSource = fs.readFileSync(path.join(process.cwd(), 'web/src/modules/supplierDispatchModal.js'), 'utf8');
+  const callerSource = fs.readFileSync(path.join(process.cwd(), 'web/src/modules/accountingTabs/suppliersTab.js'), 'utf8');
+  assert.match(modalSource, /omMap\s*=\s*\{\}/);
+  assert.match(modalSource, /computeOrderLinesDeliveryState\(ord,\s*fin,\s*activeDeliveries,\s*omMap\)/);
+  assert.match(callerSource, /openDispatchReceiveCheckModal\(\{[\s\S]{0,400}omMap,/);
 });

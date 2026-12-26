@@ -463,6 +463,7 @@ export function openDispatchReceiveCheckModal({
   supplierName = 'تأمین‌کننده',
   state,
   accData,
+  omMap = {},
   role,
   actor = 'کاربر',
   onDone = null,
@@ -480,7 +481,7 @@ export function openDispatchReceiveCheckModal({
   for (const ord of state?.orders || []) {
     if (!ord || !(dispatch.orderIds || []).includes(ord.id)) continue;
     const fin = accData?.orderFin?.[ord.id] || {};
-    const states = SupplierDelivery.computeOrderLinesDeliveryState(ord, fin, activeDeliveries, {});
+    const states = SupplierDelivery.computeOrderLinesDeliveryState(ord, fin, activeDeliveries, omMap);
     for (const st of states) {
       if (lineIdSet.has(st.lineId) && (st.pendingQty || 0) > 0) {
         pendingToReceive.push({

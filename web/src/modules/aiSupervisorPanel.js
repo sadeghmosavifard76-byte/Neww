@@ -224,7 +224,7 @@ export function parseInbox(raw) {
 export function parseSettings(raw) {
   const s = asObj(raw);
   const th = asObj(s.thresholds);
-  const lvl = ['full', 'masked', 'summary'].includes(s.aiDataLevel) ? s.aiDataLevel : 'full';
+  const lvl = ['full', 'masked', 'summary'].includes(s.aiDataLevel) ? s.aiDataLevel : 'masked';
   const managers = asArr(s.trustedManagers)
     .map((m) => ({
       name: asStr(asObj(m).name).slice(0, 60).trim() || 'مدیر',
@@ -585,14 +585,14 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, 
       <div class="aisup-section">
         <div class="aisup-sec-head">
           <strong>🤖 پرسش از دستیار هوشمند (فقط‌خواندنی)</strong>
-          <span class="pill pill-muted">${esc((AI_DATA_LEVEL_OPTS.find(([k]) => k === (overview.settings?.aiDataLevel || 'full')) || AI_DATA_LEVEL_OPTS[0])[1])}</span>
+          <span class="pill pill-muted">${esc((AI_DATA_LEVEL_OPTS.find(([k]) => k === (overview.settings?.aiDataLevel || 'masked')) || AI_DATA_LEVEL_OPTS.find(([k]) => k === 'masked') || AI_DATA_LEVEL_OPTS[0])[1])}</span>
         </div>
         <form id="aisup-ask-form" class="aisup-secret-row">
           <input class="input" type="text" id="aisup-ask-in" autocomplete="off" placeholder="مثلاً: سفارش‌های مانده در بسته‌بندی کدام‌ها هستند؟" value="${esc(askQ)}" />
           <button type="submit" class="btn btn-primary btn-sm" ${askBusy ? 'disabled' : ''}>${askBusy ? 'در حال پاسخ…' : 'بپرس'}</button>
         </form>
         ${askErr ? `<p class="small aisup-warn-text">${esc(askErr)}</p>` : ''}
-        ${askReply ? `<div class="aisup-summary"><p>${esc(askReply.answer)}</p><small class="muted">داده‌های استفاده‌شده: ${esc((askReply.dataTypes || []).join('، '))} · سطح: ${esc(askReply.aiDataLevel || 'full')}</small></div>` : ''}
+        ${askReply ? `<div class="aisup-summary"><p>${esc(askReply.answer)}</p><small class="muted">داده‌های استفاده‌شده: ${esc((askReply.dataTypes || []).join('، '))} · سطح: ${esc(askReply.aiDataLevel || 'masked')}</small></div>` : ''}
       </div>
     `;
   }
@@ -1045,7 +1045,7 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, 
         llmEnabled: Boolean(container.querySelector('#aisup-s-llm')?.checked),
         geminiBaseUrl: String(container.querySelector('#aisup-s-relay')?.value || '').trim() || DEFAULT_GEMINI_BASE_URL,
         geminiModel: String(container.querySelector('#aisup-s-model')?.value || '').trim() || DEFAULT_SUPERVISOR_MODEL,
-        aiDataLevel: container.querySelector('#aisup-s-datalevel')?.value || 'full',
+        aiDataLevel: container.querySelector('#aisup-s-datalevel')?.value || 'masked',
         trustedManagers: settings.trustedManagers || [],
         dailyHour: Number(container.querySelector('#aisup-s-hour')?.value),
         quickEveryMin: Number(container.querySelector('#aisup-s-min')?.value),

@@ -73,7 +73,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   llmEnabled: true, // خاموش = هیچ داده‌ای به مدل بیرونی نمی‌رود
   geminiBaseUrl: DEFAULT_GEMINI_BASE_URL,
   geminiModel: DEFAULT_SUPERVISOR_MODEL,
-  aiDataLevel: 'full', // کامل (پیش‌فرض)، شماره و آدرس ناقص، فقط خلاصه
+  aiDataLevel: 'masked', // شماره و آدرس ناقص (پیش‌فرض امن)، کامل فقط با انتخاب صریح مدیر، یا فقط خلاصه
   trustedManagers: [], // [{ name, baleChatId }] — خواندن و پرسش؛ تأیید نوشتنی فقط مالک
   notifyMinSeverity: 'warn',
   thresholds: {
@@ -643,7 +643,7 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
         actor: 'ai-supervisor',
         target: model,
         detail: {
-          aiDataLevel: state.settings.aiDataLevel || 'full',
+          aiDataLevel: state.settings.aiDataLevel || 'masked',
           dataTypes: ['findings_summary', 'counts'],
           relayHost: (() => { try { return new URL(base).host; } catch { return ''; } })(),
         },
@@ -990,7 +990,7 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     return s.length <= 16 ? '•••' : `${s.slice(0, 14)}…`;
   }
   function buildScopedAssistantContext(db, question, level = 'full') {
-    const safeLevel = AI_DATA_LEVELS.has(level) ? level : 'full';
+    const safeLevel = AI_DATA_LEVELS.has(level) ? level : 'masked';
     const qNorm = faDigits(question).toLowerCase();
     const qDigits = digits(qNorm);
     const dataTypes = ['findings_summary'];
@@ -1063,7 +1063,7 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     }
     const base = sanitizeRelayBaseUrl(state.settings.geminiBaseUrl || env.GEMINI_BASE_URL || DEFAULT_GEMINI_BASE_URL);
     const model = sanitizeModelName(state.settings.geminiModel || env.SUPERVISOR_MODEL || DEFAULT_SUPERVISOR_MODEL);
-    const level = AI_DATA_LEVELS.has(state.settings.aiDataLevel) ? state.settings.aiDataLevel : 'full';
+    const level = AI_DATA_LEVELS.has(state.settings.aiDataLevel) ? state.settings.aiDataLevel : 'masked';
     const { ctx, dataTypes } = buildScopedAssistantContext(readDb(), q, level);
 
     // ثبت فقط نوع داده و سطح حریم خصوصی در auditLog (بدون ذخیره محتوای مشتری یا کلید)

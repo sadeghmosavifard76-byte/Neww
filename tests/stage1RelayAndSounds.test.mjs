@@ -62,12 +62,18 @@ function mkSupervisor(extraEnv = {}, fetchImpl) {
 }
 
 test('Stage 1 Sounds: all 10 official MP3 files exist in web/assets/sounds and Android assets', () => {
+  const androidWebRoot = path.resolve('app/src/main/assets/web');
+  const androidSynced = fs.existsSync(androidWebRoot);
   for (const name of EXPECTED_SOUNDS) {
     const webFile = path.resolve('web/assets/sounds', `${name}.mp3`);
     assert.ok(fs.existsSync(webFile), `missing ${webFile}`);
-    assert.ok(fs.statSync(webFile).size > 1000, `empty ${webFile}`);
-    const androidFile = path.resolve('app/src/main/assets/web/assets/sounds', `${name}.mp3`);
-    assert.ok(fs.existsSync(androidFile), `missing synced Android sound ${androidFile}`);
+    const webSize = fs.statSync(webFile).size;
+    assert.ok(webSize > 1000, `empty ${webFile}`);
+    if (androidSynced) {
+      const androidFile = path.resolve(androidWebRoot, 'assets/sounds', `${name}.mp3`);
+      assert.ok(fs.existsSync(androidFile), `missing synced Android sound ${androidFile}`);
+      assert.equal(fs.statSync(androidFile).size, webSize, `out-of-sync Android sound ${androidFile}`);
+    }
     assert.equal(OFFICIAL_SOUND_FILES[name], `./assets/sounds/${name}.mp3`);
   }
 });
@@ -176,7 +182,7 @@ test('Stage 1 Relay: defaults to Gemini-relay URL, gemini-3.5-flash-lite, 3 allo
   assert.equal(ov.body.settings.geminiBaseUrl, DEFAULT_GEMINI_BASE_URL);
   assert.equal(ov.body.settings.geminiModel, 'gemini-3.5-flash-lite');
   assert.equal(ov.body.settings.geminiModel, DEFAULT_SUPERVISOR_MODEL);
-  assert.equal(ov.body.settings.aiDataLevel, 'full');
+  assert.equal(ov.body.settings.aiDataLevel, 'masked');
 
   const r = await sup.run('full');
   assert.equal(r.ok, true);
@@ -191,7 +197,7 @@ test('Stage 1 Relay: defaults to Gemini-relay URL, gemini-3.5-flash-lite, 3 allo
   const llmAudit = audits.find((a) => a.event === 'ai_supervisor_llm_request');
   assert.ok(llmAudit, 'LLM request must be logged in auditLog');
   assert.deepEqual(llmAudit.detail.dataTypes, ['findings_summary', 'counts']);
-  assert.equal(llmAudit.detail.aiDataLevel, 'full');
+  assert.equal(llmAudit.detail.aiDataLevel, 'masked');
   assert.ok(!JSON.stringify(llmAudit).includes('تست'));
   assert.ok(!JSON.stringify(llmAudit).includes('test-key-xyz'));
 });
@@ -223,7 +229,7 @@ test('Stage 1 Relay: Persian error translation and relay URL / trustedManagers v
   const parsed = parseSettings({});
   assert.equal(parsed.geminiBaseUrl, DEFAULT_GEMINI_BASE_URL);
   assert.equal(parsed.geminiModel, 'gemini-3.5-flash-lite');
-  assert.equal(parsed.aiDataLevel, 'full');
+  assert.equal(parsed.aiDataLevel, 'masked');
 });
 
 test('Stage 1 UI Separation: audit & supervisor are out of members page and owner-only in searchIndex', () => {

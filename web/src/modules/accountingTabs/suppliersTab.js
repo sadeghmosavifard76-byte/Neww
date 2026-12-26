@@ -856,6 +856,7 @@ export function renderSuppliersTab(container, shared) {
         supplierName: sup?.name || 'تأمین‌کننده',
         state,
         accData,
+        omMap,
         role,
         actor,
       });

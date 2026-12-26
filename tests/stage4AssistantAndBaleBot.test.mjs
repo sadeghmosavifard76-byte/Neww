@@ -50,22 +50,23 @@ test('askAssistant scopes minimal records, respects aiDataLevel (full/masked/sum
       },
     });
 
-    // 1) Default level = full: includes matching order 1001 and NOT 1002
-    const rFull = await sup.askAssistant({ question: 'وضعیت سفارش 1001 چیست؟', actor: 'owner', role: 'owner' });
-    assert.equal(rFull.ok, true);
-    assert.equal(rFull.aiDataLevel, 'full');
-    assert.match(calls[0].url, /\/v1beta\/models\/gemini-3\.5-flash-lite:generateContent$/);
-    assert.deepEqual(Object.keys(calls[0].headers).sort(), ['accept', 'content-type', 'x-goog-api-key']);
-    assert.equal(calls[0].body.includes('09123456789'), true);
-    assert.equal(calls[0].body.includes('1002'), false);
-
-    // 2) Masked level: phone & address are masked
-    await sup.handle('PUT', '/settings', new URLSearchParams(), { aiDataLevel: 'masked' }, 'owner');
-    const rMasked = await sup.askAssistant({ question: 'شماره مشتری سفارش 1001 چیست؟' });
+    // 1) Default level = masked: phone & address are masked
+    const rMasked = await sup.askAssistant({ question: 'شماره مشتری سفارش 1001 چیست؟', actor: 'owner', role: 'owner' });
     assert.equal(rMasked.ok, true);
     assert.equal(rMasked.aiDataLevel, 'masked');
-    assert.equal(calls[1].body.includes('09123456789'), false);
-    assert.equal(calls[1].body.includes('0912•••789'), true);
+    assert.match(calls[0].url, /\/v1beta\/models\/gemini-3\.5-flash-lite:generateContent$/);
+    assert.deepEqual(Object.keys(calls[0].headers).sort(), ['accept', 'content-type', 'x-goog-api-key']);
+    assert.equal(calls[0].body.includes('09123456789'), false);
+    assert.equal(calls[0].body.includes('0912•••789'), true);
+    assert.equal(calls[0].body.includes('1002'), false);
+
+    // 2) Full level (explicitly chosen by owner): includes matching order 1001 and NOT 1002
+    await sup.handle('PUT', '/settings', new URLSearchParams(), { aiDataLevel: 'full' }, 'owner');
+    const rFull = await sup.askAssistant({ question: 'وضعیت سفارش 1001 چیست؟' });
+    assert.equal(rFull.ok, true);
+    assert.equal(rFull.aiDataLevel, 'full');
+    assert.equal(calls[1].body.includes('09123456789'), true);
+    assert.equal(calls[1].body.includes('1002'), false);
 
     // 3) Summary level: NO customer name, phone, or address
     await sup.handle('PUT', '/settings', new URLSearchParams(), { aiDataLevel: 'summary' }, 'owner');

@@ -621,6 +621,9 @@ export class DockerRestAdapter {
       const knownRev = readRev(this.baseUrl);
       const dirty = store.getDirtySections ? store.getDirtySections() : ['*'];
       const pushedDirty = Array.isArray(dirty) ? [...dirty] : [];
+      const gm = await import('./dirtyGeneration.js');
+      const rp = { crm: cachedCrmMod?.crmRepo, acc: cachedAccMod?.accRepo, ordersMeta: cachedOrdersMod?.ordersMetaRepo };
+      const sn = gm.beginPush(store, pushedDirty, rp);
       const canUseDelta = !forceFull && knownRev !== null && attempt === 1 && !dirty.includes('*');
 
       let payload;
@@ -658,13 +661,10 @@ export class DockerRestAdapter {
         }
         const assignedOrderCodes = res?.assignedOrderCodes || null;
         if (assignedOrderCodes) {
-          (await import('./orderCodeSync.js')).applyAssignedOrderCodes(store, assignedOrderCodes, pushedDirty);
+          const cm = await import('./orderCodeSync.js');
+          gm.runSilent(() => cm.applyAssignedOrderCodes(store, assignedOrderCodes, pushedDirty));
         }
-        store.clearDirtySections?.(pushedDirty);
-        const wm = getRepoWatermarks(this.baseUrl);
-        if (cachedCrmMod?.crmRepo) wm.crm = Number(cachedCrmMod.crmRepo.version || 0);
-        if (cachedAccMod?.accRepo) wm.acc = Number(cachedAccMod.accRepo.version || 0);
-        if (cachedOrdersMod?.ordersMetaRepo) wm.ordersMeta = Number(cachedOrdersMod.ordersMetaRepo.version || 0);
+        gm.commitPush(sn, pushedDirty, rp, getRepoWatermarks(this.baseUrl));
 
         return {
           ok: true,
@@ -686,6 +686,8 @@ export class DockerRestAdapter {
           continue;
         }
         throw err;
+      } finally {
+        gm.endPush(sn);
       }
     }
     throw new Error('همگام‌سازی پس از چند تلاش انجام نشد؛ دوباره امتحان کنید.');

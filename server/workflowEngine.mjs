@@ -400,7 +400,7 @@ export function isOrderVisibleToUser(order, user, stageAccessMap = null) {
     if (stageAccessMap && order.workflow?.stage) {
       const needKey = mapWorkflowStageToAccessKey(order.workflow.stage);
       if (
-        (needKey === 'stage_1_warehouse' || needKey === 'stage_2_accounting' || needKey === 'stage_3_shipping') &&
+        ['stage_1_warehouse', 'stage_2_accounting', 'stage_3_shipping', 'stage_4_after_sales'].includes(needKey) &&
         userHasStageKey(user, needKey, stageAccessMap)
       ) {
         return true;
@@ -1108,10 +1108,29 @@ export function applyWorkflowTransition(
   const followUpDate = cleanStr(payload.followUpDate || '', 20);
   const isOwner = isOrderOwnedByUser(order, user);
   const fromStage = wf.stage;
+  const actionStageKey = ({
+    warehouse_approve: 'stage_1_warehouse',
+    warehouse_reject: 'stage_1_warehouse',
+    accountant_verify_order: 'stage_2_accounting',
+    accountant_return: 'stage_2_accounting',
+    dispatch_ship: 'stage_3_shipping',
+    reopen_order: 'stage_4_after_sales',
+    after_sales_update: 'stage_4_after_sales',
+    exchange_request: 'stage_4_after_sales',
+    exchange_warehouse_check: 'stage_1_warehouse',
+    exchange_accounting_approve: 'stage_2_accounting',
+    exchange_reship: 'stage_3_shipping',
+  })[action];
+  const sellerHasExactStageAction = Boolean(
+    wfRole === 'seller' &&
+    actionStageKey &&
+    mapWorkflowStageToAccessKey(fromStage) === actionStageKey &&
+    hasStage(actionStageKey)
+  );
 
-  // جلوگیری از جعل مالکیت در نقش فروشنده
-  if (wfRole === 'seller' && !isOwner) {
-    return { ok: false, status: 403, error: 'این سفارش متعلق به شما نیست. برای پیگیری، ابتدا درخواست «من پیگیری می‌کنم» ثبت کنید.' };
+  // مالکیت سفارش برای همه مراحل حفظ می‌شود؛ دسترسی مدیر فقط همان اکشنِ همان مرحله را باز می‌کند.
+  if (wfRole === 'seller' && !isOwner && !sellerHasExactStageAction) {
+    return { ok: false, status: 403, error: 'این سفارش متعلق به شما نیست یا دسترسی مرحله‌ای لازم برای این اقدام را ندارید.' };
   }
 
   const allowedAttKinds =
@@ -1311,11 +1330,53 @@ export function applyWorkflowTransition(
           if (proposedChange.color !== undefined) orderPatch.color = proposedChange.color;
           if (proposedChange.size !== undefined) orderPatch.size = proposedChange.size;
           if (Number.isFinite(Number(proposedChange.priceDiff)) && Number(proposedChange.priceDiff) !== 0) {
+            const priceDiff = Math.round(Number(proposedChange.priceDiff));
             const baseAmt = Number(order.amountToman ?? order.amount ?? 0) || 0;
-            const nextAmt = Math.max(0, baseAmt + Math.round(Number(proposedChange.priceDiff)));
+            const nextAmt = Math.max(0, baseAmt + priceDiff);
+            const activeLines = Array.isArray(order.lines)
+              ? order.lines.filter((line) => line && typeof line === 'object' && !line.cancelled)
+              : [];
+
+            if (activeLines.length > 1) {
+              return {
+                ok: false,
+                status: 400,
+                error: 'سفارش چندقلمی است؛ برای اعمال اختلاف قیمت باید قلم مربوط مشخص شود. لطفاً ابتدا قلم را مشخص کنید.',
+              };
+            }
+            if (activeLines.length === 1) {
+              const currentTotals = computeOrderTotalsServer(order);
+              if (currentTotals.subtotal !== baseAmt) {
+                return {
+                  ok: false,
+                  status: 409,
+                  error: 'جمع اقلام با مبلغ ناخالص سفارش برابر نیست؛ ابتدا مغایرت اقلام را بررسی کنید.',
+                };
+              }
+              const line = activeLines[0];
+              const qty = Math.max(0, Number(line.qty ?? line.quantity ?? 1) || 0);
+              const currentUnit = Math.max(0, Number(line.unitPrice ?? line.price ?? 0) || 0);
+              if (!Number.isSafeInteger(qty) || qty <= 0 || priceDiff % qty !== 0) {
+                return {
+                  ok: false,
+                  status: 400,
+                  error: 'اختلاف قیمت با تعداد قلم قابل تقسیم دقیق نیست؛ لطفاً مبلغ یا تعداد را اصلاح کنید.',
+                };
+              }
+              const nextUnit = currentUnit + priceDiff / qty;
+              if (!Number.isSafeInteger(nextUnit) || nextUnit < 0) {
+                return { ok: false, status: 400, error: 'مبلغ جدید قلم نمی‌تواند منفی یا خارج از محدوده مجاز باشد.' };
+              }
+              orderPatch.lines = order.lines.map((item) => item === line ? { ...item, unitPrice: nextUnit } : item);
+              const nextLineSubtotal = computeOrderTotalsServer({ ...order, lines: orderPatch.lines }).subtotal;
+              if (nextLineSubtotal !== nextAmt) {
+                return { ok: false, status: 409, error: 'مبلغ جدید اقلام با مبلغ سفارش همخوانی ندارد؛ ثبت تغییر متوقف شد.' };
+              }
+            }
+            if ('grossPrice' in order) orderPatch.grossPrice = nextAmt;
             if ('amountToman' in order) orderPatch.amountToman = nextAmt;
             if ('amount' in order) orderPatch.amount = nextAmt;
-            meta.priceDiff = Math.round(Number(proposedChange.priceDiff));
+            meta.priceDiff = priceDiff;
             meta.newAmount = nextAmt;
           }
         }

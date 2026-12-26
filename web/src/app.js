@@ -5,7 +5,6 @@ import { esc, hasPermission, can, sessionStore, resolveUserDisplayName } from '.
 import { faNumber, todayLongPersian, daysUntilJalaliBirthday, toJalaliISO } from './core/jalali.js';
 import { getActiveAdapter } from './services/backendAdapter.js';
 import { showToast, closeDialog, pushOverlayHistory, showBusy, hideBusy } from './ui/feedback.js';
-import { renderVideoLoaderHtml } from './ui/loader.js';
 import { NAV_ROUTES, DIAL_PERMS, resolveRouteKey, buildPrimaryNavHtml, buildBottomNavHtml, loadBnavPref } from './core/navMap.js';
 
 const moduleCache = new Map();
@@ -598,7 +597,13 @@ function renderUserMenuPopover() {
 }
 
 function renderLoadingPlaceholder(root, title, subtitle = 'لطفاً چند لحظه صبر کنید...') {
-  root.innerHTML = `<section class="panel empty-state" aria-busy="true" aria-live="polite">${renderVideoLoaderHtml({ size: 'md' })}<strong>در حال بارگذاری ${esc(title)}...</strong><p class="small muted">${esc(subtitle)}</p></section>`;
+  root.innerHTML = `<section class="panel empty-state" aria-busy="true" aria-live="polite"><span class="small muted" data-loading-placeholder aria-hidden="true">…</span><strong>در حال بارگذاری ${esc(title)}...</strong><p class="small muted">${esc(subtitle)}</p></section>`;
+  import('./ui/loader.js')
+    .then(({ renderVideoLoaderHtml }) => {
+      const placeholder = root.querySelector('[data-loading-placeholder]');
+      if (placeholder) placeholder.outerHTML = renderVideoLoaderHtml({ size: 'md' });
+    })
+    .catch(() => {});
 }
 
 const routeSyncInFlight = new Map();

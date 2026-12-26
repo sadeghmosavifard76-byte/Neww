@@ -3197,7 +3197,8 @@ async function handleApi(req, res, pathname) {
       recordLoginFail(ip, email);
       const backoffMs = rateLimits.getLoginBackoffMs(ip, email);
       auditLog.append({ event: 'login_fail', target: email, status: 'invalid_credentials', ip, backoffMs });
-      if (backoffMs >= 4000) {
+      const burstBackoffThresholdMs = MAX_LOGIN_BACKOFF_MS > 0 ? Math.min(MAX_LOGIN_BACKOFF_MS, 1200) : 0;
+      if (burstBackoffThresholdMs > 0 && backoffMs >= burstBackoffThresholdMs) {
         supervisor.triggerUrgentSecurityAlert({
           event: 'login_fail_burst',
           title: 'تلاش‌های ناموفق پی‌درپی برای ورود',
@@ -3621,6 +3622,7 @@ async function handleApi(req, res, pathname) {
       const sla = readSla(db);
       const now = Date.now();
       const orders = getOrders(db);
+      const stageAccess = readStageAccess(db);
       const counts = { review: 0, pack: 0, reply: 0, shipped: 0, closed: 0, overdue: 0, takeovers: 0, broadcasts: 0 };
       const overdue = [];
       const takeovers = [];
@@ -3641,7 +3643,7 @@ async function handleApi(req, res, pathname) {
             note: wf.takeoverRequest.note || '',
           });
         }
-        if (!isOrderVisibleToUser(o, user)) continue;
+        if (!isOrderVisibleToUser(o, user, stageAccess)) continue;
         const st = wf.stage;
         if (st === 'closed') counts.closed += 1;
         else {
@@ -3708,8 +3710,20 @@ async function handleApi(req, res, pathname) {
               : 'بررسی مالی تغییر مدل سفارش';
           }
         } else if (wfRole === 'seller') {
-          if (!isOrderVisibleToUser(o, user)) continue;
-          if (st === 'with_seller') {
+          if (!isOrderVisibleToUser(o, user, stageAccess)) continue;
+          if (['awaiting_warehouse', 'awaiting_warehouse_recheck'].includes(st) && userHasStageKey(user, 'stage_1_warehouse', stageAccess)) {
+            matches = true;
+            reason = st === 'awaiting_warehouse_recheck' ? 'بررسی مجدد اقلام در انبار' : 'بررسی موجودی و تأیید اقلام';
+          } else if (['awaiting_accounting_review', 'pending_accounting_approval'].includes(st) && userHasStageKey(user, 'stage_2_accounting', stageAccess)) {
+            matches = true;
+            reason = st === 'pending_accounting_approval' ? 'بررسی تغییر یا درخواست لغو سفارش' : 'بررسی مالی و تأیید سفارش';
+          } else if (st === 'ready_to_pack' && userHasStageKey(user, 'stage_3_shipping', stageAccess)) {
+            matches = true;
+            reason = 'بسته‌بندی و ثبت ارسال';
+          } else if (st === 'shipped_awaiting_close' && userHasStageKey(user, 'stage_4_after_sales', stageAccess)) {
+            matches = true;
+            reason = 'پیگیری پس از فروش و بستن سفارش';
+          } else if (st === 'with_seller') {
             matches = true;
             reason = wf.rejectReason
               ? `برگشت انبار: ${String(wf.rejectReason).slice(0, 60)}`
@@ -4591,7 +4605,11 @@ async function handleApi(req, res, pathname) {
         'Content-Security-Policy': "default-src 'none'",
         'Cache-Control': 'private, no-store',
       });
-      fs.createReadStream(found.filePath).pipe(res);
+      if (found.buffer) {
+        res.end(found.buffer);
+      } else {
+        fs.createReadStream(found.filePath).pipe(res);
+      }
       return;
     }
 

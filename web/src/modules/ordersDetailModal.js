@@ -93,6 +93,44 @@ function openConfirmSubDialog(title, message, onConfirm) {
   dlg.showModal();
 }
 
+export function calculateRefundLimit(order, orderMeta = {}) {
+  const gross = Math.max(0, Math.round(Number(order?.amountToman ?? order?.amount ?? 0) || 0));
+  const discount = Math.max(0, Math.min(gross, Math.round(Number(order?.discountAmount || 0) || 0)));
+  const maxCustomerRefund = Math.max(0, gross - discount);
+  const recordedReturns = Array.isArray(order?.returns)
+    ? order.returns.reduce((sum, item) => sum + Math.max(0, Math.round(Number(item?.refundAmount) || 0)), 0)
+    : 0;
+  const legacyRefund = Math.max(0, Math.round(Number(orderMeta?.returnAmount) || 0));
+  const totalRefunded = Math.min(maxCustomerRefund, Math.max(recordedReturns, legacyRefund));
+  return {
+    maxCustomerRefund,
+    totalRefunded,
+    remainingRefundable: Math.max(0, maxCustomerRefund - totalRefunded),
+    isCancelled: Boolean(orderMeta?.cancelled || order?.status === 'cancelled' || order?.status === 'canceled'),
+  };
+}
+
+export function canPersistOrderReturn(role, order) {
+  if (isPackerRoleState(role)) return false;
+  const canSyncOrderEdit =
+    can(role, 'orders.edit') ||
+    can(role, 'packing.update') ||
+    can(role, 'w.pack');
+  if (!canSyncOrderEdit) return false;
+
+  const roleName = String(role?.role || '').trim().toLowerCase();
+  const isSeller = ['staff', 'operator', 'seller'].includes(roleName);
+  if (!isSeller) return true;
+
+  const lockedSellerStages = new Set([
+    'awaiting_accounting_review',
+    'ready_to_pack',
+    'shipped_awaiting_close',
+    'closed',
+  ]);
+  return !lockedSellerStages.has(String(order?.workflow?.stage || '').trim());
+}
+
 export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } = {}) {
   const state = ctx.store.getState();
   const rawOrder = state.orders.find((o) => o.id === orderId);
@@ -146,7 +184,9 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
   const returnsList = (Array.isArray(rawOrder.returns) ? rawOrder.returns : []).map((r) => (
     isPacker && r ? { ...r, note: maskSensitiveTextForPacker(r.note || '') } : r
   ));
-  const totalRefunded = returnsList.reduce((s, r) => s + (Number(r.refundAmount) || 0), 0);
+  const refundLimit = calculateRefundLimit(o, crmOm);
+  const totalRefunded = refundLimit.totalRefunded;
+  const canReturn = canPersistOrderReturn(role, o);
 
   // سفارش‌های دیگر همین مشتری
   const otherOrders = o.canonicalPhone
@@ -550,8 +590,12 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
               : '<p class="small muted mt-1">تاکنون مرجوعی برای این سفارش ثبت نشده است.</p>'
           }
           ${
-            canEdit || canPay || canAcc
-              ? `<form id="od-return-form" class="stack mt-2">
+            canReturn
+              ? refundLimit.isCancelled
+                ? '<p class="small muted mt-2">سفارش لغو شده است و امکان ثبت مرجوعی جدید ندارد.</p>'
+                : refundLimit.remainingRefundable <= 0
+                  ? '<p class="small muted mt-2">سقف بازپرداخت این سفارش قبلاً استفاده شده است.</p>'
+                  : `<form id="od-return-form" class="stack mt-2">
                   <div class="form-grid-2">
                     <div class="field">
                       <label for="od-ret-type">نوع مرجوعی</label>
@@ -568,7 +612,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                     </div>
                     <div class="field">
                       <label for="od-ret-refund">مبلغ بازپرداخت به مشتری (تومان)</label>
-                      <input class="input ltr" id="od-ret-refund" data-toman-input inputmode="numeric" value="${esc(o.amountToman || 0)}" />
+                      <input class="input ltr" id="od-ret-refund" data-toman-input inputmode="numeric" value="${esc(refundLimit.remainingRefundable)}" />
                     </div>
                     <div class="field">
                       <label for="od-ret-note">توضیحات تکمیلی (اختیاری)</label>
@@ -690,6 +734,21 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             syncLinkOrderBack(s, t);
           }
         }, `تغییر وضعیت کاری سفارش #${o.oc || o.code}`);
+        if (nextWs === 'cancelled' || o.ws === 'cancelled') {
+          try {
+            const statusOrder = ctx.store.getState().orders.find((item) => item.id === o.id) || rawOrder;
+            if (!accRepo.isPeriodClosed(statusOrder.date || o.date)) {
+              accRepo.rebuildCashTxnsForOrder(o.id, {
+                order: statusOrder,
+                omMap: { [o.id]: ordersMetaRepo.getOm(o.id) },
+                actor: ctx.store.getState().settings.operatorName || 'کاربر',
+                restoreInstallments: o.ws === 'cancelled' && nextWs !== 'cancelled',
+              });
+            }
+          } catch (err) {
+            showToast(err?.message || 'همگام‌سازی تراکنش‌های صندوق سفارش ناموفق بود.', 'warn');
+          }
+        }
         showToast('وضعیت کاری ذخیره شد.', 'ok');
         if (nextWs === 'cancelled') {
           const curAcc = accRepo.getData();
@@ -856,12 +915,10 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
       const retTypeSel = body.querySelector('#od-ret-type');
       const retRefundInp = body.querySelector('#od-ret-refund');
-      const grossOrdAmt = Math.max(0, Math.round(Number(o.amountToman || 0)));
-      const ordDiscAmt = Math.max(0, Math.min(grossOrdAmt, Math.round(Number(o.discountAmount || 0))));
-      const maxCustomerRefund = Math.max(0, grossOrdAmt - ordDiscAmt);
+      const maxCustomerRefund = refundLimit.maxCustomerRefund;
       retTypeSel?.addEventListener('change', () => {
         if (retTypeSel.value === 'full' && retRefundInp) {
-          retRefundInp.value = String(maxCustomerRefund);
+          retRefundInp.value = String(refundLimit.remainingRefundable);
         }
       });
 
@@ -884,16 +941,20 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           return;
         }
         const refundAmount = refundParsed.value;
+        const latestOrder = ctx.store.getState().orders.find((item) => item.id === o.id) || rawOrder;
+        const latestRefundLimit = calculateRefundLimit(latestOrder, crmRepo.getData().om?.[o.id] || {});
+        if (latestRefundLimit.isCancelled) {
+          showToast('برای سفارش لغوشده امکان ثبت مرجوعی وجود ندارد.', 'bad');
+          return;
+        }
         const note = cleanText(body.querySelector('#od-ret-note')?.value || '', 240);
         const restocked = Boolean(body.querySelector('#od-ret-restock')?.checked);
         const actor = ctx.store.getState().settings.operatorName || 'کاربر';
         const todayJ = toJalaliISO();
 
-        if (refundAmount < 0 || refundAmount > maxCustomerRefund) {
+        if (refundAmount < 0 || refundAmount > latestRefundLimit.remainingRefundable) {
           showToast(
-            ordDiscAmt > 0
-              ? `مبلغ بازپرداخت مشتری نمی‌تواند بیشتر از مبلغ پرداختی (${formatToman(maxCustomerRefund)}) باشد.`
-              : 'مبلغ بازپرداخت نمی‌تواند منفی یا بیشتر از کل مبلغ سفارش باشد.',
+            `مبلغ بازپرداخت از مانده قابل بازپرداخت (${formatToman(latestRefundLimit.remainingRefundable)}) بیشتر است.`,
             'bad'
           );
           return;
@@ -941,7 +1002,10 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           d.om[o.id] = {
             ...(d.om[o.id] || {}),
             type: 'return',
-            returnAmount: Math.min(maxCustomerRefund, cumRefund),
+            returnAmount: Math.min(
+              latestRefundLimit.maxCustomerRefund,
+              Math.max(cumRefund, latestRefundLimit.totalRefunded + refundAmount)
+            ),
             returnReason: reason,
           };
         });
@@ -971,6 +1035,16 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             accRepo.saveOrderFin(o.id, o.date, { returnReason: reason }, { actor });
           } catch (err) {
             accErrorMsg = err?.message || 'خطا در ثبت مرجوعی در حسابداری';
+          }
+          try {
+            const orderAfterReturn = ctx.store.getState().orders.find((item) => item.id === o.id) || rawOrder;
+            accRepo.rebuildCashTxnsForOrder(o.id, {
+              order: orderAfterReturn,
+              omMap: { [o.id]: crmRepo.getData().om?.[o.id] || {} },
+              actor,
+            });
+          } catch (err) {
+            accErrorMsg = accErrorMsg || err?.message || 'خطا در بازسازی تراکنش صندوق مرجوعی';
           }
         }
 
@@ -1390,6 +1464,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                 order: restoredOrd,
                 omMap: { [o.id]: ordersMetaRepo.getOm(o.id) },
                 actor,
+                restoreInstallments: true,
               });
             }
             showToast('سفارش از بایگانی بازگردانی شد.', 'ok');
@@ -1416,6 +1491,14 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                     t.updatedAt = now;
                   }
                 }, `بایگانی سفارش #${o.oc || o.code}`);
+                const archivedOrder = ctx.store.getState().orders.find((item) => item.id === o.id) || rawOrder;
+                if (!accRepo.isPeriodClosed(archivedOrder.date || o.date)) {
+                  accRepo.rebuildCashTxnsForOrder(o.id, {
+                    order: archivedOrder,
+                    omMap: { [o.id]: ordersMetaRepo.getOm(o.id) },
+                    actor,
+                  });
+                }
                 close();
                 showToast('سفارش به بایگانی منتقل شد.', 'ok');
               } finally {
