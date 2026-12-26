@@ -1267,6 +1267,19 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
 
   const incomingPrivate = keepShape(prevPrivate, rawIncoming);
 
+  // دستگاه‌های قدیمی ممکن است مشتریانِ تکراری (کد یکسان، id متفاوت) بفرستند؛ این ردیف‌ها نادیده گرفته می‌شوند
+  if (Array.isArray(incomingPrivate.customers) && Array.isArray(prevPrivate.customers)) {
+    const codeOwner = new Map();
+    for (const c of prevPrivate.customers) {
+      if (c && c.code != null && c.id && !codeOwner.has(c.code)) codeOwner.set(c.code, c.id);
+    }
+    incomingPrivate.customers = incomingPrivate.customers.filter((c) => {
+      if (!c || c.code == null) return true;
+      const owner = codeOwner.get(c.code);
+      return !owner || owner === c.id;
+    });
+  }
+
   // حسابدار اجازه‌ی ویرایش مشتری‌ها، تماس‌ها و crmData را ندارد؛ داده‌های موجود سرور حفظ می‌شوند
   if (roleName === 'accountant') {
     for (const readOnlyKey of ['customers', 'calls', 'crmData']) {
