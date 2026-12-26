@@ -2824,7 +2824,7 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         }
 
         const depositInput = rawDepositStr;
-        const deposit = depositInput === '' ? valid.amount : parseAmount(depositInput);
+        const deposit = depositInput === '' ? 0 : parseAmount(depositInput);
         const address = cleanText(body.querySelector('#of-address').value, 240);
         // مرحله ۶: مقدار شهر دقیقاً مطابق ورودی کاربر ذخیره می‌شود و از آدرس بی‌صدا بازنویسی نمی‌گردد
         const city = cleanText(body.querySelector('#of-city').value, 40);

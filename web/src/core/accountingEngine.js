@@ -6180,6 +6180,14 @@ export class AccountingRepository {
     if (expectedVersion !== null && prev.version !== expectedVersion) {
       throw new ConflictError('این رسید تحویل همزمان در دستگاه دیگری تغییر کرده است.');
     }
+    // رسیدی که بخشی از آن پرداخت شده، حذف نمی‌شود؛ ابتدا باید پرداخت مربوط برگردانده شود
+    const hasActivePayment = (this.#data.payments || []).some(
+      (pay) => pay && !pay.deletedAt && pay.kind === 'supplier' &&
+        (pay.allocations || []).some((al) => al?.deliveryId === deliveryId && Number(al.amount) > 0)
+    );
+    if (hasActivePayment) {
+      throw new Error('برای این رسید پرداخت ثبت شده است؛ ابتدا پرداخت مربوط را برگردانید، سپس رسید را حذف کنید.');
+    }
     const before = JSON.parse(JSON.stringify(prev));
     const now = Date.now();
     this.#data.supplierDeliveries[idx] = {

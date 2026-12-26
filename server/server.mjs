@@ -883,6 +883,25 @@ function allocatePendingOrderCodes(prevPublic = {}, prevById = new Map(), merged
   }
 }
 
+// حذف نرم مرسوله‌ای که بارکدش روی سفارش ثبت شده فقط برای مدیر کل مجاز است (جلوگیری از ناهماهنگی مرسوله و سفارش)
+function protectLinkedParcelsFromSoftDelete(prevParcels, nextParcels, orders) {
+  if (!Array.isArray(nextParcels) || !Array.isArray(prevParcels)) return nextParcels;
+  const prevById = new Map(prevParcels.filter((p) => p && p.id).map((p) => [p.id, p]));
+  const orderById = new Map((Array.isArray(orders) ? orders : []).filter((o) => o && o.id).map((o) => [o.id, o]));
+  return nextParcels.map((p) => {
+    if (!p || !p.id || !p.deletedAt) return p;
+    const prev = prevById.get(p.id);
+    if (!prev || prev.deletedAt) return p;
+    const ord = orderById.get(p.orderId);
+    if (!ord) return p;
+    const bc = String(p.barcode || '').trim();
+    const linked = bc && (String(ord.barcode || '').trim() === bc || String(ord.parcel?.barcode || '').trim() === bc);
+    if (!linked) return p;
+    const { deletedAt, ...rest } = p;
+    return { ...rest, deletedAt: prev.deletedAt };
+  });
+}
+
 function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, { delta = false, assignedOrderCodes = null } = {}) {
   const wfRole = resolveEffectiveWorkflowRole(user);
   // مسئول بسته‌بندی فقط مجاز به ادغام ایمن بخش parcels است؛ سفارش‌ها و سایر کلیدها دست‌نخورده می‌مانند
@@ -893,7 +912,7 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
       const nextParcels = delta
         ? mergeRowsByIdDelta(prevParcels, incomingPublic.parcels)
         : keepMissingRows(prevParcels, incomingPublic.parcels);
-      return { ...prevPublic, parcels: nextParcels };
+      return { ...prevPublic, parcels: protectLinkedParcelsFromSoftDelete(prevParcels, nextParcels, prevPublic.orders) };
     }
     return prevPublic;
   }
@@ -1142,6 +1161,9 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
         ? mergeRowsByIdDelta(prevPublic[key], incomingPublic[key])
         : keepMissingRows(prevPublic[key], incomingPublic[key]);
     }
+  }
+  if (user.role !== 'admin' && Array.isArray(prevPublic.parcels)) {
+    merged.parcels = protectLinkedParcelsFromSoftDelete(prevPublic.parcels, merged.parcels, prevPublic.orders);
   }
   if (user.role !== 'admin') {
     for (const restricted of ['users', 'roles', 'settings', 'workflowSettings']) {
