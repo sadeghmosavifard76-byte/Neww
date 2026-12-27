@@ -519,6 +519,7 @@ fun EmperorWebView(
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
+        Toast.makeText(context, "عیب‌یابی: انتخاب‌گر فایل برگشت (${uris.size} فایل)", Toast.LENGTH_SHORT).show()
         pendingFileCallback?.onReceiveValue(uris.toTypedArray())
         pendingFileCallback = null
     }
@@ -530,6 +531,7 @@ fun EmperorWebView(
         pendingFileCallback = null
         val camUri = pendingCameraUri
         pendingCameraUri = null
+        Toast.makeText(context, "عیب‌یابی: نتیجه انتخاب‌گر کد ${result.resultCode}", Toast.LENGTH_SHORT).show()
         if (callback == null) return@rememberLauncherForActivityResult
         if (result.resultCode != Activity.RESULT_OK) {
             callback.onReceiveValue(emptyArray())
@@ -612,11 +614,26 @@ fun EmperorWebView(
             } else {
                 filePickerLauncher.launch(mimeTypes)
             }
-        } catch (_: Exception) {
+        } catch (e1: Exception) {
             pendingCameraUri = null
-            pendingFileCallback?.onReceiveValue(null)
-            pendingFileCallback = null
-            Toast.makeText(context, "باز کردن دوربین یا گالری ناموفق بود.", Toast.LENGTH_SHORT).show()
+            // fallback 1: plain system picker, no camera
+            var ok = false
+            try {
+                val plain = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
+                    if (mimeTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                fileChooserLauncher.launch(plain)
+                ok = true
+            } catch (_: Exception) {
+            }
+            if (!ok) {
+                pendingFileCallback?.onReceiveValue(null)
+                pendingFileCallback = null
+                Toast.makeText(context, "باز کردن دوربین یا گالری ناموفق بود: " + (e1.javaClass.simpleName) + " " + (e1.message ?: ""), Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -881,6 +898,7 @@ fun EmperorWebView(
                         filePathCallback: ValueCallback<Array<Uri>>?,
                         fileChooserParams: FileChooserParams?,
                     ): Boolean {
+                        Toast.makeText(context, "عیب‌یابی: درخواست انتخاب فایل رسید", Toast.LENGTH_SHORT).show()
                         pendingFileCallback?.onReceiveValue(null)
                         pendingFileCallback = filePathCallback
                         val wantsCamera = fileChooserParams?.isCaptureEnabled == true
