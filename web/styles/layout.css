@@ -853,9 +853,9 @@ body.hc-edge-left .main-content {
   animation: luxToastIn var(--dur-base) var(--ease-lux);
 }
 
-.toast.ok { background: var(--ok); color: #fff; border-color: transparent; }
-.toast.warn { background: var(--warn); color: #fff; border-color: transparent; }
-.toast.bad { background: var(--bad); color: #fff; border-color: transparent; }
+.toast.ok { background: var(--ok); color: var(--warm-white); border-color: transparent; }
+.toast.warn { background: var(--warn); color: var(--warm-white); border-color: transparent; }
+.toast.bad { background: var(--bad); color: var(--warm-white); border-color: transparent; }
 
 /* Responsive Breakpoints */
 @media (max-width: 780px) {

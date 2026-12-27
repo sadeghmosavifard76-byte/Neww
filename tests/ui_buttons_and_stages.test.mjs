@@ -247,6 +247,7 @@ test('All Buttons, Forms, Routes, and Actions Audit: zero dead buttons, zero unh
     const bound =
       allWebCode.includes(`getElementById('${id}')`) ||
       allWebCode.includes(`getElementById("${id}")`) ||
+      allWebCode.includes(`$('${id}')`) ||
       allWebCode.includes(`#${id}`);
     assert.ok(bound, `Button/link #${id} in web/index.html has no JS handler`);
   }
@@ -294,7 +295,7 @@ test('All Buttons, Forms, Routes, and Actions Audit: zero dead buttons, zero unh
       const attrs = `${m[1]} ${m[3]}`;
       if (/type="submit"/.test(attrs)) continue; // submit buttons trigger form submit
       const id = m[2];
-      const refRe = new RegExp(`#${id}\\b|getElementById\\(["']${id}["']\\)`);
+      const refRe = new RegExp(`#${id}\\b|getElementById\\(["']${id}["']\\)|\\$\\(["']${id}["']\\)`);
       assert.ok(refRe.test(allWebCode), `Button #${id} in ${f} has no click handler`);
     }
   }

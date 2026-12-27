@@ -125,6 +125,36 @@ import {
   bindProgressiveList,
 } from '../ui/lazyList.js';
 import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
+import {
+  createDefaultCaseFilterState,
+  loadCaseFilterState,
+  saveCaseFilterState,
+  isOrderActive,
+  isCaseVisibleToUser,
+  getShipDateRaw,
+  toJalaliDateKey,
+  normalizeCaseQuery,
+  renderCaseToolbarHtml,
+  bindCaseToolbar,
+} from './caseToolbar.js';
+
+let ordCaseUserKey = '';
+let ordCaseState = createDefaultCaseFilterState();
+function ensureOrdCaseState(roleState) {
+  const key = String(roleState?.uid || roleState?.email || roleState?.role || 'anon');
+  if (key !== ordCaseUserKey) {
+    ordCaseUserKey = key;
+    ordCaseState = loadCaseFilterState('orders', key);
+    if (ordCaseState.query && !filters.query) filters.query = ordCaseState.query;
+    if (ordCaseState.sort && ordCaseState.sort !== 'newest' && filters.sort === 'newest') filters.sort = ordCaseState.sort;
+    if (ordCaseState.datePreset && !filters.datePreset && !filters.dateFrom && !filters.dateTo) {
+      filters.datePreset = ordCaseState.datePreset;
+      filters.dateFrom = ordCaseState.dateFrom;
+      filters.dateTo = ordCaseState.dateTo;
+    }
+  }
+  return ordCaseState;
+}
 
 const BC_QUEUE_STORAGE_KEY = 'emperor_bc_queue_v1';
 
@@ -223,14 +253,21 @@ function getEnrichedOrders(state) {
   return ordersMetaRepo.getEnrichedOrdersCached(state.orders, state.rev).enriched;
 }
 
-function getFilteredOrders(enriched) {
-  const q = normalizePersian(filters.query);
+function getFilteredOrders(enriched, roleState = null) {
+  const cState = ensureOrdCaseState(roleState);
+  const q = normalizeCaseQuery(filters.query || cState.query);
   const showArchived = filters.showArchived;
   const wf = filters.wf;
   const shipStatus = filters.shipStatus;
   const month = filters.month;
-  const dateFrom = filters.dateFrom;
-  const dateTo = filters.dateTo;
+  const dateFrom = filters.dateFrom || cState.dateFrom;
+  const dateTo = filters.dateTo || cState.dateTo;
+  const dateField = cState.dateField === 'ship' ? 'ship' : 'order';
+  const activeOnly = Boolean(cState.activeOnly);
+  const nameSet = Array.isArray(cState.names) && cState.names.length
+    ? new Set(cState.names.map((n) => normalizeCaseQuery(n)).filter(Boolean))
+    : null;
+  const nowMs = Date.now();
   const seller = filters.seller;
   const supplier = filters.supplier;
   const tag = filters.tag;
@@ -246,12 +283,23 @@ function getFilteredOrders(enriched) {
 
   for (let i = 0; i < enriched.length; i += 1) {
     const o = enriched[i];
+    if (roleState && !isCaseVisibleToUser(o, roleState)) continue;
     if (Boolean(o.archived) !== showArchived) continue;
+    if (activeOnly && !isOrderActive(o, nowMs)) continue;
     if (wf && o.ws !== wf) continue;
     if (shipStatus && o.shipStatus !== shipStatus) continue;
     if (month && o.month !== month) continue;
-    if (dateFrom && (o.date || '') < dateFrom) continue;
-    if (dateTo && (o.date || '') > dateTo) continue;
+    if (dateFrom || dateTo) {
+      const cmpDate = dateField === 'ship' ? toJalaliDateKey(getShipDateRaw(o)) : (o.date || '');
+      if (!cmpDate) continue;
+      if (dateFrom && cmpDate < dateFrom) continue;
+      if (dateTo && cmpDate > dateTo) continue;
+    }
+    if (nameSet) {
+      const cN = normalizeCaseQuery(o.customerName || '');
+      const sN = normalizeCaseQuery(o.seller || '');
+      if (!nameSet.has(cN) && !nameSet.has(sN)) continue;
+    }
     if (seller && o.seller !== seller) continue;
     const ordLines = supplier || color || size || q ? deriveOrderLines(o) : null;
     if (supplier) {
@@ -371,7 +419,8 @@ export function renderOrdersView(root, ctx) {
   const enrichedAll = cachedBundle.enriched;
   const wsCounts = filters.showArchived ? cachedBundle.wsCountsArchived : cachedBundle.wsCountsActive;
   const months = cachedBundle.months;
-  const list = getFilteredOrders(enrichedAll);
+  const caseState = ensureOrdCaseState(role);
+  const list = getFilteredOrders(enrichedAll, role);
   const visible = list.slice(0, filters.limit);
   const totalAmount = list._totalAmount ?? 0;
   const activeChips = getActiveFilterChips();
@@ -647,6 +696,8 @@ export function renderOrdersView(root, ctx) {
       ${renderViewToggleHtml('orders', viewMode)}
     </div>
 
+    ${renderCaseToolbarHtml({ idPrefix: 'ord-ctb', state: caseState, resultCount: list.length })}
+
     <section id="ord-list-area" class="stack">
       ${
         !visible.length
@@ -863,7 +914,40 @@ export function renderOrdersView(root, ctx) {
     filters.size = '';
     filters.payment = '';
     filters.followup = '';
+    ordCaseState = createDefaultCaseFilterState();
+    saveCaseFilterState('orders', ordCaseUserKey, ordCaseState);
     renderOrdersView(root, ctx);
+  });
+
+  bindCaseToolbar({
+    root,
+    idPrefix: 'ord-ctb',
+    state: caseState,
+    orders: enrichedAll,
+    sellers: state.lists?.sellers || [],
+    onChange: (next) => {
+      ordCaseState = next;
+      filters.query = next.query || '';
+      filters.sort = next.sort || 'newest';
+      filters.datePreset = next.datePreset || '';
+      filters.dateFrom = next.dateFrom || '';
+      filters.dateTo = next.dateTo || '';
+      if (filters.datePreset || filters.dateFrom || filters.dateTo) filters.month = '';
+      filters.limit = PAGE_SIZE;
+      saveCaseFilterState('orders', ordCaseUserKey, next);
+      renderOrdersView(root, ctx);
+    },
+    onClearAll: () => {
+      applyOrdersFilterFromOverview({});
+      filters.datePreset = '';
+      filters.color = '';
+      filters.size = '';
+      filters.payment = '';
+      filters.followup = '';
+      ordCaseState = createDefaultCaseFilterState();
+      saveCaseFilterState('orders', ordCaseUserKey, ordCaseState);
+      renderOrdersView(root, ctx);
+    },
   });
 
   bindProgressiveList({

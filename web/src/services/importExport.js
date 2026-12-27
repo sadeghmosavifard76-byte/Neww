@@ -211,8 +211,21 @@ export function printOrdersReport(orders) {
 /**
  * خروجی کامل JSON برای پشتیبان‌گیری
  */
-export function exportFullBackupJson(state) {
-  const json = JSON.stringify(state, null, 2);
+export function exportFullBackupJson(state, extraData = {}) {
+  const payload = state && typeof state === 'object' && !Array.isArray(state)
+    ? { ...state }
+    : {};
+  // CRM and order metadata are persisted outside the main app state. Include them
+  // in the downloadable backup without changing the app-state object itself.
+  if (extraData && typeof extraData === 'object' && !Array.isArray(extraData)) {
+    if (extraData.crmData && typeof extraData.crmData === 'object' && !Array.isArray(extraData.crmData)) {
+      payload.crmData = extraData.crmData;
+    }
+    if (extraData.ordersMeta && typeof extraData.ordersMeta === 'object' && !Array.isArray(extraData.ordersMeta)) {
+      payload.ordersMeta = extraData.ordersMeta;
+    }
+  }
+  const json = JSON.stringify(payload, null, 2);
   downloadBlob(`emperor-backup-${toJalaliISO().replace(/\//g, '-')}.json`, json, 'application/json;charset=utf-8');
 }
 
@@ -224,8 +237,14 @@ export function parseBackupJson(rawText) {
   if (parsed && typeof parsed === 'object' && parsed.format === 'emperor-enc-backup-v1') {
     throw new Error('این فایل پشتیبان رمزنگاری‌شده سرور (AES-256-GCM) است و پیش از بازیابی باید با گذرواژه خود رمزگشایی شود.');
   }
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.orders)) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.orders)) {
     throw new Error('ساختار فایل پشتیبان نامعتبر است (آرایه orders یافت نشد).');
+  }
+  if (parsed.crmData !== undefined && (!parsed.crmData || typeof parsed.crmData !== 'object' || Array.isArray(parsed.crmData))) {
+    throw new Error('بخش اطلاعات CRM در فایل پشتیبان نامعتبر است.');
+  }
+  if (parsed.ordersMeta !== undefined && (!parsed.ordersMeta || typeof parsed.ordersMeta !== 'object' || Array.isArray(parsed.ordersMeta))) {
+    throw new Error('بخش اطلاعات تکمیلی سفارش‌ها در فایل پشتیبان نامعتبر است.');
   }
   // سازگاری عقب‌رو با پشتیبان‌های قدیمی (بدون lines/parcels) و حفظ کامل lines/parcels در پشتیبان جدید
   parsed.orders = parsed.orders.map((o) => {

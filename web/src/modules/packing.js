@@ -43,7 +43,26 @@ import {
 } from '../ui/listCards.js';
 import { extractTrackingCodeFromUrl, guessCarrierByCode } from '../core/carriers.js';
 import { buildCarrierOptionsHtml } from '../ui/carrierUi.js';
+import {
+  createDefaultCaseFilterState,
+  loadCaseFilterState,
+  saveCaseFilterState,
+  filterAndSortCases,
+  renderCaseToolbarHtml,
+  bindCaseToolbar,
+} from './caseToolbar.js';
 import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
+
+let pkCaseUserKey = '';
+let pkCaseState = createDefaultCaseFilterState();
+function ensurePkCaseState(roleState) {
+  const key = String(roleState?.uid || roleState?.email || roleState?.role || 'anon');
+  if (key !== pkCaseUserKey) {
+    pkCaseUserKey = key;
+    pkCaseState = loadCaseFilterState('packing', key);
+  }
+  return pkCaseState;
+}
 
 const PACKING_PAGE_SIZE = 50;
 let pkBy = 'date'; // 'date' | 'product' | 'name' | 'city'
@@ -338,16 +357,20 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
     queue.push(o);
   }
 
-  queue.sort((a, b) => {
-    if (Boolean(b._wfOv?.overdue) !== Boolean(a._wfOv?.overdue)) {
-      return b._wfOv?.overdue ? 1 : -1;
-    }
-    const ad = a.date || '';
-    const bd = b.date || '';
-    return pkTab === 'shipped' ? (ad > bd ? -1 : ad < bd ? 1 : 0) : (ad < bd ? -1 : ad > bd ? 1 : 0);
-  });
+  const pkCtbState = ensurePkCaseState(role);
+  const ctbHasAny = Boolean(pkCtbState.query || pkCtbState.activeOnly || pkCtbState.datePreset || pkCtbState.dateFrom || pkCtbState.dateTo || (pkCtbState.names && pkCtbState.names.length));
+  const filteredQueue = ctbHasAny || (pkCtbState.sort && pkCtbState.sort !== 'newest')
+    ? filterAndSortCases(queue, pkCtbState, { roleState: role })
+    : queue.sort((a, b) => {
+        if (Boolean(b._wfOv?.overdue) !== Boolean(a._wfOv?.overdue)) {
+          return b._wfOv?.overdue ? 1 : -1;
+        }
+        const ad = a.date || '';
+        const bd = b.date || '';
+        return pkTab === 'shipped' ? (ad > bd ? -1 : ad < bd ? 1 : 0) : (ad < bd ? -1 : ad > bd ? 1 : 0);
+      });
 
-  const visibleQueue = queue.slice(0, pkLimit);
+  const visibleQueue = filteredQueue.slice(0, pkLimit);
   const groups = new Map();
   for (let i = 0; i < visibleQueue.length; i += 1) {
     const o = visibleQueue[i];
@@ -497,8 +520,10 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
       </section>
     ` : ''}
 
+    ${renderCaseToolbarHtml({ idPrefix: 'pk-ctb', state: pkCtbState, resultCount: filteredQueue.length })}
+
     ${
-      !queue.length
+      !filteredQueue.length
         ? `<section class="panel empty-state"><strong>این تب با فیلتر فعلی خالی است 🎉</strong><span>موردی در این مرحله وجود ندارد.</span></section>`
         : Array.from(groups.entries())
             .map(([label, items], idx) => {
@@ -624,10 +649,10 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
     }
 
     ${
-      queue.length > visibleQueue.length
+      filteredQueue.length > visibleQueue.length
         ? `<div class="center-row mt-2">
             <button type="button" class="btn btn-soft" id="pk-load-more">
-              نمایش بیشتر (${faNumber(queue.length - visibleQueue.length)} مورد باقی‌مانده · نمایش ${faNumber(visibleQueue.length)} از ${faNumber(queue.length)})
+              نمایش بیشتر (${faNumber(filteredQueue.length - visibleQueue.length)} مورد باقی‌مانده · نمایش ${faNumber(visibleQueue.length)} از ${faNumber(filteredQueue.length)})
             </button>
           </div>`
         : ''
@@ -659,6 +684,28 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
     });
   });
   bindViewToggleEvents(root, 'packing', () => renderPackingView(root, ctx, { skipMetaFetch: true }));
+
+  bindCaseToolbar({
+    root,
+    idPrefix: 'pk-ctb',
+    state: pkCtbState,
+    orders: isPacker ? [] : activeOrders,
+    sellers: state.lists?.sellers || [],
+    onChange: (next) => {
+      pkCaseState = next;
+      pkLimit = PACKING_PAGE_SIZE;
+      saveCaseFilterState('packing', pkCaseUserKey, next);
+      renderPackingView(root, ctx, { skipMetaFetch: true });
+    },
+    onClearAll: () => {
+      pkCaseState = createDefaultCaseFilterState();
+      pkQuery = '';
+      pkDateFilter = '';
+      pkLimit = PACKING_PAGE_SIZE;
+      saveCaseFilterState('packing', pkCaseUserKey, pkCaseState);
+      renderPackingView(root, ctx, { skipMetaFetch: true });
+    },
+  });
 
   root.querySelector('#pk-sla-btn')?.addEventListener('click', () => openSlaModalLazy(ctx, root));
 

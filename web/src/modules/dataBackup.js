@@ -1135,8 +1135,11 @@ export async function renderDataBackupView(root, ctx) {
 
   root.querySelector('#bk-dl-json')?.addEventListener('click', async () => {
     await ctx.store.ensureAllLoaded?.();
-    exportFullBackupJson(ctx.store.getState());
-    showToast('فایل پشتیبان دانلود شد.', 'ok');
+    exportFullBackupJson(ctx.store.getState(), {
+      crmData: crmRepo.exportSnapshot(),
+      ordersMeta: ordersMetaRepo.exportSnapshot(),
+    });
+    showToast('فایل پشتیبان کامل شامل اطلاعات CRM و متادیتای سفارش‌ها دانلود شد.', 'ok');
   });
 
   // جایگزینی کامل داده‌ی سرور با فایل اصلاح‌شده (فقط مدیر؛ فرمت فایل خروجی سرور: publicPart/privatePart)
@@ -1235,8 +1238,16 @@ export async function renderDataBackupView(root, ctx) {
         try {
           const text = await file.text();
           const parsed = parseBackupJson(text);
-          await ctx.store.saveSnapshot('pre-restore');
-          ctx.store.replaceAll(parsed, `بازیابی پشتیبان از فایل ${file.name}`);
+          const { crmData, ordersMeta, ...stateData } = parsed;
+          await ctx.store.saveSnapshot('pre-restore', {
+            crmData: crmRepo.exportSnapshot(),
+            ordersMeta: ordersMetaRepo.exportSnapshot(),
+          });
+          ctx.store.replaceAll(stateData, `بازیابی پشتیبان از فایل ${file.name}`);
+          // Older backups do not contain these optional sections; in that case
+          // retain the current local CRM metadata instead of wiping it.
+          if (crmData) crmRepo.importSnapshot(crmData, { merge: false });
+          if (ordersMeta) ordersMetaRepo.importSnapshot(ordersMeta, { merge: false });
           showToast('پشتیبان با موفقیت بازگردانی شد.', 'ok');
         } catch (err) {
           showToast(err.message, 'bad');
@@ -1638,7 +1649,13 @@ export async function renderDataBackupView(root, ctx) {
     try {
       const report = await commitSafeDataCleanup(
         { store: ctx.store, ordersMetaRepo, crmRepo },
-        { downloadBackup: shouldDownload, exportBackupFn: exportFullBackupJson }
+        {
+          downloadBackup: shouldDownload,
+          exportBackupFn: (backupState) => exportFullBackupJson(backupState, {
+            crmData: crmRepo.exportSnapshot(),
+            ordersMeta: ordersMetaRepo.exportSnapshot(),
+          }),
+        }
       );
       hygienePreview = null;
       lastHygieneReport = report;

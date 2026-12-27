@@ -96,7 +96,7 @@ test('Stage 3: Brotli static/JSON compression and immutable ?v= caching headers'
     assert.equal(cssImm.status, 200);
     assert.equal(cssImm.headers['cache-control'], 'public, max-age=31536000, immutable');
     assert.equal(cssImm.headers['content-encoding'], 'br');
-    assert.ok(cssImm.body.length < 60000, `components.css brotli should be < 60KB, got ${cssImm.body.length}`);
+    assert.ok(cssImm.body.length < 64000, `components.css brotli should be < 64KB, got ${cssImm.body.length}`);
 
     // 5. Large API JSON keeps no-store and negotiates Brotli
     const loginRes = await httpPostJson(`${baseUrl}/api/v1/auth/login`, {

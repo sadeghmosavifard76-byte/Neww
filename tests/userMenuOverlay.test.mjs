@@ -71,7 +71,7 @@ test('layout.css renders user menu as fixed high-z-index bottom sheet with scrol
 
 test('app.js syncs backdrop visibility, locks body scroll, and allows clicks inside #user-menu-popover', () => {
   const appJs = fs.readFileSync(path.resolve('web/src/app.js'), 'utf8');
-  assert.ok(appJs.includes("getElementById('user-menu-backdrop')"));
+  assert.ok(appJs.includes("getElementById('user-menu-backdrop')") || appJs.includes("$('user-menu-backdrop')"));
   assert.ok(appJs.includes("classList.toggle('user-menu-open'"));
   assert.ok(appJs.includes('setUmLock(true)'));
   assert.ok(appJs.includes('setUmLock(false)'));

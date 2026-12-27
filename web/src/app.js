@@ -7,6 +7,7 @@ import { getActiveAdapter } from './services/backendAdapter.js';
 import { showToast, closeDialog, pushOverlayHistory, showBusy, hideBusy } from './ui/feedback.js';
 import { NAV_ROUTES, DIAL_PERMS, resolveRouteKey, buildPrimaryNavHtml, buildBottomNavHtml, loadBnavPref } from './core/navMap.js';
 
+const $ = (id) => document.getElementById(id);
 const moduleCache = new Map();
 const pendingLoads = new Map();
 const subscribedRepos = new Set();
@@ -314,7 +315,7 @@ function applyShellPreferences() {
     if (allowed) visibleDialItems += 1;
   });
   const showDial = dialEnabled && visibleDialItems > 0;
-  const wrap = document.getElementById('quick-dial-wrap');
+  const wrap = $('quick-dial-wrap');
   if (wrap) {
     wrap.hidden = !showDial;
     wrap.classList.toggle('quick-dial-right', dialRight);
@@ -405,7 +406,7 @@ function computeUrgentCountsFast(state) {
 }
 
 function renderUrgentBanner() {
-  const el = document.getElementById('urgent-banner');
+  const el = $('urgent-banner');
   if (!el) return;
   const state = store.getState();
   const cfg = state.settings.alerts || { enabled: true, showUnshipped: true, showMissed: true, showBirthdays: true };
@@ -440,16 +441,16 @@ function updateHeaderAndBadges() {
   const state = store.getState();
   const role = store.getRoleState();
 
-  const dateEl = document.getElementById('brand-date');
+  const dateEl = $('brand-date');
   if (dateEl) dateEl.textContent = todayLongPersian();
 
-  const roleEl = document.getElementById('footer-role-pill');
+  const roleEl = $('footer-role-pill');
   if (roleEl) roleEl.textContent = `نقش فعال: ${role.label}`;
 
   const opName = resolveUserDisplayName(state);
-  const avatarEl = document.getElementById('user-menu-avatar');
+  const avatarEl = $('user-menu-avatar');
   if (avatarEl) avatarEl.textContent = opName.charAt(0) || 'ک';
-  const nameEl = document.getElementById('user-menu-name');
+  const nameEl = $('user-menu-name');
   if (nameEl) nameEl.textContent = opName.includes('@') ? opName.split('@')[0] : (opName.split(/\s+/)[0] || opName);
 
   const { activeCount, unshipped: unshippedCount, queueCount, missed: missedCount, bdays: bdaysCount } =
@@ -466,31 +467,31 @@ function updateHeaderAndBadges() {
         openSupport: (state.supportChat?.threads || []).filter((t) => !t.resolved).length,
       };
 
-  const ordCountEl = document.getElementById('nav-count-orders');
+  const ordCountEl = $('nav-count-orders');
   if (ordCountEl) ordCountEl.textContent = faNumber(activeCount);
 
-  const packCountEl = document.getElementById('nav-count-packing');
+  const packCountEl = $('nav-count-packing');
   if (packCountEl) packCountEl.textContent = faNumber(unshippedCount);
 
-  const bnavPackBadge = document.getElementById('bnav-badge-packing');
+  const bnavPackBadge = $('bnav-badge-packing');
   if (bnavPackBadge) {
     bnavPackBadge.textContent = unshippedCount > 99 ? '۹۹+' : faNumber(unshippedCount);
     bnavPackBadge.hidden = unshippedCount === 0;
   }
 
-  const crmCountEl = document.getElementById('nav-count-crm');
+  const crmCountEl = $('nav-count-crm');
   if (crmCountEl) {
     crmCountEl.textContent = queueCount > 99 ? '۹۹+' : faNumber(queueCount);
     crmCountEl.hidden = queueCount === 0;
   }
 
-  const bnavCrmBadge = document.getElementById('bnav-badge-crm');
+  const bnavCrmBadge = $('bnav-badge-crm');
   if (bnavCrmBadge) {
     bnavCrmBadge.textContent = queueCount > 99 ? '۹۹+' : faNumber(queueCount);
     bnavCrmBadge.hidden = queueCount === 0;
   }
 
-  const linkBadge = document.getElementById('link-orders-badge');
+  const linkBadge = $('link-orders-badge');
   if (linkBadge) {
     linkBadge.textContent = faNumber(newLinks);
     linkBadge.hidden = newLinks === 0;
@@ -498,9 +499,9 @@ function updateHeaderAndBadges() {
 
   const tN = Number(openTasks || 0), sN = Number(openSupport || 0);
   const uChat = chatAlertsMod ? chatAlertsMod.countUnreadFromState(store.getState()) : 0;
-  const setB = (id, n) => { const el = document.getElementById(id); if (el) { el.textContent = n > 99 ? '۹۹+' : faNumber(n); el.hidden = !n; } };
+  const setB = (id, n) => { const el = $(id); if (el) { el.textContent = n > 99 ? '۹۹+' : faNumber(n); el.hidden = !n; } };
   const setCardB = (id, n, cls) => {
-    const c = document.getElementById(id); if (!c) return;
+    const c = $(id); if (!c) return;
     let b = c.querySelector('.today-chat-badge');
     if (n && !b) { b = document.createElement('span'); b.className = `today-chat-badge${cls}`; c.querySelector('.today-chat-arrow')?.remove(); c.appendChild(b); }
     if (b) { b.textContent = faNumber(n); b.hidden = !n; }
@@ -513,7 +514,7 @@ function updateHeaderAndBadges() {
   setCardB('today-open-support-chat', sN, '');
 
   const setHidden = (id, hide) => {
-    const el = document.getElementById(id);
+    const el = $(id);
     if (el) el.hidden = Boolean(hide);
   };
   setHidden('btn-quick-new-order', !hasPermission(role, 'orders.create'));
@@ -550,7 +551,7 @@ function isAiSupOwner() {
 function paintAiSupBadge({ unread = 0, bad = 0 } = {}) {
   const n = Math.max(0, Number(unread) || 0);
   for (const id of ['ai-sup-badge', 'ai-sup-entry-badge']) {
-    const el = document.getElementById(id);
+    const el = $(id);
     if (!el) continue;
     el.textContent = faNumber(n);
     el.hidden = !n;
@@ -563,7 +564,7 @@ function pollAiSupBadge() {
 }
 
 async function refreshConnectionBadge(opts = {}) {
-  const localBanner = document.getElementById('local-mode-banner');
+  const localBanner = $('local-mode-banner');
   const isLocal = store.getState().settings.backendMode !== 'rest';
   if (localBanner) localBanner.hidden = !isLocal;
   const m = await import('./ui/connStatus.js');
@@ -572,12 +573,12 @@ async function refreshConnectionBadge(opts = {}) {
 
 const setUmLock=(on)=>document.body.classList.toggle('user-menu-open',on);
 function closeUserMenu(){
-  const p=document.getElementById('user-menu-popover'),g=document.getElementById('user-menu-backdrop'),b=document.getElementById('btn-user-menu');
+  const p=$('user-menu-popover'),g=$('user-menu-backdrop'),b=$('btn-user-menu');
   if(p)p.hidden=true;if(g)g.hidden=true;setUmLock(false);if(b)b.setAttribute('aria-expanded','false');
 }
 
 function renderUserMenuPopover() {
-  const pop = document.getElementById('user-menu-popover');
+  const pop = $('user-menu-popover');
   if (!pop) return;
   loadMobileMoreMod().then((m) =>
     m.renderUserMenuPopoverDom({
@@ -636,7 +637,7 @@ function syncRouteSectionInBackground(routeKey) {
 }
 
 function syncNavFromMap(role, queueCount = 0) {
-  const pNav = document.getElementById('primary-nav');
+  const pNav = $('primary-nav');
   if (pNav && !pNav.dataset.built) {
     pNav.innerHTML = buildPrimaryNavHtml();
     pNav.dataset.built = '1';
@@ -649,7 +650,7 @@ function syncNavFromMap(role, queueCount = 0) {
     btn.classList.toggle('active', rk === currentRoute);
   });
 
-  const bNav = document.getElementById('bottom-nav');
+  const bNav = $('bottom-nav');
   if (bNav) {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
     const u = sessionStore.getUser()?.id || sessionStore.getUser()?.email || '';
@@ -663,9 +664,9 @@ function syncNavFromMap(role, queueCount = 0) {
     bNav.querySelectorAll('[data-route]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.route === currentRoute);
     });
-    const bnavMoreBtn = document.getElementById('bnav-more-btn');
+    const bnavMoreBtn = $('bnav-more-btn');
     if (bnavMoreBtn) bnavMoreBtn.classList.toggle('active', !res.visibleRoutes.has(currentRoute));
-    const bnavCrmBadge = document.getElementById('bnav-badge-crm');
+    const bnavCrmBadge = $('bnav-badge-crm');
     if (bnavCrmBadge) {
       bnavCrmBadge.textContent = queueCount > 99 ? '۹۹+' : faNumber(queueCount);
       bnavCrmBadge.hidden = queueCount === 0;
@@ -706,7 +707,7 @@ function renderCurrentView() {
   applyTheme();
   applyShellPreferences();
   updateHeaderAndBadges();
-  const root = document.getElementById('view-root');
+  const root = $('view-root');
   if (!root) return;
   if (!root.__jpObs && typeof MutationObserver !== 'undefined') {
     const syncJp = () => {
@@ -785,8 +786,8 @@ function bindGlobalEvents() {
     const routeBtn = e.target.closest('[data-route]');
     if (routeBtn) navigate(routeBtn.dataset.route);
   };
-  document.getElementById('primary-nav')?.addEventListener('click', handleNavTap);
-  document.getElementById('bottom-nav')?.addEventListener('click', handleNavTap);
+  $('primary-nav')?.addEventListener('click', handleNavTap);
+  $('bottom-nav')?.addEventListener('click', handleNavTap);
   if (typeof window !== 'undefined') {
     let lastXs = window.innerWidth <= 360;
     window.addEventListener('resize', () => {
@@ -800,12 +801,12 @@ function bindGlobalEvents() {
       moduleCache.get('mod:floatingWidget')?.closeFloatingWidget?.();
       return;
     }
-    const dlg = document.getElementById('app-dialog');
+    const dlg = $('app-dialog');
     if (dlg && dlg.open) {
       closeDialog({ fromPopState: true });
       return;
     }
-    const uPop = document.getElementById('user-menu-popover');
+    const uPop = $('user-menu-popover');
     if (uPop && !uPop.hidden) {
       closeUserMenu();
       return;
@@ -818,20 +819,20 @@ function bindGlobalEvents() {
       });
       return;
     }
-    const dialMenu = document.getElementById('quick-dial-menu');
+    const dialMenu = $('quick-dial-menu');
     if (dialMenu && !dialMenu.hidden) {
       dialMenu.hidden = true;
-      document.getElementById('quick-dial-fab')?.classList.remove('is-open');
+      $('quick-dial-fab')?.classList.remove('is-open');
       return;
     }
     const openOrdMore = document.querySelector('.ord-more-grid');
     if (openOrdMore) {
-      document.getElementById('ord-more-btn')?.click();
+      $('ord-more-btn')?.click();
       return;
     }
     const openOrdAdv = document.querySelector('.ord-adv-grid');
     if (openOrdAdv) {
-      document.getElementById('advbtn')?.click();
+      $('advbtn')?.click();
       return;
     }
     const openMobFlt = document.querySelector('.mob-flt-body.is-open');
@@ -860,50 +861,51 @@ function bindGlobalEvents() {
     window.history?.replaceState({ __empRoute: currentRoute }, '');
   } catch {
   }
-  document.getElementById('btn-global-search')?.addEventListener('click', () => {
+  $('btn-global-search')?.addEventListener('click', () => {
     ctx.actions.openGlobalSearch();
   });
-  document.getElementById('btn-phone-lookup')?.addEventListener('click', () => {
+  $('btn-phone-lookup')?.addEventListener('click', () => {
     if (!hasPermission(store.getRoleState(), 'customers.view')) return;
     ctx.actions.openPhoneLookup();
   });
-  document.getElementById('btn-alerts-bell')?.addEventListener('click', () => {
-    urgentBannerDismissed = !urgentBannerDismissed;
-    renderUrgentBanner();
-  });
-  document.getElementById('btn-quick-new-order')?.addEventListener('click', () => {
+  const nc = () => import('./ui/notifCenter.js');
+  $('btn-alerts-bell')?.addEventListener('click', () => { nc().then((m) => m.toggleNotificationCenter(ctx)).catch(() => {}); });
+  $('btn-sc-review')?.addEventListener('click', () => { nc().then((m) => m.openNotificationCenter(ctx, { tab: 'review', type: 'all' })).catch(() => {}); });
+  $('btn-sc-overdue')?.addEventListener('click', () => { nc().then((m) => m.openNotificationCenter(ctx, { tab: 'review', type: 'overdue' })).catch(() => {}); });
+  $('btn-sc-followup')?.addEventListener('click', () => { nc().then((m) => m.openNotificationCenter(ctx, { tab: 'all', type: 'followup' })).catch(() => {}); });
+  $('btn-quick-new-order')?.addEventListener('click', () => {
     if (!hasPermission(store.getRoleState(), 'orders.create')) return;
     ctx.actions.openOrderForm();
   });
-  document.getElementById('btn-chat-hub')?.addEventListener('click', () => {
+  $('btn-chat-hub')?.addEventListener('click', () => {
     if (!hasPermission(store.getRoleState(), 'chat.use')) return;
     ctx.actions.openTeamChat();
   });
-  document.getElementById('btn-support-hub')?.addEventListener('click', () => {
+  $('btn-support-hub')?.addEventListener('click', () => {
     if (!hasPermission(store.getRoleState(), 'chat.use')) return;
     ctx.actions.openSupportChat();
   });
-  document.getElementById('btn-link-orders')?.addEventListener('click', () => {
+  $('btn-link-orders')?.addEventListener('click', () => {
     const r = store.getRoleState();
     if (!(hasPermission(r, 'o.review') || hasPermission(r, 'orders.create'))) return;
     ctx.actions.openLinkOrdersModal();
   });
-  document.getElementById('btn-ai-supervisor')?.addEventListener('click', () => {
+  $('btn-ai-supervisor')?.addEventListener('click', () => {
     if (isAiSupOwner()) ctx.actions.openToolsSection('ai-supervisor');
   });
-  document.getElementById('conn-status-btn')?.addEventListener('click', () => {
+  $('conn-status-btn')?.addEventListener('click', () => {
     ctx.actions.openConnStatus();
   });
   window.addEventListener('online', () => refreshConnectionBadge());
   window.addEventListener('offline', () => refreshConnectionBadge());
-  window.addEventListener('emperor:synced', () => refreshConnectionBadge({ cached: true }));
+  window.addEventListener('emperor:synced', () => { refreshConnectionBadge({ cached: true }); nc().then((m) => m.refreshTopbarAlertBadges(ctx)).catch(() => {}); });
   window.setInterval(() => {
     if (document.visibilityState === 'visible') { refreshConnectionBadge(); pollAiSupBadge(); }
   }, 60000);
 
-  const userMenuBtn = document.getElementById('btn-user-menu');
-  const userMenuPop = document.getElementById('user-menu-popover');
-  const userMenuBg = document.getElementById('user-menu-backdrop');
+  const userMenuBtn = $('btn-user-menu');
+  const userMenuPop = $('user-menu-popover');
+  const userMenuBg = $('user-menu-backdrop');
   userMenuBg?.addEventListener('click', closeUserMenu);
   userMenuBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -923,7 +925,7 @@ function bindGlobalEvents() {
   });
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K' || e.code === 'KeyK')) {
-      const gate = document.getElementById('login-gate');
+      const gate = $('login-gate');
       if (gate && !gate.hidden) return;
       e.preventDefault();
       ctx.actions.openGlobalSearch();
@@ -935,25 +937,25 @@ function bindGlobalEvents() {
     }
   });
 
-  document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
+  $('btn-theme-toggle')?.addEventListener('click', () => {
     store.update((s) => {
       s.settings.theme = s.settings.theme === 'dark' ? 'light' : 'dark';
     });
   });
 
-  document.getElementById('dialog-close-btn')?.addEventListener('click', closeDialog);
-  const dialog = document.getElementById('app-dialog');
+  $('dialog-close-btn')?.addEventListener('click', closeDialog);
+  const dialog = $('app-dialog');
   dialog?.addEventListener('click', (e) => {
     if (e.target === dialog) closeDialog();
   });
   dialog?.addEventListener('close', () => {
-    document.getElementById('bnav-more-btn')?.setAttribute('aria-expanded', 'false');
+    $('bnav-more-btn')?.setAttribute('aria-expanded', 'false');
   });
 
-  const dialWrap = document.getElementById('quick-dial-wrap');
-  const fab = document.getElementById('quick-dial-fab');
-  const menu = document.getElementById('quick-dial-menu');
-  const dialCloseBtn = document.getElementById('quick-dial-close');
+  const dialWrap = $('quick-dial-wrap');
+  const fab = $('quick-dial-fab');
+  const menu = $('quick-dial-menu');
+  const dialCloseBtn = $('quick-dial-close');
 
   const setQuickDialOpen = (open) => {
     if (!menu || !fab) return;
@@ -1034,7 +1036,7 @@ async function autoDetectDockerServer() {
 }
 
 function dismissBrandSplash() {
-  const splash = document.getElementById('splash');
+  const splash = $('splash');
   if (!splash) return;
   const hideNow = () => {
     splash.classList.add('off');
@@ -1098,7 +1100,7 @@ async function bootstrap() {
     if (
       !reloginInProgress &&
       store.getState().settings.backendMode === 'rest' &&
-      !document.getElementById('login-gate')
+      !$('login-gate')
     ) {
       reloginInProgress = true;
       loadLoginGateMod()

@@ -251,11 +251,18 @@ test('Stage 2 API: GET /api/v1/workflow/my-tasks strictly filters by role/owners
     assert.equal(sbRes.status, 200);
     assert.deepEqual(sbRes.json.items.map((x) => x.orderId), ['mt_sel_b']);
 
-    // 5. Admin: ONLY overdue (mt_overdue)
+    // 5. Admin: overdue first (kind: 'overdue'), then the 5 review stages (kind: 'review'); excludes awaiting_warehouse & ready_to_pack
     const admRes = await s.call('GET', '/api/v1/workflow/my-tasks', { token: admin.accessToken });
     assert.equal(admRes.status, 200);
-    assert.deepEqual(admRes.json.items.map((x) => x.orderId), ['mt_overdue']);
+    assert.equal(admRes.json.items[0].orderId, 'mt_overdue');
     assert.equal(admRes.json.items[0].overdue, true);
+    assert.equal(admRes.json.items[0].kind, 'overdue');
+    const admIds = admRes.json.items.map((x) => x.orderId).sort();
+    assert.deepEqual(admIds, ['mt_acc', 'mt_overdue', 'mt_sel_a', 'mt_sel_b']);
+    for (const it of admRes.json.items.slice(1)) {
+      assert.equal(it.overdue, false);
+      assert.equal(it.kind, 'review');
+    }
 
     // 6. After packer approves mt_wh, it disappears from packer and moves to accountant
     const whV = (await s.call('GET', '/api/v1/workflow/orders/mt_wh', { token: packer.token })).json.workflow.wfVersion;

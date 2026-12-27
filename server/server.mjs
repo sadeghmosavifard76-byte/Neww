@@ -3702,6 +3702,7 @@ async function handleApi(req, res, pathname) {
       const items = [];
       for (const o of orders) {
         if (!o || o.archived) continue;
+        const hadStoredStage = Boolean(o.workflow && o.workflow.stage);
         const wf = ensureOrderWorkflow(o, now);
         const st = wf.stage;
         if (st === 'closed') continue;
@@ -3742,9 +3743,6 @@ async function handleApi(req, res, pathname) {
           } else if (st === 'ready_to_pack' && userHasStageKey(user, 'stage_3_shipping', stageAccess)) {
             matches = true;
             reason = 'بسته‌بندی و ثبت ارسال';
-          } else if (st === 'shipped_awaiting_close' && userHasStageKey(user, 'stage_4_after_sales', stageAccess)) {
-            matches = true;
-            reason = 'پیگیری پس از فروش و بستن سفارش';
           } else if (st === 'with_seller') {
             matches = true;
             reason = wf.rejectReason
@@ -3758,11 +3756,32 @@ async function handleApi(req, res, pathname) {
             reason = 'پیگیری تکمیل تسویه / بیعانه';
           }
         } else if (wfRole === 'admin') {
+          // سفارش‌های قدیمیِ بدون مرحله‌ی گردش کار (ادغام‌شده) در «کار من» مدیر نمی‌آیند
+          if (!hadStoredStage) continue;
           if (ov.overdue) {
             matches = true;
             const stLabel = WORKFLOW_STAGES[st]?.label || st;
             const toFa = (v) => String(v ?? '').replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
             reason = `دیرکرد در مرحله «${stLabel}» (${toFa(ov.ageHours)} از ${toFa(ov.limitHours)} ساعت)`;
+          } else if (st === 'awaiting_accounting_review') {
+            matches = true;
+            reason = 'در انتظار تأیید مالی';
+          } else if (st === 'pending_accounting_approval') {
+            matches = true;
+            reason = wf.proposedChange?.cancelRequested
+              ? 'بررسی درخواست لغو سفارش'
+              : 'بررسی مالی تغییر مدل سفارش';
+          } else if (st === 'awaiting_warehouse_recheck') {
+            matches = true;
+            reason = 'بررسی مجدد موجودی پس از تغییر';
+          } else if (st === 'with_seller') {
+            matches = true;
+            reason = wf.rejectReason
+              ? `برگشت انبار: ${String(wf.rejectReason).slice(0, 60)}`
+              : 'برگشت انبار؛ هماهنگی با مشتری';
+          } else if (st === 'on_hold_deposit') {
+            matches = true;
+            reason = 'پیگیری تکمیل تسویه / بیعانه';
           }
         }
 
@@ -3784,6 +3803,7 @@ async function handleApi(req, res, pathname) {
           stageEnteredAt,
           waitingMs,
           overdue: Boolean(ov.overdue),
+          kind: ov.overdue ? 'overdue' : 'review',
           ageHours: ov.ageHours,
           limitHours: ov.limitHours,
           order: safeOrder,
