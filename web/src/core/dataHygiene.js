@@ -391,6 +391,7 @@ export async function commitSafeDataCleanup(
     store,
     ordersMetaRepo,
     crmRepo,
+    accountingRepo = null,
     localStorageRef = globalThis.localStorage,
     maxSnapshots = MAX_SNAPSHOTS,
     maxAuditLog = AUDIT_LOG_MAX,
@@ -410,6 +411,7 @@ export async function commitSafeDataCleanup(
   const backupExtra = {
     crmData: crmRepo?.exportSnapshot?.() || null,
     ordersMeta: ordersMetaRepo?.exportSnapshot?.() || null,
+    accountingData: accountingRepo?.exportSnapshot?.() || null,
   };
   const backupSaved = await store.saveSnapshot(PRE_CLEANUP_SNAPSHOT_LABEL, backupExtra);
   if (!backupSaved) {
@@ -418,7 +420,7 @@ export async function commitSafeDataCleanup(
 
   let downloadedFile = false;
   if (downloadBackup && typeof exportBackupFn === 'function') {
-    exportBackupFn(store.getState());
+    exportBackupFn(store.getState(), backupExtra);
     downloadedFile = true;
   }
 

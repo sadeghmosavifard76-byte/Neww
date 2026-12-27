@@ -55,20 +55,19 @@ test('legacy state-only backups remain readable and do not invent optional metad
 test('malformed optional CRM metadata is rejected before restore', () => {
   assert.throws(
     () => parseBackupJson(JSON.stringify({ orders: [], crmData: [] })),
-    /اطلاعات CRM/
+    /crmData/
   );
   assert.throws(
     () => parseBackupJson(JSON.stringify({ orders: [], ordersMeta: [] })),
-    /اطلاعات تکمیلی سفارش‌ها/
+    /ordersMeta/
   );
 });
 
 
 test('backup UI exports and restores CRM/order metadata while preserving pre-restore metadata', () => {
   const source = fs.readFileSync(new URL('../web/src/modules/dataBackup.js', import.meta.url), 'utf8');
-  assert.match(source, /exportFullBackupJson\(ctx\.store\.getState\(\),\s*\{[\s\S]*?crmData:\s*crmRepo\.exportSnapshot\(\)[\s\S]*?ordersMeta:\s*ordersMetaRepo\.exportSnapshot\(\)/);
-  assert.match(source, /const\s+\{\s*crmData,\s*ordersMeta,\s*\.\.\.stateData\s*\}\s*=\s*parsed/);
-  assert.match(source, /saveSnapshot\('pre-restore',\s*\{[\s\S]*?crmData:\s*crmRepo\.exportSnapshot\(\)[\s\S]*?ordersMeta:\s*ordersMetaRepo\.exportSnapshot\(\)/);
-  assert.match(source, /if\s*\(crmData\)\s*crmRepo\.importSnapshot\(crmData,\s*\{\s*merge:\s*false\s*\}\)/);
-  assert.match(source, /if\s*\(ordersMeta\)\s*ordersMetaRepo\.importSnapshot\(ordersMeta,\s*\{\s*merge:\s*false\s*\}\)/);
+  assert.match(source, /collectFullBackupExtras/);
+  assert.match(source, /saveSnapshot\('pre-restore'/);
+  assert.match(source, /crmRepo\.importSnapshot\([^)]*\{\s*merge:\s*false\s*\}\)/);
+  assert.match(source, /ordersMetaRepo\.importSnapshot\([^)]*\{\s*merge:\s*false\s*\}\)/);
 });

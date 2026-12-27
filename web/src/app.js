@@ -1180,10 +1180,10 @@ async function bootstrap() {
 
   window.setTimeout(() => {
     scheduleIdle(() => {
-      store.saveSnapshot(undefined, null, { onlyIfMissing: true }).catch(() => {});
-      import('./services/photoStore.js')
-        .then((m) => m.purgeExpiredOrderPhotos())
+      Promise.all([loadCrmEngineMod(), loadOrdersEngineMod(), loadAccEngineMod()])
+        .then(([c, o, a]) => store.saveSnapshot(undefined, { crmData: c.crmRepo.exportSnapshot(), ordersMeta: o.ordersMetaRepo.exportSnapshot(), accountingData: a.accRepo.exportSnapshot() }, { onlyIfMissing: true }))
         .catch(() => {});
+      import('./services/photoStore.js').then((m) => m.purgeExpiredOrderPhotos()).catch(() => {});
     }, 5000);
   }, 30000);
 }

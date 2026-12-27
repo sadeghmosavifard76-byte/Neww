@@ -209,24 +209,42 @@ export function printOrdersReport(orders) {
 }
 
 /**
- * خروجی کامل JSON برای پشتیبان‌گیری
+ * ساخت ساختار بکاپ کامل و نسخه‌دار.
+ * داده‌های مخازن جداگانه با نام مشخص نگهداری می‌شوند تا با state اصلی تداخل نداشته باشند.
  */
-export function exportFullBackupJson(state, extraData = {}) {
-  const payload = state && typeof state === 'object' && !Array.isArray(state)
-    ? { ...state }
-    : {};
-  // CRM and order metadata are persisted outside the main app state. Include them
-  // in the downloadable backup without changing the app-state object itself.
-  if (extraData && typeof extraData === 'object' && !Array.isArray(extraData)) {
-    if (extraData.crmData && typeof extraData.crmData === 'object' && !Array.isArray(extraData.crmData)) {
-      payload.crmData = extraData.crmData;
-    }
-    if (extraData.ordersMeta && typeof extraData.ordersMeta === 'object' && !Array.isArray(extraData.ordersMeta)) {
-      payload.ordersMeta = extraData.ordersMeta;
+export function buildFullBackupPayload(state, extras = {}) {
+  if (!state || typeof state !== 'object' || !Array.isArray(state.orders)) {
+    throw new Error('ساختار داده برای تهیه پشتیبان معتبر نیست.');
+  }
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const payload = clone(state);
+  const included = { crmData: false, ordersMeta: false, accountingData: false };
+
+  for (const key of Object.keys(included)) {
+    const value = extras?.[key];
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      payload[key] = clone(value);
+      included[key] = true;
     }
   }
+
+  payload.backupMeta = {
+    format: 'emperor-full-backup',
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    included,
+  };
+  return payload;
+}
+
+/**
+ * خروجی کامل JSON برای پشتیبان‌گیری
+ */
+export function exportFullBackupJson(state, extras = {}) {
+  const payload = buildFullBackupPayload(state, extras);
   const json = JSON.stringify(payload, null, 2);
   downloadBlob(`emperor-backup-${toJalaliISO().replace(/\//g, '-')}.json`, json, 'application/json;charset=utf-8');
+  return payload;
 }
 
 /**
@@ -240,11 +258,19 @@ export function parseBackupJson(rawText) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Array.isArray(parsed.orders)) {
     throw new Error('ساختار فایل پشتیبان نامعتبر است (آرایه orders یافت نشد).');
   }
-  if (parsed.crmData !== undefined && (!parsed.crmData || typeof parsed.crmData !== 'object' || Array.isArray(parsed.crmData))) {
-    throw new Error('بخش اطلاعات CRM در فایل پشتیبان نامعتبر است.');
+  if (parsed.backupMeta?.format === 'emperor-full-backup' && Number(parsed.backupMeta.version) !== 2) {
+    throw new Error('نسخه این فایل پشتیبان کامل پشتیبانی نمی‌شود.');
   }
-  if (parsed.ordersMeta !== undefined && (!parsed.ordersMeta || typeof parsed.ordersMeta !== 'object' || Array.isArray(parsed.ordersMeta))) {
-    throw new Error('بخش اطلاعات تکمیلی سفارش‌ها در فایل پشتیبان نامعتبر است.');
+  for (const key of ['crmData', 'ordersMeta', 'accountingData']) {
+    if (parsed[key] !== undefined && (!parsed[key] || typeof parsed[key] !== 'object' || Array.isArray(parsed[key]))) {
+      throw new Error(`ساختار بخش ${key} در فایل پشتیبان نامعتبر است.`);
+    }
+  }
+  if (parsed.accountingData !== undefined) {
+    const a = parsed.accountingData;
+    if (!a.settings || !Array.isArray(a.expenses) || !a.orderFin || typeof a.orderFin !== 'object' || Array.isArray(a.orderFin)) {
+      throw new Error('بخش حسابداری در فایل پشتیبان ناقص است.');
+    }
   }
   // سازگاری عقب‌رو با پشتیبان‌های قدیمی (بدون lines/parcels) و حفظ کامل lines/parcels در پشتیبان جدید
   parsed.orders = parsed.orders.map((o) => {

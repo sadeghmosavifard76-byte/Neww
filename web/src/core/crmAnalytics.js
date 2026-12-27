@@ -293,22 +293,33 @@ export function buildMissedCallsReport(filteredCalls, allCalls = filteredCalls) 
     missedCountMap.set(key, (missedCountMap.get(key) || 0) + 1);
   }
 
-  // ساخت شاخص زمان تماس‌های موفق/خروجی هر شماره برای بررسی تماس مجدد
-  const callbackStampsByPhone = new Map();
+  // فقط تماس موفق بعدی، پیگیری محسوب می‌شود؛ تلاش خروجیِ بی‌پاسخ پیگیری موفق نیست.
+  // اگر تاریخ/ساعت قابل اتکا وجود نداشته باشد، ترتیب زمانی حدس زده نمی‌شود.
+  const callMoment = (call) => {
+    const ts = Number(call?.ts);
+    if (Number.isFinite(ts) && ts > 0) return ts;
+    const date = normalizeJalaliDateStr(call?.date);
+    const time = extractTimeHHMM(call?.time, call?.date);
+    if (!date || !time) return null;
+    const [jy, jm, jd] = date.split('/').map(Number);
+    const [gy, gm, gd] = jalaliToGregorian(jy, jm, jd);
+    const [hh, mm] = time.split(':').map(Number);
+    return Date.UTC(gy, gm - 1, gd, hh, mm);
+  };
+  const callbackMomentsByPhone = new Map();
   for (const c of allCalls) {
-    if (!c.phone) continue;
-    if (c.direction === 'outbound' || !isCallMissed(c)) {
-      const stamp = `${c.date || ''} ${c.time || '23:59'}`;
-      const list = callbackStampsByPhone.get(c.phone) || [];
-      list.push(stamp);
-      callbackStampsByPhone.set(c.phone, list);
-    }
+    if (!c?.phone || isCallMissed(c)) continue;
+    const moment = callMoment(c);
+    if (moment === null) continue;
+    const list = callbackMomentsByPhone.get(c.phone) || [];
+    list.push(moment);
+    callbackMomentsByPhone.set(c.phone, list);
   }
 
   const rows = missedCalls.map((c) => {
-    const stamp = `${c.date || ''} ${c.time || '00:00'}`;
-    const stamps = c.phone ? callbackStampsByPhone.get(c.phone) || [] : [];
-    const calledBack = stamps.some((s) => s > stamp);
+    const missedMoment = callMoment(c);
+    const moments = c.phone ? callbackMomentsByPhone.get(c.phone) || [] : [];
+    const calledBack = missedMoment !== null && moments.some((moment) => moment > missedMoment);
     return {
       ...c,
       missedCountForPhone: missedCountMap.get(c.phone || c.displayPhone) || 1,
