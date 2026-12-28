@@ -38,6 +38,8 @@ import { attachJalaliPickers, attachTomanFormatter } from '../ui/jalaliPicker.js
 import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import { openDeliveryGalleryModal } from './supplierDeliveryModal.js';
 import { syncLinkOrderBack } from './ordersLinkModal.js';
+import { isOrderSellerApproved, getAmadastClient } from '../services/amadastApi.js';
+import { renderAmadastStatusHtml, renderAmadastSendButtonHtml, executeSendOrderToAmadast } from '../ui/amadastUi.js';
 import {
   deriveOrderLines,
   formatOrderColorSizeSummary,
@@ -249,6 +251,15 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
             ? `<div class="toolbar">
                 ${o.match_reason ? `<span class="pill pill-info">تطبیق: ${esc(o.match_reason)}</span>` : ''}
                 ${o.tags.map((t) => `<span class="pill pill-warn">${esc(t)}</span>`).join('')}
+              </div>`
+            : ''
+        }
+
+        ${
+          !isPacker && (o.amadast || isOrderSellerApproved(o))
+            ? `<div class="amadast-detail-slot" id="od-amadast-slot">
+                <div id="od-amadast-status">${renderAmadastStatusHtml(o.amadast)}</div>
+                <div class="toolbar mt-2" id="od-amadast-actions"></div>
               </div>`
             : ''
         }
@@ -698,6 +709,34 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
           .then(({ openOrderWorkflowModal }) => openOrderWorkflowModal(ctx, o.id))
           .catch(() => showToast('بارگذاری پرونده گردش‌کار ناموفق بود.', 'bad'));
       });
+
+      const amSlot = body.querySelector('#od-amadast-slot');
+      if (amSlot && !o.amadast?.id && isOrderSellerApproved(o)) {
+        const amAct = body.querySelector('#od-amadast-actions');
+        const amStatus = body.querySelector('#od-amadast-status');
+        const client = getAmadastClient(ctx.store);
+        client.getStatus().then((st) => {
+          if (!amSlot.isConnected || !amAct) return;
+          if (!st?.ok || !st.configured) return;
+          const curOrder = (ctx.store.getState().orders || []).find((x) => x && x.id === o.id) || o;
+          amAct.innerHTML = renderAmadastSendButtonHtml(curOrder, true, { btnClass: 'btn btn-sm btn-gold', attr: 'data-od-amadast-send' });
+          amAct.querySelector('[data-od-amadast-send]')?.addEventListener('click', async (ev) => {
+            const btn = ev.currentTarget;
+            btn.disabled = true;
+            try {
+              const res = await executeSendOrderToAmadast(ctx, o.id, { client });
+              if (amStatus && res.amadast) {
+                amStatus.innerHTML = renderAmadastStatusHtml(res.amadast);
+              }
+              if (res.amadast?.id && amAct) {
+                amAct.innerHTML = '';
+              }
+            } finally {
+              if (btn.isConnected) btn.disabled = false;
+            }
+          });
+        }).catch(() => {});
+      }
 
       // کپی با fallback و پیام «کپی شد»
       body.querySelectorAll('[data-cp]').forEach((btn) => {

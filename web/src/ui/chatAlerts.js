@@ -11,6 +11,8 @@ import { faNumber, formatCodeFa } from '../core/jalali.js';
 import { workflowApi, resolveClientWorkflowRole } from '../core/orderWorkflow.js';
 import { playNotificationChime } from './jalaliPicker.js';
 import { resolveServerApiBase } from './invitePage.js';
+import { formatAmadastTrackingNotification } from '../services/amadastApi.js';
+import { showToast } from './feedback.js';
 
 const MUTE_PREFIX = 'emperor_chat_mutes_v1_';
 const READ_PREFIX = 'emperor_chat_read_v1_';
@@ -628,8 +630,52 @@ function seedAndScanStore(state) {
  * دریافت رویداد زنده گردش‌کار انبار (رد، یادداشت/تأخیر، اعلان محصولی)
  * و نمایش هشدار/نشان روی همان سیستم اعلان چت.
  */
+/**
+ * دریافت رویداد زنده ثبت کد رهگیری آمادست (kind: 'amadast_tracking')
+ * و نمایش اعلان: «کد رهگیری سفارش X ثبت شد».
+ */
+export function handleIncomingAmadastTrackingEvent(ev, deps = null) {
+  if (!ev || typeof ev !== 'object') return false;
+  const ctx = deps?.ctx || ctxRef;
+  const state = ctx?.store?.getState?.() || {};
+  const trackingCode = String(ev.courierTrackingCode || ev.trackingCode || ev.barcode || '').trim();
+  const dedupKey = `amadast:${String(ev.id || ev.orderId || ev.oc || '').trim()}:${trackingCode}`;
+  if (!rememberSeenId(dedupKey)) return false;
+
+  const message = formatAmadastTrackingNotification(ev);
+  const scopeKey = `amadast:${String(ev.orderId || ev.oc || 'general')}`;
+  const notifyFn = typeof deps?.showToast === 'function' ? deps.showToast : showToast;
+  try {
+    notifyFn(message, 'ok');
+  } catch { /* ignore */ }
+
+  const payload = {
+    key: scopeKey,
+    kind: 'announce',
+    sender: 'آمادست',
+    groupLabel: 'کد رهگیری ثبت شد',
+    preview: message,
+    channelId: '',
+    peer: '',
+    isDm: false,
+    isWorkflow: true,
+    orderId: String(ev.orderId || ''),
+  };
+  currentBanner = mergeBannerPayload(currentBanner, payload);
+  renderBanner(currentBanner);
+
+  if (state?.settings?.alerts?.enabled !== false && state?.settings?.alerts?.sound !== false) {
+    playNotificationChime('chat');
+  }
+  triggerBrowserNotification(payload);
+  return true;
+}
+
 export function handleIncomingWorkflowEvent(wf, deps = null) {
   if (!wf || typeof wf !== 'object') return false;
+  if (wf.kind === 'amadast_tracking') {
+    return handleIncomingAmadastTrackingEvent(wf, deps);
+  }
   const ctx = deps?.ctx || ctxRef;
   const state = ctx?.store?.getState?.() || {};
   const role = ctx?.store?.getRoleState?.() || null;
@@ -746,6 +792,17 @@ async function pollLiveChatEvents() {
       if (prevSeq > 0) {
         for (const ev of data.items || []) {
           const evType = String(ev?.type || '').toLowerCase();
+          if (
+            ev?.kind === 'amadast_tracking' ||
+            ev?.workflow?.kind === 'amadast_tracking' ||
+            evType === 'amadast_tracking'
+          ) {
+            const payloadEv = ev?.kind === 'amadast_tracking'
+              ? ev
+              : (ev?.workflow?.kind === 'amadast_tracking' ? ev.workflow : (ev?.amadast || ev));
+            handleIncomingAmadastTrackingEvent(payloadEv);
+            continue;
+          }
           if (evType === 'workflow' && ev.workflow) {
             handleIncomingWorkflowEvent(ev.workflow);
             refreshMyTasks({ triggerAlert: true, reason: 'live' }).catch(() => {});

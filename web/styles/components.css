@@ -19396,3 +19396,57 @@ details[open] > summary .wfd-chev {
   font-size: 0.78rem;
   color: var(--ink);
 }
+.lo-channel-bar {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.amadast-toolbar .toolbar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.amadast-detail-slot {
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.amadast-status-box {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.amadast-detail-slot .amadast-status-box {
+  margin-top: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.amadast-status-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.amadast-track-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+.amadast-err-list {
+  margin: 2px 0 0;
+  padding-inline-start: 18px;
+  font-size: 0.78rem;
+  color: var(--bad, var(--ink));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

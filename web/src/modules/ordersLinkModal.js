@@ -17,8 +17,41 @@ import { ordersMetaRepo, getShipStatus } from '../core/ordersEngine.js';
 import { deriveOrderParcels, computeOrderShipmentCoverage } from '../core/orderLines.js';
 import { copyToClipboard } from '../services/messaging.js';
 import { openDialog, showToast } from '../ui/feedback.js';
+import {
+  isOrderSellerApproved,
+  getAmadastClient,
+} from '../services/amadastApi.js';
+import {
+  renderAmadastStatusHtml,
+  renderAmadastSendButtonHtml,
+  executeSendOrderToAmadast,
+  executeSyncAmadastTracking,
+} from '../ui/amadastUi.js';
 
+/** رجیستری قابل‌توسعه نوع/تب‌های «سفارش‌های لینکی» (برای افزودن کانال‌های بعدی مثل دیجی‌کالا/باسلام/ترب) */
+const EXTRA_LINK_CHANNELS = [];
+export const BASE_LINK_ORDER_CHANNELS = Object.freeze([
+  Object.freeze({ key: 'link', label: 'لینک مشتری' }),
+  Object.freeze({ key: 'amadast', label: 'آمادست' }),
+]);
+
+export function registerLinkOrderChannel(channel) {
+  if (!channel || typeof channel !== 'object' || !channel.key || !channel.label) return false;
+  const key = String(channel.key).trim();
+  if (!key || BASE_LINK_ORDER_CHANNELS.some((c) => c.key === key) || EXTRA_LINK_CHANNELS.some((c) => c.key === key)) {
+    return false;
+  }
+  EXTRA_LINK_CHANNELS.push({ key, label: String(channel.label).trim(), render: channel.render, onMount: channel.onMount });
+  return true;
+}
+
+export function getLinkOrderChannels() {
+  return [...BASE_LINK_ORDER_CHANNELS, ...EXTRA_LINK_CHANNELS];
+}
+
+let activeChannel = 'link'; // 'link' | 'amadast' | registered key
 let activeTab = 'new'; // 'new' | 'approved' | 'rejected' | 'all'
+let amadastState = { loaded: false, loadedAt: 0, loading: false, configured: false, filter: 'all' };
 
 export function isSafeLinkImage(url) {
   if (!url || typeof url !== 'string') return false;
@@ -114,7 +147,98 @@ function openInAppConfirmDialog(title, message, onConfirm) {
   dlg.showModal();
 }
 
-export function openLinkOrdersModal(ctx, { onApprovePrefill } = {}) {
+function renderChannelSwitcherHtml(currentKey) {
+  const channels = getLinkOrderChannels();
+  return `
+    <div class="chip-bar lo-channel-bar" role="tablist" aria-label="نوع سفارش‌های لینکی">
+      ${channels
+        .map(
+          (ch) => `<button type="button" class="chip ${currentKey === ch.key ? 'active' : ''}" role="tab" aria-selected="${currentKey === ch.key ? 'true' : 'false'}" data-lo-channel="${esc(ch.key)}">${esc(ch.label)}</button>`
+        )
+        .join('')}
+    </div>
+  `;
+}
+
+function renderAmadastTabHtml(orders, stateMeta) {
+  const eligible = orders.filter((o) => o && (isOrderSellerApproved(o) || Boolean(o.amadast)));
+  const countStatus = (st) => {
+    if (st === 'all') return eligible.length;
+    if (st === 'ready') return eligible.filter((o) => !o.amadast?.id).length;
+    return eligible.filter((o) => String(o.amadast?.status || '').toLowerCase() === st).length;
+  };
+  const visible = eligible.filter((o) => {
+    if (stateMeta.filter === 'all') return true;
+    if (stateMeta.filter === 'ready') return !o.amadast?.id;
+    return String(o.amadast?.status || '').toLowerCase() === stateMeta.filter;
+  });
+
+  const cfgPill = stateMeta.loading
+    ? '<span class="pill pill-muted">در حال بررسی...</span>'
+    : stateMeta.configured
+      ? '<span class="pill pill-ok">متصل</span>'
+      : '<span class="pill pill-warn">تنظیم نشده</span>';
+
+  return `
+    <div class="panel pad-sm amadast-toolbar">
+      <div class="toolbar justify-between">
+        <div class="toolbar">
+          <strong class="small">ارسال و رهگیری آمادست</strong>
+          ${cfgPill}
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" id="amadast-sync-btn" ${stateMeta.loading ? 'disabled' : ''}>بروزرسانی رهگیری</button>
+      </div>
+      ${
+        !stateMeta.loading && stateMeta.loaded && !stateMeta.configured
+          ? '<div class="small muted mt-2">آمادست روی سرور هنوز پیکربندی نشده است؛ تا فعال‌سازی، امکان ارسال جدید وجود ندارد.</div>'
+          : ''
+      }
+    </div>
+
+    <div class="chip-bar">
+      <button type="button" class="chip ${stateMeta.filter === 'all' ? 'active' : ''}" data-am-filter="all">همه (${faNumber(countStatus('all'))})</button>
+      <button type="button" class="chip ${stateMeta.filter === 'ready' ? 'active' : ''}" data-am-filter="ready">آماده ارسال (${faNumber(countStatus('ready'))})</button>
+      <button type="button" class="chip ${stateMeta.filter === 'sent' ? 'active' : ''}" data-am-filter="sent">ارسال‌شده (${faNumber(countStatus('sent'))})</button>
+      <button type="button" class="chip ${stateMeta.filter === 'tracked' ? 'active' : ''}" data-am-filter="tracked">رهگیری‌شده (${faNumber(countStatus('tracked'))})</button>
+      <button type="button" class="chip ${stateMeta.filter === 'invalid' ? 'active' : ''}" data-am-filter="invalid">ناقص/خطا (${faNumber(countStatus('invalid') + countStatus('error'))})</button>
+    </div>
+
+    ${
+      visible.length
+        ? `<div class="bar-list scroll-y-md">
+            ${visible
+              .map((o) => {
+                const code = o.oc || o.code;
+                const statusHtml = renderAmadastStatusHtml(o.amadast);
+                const sendBtnHtml = renderAmadastSendButtonHtml(o, stateMeta.configured);
+                return `
+                  <div class="order-card amadast-card" data-am-order="${esc(o.id)}">
+                    <div class="order-card-top">
+                      <div>
+                        <strong>${esc(o.customerName || 'مشتری')}</strong>
+                        ${code ? `<span class="pill pill-info">#${formatCodeFa(code)}</span>` : ''}
+                        <div class="small muted">${esc(o.product || '—')} · ${esc(o.city || '—')} · ${formatToman(o.amountToman ?? o.amount ?? 0)}</div>
+                      </div>
+                    </div>
+                    ${statusHtml}
+                    <div class="order-actions mt-2">
+                      ${sendBtnHtml}
+                      <button type="button" class="btn btn-sm" data-lo-open="${esc(o.id)}">باز کردن سفارش</button>
+                    </div>
+                  </div>`;
+              })
+              .join('')}
+          </div>`
+        : '<div class="empty-state"><strong>سفارش تأییدشده‌ای برای این فیلتر وجود ندارد.</strong></div>'
+    }
+  `;
+}
+
+export function openLinkOrdersModal(ctx, { onApprovePrefill, channel, amadastClient } = {}) {
+  if (channel) activeChannel = String(channel);
+  const channels = getLinkOrderChannels();
+  if (!channels.some((c) => c.key === activeChannel)) activeChannel = 'link';
+
   const state = ctx.store.getState();
   const role = ctx.store.getRoleState();
   const canReview = can(role, 'o.review');
@@ -134,6 +258,7 @@ export function openLinkOrdersModal(ctx, { onApprovePrefill } = {}) {
     showToast('وضعیت ارسال سفارش‌های لینکی همگام‌سازی شد.', 'ok');
   }
 
+  const customChannel = EXTRA_LINK_CHANNELS.find((c) => c.key === activeChannel);
   const normalizeStatus = (st) => (st === 'imported' ? 'approved' : st || 'new');
   const countBy = (st) => allLinks.filter((l) => normalizeStatus(l.status) === st).length;
   const visible =
@@ -143,11 +268,13 @@ export function openLinkOrdersModal(ctx, { onApprovePrefill } = {}) {
 
   const formUrl = ordersMetaRepo.getLinkFormUrl();
   const sellers = state.lists?.sellers || [];
+  const amOrders = Array.isArray(state.orders) ? state.orders : [];
 
-  openDialog({
-    title: `📩 سفارش‌های از لینک مشتری (${faNumber(allLinks.length)})`,
-    html: `
-      <div class="stack">
+  const innerHtml = activeChannel === 'amadast'
+    ? renderAmadastTabHtml(amOrders, amadastState)
+    : customChannel && typeof customChannel.render === 'function'
+      ? customChannel.render(ctx)
+      : `
         <div class="panel pad-sm">
           <strong class="small">🔗 ساخت لینک اختصاصی فروشنده برای ارسال به مشتری</strong>
           <div class="form-grid-2 mt-2">
@@ -239,13 +366,94 @@ export function openLinkOrdersModal(ctx, { onApprovePrefill } = {}) {
               </div>`
             : '<div class="empty-state"><strong>سفارشی در این تب وجود ندارد.</strong></div>'
         }
+      `;
+
+  openDialog({
+    title: `📩 سفارش‌های لینکی (${faNumber(allLinks.length)})`,
+    html: `
+      <div class="stack">
+        ${renderChannelSwitcherHtml(activeChannel)}
+        ${innerHtml}
       </div>
     `,
     onMount(body, close) {
+      const reopen = () => openLinkOrdersModal(ctx, { onApprovePrefill, amadastClient });
+
+      body.querySelectorAll('[data-lo-channel]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeChannel = btn.dataset.loChannel || 'link';
+          reopen();
+        });
+      });
+
+      body.querySelectorAll('[data-lo-open]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          close();
+          ctx.actions.openOrderDetail?.(btn.dataset.loOpen);
+        });
+      });
+
+      if (activeChannel === 'amadast') {
+        const api = amadastClient || getAmadastClient(ctx.store);
+        const stale = !amadastState.loaded || (Date.now() - amadastState.loadedAt > 60_000);
+        if (stale && !amadastState.loading) {
+          amadastState.loading = true;
+          api.getStatus().then((st) => {
+            amadastState.loaded = true;
+            amadastState.loadedAt = Date.now();
+            amadastState.loading = false;
+            amadastState.configured = Boolean(st?.ok && st?.configured);
+            if (body.isConnected && activeChannel === 'amadast') reopen();
+          }).catch(() => {
+            amadastState.loaded = true;
+            amadastState.loadedAt = Date.now();
+            amadastState.loading = false;
+            amadastState.configured = false;
+          });
+        }
+
+        body.querySelectorAll('[data-am-filter]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            amadastState.filter = btn.dataset.amFilter || 'all';
+            reopen();
+          });
+        });
+
+        body.querySelector('#amadast-sync-btn')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            await executeSyncAmadastTracking(ctx, { client: api });
+            if (body.isConnected && activeChannel === 'amadast') reopen();
+          } finally {
+            if (btn.isConnected) btn.disabled = false;
+          }
+        });
+
+        body.querySelectorAll('[data-amadast-send]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const oid = btn.dataset.amadastSend;
+            btn.disabled = true;
+            try {
+              await executeSendOrderToAmadast(ctx, oid, { client: api });
+              if (body.isConnected && activeChannel === 'amadast') reopen();
+            } finally {
+              if (btn.isConnected) btn.disabled = false;
+            }
+          });
+        });
+        return;
+      }
+
+      if (customChannel && typeof customChannel.onMount === 'function') {
+        customChannel.onMount(body, close, ctx, reopen);
+        return;
+      }
+
       body.querySelectorAll('[data-lo-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           activeTab = btn.dataset.loTab;
-          openLinkOrdersModal(ctx, { onApprovePrefill });
+          reopen();
         });
       });
 
@@ -354,12 +562,6 @@ export function openLinkOrdersModal(ctx, { onApprovePrefill } = {}) {
         });
       });
 
-      body.querySelectorAll('[data-lo-open]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          close();
-          ctx.actions.openOrderDetail?.(btn.dataset.loOpen);
-        });
-      });
     },
   });
 }
