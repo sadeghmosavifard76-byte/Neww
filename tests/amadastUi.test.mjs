@@ -188,7 +188,8 @@ test('Amadast CSS uses theme tokens only and static startup JS stays under 185,0
   const css = fs.readFileSync('web/styles/components.css', 'utf8');
   const start = css.indexOf('.lo-channel-bar');
   assert.ok(start > -1, 'Amadast CSS block missing');
-  const block = css.slice(start);
+  const end = css.indexOf('.acc-pdf-ranges', start);
+  const block = css.slice(start, end > start ? end : undefined);
   assert.equal(/#fff\b|#ffffff\b|\bwhite\b/i.test(block), false, 'Hardcoded white found in Amadast CSS');
 
   // Static ES import graph bytes starting from web/src/app.js

@@ -19450,3 +19450,168 @@ details[open] > summary .wfd-chev {
   flex-direction: column;
   gap: 2px;
 }
+.acc-pdf-ranges {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.acc-pdf-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.acc-pdf-print-root {
+  display: none;
+}
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 10mm 14mm 10mm;
+    @bottom-center {
+      content: "صفحه " counter(page) " از " counter(pages);
+      font-family: var(--font-sans);
+      font-size: 9pt;
+      color: var(--ink-muted);
+    }
+  }
+  body.acc-pdf-printing > *:not(#acc-pdf-print-root) {
+    display: none !important;
+  }
+  body.acc-pdf-printing #acc-pdf-print-root {
+    display: block !important;
+    background: var(--warm-white);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 10.5px;
+    line-height: 1.5;
+    direction: rtl;
+  }
+  #acc-pdf-print-root .rpt-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: 2px solid var(--burgundy);
+  }
+  #acc-pdf-print-root .rpt-header h1 {
+    margin: 0;
+    font-size: 18px;
+    color: var(--burgundy);
+  }
+  #acc-pdf-print-root .rpt-subtitle {
+    margin: 2px 0 0;
+    font-size: 11px;
+    color: var(--ink-muted);
+  }
+  #acc-pdf-print-root .rpt-meta {
+    text-align: left;
+    font-size: 9.5px;
+    color: var(--ink-muted);
+  }
+  #acc-pdf-print-root .rpt-sec {
+    margin-top: 14px;
+  }
+  #acc-pdf-print-root .rpt-sec h2 {
+    margin: 0 0 6px;
+    font-size: 12px;
+    color: var(--burgundy);
+    border-right: 3px solid var(--gold);
+    padding-right: 8px;
+  }
+  #acc-pdf-print-root .rpt-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  #acc-pdf-print-root .rpt-kpi {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xs);
+    padding: 7px 9px;
+    background: var(--surface);
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  #acc-pdf-print-root .rpt-kpi-lbl {
+    display: block;
+    font-size: 9.5px;
+    color: var(--ink-muted);
+  }
+  #acc-pdf-print-root .rpt-kpi-val {
+    display: block;
+    font-size: 11.5px;
+    color: var(--ink);
+    margin: 2px 0;
+  }
+  #acc-pdf-print-root .rpt-kpi-note {
+    display: block;
+    font-size: 8.5px;
+    color: var(--ink-muted);
+  }
+  #acc-pdf-print-root .rpt-tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9.5px;
+  }
+  #acc-pdf-print-root .rpt-tbl thead {
+    display: table-header-group;
+  }
+  #acc-pdf-print-root .rpt-tbl th,
+  #acc-pdf-print-root .rpt-tbl td {
+    border: 1px solid var(--border);
+    padding: 4px 6px;
+    text-align: right;
+    vertical-align: top;
+  }
+  #acc-pdf-print-root .rpt-tbl th {
+    background: var(--burgundy);
+    color: var(--warm-white);
+    font-weight: 700;
+  }
+  #acc-pdf-print-root .rpt-tbl tfoot td {
+    background: var(--bg-subtle);
+    font-weight: 700;
+  }
+  #acc-pdf-print-root .rpt-tbl tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  #acc-pdf-print-root .rpt-subrow td {
+    background: var(--surface);
+    font-weight: 700;
+  }
+  #acc-pdf-print-root .num {
+    text-align: left;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  #acc-pdf-print-root .strong {
+    font-weight: 700;
+  }
+  #acc-pdf-print-root .ltr {
+    direction: ltr;
+    text-align: left;
+  }
+  #acc-pdf-print-root .empty-cell,
+  #acc-pdf-print-root .rpt-empty-note {
+    text-align: center;
+    color: var(--ink-muted);
+    padding: 8px;
+  }
+  #acc-pdf-print-root .rpt-footer {
+    margin-top: 16px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    font-size: 9px;
+    color: var(--ink-muted);
+    text-align: center;
+  }
+}

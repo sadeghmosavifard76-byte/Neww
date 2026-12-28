@@ -895,6 +895,13 @@ export function renderAccountingView(root, ctx) {
           <button type="button" class="acc-ov-item" id="acc-ov-lock">
             <span>🔒</span><span>قفل فوری صفحه حسابداری</span>
           </button>
+          ${
+            Boolean(role?.isAdmin || role?.role === 'admin' || role?.role === 'accountant')
+              ? `<button type="button" class="acc-ov-item" id="acc-ov-pdf-report">
+                   <span>📄</span><span>گزارش PDF (امروز + هفته گذشته)</span>
+                 </button>`
+              : ''
+          }
           <button type="button" class="acc-ov-item" id="acc-ov-print">
             <span>🖨️</span><span>چاپ گزارش سود و زیان A4</span>
           </button>
@@ -940,6 +947,12 @@ export function renderAccountingView(root, ctx) {
           uiState.locked = true;
           close();
           renderAccountingView(root, ctx);
+        });
+        body.querySelector('#acc-ov-pdf-report')?.addEventListener('click', () => {
+          close();
+          import('./accountingPdfReport.js')
+            .then((m) => m.openAccountingPdfReportDialog(ctx))
+            .catch(() => showToast('بارگذاری گزارش PDF ناموفق بود.', 'bad'));
         });
         body.querySelector('#acc-ov-print')?.addEventListener('click', () => {
           close();
@@ -1018,6 +1031,11 @@ export function renderAccountingView(root, ctx) {
                 : ''
             }
             <button type="button" class="btn btn-sm" id="acc-lock-now-btn" aria-label="قفل سریع صفحه">🔒 قفل</button>
+            ${
+              Boolean(role?.isAdmin || role?.role === 'admin' || role?.role === 'accountant')
+                ? '<button type="button" class="btn btn-sm btn-gold" id="acc-pdf-report-btn" aria-label="گزارش PDF حسابداری">📄 گزارش PDF</button>'
+                : ''
+            }
             <button type="button" class="btn btn-sm" id="acc-print-btn" aria-label="چاپ گزارش سود و زیان A4">🖨️ چاپ A4</button>
           </div>
         </div>
@@ -1114,6 +1132,11 @@ export function renderAccountingView(root, ctx) {
   root.querySelector('#acc-lock-now-btn')?.addEventListener('click', () => {
     uiState.locked = true;
     renderAccountingView(root, ctx);
+  });
+  root.querySelector('#acc-pdf-report-btn')?.addEventListener('click', () => {
+    import('./accountingPdfReport.js')
+      .then((m) => m.openAccountingPdfReportDialog(ctx))
+      .catch(() => showToast('بارگذاری گزارش PDF ناموفق بود.', 'bad'));
   });
   root.querySelector('#acc-print-btn')?.addEventListener('click', () => window.print());
 
