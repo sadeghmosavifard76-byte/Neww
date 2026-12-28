@@ -4115,6 +4115,16 @@ async function handleApi(req, res, pathname) {
           preview: resTr.event.note || resTr.event.reason || '',
         });
       } catch { /* خطای رویداد زنده نباید ثبت اصلی را متوقف کند */ }
+      // آمادست: بعد از تأیید انباردار (خروج از «منتظر بررسی انبار» به مرحله بعد) سفارش خودکار به آمادست می‌رود.
+      // خاموش کردن: AMADAST_AUTO_SEND=0
+      if (
+        process.env.AMADAST_AUTO_SEND !== '0' &&
+        resTr.fromStage === 'awaiting_warehouse' &&
+        (resTr.toStage === 'awaiting_accounting_review' || resTr.toStage === 'ready_to_pack') &&
+        amadastIsConfigured()
+      ) {
+        amadastSendOrder(orderId, { email: 'amadast-auto', role: 'system' }).catch(() => {});
+      }
       const safeOrder = sanitizeOrderOut(resTr.order, stageAccessMap);
       const safeEvent = Array.isArray(safeOrder.workflow?.events)
         ? safeOrder.workflow.events[safeOrder.workflow.events.length - 1]
