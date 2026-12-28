@@ -2326,7 +2326,7 @@ async function amadastCities(client) {
 }
 function amadastIsConfigured() {
   const c = amadastConfig();
-  return Boolean(c.token && c.storeId && c.senderName && c.senderMobile);
+  return Boolean(c.token && c.senderName && c.senderMobile);
 }
 function amadastPublicState(order) {
   const a = order?.amadast;
@@ -2364,6 +2364,15 @@ async function amadastSendOrder(orderId, actor) {
   if (order.amadast?.id) return { status: 409, error: 'این سفارش قبلاً به آمادست ارسال شده است.' };
   const cfg = amadastConfig();
   const client = amadastClient();
+  if (!cfg.storeId) {
+    // اگر AMADAST_STORE_ID تنظیم نشده و دقیقاً یک فروشگاه در آمادست هست، همان را برمی‌داریم
+    const sr = await client.listStores();
+    const sl = sr?.ok ? (Array.isArray(sr.data) ? sr.data : (sr.data?.data || [])) : [];
+    if (sl.length !== 1 || !Number(sl[0]?.id)) {
+      return { status: 422, error: 'شناسه فروشگاه آمادست مشخص نیست؛ AMADAST_STORE_ID را تنظیم کنید.' };
+    }
+    cfg.storeId = Number(sl[0].id);
+  }
   const cities = await amadastCities(client);
   const built = buildAmadastOrderPayload(order, { ...cfg, cities });
   if (!built.ok) {
