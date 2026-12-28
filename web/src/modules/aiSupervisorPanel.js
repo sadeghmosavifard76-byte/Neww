@@ -221,6 +221,41 @@ export function parseInbox(raw) {
   };
 }
 
+
+export function parseUiAuditReport(raw) {
+  const r = asObj(asObj(raw).report || raw);
+  const summary = asObj(r.summary);
+  if (!r.id) return null;
+  return {
+    id: asStr(r.id),
+    receivedAt: asNum(r.receivedAt || r.createdAt),
+    baseOrigin: asStr(r.baseOrigin),
+    browser: asStr(r.browser, 'Chromium'),
+    summary: Object.fromEntries([
+      'pages', 'buttons', 'links', 'forms', 'clicked', 'passed', 'failed',
+      'skipped', 'inventoryOnly', 'disabled', 'brokenLinks', 'consoleErrors', 'pageErrors', 'requestFailures', 'productionOriginBlocked',
+    ].map((k) => [k, asNum(summary[k])])),
+    elements: asArr(r.elements).slice(0, 1200).map((x) => ({
+      id: asStr(asObj(x).id),
+      type: asStr(asObj(x).type),
+      route: asStr(asObj(x).route),
+      label: asStr(asObj(x).label),
+      status: asStr(asObj(x).status),
+      reason: asStr(asObj(x).reason),
+      hrefPath: asStr(asObj(x).hrefPath),
+      httpStatus: asNum(asObj(x).httpStatus),
+    })),
+    findings: asArr(r.findings).slice(0, 200).map((x) => ({
+      severity: SEV_META[asObj(x).severity] ? asObj(x).severity : 'warn',
+      code: asStr(asObj(x).code),
+      title: asStr(asObj(x).title),
+      detail: asStr(asObj(x).detail),
+      route: asStr(asObj(x).route),
+    })),
+    truncated: Boolean(r.truncated),
+  };
+}
+
 export function parseSettings(raw) {
   const s = asObj(raw);
   const th = asObj(s.thresholds);
@@ -438,6 +473,9 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, 
   let secrets = null;
   let historyRuns = [];
   let usage = { routes: [], buttons: [], media: {}, sync: {}, supabase: {} };
+  let uiAudit = null;
+  let uiAuditSearch = '';
+  let isFullscreen = false;
   let loading = false;
   let advLoaded = false;
   let advOpen = false;
@@ -489,6 +527,11 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, 
     secrets = parseSecrets(scRaw);
   }
 
+  async function loadUiAudit() {
+    const raw = await supFetch(store, '/ui-audit/latest');
+    uiAudit = parseUiAuditReport(raw.report);
+  }
+
   async function loadAdvanced() {
     const [hRaw, uRaw] = await Promise.all([
       supFetch(store, '/history'),
@@ -517,6 +560,7 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, 
       else if (tab === 'findings') await loadFindings();
       else if (tab === 'fixes') await loadGrantsAndInbox();
       else if (tab === 'settings') await loadSettingsAndSecrets();
+      else if (tab === 'ui-audit') await loadUiAudit();
     } catch (err) {
       statusMsg = err?.message || 'بارگذاری ناموفق بود.';
     } finally {
@@ -530,6 +574,7 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, 
       ['today', 'امروز'],
       ['findings', 'یافته‌ها'],
       ['fixes', `اصلاحات${inbox.unread ? ` (${faNumber(inbox.unread)})` : ''}`],
+      ['ui-audit', 'تست جامع'],
       ['settings', 'تنظیمات'],
     ];
     return `<div class="aisup-tabs" role="tablist">${defs
@@ -594,6 +639,74 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, 
         ${askErr ? `<p class="small aisup-warn-text">${esc(askErr)}</p>` : ''}
         ${askReply ? `<div class="aisup-summary"><p>${esc(askReply.answer)}</p><small class="muted">داده‌های استفاده‌شده: ${esc((askReply.dataTypes || []).join('، '))} · سطح: ${esc(askReply.aiDataLevel || 'masked')}</small></div>` : ''}
       </div>
+    `;
+  }
+
+
+  function renderUiAudit() {
+    const r = uiAudit;
+    if (!r) {
+      return `
+        <section class="aisup-audit-hero">
+          <div class="aisup-audit-hero-copy">
+            <span class="aisup-audit-eyebrow">QA · Browser automation</span>
+            <h3>تست جامع رابط کاربری</h3>
+            <p>فهرست‌برداری از تمام دکمه‌ها، لینک‌ها، فرم‌ها و مسیرهای قابل مشاهده؛ کلیک ایمن روی کنترل‌های ناوبری و بررسی لینک‌ها. عملیات تغییردهنده فقط در سناریوهای مستقل با داده ساختگی اجرا می‌شوند.</p>
+          </div>
+          <div class="aisup-audit-empty">
+            <strong>هنوز گزارشی دریافت نشده است.</strong>
+            <p>از ریشه پروژه، پس از نصب وابستگی‌ها و Chromium، تست را اجرا کنید. گزارش به‌صورت خودکار به همین ناظر ارسال می‌شود.</p>
+            <code>npm run test:ui-audit</code>
+          </div>
+          <div class="aisup-card-acts">
+            <button type="button" class="btn btn-secondary btn-sm" id="aisup-ui-audit-refresh">بازخوانی گزارش</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="aisup-ui-audit-copy">کپی دستور اجرا</button>
+          </div>
+        </section>
+      `;
+    }
+    const c = r.summary;
+    const statusLabel = (status) => ({
+      tested: 'تست شد', failed: 'ناموفق', skipped: 'رد شد', disabled: 'غیرفعال',
+      inventory_only: 'فهرست شد', blocked: 'مسدود ایمن',
+    }[status] || 'فهرست شد');
+    const statusClass = (status) => status === 'failed' ? 'is-bad' : ['skipped', 'blocked'].includes(status) ? 'is-warn' : 'is-info';
+    return `
+      <section class="aisup-audit-hero">
+        <div class="aisup-audit-hero-copy">
+          <span class="aisup-audit-eyebrow">آخرین اجرای مرورگر</span>
+          <h3>تست جامع رابط کاربری</h3>
+          <p>محیط: <bdi class="ltr">${esc(r.baseOrigin || 'نامشخص')}</bdi> · مرورگر: ${esc(r.browser)} · دریافت: ${esc(formatEpochJalali(r.receivedAt))}</p>
+        </div>
+        <div class="aisup-audit-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="aisup-ui-audit-refresh">بازخوانی</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="aisup-ui-audit-copy">کپی دستور اجرا</button>
+        </div>
+      </section>
+      <div class="aisup-audit-kpis">
+        ${[['pages','صفحه'],['buttons','دکمه'],['links','لینک'],['forms','فرم'],['clicked','کلیک ایمن'],['passed','موفق'],['failed','ناموفق'],['skipped','نیازمند سناریو'],['inventoryOnly','فقط فهرست‌شده'],['disabled','غیرفعال']].map(([k,l]) => `<div class="aisup-audit-kpi"><strong>${faNumber(c[k])}</strong><span>${l}</span></div>`).join('')}
+      </div>
+      <div class="aisup-audit-health">
+        <span>لینک شکسته: <b>${faNumber(c.brokenLinks)}</b></span>
+        <span>خطای کنسول: <b>${faNumber(c.consoleErrors)}</b></span>
+        <span>خطای JS: <b>${faNumber(c.pageErrors)}</b></span>
+        <span>درخواست ناموفق: <b>${faNumber(c.requestFailures)}</b></span>
+        <span>صرفاً فهرست‌شده: <b>${faNumber(c.inventoryOnly)}</b></span>
+        <span>درخواست مسدودشده به سرور اصلی: <b>${faNumber(c.productionOriginBlocked)}</b></span>
+      </div>
+      ${r.truncated ? '<div class="aisup-note">گزارش به دلیل محدودیت حجم، بخشی از فهرست را خلاصه کرده است.</div>' : ''}
+      ${r.findings.length ? `<div class="aisup-section"><strong>یافته‌های این اجرا</strong>${r.findings.map((f) => `<article class="aisup-card ${f.severity === 'bad' ? 'is-bad' : f.severity === 'warn' ? 'is-warn' : ''}"><div class="aisup-card-head"><span class="aisup-sev-tag ${f.severity === 'bad' ? 'is-bad' : f.severity === 'warn' ? 'is-warn' : ''}">${esc(SEV_META[f.severity].label)}</span><b>${esc(f.title)}</b></div><p class="small">${esc(f.detail)}</p><small class="muted">${esc(f.route)}</small></article>`).join('')}</div>` : '<div class="aisup-note">یافته خطادار از گزارش مرورگر دریافت نشده است؛ موارد ردشده یا صرفاً فهرست‌شده را در جدول زیر ببینید.</div>'}
+      <details class="aisup-sub-acc" open>
+        <summary>فهرست کنترل‌ها (${faNumber(r.elements.length)})</summary>
+        <div class="aisup-audit-search-row"><input class="input" id="aisup-ui-audit-search" type="search" value="${esc(uiAuditSearch)}" placeholder="جستجو در دکمه، لینک، فرم، صفحه و خطا…" aria-label="جستجو در گزارش تست" /><span class="small muted">فیلتر زنده</span></div>
+        <div class="aisup-audit-table-wrap">
+          <table class="aisup-audit-table">
+            <thead><tr><th>نوع</th><th>صفحه</th><th>عنوان</th><th>نتیجه</th><th>توضیح</th></tr></thead>
+            <tbody>${r.elements.slice(0, 1200).map((x) => { const searchText = [x.type, x.route, x.label, x.status, x.reason, x.hrefPath].join(' '); return `<tr data-aisup-audit-row data-search="${esc(searchText)}"><td>${esc(x.type)}</td><td><bdi>${esc(x.route)}</bdi></td><td>${esc(x.label || 'بدون عنوان')}</td><td><span class="aisup-sev-tag ${statusClass(x.status)}">${esc(statusLabel(x.status))}</span></td><td>${esc(x.reason || x.hrefPath || (x.httpStatus ? `HTTP ${x.httpStatus}` : '—'))}</td></tr>`; }).join('')}</tbody>
+          </table>
+        </div>
+      </details>
+      <div class="aisup-note">توجه: کنترل‌هایی که می‌توانند اطلاعات را ثبت، حذف، پرداخت، ارسال یا تسویه کنند بدون سناریوی اختصاصی کلیک نمی‌شوند. این موارد در تست‌های E2E روی دیتابیس موقت بررسی می‌شوند؛ «فهرست شد» به معنی موفقیت عملکردی نیست.</div>
     `;
   }
 
@@ -843,12 +956,12 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, 
 
   function render() {
     container.innerHTML = `
-      <div class="aisup-root">
-        ${settingsOnly ? '' : renderTabs()}
+      <div class="aisup-root${isFullscreen ? ' is-fullscreen' : ''}">
+        ${settingsOnly ? '' : `<div class="aisup-main-head"><div><span class="aisup-audit-eyebrow">EMPEROR · INTELLIGENCE</span><h2>ناظر هوشمند</h2><p>مرکز پایش، تحلیل و کنترل کیفیت امپراطور چرم</p></div><button type="button" class="btn btn-secondary btn-sm" id="aisup-fullscreen-toggle">${isFullscreen ? 'خروج از تمام‌صفحه' : 'نمایش تمام‌صفحه'}</button></div>${renderTabs()}`}
         ${statusMsg ? `<div class="aisup-err">${esc(statusMsg)}</div>` : ''}
         ${loading ? `<div class="inline-busy">${renderVideoLoaderHtml({ size: 'sm', inline: true, label: 'در حال دریافت…' })}</div>` : ''}
         <div class="aisup-body">
-          ${settingsOnly || tab === 'settings' ? renderSettings() : tab === 'today' ? renderToday() : tab === 'findings' ? renderFindings() : renderFixes()}
+          ${settingsOnly || tab === 'settings' ? renderSettings() : tab === 'today' ? renderToday() : tab === 'findings' ? renderFindings() : tab === 'ui-audit' ? renderUiAudit() : renderFixes()}
         </div>
       </div>
     `;
@@ -856,6 +969,36 @@ export async function mountAiSupervisorSection({ container, ctx, onBadgeUpdate, 
   }
 
   function bind() {
+    container.querySelector('#aisup-fullscreen-toggle')?.addEventListener('click', () => {
+      isFullscreen = !isFullscreen;
+      render();
+    });
+    container.querySelector('#aisup-ui-audit-refresh')?.addEventListener('click', async () => {
+      try { await loadUiAudit(); render(); }
+      catch (err) { showToast(err?.message || 'دریافت گزارش تست ناموفق بود.', 'warn'); }
+    });
+    const auditSearchInput = container.querySelector('#aisup-ui-audit-search');
+    if (auditSearchInput) {
+      const applyAuditSearch = () => {
+        uiAuditSearch = String(auditSearchInput.value || '');
+        const q = uiAuditSearch.normalize('NFKC').toLocaleLowerCase('fa').replace(/[\u200c\s]+/g, ' ').trim();
+        container.querySelectorAll('[data-aisup-audit-row]').forEach((row) => {
+          const haystack = String(row.getAttribute('data-search') || '').normalize('NFKC').toLocaleLowerCase('fa').replace(/[\u200c\s]+/g, ' ');
+          row.hidden = Boolean(q && !haystack.includes(q));
+        });
+      };
+      auditSearchInput.addEventListener('input', applyAuditSearch);
+      applyAuditSearch();
+    }
+    container.querySelector('#aisup-ui-audit-copy')?.addEventListener('click', async () => {
+      const command = 'QA_BASE_URL=https://emperor-test.weblines.ir QA_EMAIL=<test-admin-email> QA_PASSWORD=<test-admin-password> npm run test:ui-audit';
+      try {
+        await navigator.clipboard.writeText(command);
+        showToast('دستور اجرا کپی شد؛ مقادیر حساب تست را فقط در محیط محلی وارد کنید.', 'ok');
+      } catch {
+        showToast('کپی خودکار در دسترس نیست؛ دستور در راهنمای QA آمده است.', 'warn');
+      }
+    });
     container.querySelectorAll('[data-aisup-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         tab = btn.dataset.aisupTab;

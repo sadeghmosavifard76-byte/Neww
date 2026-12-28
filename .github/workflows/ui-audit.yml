@@ -1,0 +1,74 @@
+name: Emperor Staging UI Audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      check_external_links:
+        description: 'Check external links with HEAD requests (may contact third-party sites)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emperor-staging-ui-audit
+  cancel-in-progress: false
+
+jobs:
+  staging-ui-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate staging credentials are configured
+        shell: bash
+        env:
+          QA_BASE_URL: ${{ secrets.QA_BASE_URL || 'https://emperor-test.weblines.ir' }}
+          QA_EMAIL: ${{ secrets.QA_EMAIL }}
+          QA_PASSWORD: ${{ secrets.QA_PASSWORD }}
+        run: |
+          if [[ -z "$QA_EMAIL" || -z "$QA_PASSWORD" ]]; then
+            echo "QA_EMAIL and QA_PASSWORD must be configured in repository Actions secrets."
+            exit 1
+          fi
+          if [[ "$QA_BASE_URL" != https://*test* && "$QA_BASE_URL" != https://*staging* && "$QA_BASE_URL" != https://*qa* ]]; then
+            echo "QA_BASE_URL must point to an HTTPS test/staging/qa host."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Chromium
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Build and run automated test suite
+        run: |
+          npm run build
+          npm test
+
+      - name: Run read-only staging browser audit
+        env:
+          QA_BASE_URL: ${{ secrets.QA_BASE_URL || 'https://emperor-test.weblines.ir' }}
+          QA_EMAIL: ${{ secrets.QA_EMAIL }}
+          QA_PASSWORD: ${{ secrets.QA_PASSWORD }}
+          QA_CHECK_EXTERNAL_LINKS: ${{ inputs.check_external_links && '1' || '0' }}
+        run: npm run test:ui-audit
+
+      - name: Upload QA report and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emperor-staging-ui-audit
+          path: artifacts/ui-audit/
+          if-no-files-found: warn
+          retention-days: 14

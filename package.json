@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "node server/server.mjs",
     "start": "node server/server.mjs",
-    "build": "node --check server/server.mjs && node --check server/supabaseCustomers.mjs && node --check web/src/app.js",
-    "lint": "node --check server/server.mjs && node --check server/supabaseCustomers.mjs && node --check web/src/app.js",
-    "test": "node --test tests/*.test.mjs"
+    "build": "node --check server/server.mjs && node --check server/supabaseCustomers.mjs && node --check server/aiSupervisor.mjs && node --check web/src/app.js && node --check web/src/modules/aiSupervisorPanel.js && node --check scripts/run-ui-audit.mjs && node --check scripts/uiAuditCore.mjs",
+    "lint": "node --check server/server.mjs && node --check server/supabaseCustomers.mjs && node --check server/aiSupervisor.mjs && node --check web/src/app.js && node --check web/src/modules/aiSupervisorPanel.js && node --check scripts/run-ui-audit.mjs && node --check scripts/uiAuditCore.mjs",
+    "test": "node --test --test-force-exit tests/*.test.mjs",
+    "test:ui-audit": "node scripts/run-ui-audit.mjs",
+    "test:qa": "node --test --test-force-exit tests/aiSupervisor.test.mjs tests/aiSupervisorUi.test.mjs tests/uiAuditRunner.test.mjs tests/e2eButtonsAndForms.test.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.66.0"

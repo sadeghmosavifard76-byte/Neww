@@ -19153,3 +19153,246 @@ details[open] > summary .wfd-chev {
 
 
 
+
+
+/* AI Supervisor: dedicated full-screen workspace and browser QA report */
+.aisup-main-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 90% 0%, color-mix(in srgb, var(--brand) 13%, transparent), transparent 42%),
+    var(--surface-elevated);
+}
+.aisup-main-head h2 {
+  margin: 3px 0;
+  font-size: clamp(1.15rem, 2.2vw, 1.55rem);
+}
+.aisup-main-head p {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: .82rem;
+}
+.aisup-audit-eyebrow {
+  color: var(--brand);
+  font-size: .7rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+}
+.aisup-root.is-fullscreen {
+  position: fixed;
+  inset: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  z-index: 10050;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(12px, 2vw, 24px);
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: var(--app-bg, var(--surface));
+  box-shadow: 0 24px 80px rgba(0,0,0,.32);
+}
+.aisup-audit-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--brand) 14%, transparent), transparent 48%),
+    var(--surface-elevated);
+}
+.aisup-audit-hero-copy {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.aisup-audit-hero h3 {
+  margin: 5px 0;
+  font-size: 1.12rem;
+}
+.aisup-audit-hero p {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: .82rem;
+  line-height: 1.8;
+}
+.aisup-audit-empty {
+  width: 100%;
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.aisup-audit-empty p {
+  margin: 4px 0 8px;
+}
+.aisup-audit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.aisup-audit-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 8px;
+}
+.aisup-audit-kpi {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 12px 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.aisup-audit-kpi strong {
+  font-size: 1.35rem;
+  line-height: 1.1;
+}
+.aisup-audit-kpi span {
+  color: var(--ink-secondary);
+  font-size: .75rem;
+}
+.aisup-audit-health {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: .8rem;
+}
+.aisup-audit-health b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.aisup-audit-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 2px;
+}
+.aisup-audit-search-row .input {
+  flex: 1 1 320px;
+  min-width: 0;
+  max-width: 560px;
+}
+.aisup-audit-table tbody tr[hidden] { display: none; }
+.aisup-audit-table-wrap {
+  max-width: 100%;
+  overflow: auto;
+  margin-top: 10px;
+}
+.aisup-audit-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  font-size: .78rem;
+}
+.aisup-audit-table th,
+.aisup-audit-table td {
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+.aisup-audit-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-elevated);
+  color: var(--ink-secondary);
+}
+@media (max-width: 600px) {
+  .aisup-main-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .aisup-root.is-fullscreen {
+    inset: 0;
+    border-radius: 0;
+    padding: 12px;
+  }
+/* Persistent CRM storage error toast & backup encryption controls */
+.toast.crm-err-toast {
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+  cursor: default;
+}
+.crm-err-toast-msg {
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--warm-white);
+}
+.crm-err-toast-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.crm-err-toast-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--warm-white);
+  background: transparent;
+  color: var(--warm-white);
+  font-size: 0.75rem;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+}
+.crm-err-toast-close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  border: none;
+  background: transparent;
+  color: var(--warm-white);
+  font-size: 1.05rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.bk-enc-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  margin-top: 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.bk-enc-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.crm-health-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.78rem;
+  color: var(--ink);
+}

@@ -25,10 +25,12 @@ import { crmRepo, buildAllCustomerProfiles, exportCrm18Csv } from '../core/crmEn
 import { accRepo, BackupCrypto } from '../core/accountingEngine.js';
 import {
   downloadBlob,
+  buildFullBackupPayload,
   exportFullBackupJson,
   exportOrdersToCsv,
   parseBackupJson,
 } from '../services/importExport.js';
+import { collectFullBackupExtras } from '../services/fullBackup.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { logoutAndReload } from '../ui/loginGate.js';
 import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
@@ -40,7 +42,6 @@ import {
 } from '../core/dataHygiene.js';
 import { renderUnifiedSettingsHeaderHtml, bindUnifiedSettingsHeaderEvents } from './settingsHub.js';
 import { fetchProductPhotoStats } from '../services/productPhotosApi.js';
-import { collectFullBackupExtras } from '../services/fullBackup.js';
 
 let pendingMigrationPreview = null;
 let pendingMigrationFileName = '';
@@ -257,6 +258,10 @@ export async function renderDataBackupView(root, ctx) {
   const totalArchived = archivedOrders.length + archivedCustomers.length;
   const preMigrationSnap = snapshots.find((s) => s.key === 'snap_pre-legacy-migration');
   const preCleanupSnap = snapshots.find((s) => s.key === PRE_CLEANUP_SNAPSHOT_KEY);
+  const crmHealth = crmRepo.getStorageHealth?.() || { saveErrorCount: 0, lastSaveOkAt: 0, lastSaveError: null };
+  const crmLastOkLabel = crmHealth.lastSaveOkAt
+    ? new Date(crmHealth.lastSaveOkAt).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' })
+    : 'هنوز ثبت نشده';
 
   const isLocalMode = state.settings.backendMode !== 'rest';
   const baseUrl = state.settings.domesticBaseUrl || '/api/v1';
@@ -496,13 +501,23 @@ export async function renderDataBackupView(root, ctx) {
         </summary>
         <div class="tool-acc-body">
           <div class="small fw-bold">۱) پشتیبان کامل (دانلود، پشتیبان خودکار و بازگردانی)</div>
-          <p class="small muted">نسخه خودکار روزانه، ذخیره دستی روی دستگاه و فایل دانلودی، داده‌های اصلی، CRM، متادیتای سفارش و حسابداری را در بر می‌گیرند.</p>
-          <p class="small muted">هشدار: فایل کامل شامل اطلاعات شخصی مشتریان، تماس‌ها و اطلاعات مالی است و در این مسیر رمزگذاری نمی‌شود؛ آن را فقط در محل امن نگهداری کنید و پیش از اشتراک‌گذاری، اطلاعات هویتی را ناشناس‌سازی کنید.</p>
+          <p class="small muted">پشتیبان خودکار روزانه روی دستگاه ذخیره می‌شود. هر زمان بخواهید می‌توانید فایل JSON دانلود یا بازیابی کنید.</p>
           <div class="tool-btn-grid-2">
             <button type="button" class="btn btn-primary btn-lg-eq" id="bk-dl-json">⬇️ دانلود پشتیبان کامل</button>
             ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="bk-snap-now">💾 ذخیره پشتیبان روی دستگاه</button>' : ''}
             ${canWrite ? '<button type="button" class="btn btn-lg-eq" id="bk-up-json">♻️ بازگردانی از فایل پشتیبان</button>' : ''}
             ${isAdmin ? '<label class="btn btn-lg-eq file-btn-label" for="bk-replace-file">🛠️ جایگزینی کامل داده‌ی سرور (فایل اصلاح‌شده)</label><input type="file" id="bk-replace-file" hidden />' : ''}
+          </div>
+          <div class="bk-enc-box">
+            <label class="small db-check-row">
+              <input type="checkbox" id="bk-enc-toggle" />
+              <span>🔒 رمزگذاری با گذرواژه (AES-256-GCM)</span>
+            </label>
+            <div class="bk-enc-fields" id="bk-enc-fields" hidden>
+              <input class="input ltr" id="bk-enc-pass" type="password" autocomplete="new-password" placeholder="گذرواژه (حداقل ۸ نویسه)" aria-label="گذرواژه رمزگذاری پشتیبان" />
+              <input class="input ltr" id="bk-enc-pass2" type="password" autocomplete="new-password" placeholder="تکرار گذرواژه" aria-label="تکرار گذرواژه رمزگذاری پشتیبان" />
+            </div>
+            <p class="small muted" id="bk-enc-warn">هشدار حریم خصوصی: پشتیبان بدون رمز شامل اطلاعات مشتری‌ها، تماس‌ها و مالی است؛ آن را در مکان عمومی ذخیره نکنید.</p>
           </div>
 
           <hr class="divider" />
@@ -528,7 +543,7 @@ export async function renderDataBackupView(root, ctx) {
           ${
             canAccBackup
               ? `<hr class="divider" />
-                 <div class="small fw-bold">۳) پشتیبان حسابداری با کنترل صحت و رمزگذاری اختیاری</div>
+                 <div class="small fw-bold">۳) پشتیبان امضادار و رمزگذاری‌شده حسابداری</div>
                  <p class="small muted">فایل مالی با امضای امنیتی ساخته می‌شود؛ در صورت وارد کردن گذرواژه، فایل قفل می‌شود.</p>
                  <div class="field">
                    <label for="bk-pass">گذرواژه قفل فایل (اختیاری)</label>
@@ -867,6 +882,11 @@ export async function renderDataBackupView(root, ctx) {
           </span>
         </summary>
         <div class="tool-acc-body">
+          <div class="crm-health-row" id="crm-storage-health-row">
+            <span>آخرین ذخیره‌ی موفق CRM: <strong>${esc(crmLastOkLabel)}</strong></span>
+            <span>تعداد خطای ذخیره: <strong class="${crmHealth.saveErrorCount > 0 ? 'bad' : 'ok'}">${faNumber(crmHealth.saveErrorCount)}</strong></span>
+            ${crmHealth.lastSaveError?.key ? `<span class="small muted mono">(${esc(crmHealth.lastSaveError.key)})</span>` : ''}
+          </div>
           <p class="small muted">
             ابتدا گزارش «قبل و بعد» را نشان می‌دهد. هیچ سفارش، مشتری یا تماسی هرگز خودکار حذف نمی‌شود.
           </p>
@@ -1130,23 +1150,64 @@ export async function renderDataBackupView(root, ctx) {
 
   // ۳. پشتیبان‌گیری
   root.querySelector('#bk-snap-now')?.addEventListener('click', async () => {
-    try {
-      const extras = collectFullBackupExtras();
-      const ok = await ctx.store.saveSnapshot(undefined, extras);
-      showToast(ok ? 'پشتیبان کامل روی همین دستگاه ذخیره شد.' : 'ذخیره پشتیبان کامل روی دستگاه ممکن نشد.', ok ? 'ok' : 'warn');
-    } catch (err) {
-      showToast(err.message || 'تهیه پشتیبان کامل ناموفق بود.', 'bad');
-    }
+    const ok = await ctx.store.saveSnapshot();
+    showToast(ok ? 'پشتیبان روی همین دستگاه ذخیره شد.' : 'ذخیره پشتیبان روی دستگاه ممکن نشد.', ok ? 'ok' : 'warn');
     renderDataBackupView(root, ctx);
   });
 
+  const encToggle = root.querySelector('#bk-enc-toggle');
+  const encFields = root.querySelector('#bk-enc-fields');
+  const encWarn = root.querySelector('#bk-enc-warn');
+  encToggle?.addEventListener('change', () => {
+    const on = Boolean(encToggle.checked);
+    if (encFields) encFields.hidden = !on;
+    if (encWarn) encWarn.hidden = on;
+    if (!on) {
+      const p1 = root.querySelector('#bk-enc-pass');
+      const p2 = root.querySelector('#bk-enc-pass2');
+      if (p1) p1.value = '';
+      if (p2) p2.value = '';
+    }
+  });
+
   root.querySelector('#bk-dl-json')?.addEventListener('click', async () => {
+    await ctx.store.ensureAllLoaded?.();
+    const useEnc = Boolean(root.querySelector('#bk-enc-toggle')?.checked);
+    const extras = collectFullBackupExtras();
+    if (!useEnc) {
+      exportFullBackupJson(ctx.store.getState(), extras);
+      showToast('فایل پشتیبان کامل (شامل CRM، متادیتای سفارش‌ها و حسابداری) دانلود شد.', 'ok');
+      return;
+    }
+    const p1El = root.querySelector('#bk-enc-pass');
+    const p2El = root.querySelector('#bk-enc-pass2');
+    let pass = p1El?.value || '';
+    let pass2 = p2El?.value || '';
+    if (pass.length < 8) {
+      showToast('گذرواژه باید حداقل ۸ نویسه باشد.', 'bad');
+      return;
+    }
+    if (pass !== pass2) {
+      showToast('گذرواژه و تکرار آن یکسان نیستند.', 'bad');
+      return;
+    }
     try {
-      await ctx.store.ensureAllLoaded?.();
-      exportFullBackupJson(ctx.store.getState(), collectFullBackupExtras());
-      showToast('پشتیبان کامل شامل داده‌های اصلی، CRM، متادیتای سفارش و حسابداری دانلود شد.', 'ok');
+      const { encryptBackupJson } = await import('../services/backupCrypto.js');
+      const payload = buildFullBackupPayload(ctx.store.getState(), extras);
+      const envelope = await encryptBackupJson(JSON.stringify(payload, null, 2), pass);
+      downloadBlob(
+        `emperor-backup-${toJalaliISO().replace(/\//g, '-')}.enc.json`,
+        JSON.stringify(envelope, null, 2),
+        'application/json;charset=utf-8'
+      );
+      showToast('فایل پشتیبان کامل رمزگذاری‌شده (.enc.json) دانلود شد.', 'ok');
     } catch (err) {
-      showToast(err.message || 'تهیه فایل پشتیبان ناموفق بود.', 'bad');
+      showToast(err?.message || 'خطا در رمزگذاری فایل پشتیبان.', 'bad');
+    } finally {
+      pass = '';
+      pass2 = '';
+      if (p1El) p1El.value = '';
+      if (p2El) p2El.value = '';
     }
   });
 
@@ -1230,6 +1291,39 @@ export async function renderDataBackupView(root, ctx) {
     );
   })();
 
+  const proceedRestoreParsedBackup = (rawJsonText, fileName) => {
+    const parsed = parseBackupJson(rawJsonText);
+    const { crmData, ordersMeta, accountingData, backupMeta: _bm, ...stateData } = parsed;
+    const ordCnt = Array.isArray(parsed.orders) ? parsed.orders.length : 0;
+    const cusCnt = Array.isArray(parsed.customers) ? parsed.customers.length : 0;
+    const callCnt = Array.isArray(parsed.calls) ? parsed.calls.length : 0;
+    const extraParts = [];
+    if (crmData) extraParts.push('CRM');
+    if (ordersMeta) extraParts.push('متادیتای سفارش‌ها');
+    if (accountingData) extraParts.push('حسابداری');
+    const crmFlag = extraParts.length ? `شامل ${extraParts.join('، ')}` : 'بدون بخش‌های تکمیلی (داده‌های فعلی حفظ می‌شوند)';
+    openRestoreConfirmDialog({
+      title: 'تأیید بازگردانی پشتیبان کامل',
+      message: `محتوای فایل ${fileName}: ${faNumber(ordCnt)} سفارش، ${faNumber(cusCnt)} مشتری، ${faNumber(callCnt)} تماس (${crmFlag}). پیش از بازگردانی، یک نسخه snapshot روی دستگاه ذخیره می‌شود. ادامه می‌دهید؟`,
+      confirmLabel: '♻️ بازگردانی قطعی',
+      async onConfirm() {
+        try {
+          await ctx.store.saveSnapshot('pre-restore', collectFullBackupExtras());
+          ctx.store.replaceAll(stateData, `بازیابی پشتیبان از فایل ${fileName}`);
+          // Older backups do not contain these optional sections; in that case
+          // retain the current local CRM/accounting metadata instead of wiping it.
+          if (crmData) crmRepo.importSnapshot(crmData, { merge: false });
+          if (ordersMeta) ordersMetaRepo.importSnapshot(ordersMeta, { merge: false });
+          if (accountingData) accRepo.importSnapshot(accountingData);
+          showToast('پشتیبان با موفقیت بازگردانی شد.', 'ok');
+          renderDataBackupView(root, ctx);
+        } catch (err) {
+          showToast(err?.message || 'خطا در بازیابی پشتیبان.', 'bad');
+        }
+      },
+    });
+  };
+
   root.querySelector('#bk-up-json')?.addEventListener('click', () => {
     const fileInput = document.getElementById('global-file-json');
     if (!fileInput) return;
@@ -1239,61 +1333,70 @@ export async function renderDataBackupView(root, ctx) {
         const file = ev.target.files?.[0];
         fileInput.value = '';
         if (!file) return;
-        if (file.size > 20 * 1024 * 1024) {
-          showToast('حجم فایل پشتیبان نباید بیش از ۲۰ مگابایت باشد.', 'bad');
+        if (file.size > 25 * 1024 * 1024) {
+          showToast('حجم فایل پشتیبان نباید بیش از ۲۵ مگابایت باشد.', 'bad');
           return;
         }
         try {
           const text = await file.text();
-          const parsed = parseBackupJson(text);
-          const hasCrm = Boolean(parsed.crmData);
-          const hasOrderMeta = Boolean(parsed.ordersMeta);
-          const hasAccounting = Boolean(parsed.accountingData);
-          const meta = parsed.backupMeta;
-          const missing = [
-            !hasCrm ? 'اطلاعات تکمیلی CRM' : '',
-            !hasOrderMeta ? 'متادیتای سفارش‌ها' : '',
-            !hasAccounting ? 'اطلاعات حسابداری' : '',
-          ].filter(Boolean);
-          const counts = [
-            `سفارش ${faNumber(parsed.orders.length)}`,
-            `مشتری ${faNumber((parsed.customers || []).length)}`,
-            `تماس ${faNumber((parsed.calls || []).length + (parsed.crmData?.pbxCalls || []).length)}`,
-            `مرسوله ${faNumber((parsed.parcels || []).length)}`,
-            `هزینه مالی ${faNumber((parsed.accountingData?.expenses || []).length)}`,
-          ].join(' · ');
-          openRestoreConfirmDialog({
-            title: 'تأیید بازگردانی پشتیبان',
-            message: `اطلاعات فعلی جایگزین می‌شوند. ${counts}.${missing.length ? ` این فایل قدیمی/ناقص است و شامل ${missing.join('، ')} نیست؛ این مخازن در دستگاه فعلی حفظ می‌شوند.` : ' هر چهار مخزن داده در فایل موجود است.'} ادامه می‌دهید؟`,
-            confirmLabel: 'بازگردانی پشتیبان',
-            onConfirm: async () => {
-              try {
-                await ctx.store.saveSnapshot('pre-restore', collectFullBackupExtras());
-                const {
-                  backupMeta: _backupMeta,
-                  crmData,
-                  ordersMeta,
-                  accountingData,
-                  ...storeState
-                } = parsed;
-                ctx.store.replaceAll(storeState, `بازیابی پشتیبان از فایل ${file.name}`);
-                if (crmData) crmRepo.importSnapshot(crmData, { merge: false });
-                if (ordersMeta) ordersMetaRepo.importSnapshot(ordersMeta, { merge: false });
-                if (accountingData) accRepo.importSnapshot(accountingData, { keepLocal: false });
-                await ctx.store.flushPersistence?.();
-                const versionLabel = meta?.version === 2 ? 'نسخه کامل ۲' : 'نسخه قدیمی';
-                showToast(
-                  missing.length
-                    ? `بازیابی ${versionLabel} انجام شد؛ ${missing.join('، ')} در دستگاه حفظ شد.`
-                    : `پشتیبان کامل با موفقیت بازیابی شد (${versionLabel}).`,
-                  missing.length ? 'warn' : 'ok'
-                );
-                renderDataBackupView(root, ctx);
-              } catch (err) {
-                showToast(err.message || 'بازیابی پشتیبان کامل ناموفق بود.', 'bad');
-              }
-            },
-          });
+          let peek = null;
+          try { peek = JSON.parse(text); } catch { peek = null; }
+          if (peek && typeof peek === 'object' && peek.format === 'emperor-enc-full-backup') {
+            openDialog({
+              title: 'رمزگشایی فایل پشتیبان',
+              html: `
+                <form id="bk-dec-form" class="view-container gap-sm">
+                  <p class="small muted">این فایل با گذرواژه قفل شده است. برای مشاهده پیش‌نمایش و بازگردانی، گذرواژه را وارد کنید.</p>
+                  <div class="field">
+                    <label for="bk-dec-pass">گذرواژه پشتیبان</label>
+                    <input class="input ltr" id="bk-dec-pass" type="password" autocomplete="current-password" required />
+                  </div>
+                  <p class="small bad" id="bk-dec-err" hidden></p>
+                  <div class="tool-btn-grid-2">
+                    <button type="button" class="btn btn-lg-eq" id="bk-dec-cancel">انصراف</button>
+                    <button type="submit" class="btn btn-primary btn-lg-eq" id="bk-dec-ok">🔓 بازگشایی</button>
+                  </div>
+                </form>
+              `,
+              onMount(body, close) {
+                const inp = body.querySelector('#bk-dec-pass');
+                const errEl = body.querySelector('#bk-dec-err');
+                const okBtn = body.querySelector('#bk-dec-ok');
+                inp?.focus();
+                body.querySelector('#bk-dec-cancel')?.addEventListener('click', () => {
+                  if (inp) inp.value = '';
+                  close();
+                });
+                body.querySelector('#bk-dec-form')?.addEventListener('submit', async (fe) => {
+                  fe.preventDefault();
+                  let pass = inp?.value || '';
+                  if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+                  if (okBtn) okBtn.disabled = true;
+                  try {
+                    const { decryptBackupJson } = await import('../services/backupCrypto.js');
+                    const plainText = await decryptBackupJson(peek, pass);
+                    pass = '';
+                    if (inp) inp.value = '';
+                    close();
+                    proceedRestoreParsedBackup(plainText, file.name);
+                  } catch (err) {
+                    pass = '';
+                    if (inp) inp.value = '';
+                    if (errEl) {
+                      errEl.textContent = err?.message || 'گذرواژه اشتباه است یا فایل آسیب دیده است.';
+                      errEl.hidden = false;
+                    }
+                  } finally {
+                    pass = '';
+                    if (inp) inp.value = '';
+                    if (okBtn) okBtn.disabled = false;
+                  }
+                });
+              },
+            });
+            return;
+          }
+          proceedRestoreParsedBackup(text, file.name);
         } catch (err) {
           showToast(err.message, 'bad');
         }
@@ -1308,7 +1411,7 @@ export async function renderDataBackupView(root, ctx) {
       const pass = root.querySelector('#bk-pass')?.value || '';
       const json = await BackupCrypto.createSignedBackup(accRepo.exportSnapshot(), pass);
       downloadBlob(`emperor-accounting-backup-${toJalaliISO().replace(/\//g, '-')}.json`, json, 'application/json;charset=utf-8');
-      showToast(pass ? 'پشتیبان مالی رمزگذاری‌شده و دارای کنترل صحت آماده شد.' : 'پشتیبان مالی دارای کنترل صحت آماده شد.', 'ok');
+      showToast(pass ? 'پشتیبان مالی امضادار و رمزگذاری‌شده آماده شد.' : 'پشتیبان مالی امضادار آماده شد.', 'ok');
     } catch (err) {
       showToast(err.message, 'bad');
     }
@@ -1329,7 +1432,7 @@ export async function renderDataBackupView(root, ctx) {
       const p = verified.preview;
       openRestoreConfirmDialog({
         title: 'تأیید بازگردانی پشتیبان مالی',
-        message: `کنترل صحت SHA-256 فایل تأیید شد. محتوای فایل: ${faNumber(p.orderFinCount)} سفارش مالی، ${faNumber(p.expensesCount)} هزینه، ${faNumber(p.suppliersCount)} تأمین‌کننده، ${faNumber(p.chequesCount)} چک. بازگردانی انجام شود؟`,
+        message: `صحت و امضای فایل تأیید شد. محتوای فایل: ${faNumber(p.orderFinCount)} سفارش مالی، ${faNumber(p.expensesCount)} هزینه، ${faNumber(p.suppliersCount)} تأمین‌کننده، ${faNumber(p.chequesCount)} چک. بازگردانی انجام شود؟`,
         confirmLabel: '♻️ بازگردانی قطعی',
         onConfirm() {
           accRepo.replaceFromVerifiedBackup(verified.data, actor);
@@ -1348,7 +1451,6 @@ export async function renderDataBackupView(root, ctx) {
         onExtra(extra) {
           if (extra?.crmData) crmRepo.importSnapshot(extra.crmData, { merge: false });
           if (extra?.ordersMeta) ordersMetaRepo.importSnapshot(extra.ordersMeta, { merge: false });
-          if (extra?.accountingData) accRepo.importSnapshot(extra.accountingData, { keepLocal: false });
         },
       });
       showToast(ok ? 'پشتیبان ذخیره‌شده با موفقیت بازگردانی شد.' : 'بازگردانی ناموفق بود.', ok ? 'ok' : 'bad');
@@ -1694,8 +1796,14 @@ export async function renderDataBackupView(root, ctx) {
     openDataCards.add('hygiene');
     try {
       const report = await commitSafeDataCleanup(
-        { store: ctx.store, ordersMetaRepo, crmRepo, accountingRepo: accRepo },
-        { downloadBackup: shouldDownload, exportBackupFn: exportFullBackupJson }
+        { store: ctx.store, ordersMetaRepo, crmRepo },
+        {
+          downloadBackup: shouldDownload,
+          exportBackupFn: (backupState) => exportFullBackupJson(backupState, {
+            crmData: crmRepo.exportSnapshot(),
+            ordersMeta: ordersMetaRepo.exportSnapshot(),
+          }),
+        }
       );
       hygienePreview = null;
       lastHygieneReport = report;

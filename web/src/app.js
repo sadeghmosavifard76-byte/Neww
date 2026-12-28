@@ -899,6 +899,7 @@ function bindGlobalEvents() {
   window.addEventListener('online', () => refreshConnectionBadge());
   window.addEventListener('offline', () => refreshConnectionBadge());
   window.addEventListener('emperor:synced', () => { refreshConnectionBadge({ cached: true }); nc().then((m) => m.refreshTopbarAlertBadges(ctx)).catch(() => {}); });
+  window.addEventListener('crm-storage-error', () => { import('./ui/crmStorageAlert.js').then((m) => m.showCrmStorageErrorToast(ctx)).catch(() => {}); });
   window.setInterval(() => {
     if (document.visibilityState === 'visible') { refreshConnectionBadge(); pollAiSupBadge(); }
   }, 60000);

@@ -141,6 +141,114 @@ const faDigits = (s) => String(s || '').replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵
 const digits = (s) => faDigits(s).replace(/\D+/g, '');
 const last10 = (s) => digits(s).slice(-10);
 
+const UI_AUDIT_STATUSES = new Set(['tested', 'failed', 'skipped', 'disabled', 'inventory_only', 'blocked']);
+const UI_AUDIT_TYPES = new Set(['button', 'link', 'form', 'input', 'route', 'runtime']);
+const safeAuditText = (value, max = 140) => str(value, max)
+  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+  .replace(/(?:\+?\d[\d\s().-]{7,}\d)/g, '[شماره]')
+  .replace(/\b(?:Bearer|Basic)\s+\S+/gi, '[credential]')
+  .replace(/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[token]')
+  .replace(/\b(?:sk|pk|api|key)[-_][A-Za-z0-9_-]{24,}\b/gi, '[key]')
+  .replace(/https?:\/\/\S+/gi, '[url]')
+  .slice(0, max);
+
+function safeAuditPath(value) {
+  const raw = str(value, 600);
+  if (!raw) return '';
+  try {
+    const u = new URL(raw, 'https://audit.invalid');
+    let decoded = u.pathname;
+    try { decoded = decodeURIComponent(decoded); } catch { /* keep encoded path */ }
+    decoded = safeAuditText(decoded, 180)
+      .replace(/\/[0-9a-f]{8}-[0-9a-f-]{27,}(?=\/|$)/gi, '/[id]')
+      .replace(/\/\d{5,}(?=\/|$)/g, '/[id]')
+      .replace(/\s+/g, ' ');
+    return decoded.startsWith('/') ? decoded : `/${decoded}`;
+  } catch {
+    return safeAuditText(raw.split(/[?#]/, 1)[0], 180);
+  }
+}
+
+/**
+ * Accept only a bounded, privacy-scrubbed browser audit. Never store DOM/HTML,
+ * cookies, request bodies, tokens, full URLs, or arbitrary page text.
+ */
+export function sanitizeUiAuditReport(raw, now = Date.now()) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const sourceSummary = raw.summary && typeof raw.summary === 'object' ? raw.summary : {};
+  const count = (key) => clamp(sourceSummary[key], 0, 100_000, 0);
+  const elements = arr(raw.elements).slice(0, 1200).map((item) => {
+    const x = item && typeof item === 'object' ? item : {};
+    const type = UI_AUDIT_TYPES.has(x.type) ? x.type : 'runtime';
+    const status = UI_AUDIT_STATUSES.has(x.status) ? x.status : 'inventory_only';
+    const hrefType = ['internal', 'external', 'mailto', 'tel', 'hash', 'invalid', 'none'].includes(x.hrefType) ? x.hrefType : 'none';
+    return {
+      id: str(x.id, 64).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
+      type,
+      route: safeAuditPath(x.route),
+      label: safeAuditText(x.label, 100),
+      status,
+      reason: safeAuditText(x.reason, 160),
+      hrefType,
+      hrefPath: safeAuditPath(x.hrefPath),
+      httpStatus: clamp(x.httpStatus, 0, 599, 0),
+    };
+  });
+  const findings = arr(raw.findings).slice(0, 200).map((item) => {
+    const x = item && typeof item === 'object' ? item : {};
+    const severity = ['bad', 'warn', 'info'].includes(x.severity) ? x.severity : 'warn';
+    return {
+      severity,
+      code: str(x.code, 64).replace(/[^a-zA-Z0-9_-]/g, ''),
+      title: safeAuditText(x.title || 'یافته تست رابط کاربری', 120),
+      detail: safeAuditText(x.detail, 220),
+      route: safeAuditPath(x.route),
+    };
+  });
+  const origin = (() => {
+    try {
+      const u = new URL(str(raw.baseUrl, 500));
+      return ['https:', 'http:'].includes(u.protocol) ? u.origin : '';
+    } catch { return ''; }
+  })();
+  const viewport = raw.viewport && typeof raw.viewport === 'object'
+    ? { width: clamp(raw.viewport.width, 240, 5000, 0), height: clamp(raw.viewport.height, 240, 5000, 0) }
+    : { width: 0, height: 0 };
+  return {
+    id: str(raw.id, 64).replace(/[^a-zA-Z0-9_-]/g, '') || crypto.randomUUID(),
+    createdAt: clamp(raw.createdAt, 0, now + 60_000, now),
+    receivedAt: now,
+    baseOrigin: origin,
+    browser: safeAuditText(raw.browser || 'Chromium', 40),
+    viewports: arr(raw.viewports).slice(0, 4).map((v) => ({
+      width: clamp(v?.width, 240, 5000, 0),
+      height: clamp(v?.height, 240, 5000, 0),
+      label: safeAuditText(v?.label, 32),
+    })),
+    viewport,
+    summary: {
+      pages: count('pages'),
+      buttons: count('buttons'),
+      links: count('links'),
+      forms: count('forms'),
+      clicked: count('clicked'),
+      passed: count('passed'),
+      failed: count('failed'),
+      skipped: count('skipped'),
+      inventoryOnly: count('inventoryOnly'),
+      disabled: count('disabled'),
+      brokenLinks: count('brokenLinks'),
+      consoleErrors: count('consoleErrors'),
+      pageErrors: count('pageErrors'),
+      requestFailures: count('requestFailures'),
+      productionOriginBlocked: count('productionOriginBlocked') || count('productionApiBlocked'),
+    },
+    elements,
+    findings,
+    truncated: Boolean(raw.truncated) || arr(raw.elements).length > elements.length || arr(raw.findings).length > findings.length,
+  };
+}
+
 function jalaliDays(str0) {
   const m = faDigits(str0).trim().match(/^(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})/);
   if (!m) return null;
@@ -190,6 +298,7 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
       sync: { okCount: 0, errCount: 0, maxPending: 0, lastPending: 0, lastErr: '', lastAt: 0 },
       supabase: { errCount: 0, lastStatus: 0, lastOp: '', lastErr: '', lastAt: 0 },
       urgentSentAt: {},
+      uiAudits: [],
       lastFullDay: '',
       lastQuickAt: 0,
     };
@@ -207,6 +316,7 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
           sync: { ...f.sync, ...(p.sync || {}) },
           supabase: { ...f.supabase, ...(p.supabase || {}) },
           urgentSentAt: { ...(p.urgentSentAt || {}) },
+          uiAudits: Array.isArray(p.uiAudits) ? p.uiAudits.slice(0, 10) : [],
         };
       }
     } catch { /* فایل نیست یا خراب است: از صفر */ }
@@ -935,6 +1045,22 @@ export function createSupervisor({ dataDir, readDb, writeDbAtomic, auditLog, get
     }
     if (method === 'GET' && sub === '/report/latest') return ok({ run: state.runs.find((r) => r.mode === 'full') || null });
     if (method === 'GET' && sub === '/history') return ok({ runs: state.runs.map(({ narrative, ...r }) => ({ ...r, hasNarrative: Boolean(narrative) })) });
+    if (method === 'GET' && sub === '/ui-audit/latest') {
+      const report = state.uiAudits?.[0] || null;
+      return ok({ report, reports: (state.uiAudits || []).slice(0, 5).map((r) => ({ id: r.id, receivedAt: r.receivedAt, baseOrigin: r.baseOrigin, summary: r.summary })) });
+    }
+    if (method === 'POST' && sub === '/ui-audit') {
+      const report = sanitizeUiAuditReport(body?.report || body, clock());
+      if (!report) return bad(400, 'گزارش تست رابط کاربری معتبر نیست.');
+      const bytes = Buffer.byteLength(JSON.stringify(report), 'utf8');
+      if (bytes > 180_000) return bad(413, 'حجم گزارش تست بیش از حد مجاز است.');
+      state.uiAudits = [report, ...(state.uiAudits || []).filter((x) => x.id !== report.id)].slice(0, 10);
+      touch(); save(true);
+      try {
+        auditLog.append({ event: 'ai_supervisor_ui_audit', actor, detail: { id: report.id, baseOrigin: report.baseOrigin, summary: report.summary } });
+      } catch { /* لاگ ممیزی نباید ثبت گزارش را متوقف کند */ }
+      return ok({ report });
+    }
     if (method === 'GET' && sub === '/grants') return ok({ grants: state.grants.slice(0, 100).map(pubGrant) });
     m = sub.match(/^\/grants\/([0-9a-f]{12})\/undo$/);
     if (m && method === 'POST') return undoGrant(m[1], actor);

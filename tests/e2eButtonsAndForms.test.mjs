@@ -18,6 +18,7 @@ try { ({ chromium } = await import('playwright-core')); } catch { chromium = nul
 
 const CHROMIUM_CANDIDATES = [
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  ...(chromium?.executablePath ? [chromium.executablePath()] : []),
   '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',

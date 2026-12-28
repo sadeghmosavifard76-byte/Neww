@@ -535,11 +535,20 @@ function readLs(key, fallback) {
   }
 }
 
+let _lastWriteLsError = null;
+
 function writeLs(key, value) {
+  if (!globalThis.localStorage) return true;
   try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // quota fallback
+    globalThis.localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (err) {
+    _lastWriteLsError = {
+      key: String(key || ''),
+      message: String(err?.message || err?.name || 'QuotaExceededError'),
+      at: Date.now(),
+    };
+    return false;
   }
 }
 
@@ -743,11 +752,14 @@ function createSeedCrmData() {
   };
 }
 
-class CrmRepository {
+export class CrmRepository {
   #data;
   #listeners = new Set();
   #usedCustCodes = null;
   version = 0;
+  saveErrorCount = 0;
+  lastSaveError = null;
+  lastSaveOkAt = 0;
 
   constructor() {
     this.#data = this.#load();
@@ -788,15 +800,93 @@ class CrmRepository {
   }
 
   #persistAll(d) {
-    writeLs(CRM_KEYS.crm, d.crm);
-    writeLs(CRM_KEYS.rem, d.rem);
-    writeLs(CRM_KEYS.cx, d.cx);
-    writeLs(CRM_KEYS.om, d.om);
-    writeLs(CRM_KEYS.cd, d.cd);
-    writeLs(CRM_KEYS.codes, d.codes);
-    writeLs(CRM_KEYS.calls, d.pbxCalls);
-    writeLs(CRM_KEYS.promises, Array.isArray(d.promises) ? d.promises : []);
-    writeLs(CRM_KEYS.dailyHandled, d.dailyHandled && typeof d.dailyHandled === 'object' ? d.dailyHandled : {});
+    const entries = [
+      [CRM_KEYS.crm, d.crm],
+      [CRM_KEYS.rem, d.rem],
+      [CRM_KEYS.cx, d.cx],
+      [CRM_KEYS.om, d.om],
+      [CRM_KEYS.cd, d.cd],
+      [CRM_KEYS.codes, d.codes],
+      [CRM_KEYS.calls, d.pbxCalls],
+      [CRM_KEYS.promises, Array.isArray(d.promises) ? d.promises : []],
+      [CRM_KEYS.dailyHandled, d.dailyHandled && typeof d.dailyHandled === 'object' ? d.dailyHandled : {}],
+    ];
+    const ls = globalThis.localStorage;
+    if (!ls) {
+      this.lastSaveOkAt = Date.now();
+      return [];
+    }
+
+    const prevMap = new Map();
+    for (const [key] of entries) {
+      try {
+        prevMap.set(key, ls.getItem(key));
+      } catch {
+        prevMap.set(key, undefined);
+      }
+    }
+
+    const writtenKeys = [];
+    const failedKeys = [];
+    const rollbackFailedKeys = [];
+    let firstErr = null;
+
+    for (const [key, val] of entries) {
+      const ok = writeLs(key, val);
+      if (ok) {
+        writtenKeys.push(key);
+        continue;
+      }
+      failedKeys.push(key);
+      firstErr = _lastWriteLsError || { key, message: 'QuotaExceededError', at: Date.now() };
+      // اتمی‌سازی ساده: برگرداندن کلیدهای قبلاً نوشته‌شده در همین فراخوانی
+      for (let i = writtenKeys.length - 1; i >= 0; i -= 1) {
+        const wk = writtenKeys[i];
+        const prev = prevMap.get(wk);
+        if (prev === undefined) continue;
+        try {
+          if (prev === null) ls.removeItem(wk);
+          else ls.setItem(wk, prev);
+        } catch {
+          rollbackFailedKeys.push(wk);
+        }
+      }
+      break;
+    }
+
+    if (failedKeys.length > 0) {
+      const at = Date.now();
+      this.saveErrorCount += 1;
+      this.lastSaveError = {
+        key: firstErr?.key || failedKeys[0],
+        failedKeys,
+        rollbackFailedKeys,
+        message: firstErr?.message || 'QuotaExceededError',
+        at,
+      };
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        try {
+          window.dispatchEvent(new CustomEvent('crm-storage-error', {
+            detail: {
+              ...this.lastSaveError,
+              saveErrorCount: this.saveErrorCount,
+            },
+          }));
+        } catch { /* ignore event errors */ }
+      }
+      return failedKeys;
+    }
+
+    this.lastSaveOkAt = Date.now();
+    return [];
+  }
+
+  getStorageHealth() {
+    return {
+      saveErrorCount: this.saveErrorCount,
+      lastSaveError: this.lastSaveError ? { ...this.lastSaveError } : null,
+      lastSaveOkAt: this.lastSaveOkAt,
+    };
   }
 
   getData() {
@@ -815,9 +905,12 @@ class CrmRepository {
   mutate(fn) {
     fn(this.#data);
     this.#usedCustCodes = null;
-    this.version += 1;
-    this.#persistAll(this.#data);
+    const failedKeys = this.#persistAll(this.#data);
+    if (failedKeys.length === 0) {
+      this.version += 1;
+    }
     this.#emit();
+    return failedKeys.length === 0;
   }
 
   exportSnapshot() {

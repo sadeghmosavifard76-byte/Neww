@@ -95,6 +95,7 @@ import {
   applyWorkflowTransition,
 } from './workflowEngine.mjs';
 import { createWorkflowAttachmentStore } from './workflowAttachments.mjs';
+import { createAmadastClient, buildAmadastOrderPayload, pickTrackingForOrder, normalizeMobile } from './amadast.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2302,6 +2303,124 @@ function livePublishWorkflow(wfEvent) {
   liveFlushWaiters();
 }
 
+// ───── آمادست: ارسال سفارش و دریافت کد رهگیری ─────
+const getOrders = (db) => (Array.isArray(db?.publicPart?.orders) ? db.publicPart.orders : []);
+// توکن فقط از env (AMADAST_TOKEN)؛ هرگز به کلاینت/لاگ نمی‌رود.
+function amadastConfig() {
+  return {
+    token: String(process.env.AMADAST_TOKEN || ''),
+    storeId: Number(process.env.AMADAST_STORE_ID || 0) || 0,
+    senderName: String(process.env.AMADAST_SENDER_NAME || '').trim(),
+    senderMobile: normalizeMobile(process.env.AMADAST_SENDER_MOBILE || ''),
+  };
+}
+function amadastClient() {
+  return createAmadastClient({ token: amadastConfig().token });
+}
+let amadastCitiesCache = { at: 0, list: [] };
+async function amadastCities(client) {
+  if (amadastCitiesCache.list.length && Date.now() - amadastCitiesCache.at < 6 * 3600_000) return amadastCitiesCache.list;
+  const r = await client.listCities();
+  if (r?.ok && Array.isArray(r.data)) amadastCitiesCache = { at: Date.now(), list: r.data };
+  return amadastCitiesCache.list;
+}
+function amadastIsConfigured() {
+  const c = amadastConfig();
+  return Boolean(c.token && c.storeId && c.senderName && c.senderMobile);
+}
+function amadastPublicState(order) {
+  const a = order?.amadast;
+  if (!a) return null;
+  return {
+    id: a.id ?? null, sentAt: a.sentAt || null, status: a.status || '',
+    errors: Array.isArray(a.errors) ? a.errors.slice(0, 8) : [],
+    amadastTrackingCode: a.amadastTrackingCode || '', courierTrackingCode: a.courierTrackingCode || '',
+    courierTitle: a.courierTitle || '', trackedAt: a.trackedAt || null,
+  };
+}
+function saveAmadastOnOrder(orderId, mutate, actorEmail) {
+  const prev = readDb();
+  const orders = [...getOrders(prev)];
+  const idx = orders.findIndex((o) => o && String(o.id) === String(orderId));
+  if (idx < 0) return null;
+  const o = { ...orders[idx] };
+  mutate(o);
+  o.updatedAt = Date.now();
+  orders[idx] = o;
+  writeDbAtomic({
+    ...prev,
+    publicPart: { ...(prev.publicPart || {}), orders },
+    rev: (prev.rev || 1) + 1,
+    updatedAt: Date.now(),
+    updatedBy: actorEmail || 'amadast',
+  });
+  return o;
+}
+async function amadastSendOrder(orderId, actor) {
+  if (!amadastIsConfigured()) return { status: 503, error: 'اتصال آمادست هنوز تنظیم نشده است.' };
+  const db = readDb();
+  const order = getOrders(db).find((o) => o && String(o.id) === String(orderId));
+  if (!order) return { status: 404, error: 'سفارش یافت نشد.' };
+  if (order.amadast?.id) return { status: 409, error: 'این سفارش قبلاً به آمادست ارسال شده است.' };
+  const cfg = amadastConfig();
+  const client = amadastClient();
+  const cities = await amadastCities(client);
+  const built = buildAmadastOrderPayload(order, { ...cfg, cities });
+  if (!built.ok) {
+    saveAmadastOnOrder(orderId, (o) => { o.amadast = { ...(o.amadast || {}), status: 'invalid', errors: built.errors }; }, actor?.email);
+    return { status: 422, error: 'اطلاعات سفارش برای آمادست کامل نیست.', errors: built.errors };
+  }
+  const r = await client.createOrder(built.payload);
+  if (!r?.ok) {
+    saveAmadastOnOrder(orderId, (o) => { o.amadast = { ...(o.amadast || {}), status: 'error', errors: [String(r?.error || 'خطا در ارتباط با آمادست').slice(0, 300)] }; }, actor?.email);
+    return { status: 502, error: String(r?.error || 'ارسال به آمادست ناموفق بود.').slice(0, 300) };
+  }
+  const newId = r.data?.id ?? r.data?.data?.id ?? null;
+  const saved = saveAmadastOnOrder(orderId, (o) => {
+    o.amadast = { id: newId, externalOrderId: built.payload.external_order_id, sentAt: Date.now(), status: 'sent', errors: [] };
+  }, actor?.email);
+  auditLog.append({ event: 'amadast_order_sent', actor: actor?.email || 'system', role: actor?.role || '', target: String(orderId), detail: { amadastId: newId } });
+  return { status: 200, order: saved };
+}
+async function amadastSyncTracking(actor) {
+  if (!amadastIsConfigured()) return { status: 503, error: 'اتصال آمادست هنوز تنظیم نشده است.' };
+  const db = readDb();
+  const pending = getOrders(db).filter((o) => o?.amadast?.id && !o.amadast.courierTrackingCode);
+  if (!pending.length) return { status: 200, updated: 0, checked: 0 };
+  const phones = [...new Set(pending.map((o) => normalizeMobile(o.phone || o.mobile || '')).filter(Boolean))].slice(0, 50);
+  if (!phones.length) return { status: 200, updated: 0, checked: pending.length };
+  const client = amadastClient();
+  const rows = [];
+  for (let page = 1; page <= 3; page += 1) {
+    const r = await client.searchByPhones(phones, page);
+    if (!r?.ok) return { status: 502, error: String(r?.error || 'دریافت رهگیری از آمادست ناموفق بود.').slice(0, 300) };
+    const list = Array.isArray(r.data) ? r.data : (Array.isArray(r.data?.data) ? r.data.data : []);
+    rows.push(...list);
+    if (list.length < 50) break;
+  }
+  let updated = 0;
+  for (const o of pending) {
+    const t = pickTrackingForOrder(rows, o.amadast.externalOrderId);
+    if (!t?.hasCourierCode) continue;
+    saveAmadastOnOrder(o.id, (x) => {
+      x.amadast = { ...x.amadast, status: 'tracked', amadastTrackingCode: t.amadastTrackingCode || '', courierTrackingCode: t.courierTrackingCode, courierTitle: t.courierTitle || '', trackedAt: Date.now() };
+      if (!x.barcode) x.barcode = t.courierTrackingCode;
+      if (!x.parcel || !x.parcel.barcode) x.parcel = { ...(x.parcel || {}), barcode: t.courierTrackingCode };
+    }, actor?.email);
+    auditLog.append({ event: 'amadast_tracking_registered', actor: actor?.email || 'system', role: actor?.role || '', target: String(o.id), detail: { courier: t.courierTitle || '' } });
+    try {
+      livePublishWorkflow({
+        id: `amd_${o.id}_${Date.now()}`, kind: 'amadast_tracking', orderId: String(o.id),
+        oc: o.oc || o.code || '', stage: 'shipped', stageLabel: 'کد رهگیری آمادست ثبت شد',
+        seller: o.seller || '', sellerUserId: o.sellerUserId || '', broadcast: true, product: o.product || '',
+        reason: 'کد رهگیری پست از آمادست دریافت و ثبت شد', actor: 'آمادست', preview: String(t.courierTrackingCode).slice(0, 40),
+      });
+    } catch { /* اعلان نباید ثبت اصلی را متوقف کند */ }
+    updated += 1;
+  }
+  return { status: 200, updated, checked: pending.length };
+}
+
 // ثبت تماس‌های پاسخ‌داده‌شده برای اخطار «گزارش ثبت‌نشده» (۴۸ ساعت، روی دیسک)
 const LIVE_CALL_LOG_TTL_MS = 48 * 60 * 60 * 1000;
 function liveCallLogRead() {
@@ -2942,8 +3061,10 @@ async function handleAccountsApi(req, res, pathname) {
 
   if (pathname === '/api/v1/admin/supervisor' || pathname.startsWith('/api/v1/admin/supervisor/')) {
     const qs = new URL(req.url || '/', 'http://localhost').searchParams;
-    const body = method === 'GET' ? {} : await readJsonBody(req, 65536);
-    const out = await supervisor.handle(method, pathname.slice('/api/v1/admin/supervisor'.length), qs, body, owner.email);
+    const supervisorSub = pathname.slice('/api/v1/admin/supervisor'.length);
+    const bodyLimit = supervisorSub === '/ui-audit' ? 200_000 : 65_536;
+    const body = method === 'GET' ? {} : await readJsonBody(req, bodyLimit);
+    const out = await supervisor.handle(method, supervisorSub, qs, body, owner.email);
     return sendJson(req, res, out.status, out.body), true;
   }
 
@@ -4284,6 +4405,57 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 405, { error: 'روش درخواست مجاز نیست.' });
     } catch (e) {
       return sendJson(req, res, e?.status || 502, { error: e?.message || 'ارتباط با تلفنچی ناموفق بود.' });
+    }
+  }
+
+  // ───── آمادست ─────
+  if (pathname === '/api/v1/amadast/status' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا وارد شوید.' });
+    if (!hasRouteRole(user, 'GET:/api/v1/amadast/status')) return sendJson(req, res, 403, { error: 'دسترسی ندارید.' });
+    return sendJson(req, res, 200, { ok: true, configured: amadastIsConfigured() });
+  }
+  if (pathname === '/api/v1/amadast/stores' && req.method === 'GET') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا وارد شوید.' });
+    if (!hasRouteRole(user, 'GET:/api/v1/amadast/stores')) return sendJson(req, res, 403, { error: 'دسترسی ندارید.' });
+    if (!amadastConfig().token) return sendJson(req, res, 503, { error: 'کلید آمادست (AMADAST_TOKEN) هنوز تنظیم نشده است.' });
+    try {
+      const r = await amadastClient().listStores();
+      if (!r?.ok) return sendJson(req, res, 502, { error: String(r?.error || 'خطا در آمادست').slice(0, 300) });
+      const list = (Array.isArray(r.data) ? r.data : (r.data?.data || [])).slice(0, 50).map((x) => ({ id: x.id, title: String(x.title || '').slice(0, 80), type: x.type ?? null }));
+      return sendJson(req, res, 200, { ok: true, stores: list });
+    } catch { return sendJson(req, res, 502, { error: 'ارتباط با آمادست ناموفق بود.' }); }
+  }
+  const amdSendMatch = pathname.match(/^\/api\/v1\/amadast\/orders\/([^/]+)\/send$/);
+  if (amdSendMatch && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا وارد شوید.' });
+    if (!hasRouteRole(user, 'POST:/api/v1/amadast/orders/send')) return sendJson(req, res, 403, { error: 'دسترسی ندارید.' });
+    const orderId = decodeURIComponent(amdSendMatch[1]);
+    const dbNow = readDb();
+    const ord = getOrders(dbNow).find((o) => o && String(o.id) === orderId);
+    if (ord && normalizeRoleName(user) === 'staff' && !isOrderVisibleToUser(ord, user)) {
+      return sendJson(req, res, 403, { error: 'این سفارش متعلق به شما نیست.' });
+    }
+    try {
+      const r = await amadastSendOrder(orderId, user);
+      if (r.status !== 200) return sendJson(req, res, r.status, { error: r.error, ...(r.errors ? { errors: r.errors } : {}) });
+      return sendJson(req, res, 200, { ok: true, amadast: amadastPublicState(r.order) });
+    } catch (e) {
+      return sendJson(req, res, 502, { error: 'ارتباط با آمادست ناموفق بود.' });
+    }
+  }
+  if (pathname === '/api/v1/amadast/sync' && req.method === 'POST') {
+    const user = authenticate(req);
+    if (!user) return sendJson(req, res, 401, { error: 'ابتدا وارد شوید.' });
+    if (!hasRouteRole(user, 'POST:/api/v1/amadast/sync')) return sendJson(req, res, 403, { error: 'دسترسی ندارید.' });
+    try {
+      const r = await amadastSyncTracking(user);
+      if (r.status !== 200) return sendJson(req, res, r.status, { error: r.error });
+      return sendJson(req, res, 200, { ok: true, updated: r.updated, checked: r.checked });
+    } catch (e) {
+      return sendJson(req, res, 502, { error: 'ارتباط با آمادست ناموفق بود.' });
     }
   }
 
@@ -6151,6 +6323,12 @@ server.listen(PORT, HOST, () => {
   if (process.env.WORKFLOW_REMINDERS === '1') {
     const remTimer = setInterval(runWorkflowReminderCycle, 5 * 60_000);
     if (typeof remTimer.unref === 'function') remTimer.unref();
+  }
+
+  // همگام‌سازی خودکار رهگیری آمادست: فقط با AMADAST_AUTO_SYNC=1 و وقتی اتصال تنظیم شده
+  if (process.env.AMADAST_AUTO_SYNC === '1') {
+    const amdTimer = setInterval(() => { amadastSyncTracking(null).catch(() => {}); }, 10 * 60_000);
+    if (typeof amdTimer.unref === 'function') amdTimer.unref();
   }
 
   supervisor.start();

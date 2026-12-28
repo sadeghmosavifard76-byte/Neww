@@ -9,6 +9,7 @@ import {
   parseFindingDetail,
   parseGrants,
   parseInbox,
+  parseUiAuditReport,
   parseSettings,
   parseSecrets,
   supervisorErrorMessage,
@@ -156,4 +157,30 @@ test('tools.js keeps supervisor role id separate from ai-supervisor panel card',
   assert.ok(tools.includes("id: 'supervisor'"));
   assert.ok(tools.includes('data-tool-card="ai-supervisor"'));
   assert.ok(tools.includes("import('./aiSupervisorPanel.js')"));
+});
+
+
+test('AI Supervisor UI: UI audit parser bounds report fields and exposes status counters', () => {
+  const parsed = parseUiAuditReport({
+    report: {
+      id: 'uiqa-123', receivedAt: 123456, baseOrigin: 'https://emperor-test.weblines.ir',
+      summary: { pages: 9, buttons: 42, links: 18, failed: 2, skipped: 7 },
+      elements: [{ id: 'b1', type: 'button', route: '/orders', label: 'ثبت آزمایشی', status: 'skipped', reason: 'mutation' }],
+      findings: [{ severity: 'bad', title: 'Broken route', detail: '404', route: '/orders' }],
+    },
+  });
+  assert.equal(parsed.id, 'uiqa-123');
+  assert.equal(parsed.summary.buttons, 42);
+  assert.equal(parsed.elements[0].status, 'skipped');
+  assert.equal(parsed.findings[0].severity, 'bad');
+  assert.equal(parseUiAuditReport({ report: null }), null);
+});
+
+test('AI Supervisor UI: browser QA tab and full-screen affordance are wired without inline scripts', () => {
+  const source = fs.readFileSync(new URL('../web/src/modules/aiSupervisorPanel.js', import.meta.url), 'utf8');
+  assert.ok(source.includes("['ui-audit', 'تست جامع']"));
+  assert.match(source, /aisup-fullscreen-toggle/);
+  assert.match(source, /aisup-ui-audit-refresh/);
+  assert.ok(source.includes('/ui-audit/latest'));
+  assert.match(source, /تغییردهنده فقط در سناریوهای مستقل/);
 });
