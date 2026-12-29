@@ -514,12 +514,15 @@ export async function openOrderWorkflowModal(ctx, orderId, { onUpdated, _replace
   } else if (canAccApprove) {
     footerBtns.push(`<button type="button" class="wfd-btn-primary" data-wf-act="accountant_approve">${ICON_CHECK} <span>تأیید تغییر / لغو</span></button>`);
     footerBtns.push(`<button type="button" class="wfd-btn-sec" data-wf-act="accountant_return">${ICON_RETURN} <span>برگشت</span></button>`);
+  } else if (canAccClose) {
+    footerBtns.push(`<button type="button" class="wfd-btn-danger" data-wf-act="accountant_close">${ICON_LOCK} <span>بستن نهایی پرونده</span></button>`);
+    if (canAccReturn) {
+      footerBtns.push(`<button type="button" class="wfd-btn-sec" data-wf-act="accountant_return">${ICON_RETURN} <span>برگشت</span></button>`);
+    }
   } else if (canAccReturn) {
     footerBtns.push(`<button type="button" class="wfd-btn-sec" data-wf-act="accountant_return">${ICON_RETURN} <span>برگشت</span></button>`);
   } else if (canSellerAct) {
     footerBtns.push(`<button type="button" class="wfd-btn-primary" data-wf-act="seller_reply">${ICON_CHECK} <span>تأیید مشتری و ارسال</span></button>`);
-  } else if (canAccClose) {
-    footerBtns.push(`<button type="button" class="wfd-btn-danger" data-wf-act="accountant_close">${ICON_LOCK} <span>بستن نهایی پرونده</span></button>`);
   }
 
   // --- Customer Summary right cell (strictly role & stage scoped; NO «مسئول: نامشخص») ---

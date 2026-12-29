@@ -74,6 +74,16 @@ test('client gate: off by default; with MIN_CLIENT_PROTOCOL old clients get 426'
     assert.notEqual(r.status, 426);
     const me = await api(base, '/api/v1/auth/me', { token });
     assert.notEqual(me.status, 426);
+    const opt = await fetch(base + '/api/v1/sync/snapshot', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://appassets.androidplatform.net',
+        'Access-Control-Request-Method': 'PUT',
+        'Access-Control-Request-Headers': 'authorization,x-emperor-client',
+      },
+    });
+    assert.equal(opt.status, 204);
+    assert.match(opt.headers.get('access-control-allow-headers') || '', /X-Emperor-Client/i);
   } finally {
     await new Promise((d) => { child.once('exit', () => { fs.rmSync(tmp, { recursive: true, force: true }); d(); }); child.kill('SIGTERM'); });
   }

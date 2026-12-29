@@ -19681,3 +19681,83 @@ details[open] > summary .wfd-chev {
     text-align: center;
   }
 }
+
+body.client-version-locked {
+  overflow: hidden;
+}
+.cvl-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--bg);
+  color: var(--ink);
+  direction: rtl;
+}
+.cvl-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 28px 22px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cvl-icon {
+  font-size: 2.6rem;
+  line-height: 1;
+}
+.cvl-title {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--burgundy);
+}
+.cvl-body {
+  margin: 0;
+  font-size: 0.96rem;
+  line-height: 1.65;
+  color: var(--ink);
+}
+.cvl-server-msg,
+.cvl-meta,
+.cvl-no-url,
+.cvl-safe-note {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+.cvl-server-msg {
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--ink);
+}
+.cvl-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+.cvl-dl-btn,
+.cvl-reload-btn {
+  width: 100%;
+  min-height: 48px;
+  font-size: 1rem;
+  font-weight: 700;
+  justify-content: center;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+

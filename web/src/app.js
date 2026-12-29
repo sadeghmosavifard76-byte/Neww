@@ -1,4 +1,5 @@
-/** نقطه ورود اصلی سامانه «امپراطور چرم» */
+import { installClientVersionHook } from './core/clientVersionHook.js';
+installClientVersionHook();
 import { APP_CONFIG } from '../config/app.config.js';
 import { store } from './core/store.js';
 import { esc, hasPermission, can, sessionStore, resolveUserDisplayName } from './core/security.js';
@@ -73,30 +74,30 @@ const ROUTES = Object.freeze(
   )
 );
 
-const loadOrdersMod = () => ROUTES.orders.load();
-const loadParcelsMod = () => ROUTES.parcels.load();
-const loadCustomersMod = () => ROUTES.customers.load();
-const loadCrmMod = () => ROUTES.crm.load();
-const loadAccountingMod = () => ROUTES.accounting.load();
-const loadDataBackupMod = () => ROUTES.data.load();
-const loadToolsMod = () => ROUTES.tools.load();
-const loadCustomerProfileMod = () => loadModule('mod:customerProfile', () => import('./modules/customerProfileModal.js'));
-const loadTeamChatMod = () => loadModule('mod:teamChat', () => import('./modules/teamChat.js'));
-const loadBulkMessagingMod = () => loadModule('mod:bulkMessaging', () => import('./modules/bulkMessaging.js'));
-const loadSupportChatMod = () => loadModule('mod:supportChat', () => import('./modules/supportChat.js'));
-const loadChatHubMod = () => loadModule('mod:chatHub', () => import('./modules/chatHub.js'));
-const loadPhoneLookupMod = () => loadModule('mod:phoneLookup', () => import('./modules/phoneLookup.js'));
-const loadSupabaseSyncMod = () => loadModule('mod:supabaseSync', () => import('./modules/supabaseSyncModal.js'));
-const loadFloatingWidgetMod = () => loadModule('mod:floatingWidget', () => import('./modules/floatingWidget.js'));
-const loadCrmEngineMod = () => loadModule('core:crmEngine', () => import('./core/crmEngine.js'));
-const loadAccEngineMod = () => loadModule('core:accountingEngine', () => import('./core/accountingEngine.js'));
-const loadOrdersEngineMod = () => loadModule('core:ordersEngine', () => import('./core/ordersEngine.js'));
-const loadLoginGateMod = () => loadModule('ui:loginGate', () => import('./ui/loginGate.js'));
-const loadMobileMoreMod = () => loadModule('ui:mobileMoreSheet', () => import('./ui/mobileMoreSheet.js'));
-const loadFootPricingMod = () => loadModule('mod:footPricing', () => import('./modules/footPricingTool.js'));
-const loadTelefonchyMod = () => loadModule('mod:telefonchyCallModal', () => import('./modules/telefonchyCallModal.js'));
-const loadAppearanceModalMod = () => loadModule('ui:appearanceModal', () => import('./ui/appearanceModal.js'));
-const loadGlobalSearchMod = () => loadModule('ui:globalSearch', () => import('./ui/globalSearch.js'));
+const loadOrdersMod=()=>ROUTES.orders.load();
+const loadParcelsMod=()=>ROUTES.parcels.load();
+const loadCustomersMod=()=>ROUTES.customers.load();
+const loadCrmMod=()=>ROUTES.crm.load();
+const loadAccountingMod=()=>ROUTES.accounting.load();
+const loadDataBackupMod=()=>ROUTES.data.load();
+const loadToolsMod=()=>ROUTES.tools.load();
+const loadCustomerProfileMod=()=>loadModule('mod:customerProfile',()=>import('./modules/customerProfileModal.js'));
+const loadTeamChatMod=()=>loadModule('mod:teamChat',()=>import('./modules/teamChat.js'));
+const loadBulkMessagingMod=()=>loadModule('mod:bulkMessaging',()=>import('./modules/bulkMessaging.js'));
+const loadSupportChatMod=()=>loadModule('mod:supportChat',()=>import('./modules/supportChat.js'));
+const loadChatHubMod=()=>loadModule('mod:chatHub',()=>import('./modules/chatHub.js'));
+const loadPhoneLookupMod=()=>loadModule('mod:phoneLookup',()=>import('./modules/phoneLookup.js'));
+const loadSupabaseSyncMod=()=>loadModule('mod:supabaseSync',()=>import('./modules/supabaseSyncModal.js'));
+const loadFloatingWidgetMod=()=>loadModule('mod:floatingWidget',()=>import('./modules/floatingWidget.js'));
+const loadCrmEngineMod=()=>loadModule('core:crmEngine',()=>import('./core/crmEngine.js'));
+const loadAccEngineMod=()=>loadModule('core:accountingEngine',()=>import('./core/accountingEngine.js'));
+const loadOrdersEngineMod=()=>loadModule('core:ordersEngine',()=>import('./core/ordersEngine.js'));
+const loadLoginGateMod=()=>loadModule('ui:loginGate',()=>import('./ui/loginGate.js'));
+const loadMobileMoreMod=()=>loadModule('ui:mobileMoreSheet',()=>import('./ui/mobileMoreSheet.js'));
+const loadFootPricingMod=()=>loadModule('mod:footPricing',()=>import('./modules/footPricingTool.js'));
+const loadTelefonchyMod=()=>loadModule('mod:telefonchyCallModal',()=>import('./modules/telefonchyCallModal.js'));
+const loadAppearanceModalMod=()=>loadModule('ui:appearanceModal',()=>import('./ui/appearanceModal.js'));
+const loadGlobalSearchMod=()=>loadModule('ui:globalSearch',()=>import('./ui/globalSearch.js'));
 
 let currentRoute = 'today';
 let urgentBannerDismissed = true;
@@ -169,95 +170,37 @@ const ctx = {
   navigate,
   loadRoute: (key) => ROUTES[key]?.load(),
   actions: {
-    openOrderForm: (id, opts) =>
-      runLazyAction(loadOrdersMod, (m) => m.openOrderFormModal(ctx, id, opts)),
-    openOrderDetail: (id) =>
-      runLazyAction(loadOrdersMod, (m) => m.openOrderDetailModal(ctx, id)),
-    openOrdersFiltered: (preset) =>
-      runLazyAction(loadOrdersMod, (m) => {
-        m.applyOrdersFilterFromOverview(preset || {});
-        navigate('orders');
-      }),
-    openOrderFinancial: (id) =>
-      runLazyAction(loadAccountingMod, (m) => m.openOrderFinancialModal(ctx, id)),
-    openMessageCenter: (opts) =>
-      runLazyAction(loadOrdersMod, (m) => m.openMessageCenterModal(ctx, opts)),
-    openBarcodeQueue: () =>
-      runLazyAction(loadOrdersMod, (m) => m.openBarcodeQueueModal(ctx)),
-    openLinkOrdersModal: () =>
-      runLazyAction(loadOrdersMod, (m) => m.openLinkOrdersModal(ctx)),
-    openExcelImport: () =>
-      runLazyAction(loadOrdersMod, (m) => m.openExcelImportModal(ctx)),
-    openCallForm: (preset) =>
-      runLazyAction(loadCrmMod, (m) => m.openCallFormModal(ctx, preset)),
-    openCustomerProfile: (phone) =>
-      runLazyAction(loadCustomerProfileMod, (m) => m.openCustomerProfileModal(ctx, phone)),
-    openCrmQueueBucket: (bucket) =>
-      runLazyAction(loadCrmMod, (m) => {
-        m.setCrmInitialState('calls', bucket || 'all');
-        navigate('crm');
-      }),
-    openCrmImportTab: () =>
-      runLazyAction(loadCrmMod, (m) => {
-        m.setCrmInitialState('import', 'all');
-        navigate('crm');
-      }),
-    openPhoneLookup: (q) =>
-      runLazyAction(loadPhoneLookupMod, (m) => m.openQuickPhoneLookupModal(ctx, q)),
-    openReceiptImport: () =>
-      runLazyAction(loadParcelsMod, (m) => m.openReceiptImportModal(ctx)),
-    openTeamChat:(o)=>runLazyAction(loadChatHubMod,(m)=>m.openChatHubModal(ctx,{initialTab:'team',standalone:true,initialTeamTab:o?.tab||'channels',initialChannelId:o?.channelId||'',initialPeer:o?.peer||''})),
-    openTeamTasks: () =>
-      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'team', standalone: true, initialTeamTab: 'tasks' })),
-    openBulkMessaging: (seg) =>
-      runLazyAction(loadBulkMessagingMod, (m) => m.openBulkMessagingModal(seg)),
-    openSupportChat: () =>
-      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'support', standalone: true })),
-    openChatHub: () =>
-      runLazyAction(loadChatHubMod, (m) => m.openChatHubModal(ctx, { initialTab: 'support' })),
-    openCustomerNotes: () =>
-      runLazyAction(loadCustomersMod, (m) => {
-        m.setCustomersSubTab('notes');
-        navigate('customers');
-      }),
-    openDataBackupSection: (cardKey, opts) => {
-      if (!hasPermission(store.getRoleState(), 'data.view')) {
-        showToast('بخش پشتیبان و سرور فقط برای مدیر و حسابدار باز است.', 'warn');
-        return;
-      }
-      return runLazyAction(loadDataBackupMod, (m) => {
-        m.openDataBackupCard(cardKey || 'sync', opts);
-        navigate('data');
-      });
-    },
-    openToolsSection: (cardKey) => {
-      if (['auth', 'status', 'sync', 'backup', 'migration', 'archive', 'server', 'advanced', 'account', 'hygiene'].includes(cardKey)) {
-        return ctx.actions.openDataBackupSection(cardKey);
-      }
-      if (!hasPermission(store.getRoleState(), 'admin.roles')) {
-        showToast('بخش تیم و تنظیمات فقط برای مدیر کل باز است.', 'warn');
-        return;
-      }
-      return runLazyAction(loadToolsMod, (m) => {
-        m.openToolsCard(cardKey || 'perms');
-        navigate('tools');
-      });
-    },
-    openWidgetSettings: (tab) =>
-      runLazyAction(loadFloatingWidgetMod, (m) => m.openMyWidgetSettings(tab || 'icons')),
-    openTelefonchySettings: () => runLazyAction(loadTelefonchyMod, (m) => m.openTelefonchySettings()),
-    openAppearanceModal: () =>
-      runLazyAction(loadAppearanceModalMod, (m) => m.openAppearanceModal(ctx)),
-    openFootPricing: (tab) =>
-      runLazyAction(loadFootPricingMod, (m) => m.openFootPricingModal(ctx, tab || 'foot')),
-    openSupabaseSync: () =>
-      runLazyAction(loadSupabaseSyncMod, (m) => m.openSupabaseCustomerSyncModal(ctx)),
-    openConnStatus: () =>
-      runLazyAction(() => import('./ui/connStatus.js'), (m) => m.openConnStatusSheet(ctx)),
-    openGlobalSearch: () =>
-      runLazyAction(loadGlobalSearchMod, (m) => m.openGlobalSearchSheet(ctx)),
-    rerenderCurrentView: () => renderCurrentView(),
-    refreshHeaderBadges: () => updateHeaderAndBadges(),
+    openOrderForm:(id,o)=>runLazyAction(loadOrdersMod,m=>m.openOrderFormModal(ctx,id,o)),
+    openOrderDetail:(id)=>runLazyAction(loadOrdersMod,m=>m.openOrderDetailModal(ctx,id)),
+    openOrdersFiltered:(p)=>runLazyAction(loadOrdersMod,m=>{m.applyOrdersFilterFromOverview(p||{});navigate('orders')}),
+    openOrderFinancial:(id)=>runLazyAction(loadAccountingMod,m=>m.openOrderFinancialModal(ctx,id)),
+    openMessageCenter:(o)=>runLazyAction(loadOrdersMod,m=>m.openMessageCenterModal(ctx,o)),
+    openBarcodeQueue:()=>runLazyAction(loadOrdersMod,m=>m.openBarcodeQueueModal(ctx)),
+    openLinkOrdersModal:()=>runLazyAction(loadOrdersMod,m=>m.openLinkOrdersModal(ctx)),
+    openExcelImport:()=>runLazyAction(loadOrdersMod,m=>m.openExcelImportModal(ctx)),
+    openCallForm:(p)=>runLazyAction(loadCrmMod,m=>m.openCallFormModal(ctx,p)),
+    openCustomerProfile:(p)=>runLazyAction(loadCustomerProfileMod,m=>m.openCustomerProfileModal(ctx,p)),
+    openCrmQueueBucket:(b)=>runLazyAction(loadCrmMod,m=>{m.setCrmInitialState('calls',b||'all');navigate('crm')}),
+    openCrmImportTab:()=>runLazyAction(loadCrmMod,m=>{m.setCrmInitialState('import','all');navigate('crm')}),
+    openPhoneLookup:(q)=>runLazyAction(loadPhoneLookupMod,m=>m.openQuickPhoneLookupModal(ctx,q)),
+    openReceiptImport:()=>runLazyAction(loadParcelsMod,m=>m.openReceiptImportModal(ctx)),
+    openTeamChat:(o)=>runLazyAction(loadChatHubMod,m=>m.openChatHubModal(ctx,{initialTab:'team',standalone:true,initialTeamTab:o?.tab||'channels',initialChannelId:o?.channelId||'',initialPeer:o?.peer||''})),
+    openTeamTasks:()=>runLazyAction(loadChatHubMod,m=>m.openChatHubModal(ctx,{initialTab:'team',standalone:true,initialTeamTab:'tasks'})),
+    openBulkMessaging:(s)=>runLazyAction(loadBulkMessagingMod,m=>m.openBulkMessagingModal(s)),
+    openSupportChat:()=>runLazyAction(loadChatHubMod,m=>m.openChatHubModal(ctx,{initialTab:'support',standalone:true})),
+    openChatHub:()=>runLazyAction(loadChatHubMod,m=>m.openChatHubModal(ctx,{initialTab:'support'})),
+    openCustomerNotes:()=>runLazyAction(loadCustomersMod,m=>{m.setCustomersSubTab('notes');navigate('customers')}),
+    openDataBackupSection:(k,o)=>hasPermission(store.getRoleState(),'data.view')?runLazyAction(loadDataBackupMod,m=>{m.openDataBackupCard(k||'sync',o);navigate('data')}):showToast('بخش پشتیبان و سرور فقط برای مدیر و حسابدار باز است.','warn'),
+    openToolsSection:(k)=>['auth','status','sync','backup','migration','archive','server','advanced','account','hygiene'].includes(k)?ctx.actions.openDataBackupSection(k):hasPermission(store.getRoleState(),'admin.roles')?runLazyAction(loadToolsMod,m=>{m.openToolsCard(k||'perms');navigate('tools')}):showToast('بخش تیم و تنظیمات فقط برای مدیر کل باز است.','warn'),
+    openWidgetSettings:(t)=>runLazyAction(loadFloatingWidgetMod,m=>m.openMyWidgetSettings(t||'icons')),
+    openTelefonchySettings:()=>runLazyAction(loadTelefonchyMod,m=>m.openTelefonchySettings()),
+    openAppearanceModal:()=>runLazyAction(loadAppearanceModalMod,m=>m.openAppearanceModal(ctx)),
+    openFootPricing:(t)=>runLazyAction(loadFootPricingMod,m=>m.openFootPricingModal(ctx,t||'foot')),
+    openSupabaseSync:()=>runLazyAction(loadSupabaseSyncMod,m=>m.openSupabaseCustomerSyncModal(ctx)),
+    openConnStatus:()=>runLazyAction(()=>import('./ui/connStatus.js'),m=>m.openConnStatusSheet(ctx)),
+    openGlobalSearch:()=>runLazyAction(loadGlobalSearchMod,m=>m.openGlobalSearchSheet(ctx)),
+    rerenderCurrentView:()=>renderCurrentView(),
+    refreshHeaderBadges:()=>updateHeaderAndBadges(),
     syncAiSupervisorBadge: (b) => paintAiSupBadge(b),
     refreshConnectionBadge,
     applyShellPreferences,
@@ -796,65 +739,26 @@ function bindGlobalEvents() {
     });
   }
 
-  window.addEventListener('popstate', (e) => {
-    if (document.querySelector('.hc-dial-ov.on, .hc-dsh.on')) {
-      moduleCache.get('mod:floatingWidget')?.closeFloatingWidget?.();
-      return;
+  window.addEventListener('popstate',(e)=>{
+    if(document.querySelector('.hc-dial-ov.on, .hc-dsh.on')){moduleCache.get('mod:floatingWidget')?.closeFloatingWidget?.();return}
+    const dlg=$('app-dialog');if(dlg&&dlg.open){closeDialog({fromPopState:true});return}
+    const uPop=$('user-menu-popover');if(uPop&&!uPop.hidden){closeUserMenu();return}
+    const openKebabs=document.querySelectorAll('.mob-kebab-menu.is-open');
+    if(openKebabs.length){openKebabs.forEach((m)=>{m.classList.remove('is-open');m.closest('.mob-kebab-wrap')?.querySelector('.mob-kebab-btn')?.setAttribute('aria-expanded','false')});return}
+    const dialMenu=$('quick-dial-menu');if(dialMenu&&!dialMenu.hidden){dialMenu.hidden=true;$('quick-dial-fab')?.classList.remove('is-open');return}
+    if(document.querySelector('.ord-more-grid')){$('ord-more-btn')?.click();return}
+    if(document.querySelector('.ord-adv-grid')){$('advbtn')?.click();return}
+    const openMobFlt=document.querySelector('.mob-flt-body.is-open');
+    if(openMobFlt){openMobFlt.classList.remove('is-open');openMobFlt.closest('.panel')?.querySelector('.mob-flt-toggle')?.setAttribute('aria-expanded','false');return}
+    const stateRoute=e.state?.__empRoute;
+    if(stateRoute&&ROUTES[stateRoute]&&stateRoute!==currentRoute){
+      if(routeHistoryStack[routeHistoryStack.length-1]===currentRoute&&routeHistoryStack.length>1)routeHistoryStack.pop();
+      navigate(stateRoute,{pushHistory:false});return;
     }
-    const dlg = $('app-dialog');
-    if (dlg && dlg.open) {
-      closeDialog({ fromPopState: true });
-      return;
-    }
-    const uPop = $('user-menu-popover');
-    if (uPop && !uPop.hidden) {
-      closeUserMenu();
-      return;
-    }
-    const openKebabs = document.querySelectorAll('.mob-kebab-menu.is-open');
-    if (openKebabs.length) {
-      openKebabs.forEach((m) => {
-        m.classList.remove('is-open');
-        m.closest('.mob-kebab-wrap')?.querySelector('.mob-kebab-btn')?.setAttribute('aria-expanded', 'false');
-      });
-      return;
-    }
-    const dialMenu = $('quick-dial-menu');
-    if (dialMenu && !dialMenu.hidden) {
-      dialMenu.hidden = true;
-      $('quick-dial-fab')?.classList.remove('is-open');
-      return;
-    }
-    const openOrdMore = document.querySelector('.ord-more-grid');
-    if (openOrdMore) {
-      $('ord-more-btn')?.click();
-      return;
-    }
-    const openOrdAdv = document.querySelector('.ord-adv-grid');
-    if (openOrdAdv) {
-      $('advbtn')?.click();
-      return;
-    }
-    const openMobFlt = document.querySelector('.mob-flt-body.is-open');
-    if (openMobFlt) {
-      openMobFlt.classList.remove('is-open');
-      openMobFlt.closest('.panel')?.querySelector('.mob-flt-toggle')?.setAttribute('aria-expanded', 'false');
-      return;
-    }
-    const stateRoute = e.state?.__empRoute;
-    if (stateRoute && ROUTES[stateRoute] && stateRoute !== currentRoute) {
-      if (routeHistoryStack[routeHistoryStack.length - 1] === currentRoute && routeHistoryStack.length > 1) {
-        routeHistoryStack.pop();
-      }
-      navigate(stateRoute, { pushHistory: false });
-      return;
-    }
-    if (routeHistoryStack.length > 1) {
+    if(routeHistoryStack.length>1){
       routeHistoryStack.pop();
-      const prev = routeHistoryStack[routeHistoryStack.length - 1];
-      if (prev && ROUTES[prev] && prev !== currentRoute) {
-        navigate(prev, { pushHistory: false });
-      }
+      const prev=routeHistoryStack[routeHistoryStack.length-1];
+      if(prev&&ROUTES[prev]&&prev!==currentRoute)navigate(prev,{pushHistory:false});
     }
   });
   try {

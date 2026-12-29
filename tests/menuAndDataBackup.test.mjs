@@ -167,7 +167,7 @@ test('Zero duplicated backup, sync, Supabase, full-wipe, or file-load controls a
 
   // Backwards-compatible forwarding from openToolsSection to openDataBackupSection (including 'auth' & 'server')
   assert.ok(
-    appJs.includes("['auth', 'status', 'sync', 'backup', 'migration', 'archive', 'server', 'advanced', 'account', 'hygiene'].includes(cardKey)")
+    /\[\s*'auth'\s*,\s*'status'\s*,\s*'sync'\s*,\s*'backup'\s*,\s*'migration'\s*,\s*'archive'\s*,\s*'server'\s*,\s*'advanced'\s*,\s*'account'\s*,\s*'hygiene'\s*\]\.includes\(\s*\w+\s*\)/.test(appJs)
   );
 
   // Supabase modal redirects unauthenticated user directly to unified Server Center via 'auth'
