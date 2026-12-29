@@ -815,7 +815,7 @@ export function applyExtractedSupabaseCustomers(res) {
         if (!c) continue;
         const digits = String(c.phone || '').replace(/\D/g, '');
         const key = digits.length >= 10 ? digits.slice(-10) : '';
-        if (key) byPhone.set(key, c);
+        if (key) byPhone.set(`${key}|${c.name}`, c);
         if (c.id) byId.set(c.id, c);
       }
 
@@ -823,7 +823,9 @@ export function applyExtractedSupabaseCustomers(res) {
         if (!inc) continue;
         const digits = String(inc.canonicalPhone || inc.phone || '').replace(/\D/g, '');
         const key = digits.length >= 10 ? digits.slice(-10) : '';
-        const existing = (key && byPhone.get(key)) || (inc.id && byId.get(inc.id)) || null;
+        // شماره مشترک به‌تنهایی مجوز ادغام نیست؛ نام هم باید بخواند
+        const phoneHit = key ? byPhone.get(`${key}|${inc.name}`) : null;
+        const existing = (inc.id && byId.get(inc.id)) || phoneHit || null;
         if (!existing) {
           const created = {
             id: inc.id,
@@ -845,7 +847,7 @@ export function applyExtractedSupabaseCustomers(res) {
             updatedAt: Date.now(),
           };
           current.push(created);
-          if (key) byPhone.set(key, created);
+          if (key) byPhone.set(`${key}|${created.name}`, created);
           if (created.id) byId.set(created.id, created);
           added += 1;
         } else {

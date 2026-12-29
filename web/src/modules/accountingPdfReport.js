@@ -8,8 +8,8 @@
  */
 
 import { esc, hasPermission } from '../core/security.js';
-import { faNumber, toJalaliISO, toLatinDigits } from '../core/jalali.js';
-import { addDaysToJalali, crmRepo } from '../core/crmEngine.js';
+import { faNumber, jalaliToGregorian, toJalaliISO, toLatinDigits } from '../core/jalali.js';
+import { crmRepo } from '../core/crmEngine.js';
 import {
   accRepo,
   Calc,
@@ -54,25 +54,167 @@ export function canGenerateAccountingPdfReport(role) {
   return false;
 }
 
-export function resolveReportRange(preset = 'today_and_7', { customStart = '', customEnd = '', todayIso = toJalaliISO() } = {}) {
-  const safeToday = Dates.parseJalali(todayIso)?.iso || toJalaliISO();
+const TEHRAN_TZ = 'Asia/Tehran';
+
+function tehranGregorianParts(ms) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: TEHRAN_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(ms));
+    const out = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') out[p.type] = Number(p.value);
+    }
+    if (out.hour === 24) out.hour = 0;
+    return out;
+  } catch {
+    const t = new Date(ms + 210 * 60_000);
+    return {
+      year: t.getUTCFullYear(),
+      month: t.getUTCMonth() + 1,
+      day: t.getUTCDate(),
+      hour: t.getUTCHours(),
+      minute: t.getUTCMinutes(),
+      second: t.getUTCSeconds(),
+    };
+  }
+}
+
+function tehranOffsetMs(utcMs) {
+  const wholeSecMs = Math.floor(utcMs / 1000) * 1000;
+  const p = tehranGregorianParts(wholeSecMs);
+  return Date.UTC(p.year, (p.month || 1) - 1, p.day || 1, p.hour || 0, p.minute || 0, p.second || 0) - wholeSecMs;
+}
+
+export function getTehranTodayIso(nowMs = Date.now()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-u-ca-persian', {
+      timeZone: TEHRAN_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date(nowMs));
+    let y = '';
+    let m = '';
+    let d = '';
+    for (const p of parts) {
+      if (p.type === 'year') y = p.value;
+      else if (p.type === 'month') m = p.value;
+      else if (p.type === 'day') d = p.value;
+    }
+    if (y && m && d) return `${y.padStart(4, '0')}/${m.padStart(2, '0')}/${d.padStart(2, '0')}`;
+  } catch {
+    // fallback below
+  }
+  return toJalaliISO(new Date(nowMs + 210 * 60_000));
+}
+
+export function shiftJalaliByDaysExact(jalaliIso, deltaDays) {
+  const parsed = Dates.parseJalali(toLatinDigits(String(jalaliIso || '')).trim());
+  if (!parsed) return jalaliIso;
+  const [gy, gm, gd] = jalaliToGregorian(parsed.y, parsed.m, parsed.d);
+  const utcNoon = Date.UTC(gy, gm - 1, gd, 12, 0, 0) + Math.round(Number(deltaDays) || 0) * 86_400_000;
+  return getTehranTodayIso(utcNoon);
+}
+
+export function tehranDayBoundsMs(jalaliIso) {
+  const parsed = Dates.parseJalali(toLatinDigits(String(jalaliIso || '')).trim());
+  if (!parsed) return null;
+  const [gy, gm, gd] = jalaliToGregorian(parsed.y, parsed.m, parsed.d);
+  const naiveStart = Date.UTC(gy, gm - 1, gd, 0, 0, 0, 0);
+  const off1 = tehranOffsetMs(naiveStart);
+  const startMs = naiveStart - tehranOffsetMs(naiveStart - off1);
+  const naiveEnd = Date.UTC(gy, gm - 1, gd, 23, 59, 59, 999);
+  const endMs = naiveEnd - tehranOffsetMs(naiveEnd - off1);
+  return { startMs, endMs, iso: parsed.iso };
+}
+
+function getJalaliWeekdaySat0(jalaliIso) {
+  const parsed = Dates.parseJalali(toLatinDigits(String(jalaliIso || '')).trim());
+  if (!parsed) return 0;
+  const [gy, gm, gd] = jalaliToGregorian(parsed.y, parsed.m, parsed.d);
+  const jsDay = new Date(Date.UTC(gy, gm - 1, gd, 12, 0, 0)).getUTCDay(); // 0=Sun..6=Sat
+  return (jsDay + 1) % 7; // 0=Sat, 1=Sun, ..., 6=Fri
+}
+
+function getJalaliMonthBounds(jy, jm) {
+  const y = Number(jy);
+  const m = Number(jm);
+  const startIso = `${String(y).padStart(4, '0')}/${String(m).padStart(2, '0')}/01`;
+  const nextY = m === 12 ? y + 1 : y;
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextStart = `${String(nextY).padStart(4, '0')}/${String(nextM).padStart(2, '0')}/01`;
+  const endIso = shiftJalaliByDaysExact(nextStart, -1);
+  return { startIso, endIso };
+}
+
+function withTehranBounds(rangeObj) {
+  const sb = tehranDayBoundsMs(rangeObj.startIso);
+  const eb = tehranDayBoundsMs(rangeObj.endIso);
+  return {
+    ...rangeObj,
+    startMs: sb?.startMs ?? null,
+    endMs: eb?.endMs ?? null,
+    timezone: TEHRAN_TZ,
+  };
+}
+
+export function resolveReportRange(preset = 'today_and_7', { customStart = '', customEnd = '', todayIso = '', nowMs = Date.now() } = {}) {
+  const rawToday = todayIso ? Dates.parseJalali(toLatinDigits(String(todayIso)).trim())?.iso : '';
+  const safeToday = rawToday || getTehranTodayIso(nowMs);
+  const todayParts = Dates.parseJalali(safeToday);
+
   if (preset === 'today') {
-    return { key: 'today', label: 'امروز', startIso: safeToday, endIso: safeToday };
+    return withTehranBounds({ key: 'today', label: 'امروز', startIso: safeToday, endIso: safeToday });
+  }
+  if (preset === 'yesterday') {
+    const yday = shiftJalaliByDaysExact(safeToday, -1);
+    return withTehranBounds({ key: 'yesterday', label: 'دیروز', startIso: yday, endIso: yday });
   }
   if (preset === 'week7') {
-    const start = addDaysToJalali(safeToday, -6) || safeToday;
-    return { key: 'week7', label: '۷ روز اخیر', startIso: start, endIso: safeToday };
+    const start = shiftJalaliByDaysExact(safeToday, -6);
+    return withTehranBounds({ key: 'week7', label: '۷ روز اخیر', startIso: start, endIso: safeToday });
+  }
+  if (preset === 'this_week') {
+    const satOffset = getJalaliWeekdaySat0(safeToday);
+    const start = shiftJalaliByDaysExact(safeToday, -satOffset);
+    const end = shiftJalaliByDaysExact(start, 6);
+    return withTehranBounds({ key: 'this_week', label: 'این هفته (شنبه تا جمعه)', startIso: start, endIso: end });
+  }
+  if (preset === 'last_week') {
+    const satOffset = getJalaliWeekdaySat0(safeToday);
+    const thisSat = shiftJalaliByDaysExact(safeToday, -satOffset);
+    const start = shiftJalaliByDaysExact(thisSat, -7);
+    const end = shiftJalaliByDaysExact(thisSat, -1);
+    return withTehranBounds({ key: 'last_week', label: 'هفته گذشته (شنبه تا جمعه)', startIso: start, endIso: end });
+  }
+  if (preset === 'this_month' && todayParts) {
+    const { startIso, endIso } = getJalaliMonthBounds(todayParts.y, todayParts.m);
+    return withTehranBounds({ key: 'this_month', label: 'این ماه', startIso, endIso });
+  }
+  if (preset === 'last_month' && todayParts) {
+    const prevY = todayParts.m === 1 ? todayParts.y - 1 : todayParts.y;
+    const prevM = todayParts.m === 1 ? 12 : todayParts.m - 1;
+    const { startIso, endIso } = getJalaliMonthBounds(prevY, prevM);
+    return withTehranBounds({ key: 'last_month', label: 'ماه گذشته', startIso, endIso });
   }
   if (preset === 'custom') {
     const s = Dates.parseJalali(toLatinDigits(String(customStart || '')).trim())?.iso || '';
     const e = Dates.parseJalali(toLatinDigits(String(customEnd || '')).trim())?.iso || '';
     if (!s || !e) return { error: 'لطفاً تاریخ شروع و پایان معتبر شمسی (YYYY/MM/DD) وارد کنید.' };
     if (s > e) return { error: 'تاریخ شروع نمی‌تواند بعد از تاریخ پایان باشد.' };
-    return { key: 'custom', label: 'بازه دلخواه', startIso: s, endIso: e };
+    return withTehranBounds({ key: 'custom', label: 'بازه دلخواه', startIso: s, endIso: e });
   }
   // پیش‌فرض: امروز + ۷ روز گذشته
-  const start = addDaysToJalali(safeToday, -7) || safeToday;
-  return { key: 'today_and_7', label: 'امروز + ۷ روز اخیر', startIso: start, endIso: safeToday };
+  const start = shiftJalaliByDaysExact(safeToday, -7);
+  return withTehranBounds({ key: 'today_and_7', label: 'امروز + ۷ روز اخیر', startIso: start, endIso: safeToday });
 }
 
 function fmtToman(val, { allowNegative = true } = {}) {
@@ -933,7 +1075,7 @@ ${inner}
 </html>`;
 }
 
-function triggerInAppPrint(reportData) {
+export function triggerInAppPrint(reportData, customInnerHtml = '') {
   if (typeof document === 'undefined' || typeof window === 'undefined') return false;
   let host = document.getElementById('acc-pdf-print-root');
   if (!host) {
@@ -943,7 +1085,7 @@ function triggerInAppPrint(reportData) {
     host.setAttribute('aria-hidden', 'true');
     document.body.appendChild(host);
   }
-  host.innerHTML = renderAccountingReportInnerHtml(reportData);
+  host.innerHTML = customInnerHtml || renderAccountingReportInnerHtml(reportData);
   document.body.classList.add('acc-pdf-printing');
   const cleanup = () => {
     document.body.classList.remove('acc-pdf-printing');
@@ -954,7 +1096,7 @@ function triggerInAppPrint(reportData) {
     try {
       window.print?.();
     } catch {
-      showToast('چاپ مرورگر در این دستگاه در دسترس نیست؛ از دکمه «دانلود نسخه HTML» استفاده کنید.', 'warn');
+      showToast('چاپ مرورگر در این دستگاه در دسترس نیست؛ از دکمه «دانلود HTML» استفاده کنید.', 'warn');
     } finally {
       setTimeout(cleanup, 1200);
     }
@@ -962,12 +1104,129 @@ function triggerInAppPrint(reportData) {
   return true;
 }
 
-function downloadReportHtml(reportData) {
-  const html = buildStandaloneAccountingReportHtml(reportData);
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const fileName = `emperor-accounting-report-${reportData.range.startIso.replace(/\//g, '-')}_to_${reportData.range.endIso.replace(/\//g, '-')}.html`;
-  downloadBlob(blob, fileName);
+export function downloadReportHtml(reportData, { htmlOverride = '', filePrefix = 'emperor-accounting-report' } = {}) {
+  const html = htmlOverride || buildStandaloneAccountingReportHtml(reportData);
+  const fileName = `${filePrefix}-${reportData.range.startIso.replace(/\//g, '-')}_to_${reportData.range.endIso.replace(/\//g, '-')}.html`;
+  downloadBlob(fileName, html, 'text/html;charset=utf-8');
   showToast('نسخه HTML گزارش دانلود شد.', 'ok');
+}
+
+async function ensureLocalVazirmatnFont() {
+  if (typeof document === 'undefined' || !document.fonts) return false;
+  try {
+    const loaded = [...document.fonts].some(
+      (f) => f.family.replace(/["']/g, '') === 'Vazirmatn' && f.status === 'loaded'
+    );
+    if (!loaded && typeof FontFace === 'function') {
+      const ar = new URL('../../assets/fonts/vazirmatn-arabic.woff2', import.meta.url).href;
+      const la = new URL('../../assets/fonts/vazirmatn-latin.woff2', import.meta.url).href;
+      const res = await Promise.allSettled([
+        new FontFace('Vazirmatn', `url(${ar}) format('woff2')`, { weight: '400 700' }).load(),
+        new FontFace('Vazirmatn', `url(${la}) format('woff2')`, { weight: '400 700' }).load(),
+      ]);
+      for (const item of res) {
+        if (item.status === 'fulfilled') document.fonts.add(item.value);
+      }
+    }
+    await document.fonts.ready;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function downloadPdfBytesSafely(fileName, pdfBytes, onAndroidFallback) {
+  const isAndroidTextOnly =
+    typeof window !== 'undefined' &&
+    Boolean(window.EmperorAndroid?.saveTextFile) &&
+    typeof window.EmperorAndroid?.saveBase64File !== 'function';
+  if (isAndroidTextOnly) {
+    showToast('ذخیره مستقیم PDF باینری در این نسخه اندروید فعال نیست؛ نسخه HTML چاپ‌پذیر دانلود شد.', 'warn');
+    if (typeof onAndroidFallback === 'function') onAndroidFallback();
+    return false;
+  }
+  if (typeof window !== 'undefined' && typeof window.EmperorAndroid?.saveBase64File === 'function') {
+    window.EmperorAndroid.saveBase64File(fileName, bytesToBase64(pdfBytes), 'application/pdf');
+    showToast('فایل PDF واقعی ذخیره شد.', 'ok');
+    return true;
+  }
+  downloadBlob(fileName, pdfBytes, 'application/pdf');
+  showToast('فایل PDF واقعی دانلود شد.', 'ok');
+  return true;
+}
+
+export async function generateFinancialReportPdfBytes(data) {
+  await ensureLocalVazirmatnFont();
+  const { generatePersianPdfBytes } = await import('../services/pdfExportService.js');
+  const rows = [];
+  const es = data.executiveSummary || {};
+  rows.push({
+    kpiCards: [
+      { label: 'جمع فروش', value: fmtToman(es.totalSales) },
+      { label: 'جمع دریافتی', value: fmtToman(es.totalReceived), tone: 'ok' },
+      { label: 'جمع پرداختی', value: fmtToman(es.totalPaid) },
+      { label: 'جمع هزینه‌ها', value: es.totalExpenses !== null && es.totalExpenses !== undefined ? fmtToman(es.totalExpenses) : UNRECORDED },
+      { label: 'سود تقریبی', value: es.approxProfit !== null && es.approxProfit !== undefined ? fmtToman(es.approxProfit) : UNRECORDED },
+      { label: 'مطالبات مشتریان', value: fmtToman(data.balances?.totalReceivableFromCustomers ?? 0) },
+      { label: 'بدهی تأمین‌کنندگان', value: fmtToman(data.balances?.totalPayableToSuppliers ?? 0) },
+    ],
+    cols: 4,
+  });
+
+  rows.push({ text: `۱) فروش (${fmtCount(data.sales?.rows?.length || 0)} فاکتور)`, heading: true, divider: true });
+  for (const r of (data.sales?.rows || []).slice(0, 60)) {
+    rows.push({ text: `${r.invoiceNo} | ${safeDateStr(r.date)} | ${r.product} (${fmtCount(r.qty)}) | ${fmtToman(r.finalAmount)} | ${r.seller || UNRECORDED}` });
+  }
+  rows.push({ text: `جمع فروش: ${fmtToman(data.sales?.totals?.finalAmount ?? 0)}`, muted: true });
+
+  rows.push({ text: `۲) دریافت و پرداخت (${fmtCount(data.cashFlow?.rows?.length || 0)} تراکنش)`, heading: true, divider: true });
+  for (const r of (data.cashFlow?.rows || []).slice(0, 60)) {
+    rows.push({ text: `${safeDateStr(r.date)} | ${r.direction === 'in' ? 'دریافت' : 'پرداخت'} | ${fmtToman(r.amount)} | ${r.method} | ${r.counterparty}` });
+  }
+  rows.push({ text: `جمع دریافت: ${fmtToman(data.cashFlow?.totals?.totalIn ?? 0)} | جمع پرداخت: ${fmtToman(data.cashFlow?.totals?.totalOut ?? 0)}`, muted: true });
+
+  if (data.expenses) {
+    rows.push({ text: '۴) هزینه‌ها به تفکیک دسته', heading: true, divider: true });
+    for (const g of data.expenses.groups || []) {
+      rows.push({ text: `${g.label}: ${fmtToman(g.total)} (${fmtCount(g.items?.length || 0)} مورد)` });
+    }
+    rows.push({ text: `جمع کل هزینه‌ها: ${fmtToman(data.expenses.total)}`, muted: true });
+  }
+
+  rows.push({ text: '۵) موجودی انبار', heading: true, divider: true });
+  for (const item of (data.inventory?.rows || []).slice(0, 50)) {
+    rows.push({ text: `${item.name} | ورود: ${fmtCount(item.inQty)} | خروج: ${fmtCount(item.outQty)} | مانده: ${fmtCount(item.qty)} | ارزش: ${fmtToman(item.value)}` });
+  }
+
+  rows.push({ text: '۶) بدهی و طلب', heading: true, divider: true });
+  for (const c of (data.balances?.customers || []).slice(0, 25)) {
+    rows.push({ text: `مشتری — ${c.name}: ${fmtToman(c.balance)}` });
+  }
+  for (const s of (data.balances?.suppliers || []).slice(0, 25)) {
+    rows.push({ text: `تأمین‌کننده — ${s.name}: ${fmtToman(s.balance)}` });
+  }
+
+  rows.push({ text: '۷) سرمایه اولیه و وضعیت فعلی', heading: true, divider: true });
+  rows.push({ text: `سرمایه اولیه: ${data.position?.openingCapital !== null ? fmtToman(data.position?.openingCapital) : UNRECORDED}` });
+  rows.push({ text: `نقد: ${fmtToman(data.position?.cashBalance)} | بانک: ${fmtToman(data.position?.bankBalance)} | ارزش کالا: ${fmtToman(data.position?.inventoryValue)} | چک‌های پرداختی باز: ${fmtToman(data.position?.openChequesPayable)}` });
+
+  return generatePersianPdfBytes({
+    title: `${data.brand} — ${data.title}`,
+    subtitle: `${data.range.label}: ${data.range.startIso} تا ${data.range.endIso}`,
+    rows,
+    footer: `زمان ساخت: ${data.generatedAt} · واحد مبالغ: تومان`,
+    compact: true,
+    maxPages: 12,
+  });
 }
 
 export function openAccountingPdfReportDialog(ctx) {
@@ -977,18 +1236,27 @@ export function openAccountingPdfReportDialog(ctx) {
     return;
   }
 
-  const today = toJalaliISO();
-  const prev7 = addDaysToJalali(today, -7) || today;
+  const today = getTehranTodayIso();
+  const prev7 = shiftJalaliByDaysExact(today, -7);
 
   openDialog({
-    title: '📄 گزارش PDF حسابداری',
+    title: '📄 گزارش PDF حسابداری و رویدادها',
     html: `
       <div class="stack gap-sm acc-pdf-dlg">
-        <p class="small muted">بازه گزارش را انتخاب کنید. فایل کاملاً در مرورگر ساخته می‌شود و هیچ داده‌ای به بیرون ارسال نمی‌گردد.</p>
+        <div class="acc-pdf-mode-toggle" role="tablist" aria-label="حالت گزارش">
+          <button type="button" class="btn btn-sm btn-primary acc-pdf-mode-btn" role="tab" aria-selected="true" data-rpt-mode="financial">گزارش مالی</button>
+          <button type="button" class="btn btn-sm acc-pdf-mode-btn" role="tab" aria-selected="false" data-rpt-mode="events">رویدادها</button>
+        </div>
+        <p class="small muted" id="acc-pdf-mode-hint">گزارش مالی از داده‌های موتور حسابداری ساخته می‌شود. هیچ داده‌ای به بیرون ارسال نمی‌گردد.</p>
         <div class="acc-pdf-ranges" role="radiogroup" aria-label="انتخاب بازه گزارش">
           <label class="acc-pdf-opt"><input type="radio" name="acc-pdf-range" value="today" /> <span>امروز (${esc(today)})</span></label>
+          <label class="acc-pdf-opt"><input type="radio" name="acc-pdf-range" value="yesterday" /> <span>دیروز</span></label>
           <label class="acc-pdf-opt"><input type="radio" name="acc-pdf-range" value="week7" /> <span>۷ روز اخیر</span></label>
           <label class="acc-pdf-opt"><input type="radio" name="acc-pdf-range" value="today_and_7" checked /> <span>امروز + ۷ روز اخیر (پیش‌فرض)</span></label>
+          <label class="acc-pdf-opt"><input type="radio" name="acc-pdf-range" value="this_week" /> <span>این هفته (شنبه تا جمعه)</span></label>
+          <label class="acc-pdf-opt"><input type="radio" name="acc-pdf-range" value="last_week" /> <span>هفته گذشته</span></label>
+          <label class="acc-pdf-opt"><input type="radio" name="acc-pdf-range" value="this_month" /> <span>این ماه</span></label>
+          <label class="acc-pdf-opt"><input type="radio" name="acc-pdf-range" value="last_month" /> <span>ماه گذشته</span></label>
           <label class="acc-pdf-opt"><input type="radio" name="acc-pdf-range" value="custom" /> <span>انتخاب تاریخ دلخواه (شمسی)</span></label>
         </div>
         <div class="form-grid-2 acc-pdf-custom" id="acc-pdf-custom-dates" hidden>
@@ -1001,21 +1269,27 @@ export function openAccountingPdfReportDialog(ctx) {
             <input class="input ltr" id="acc-pdf-end" value="${esc(today)}" placeholder="1405/10/08" data-jalali-date />
           </div>
         </div>
-        <div class="toolbar justify-end gap-xs mt-2">
-          <button type="button" class="btn btn-sm" id="acc-pdf-dl-html">⬇️ دانلود نسخه HTML</button>
-          <button type="button" class="btn btn-sm btn-primary" id="acc-pdf-build">🖨️ ساخت گزارش</button>
+        <label class="acc-pdf-opt" id="acc-evt-detailed-wrap" hidden>
+          <input type="checkbox" id="acc-evt-detailed" />
+          <span>حالت تفصیلی برای هفته/ماه (جزئیات هر روز، سقف ۱۲ صفحه)</span>
+        </label>
+        <div class="toolbar justify-end gap-xs mt-2 acc-pdf-actions">
+          <button type="button" class="btn btn-sm" id="acc-pdf-dl-json" hidden>🧾 JSON</button>
+          <button type="button" class="btn btn-sm" id="acc-pdf-dl-html">⬇️ HTML</button>
+          <button type="button" class="btn btn-sm" id="acc-pdf-print">🖨️ چاپ</button>
+          <button type="button" class="btn btn-sm btn-primary" id="acc-pdf-build">📄 دانلود PDF واقعی</button>
         </div>
       </div>
     `,
     onMount(body, close) {
+      let mode = 'financial';
       const customBox = body.querySelector('#acc-pdf-custom-dates');
-      body.querySelectorAll('input[name="acc-pdf-range"]').forEach((r) => {
-        r.addEventListener('change', () => {
-          if (customBox) customBox.hidden = r.value !== 'custom';
-        });
-      });
+      const detailedWrap = body.querySelector('#acc-evt-detailed-wrap');
+      const jsonBtn = body.querySelector('#acc-pdf-dl-json');
+      const modeHint = body.querySelector('#acc-pdf-mode-hint');
+      const modeBtns = body.querySelectorAll('[data-rpt-mode]');
 
-      const buildCurrent = () => {
+      const getPickedRange = () => {
         const picked = body.querySelector('input[name="acc-pdf-range"]:checked')?.value || 'today_and_7';
         const customStart = body.querySelector('#acc-pdf-start')?.value || '';
         const customEnd = body.querySelector('#acc-pdf-end')?.value || '';
@@ -1024,6 +1298,42 @@ export function openAccountingPdfReportDialog(ctx) {
           showToast(range.error, 'warn');
           return null;
         }
+        return range;
+      };
+
+      const syncUiVisibility = () => {
+        const picked = body.querySelector('input[name="acc-pdf-range"]:checked')?.value || 'today_and_7';
+        if (customBox) customBox.hidden = picked !== 'custom';
+        const isEvents = mode === 'events';
+        if (jsonBtn) jsonBtn.hidden = !isEvents;
+        const isMulti = picked !== 'today' && picked !== 'yesterday';
+        if (detailedWrap) detailedWrap.hidden = !(isEvents && isMulti);
+        if (modeHint) {
+          modeHint.textContent = isEvents
+            ? (role?.isAdmin || role?.role === 'admin'
+                ? 'گزارش کامل رویدادها شامل سفارش، مالی، مشتری/تماس، ارسال، تیم و لاگ حسابرسی سرور.'
+                : 'نمای حسابدار: فقط رویدادهای سفارش‌ها و مالی نمایش داده می‌شود.')
+            : 'گزارش مالی از داده‌های موتور حسابداری ساخته می‌شود. هیچ داده‌ای به بیرون ارسال نمی‌گردد.';
+        }
+        modeBtns.forEach((b) => {
+          const active = b.getAttribute('data-rpt-mode') === mode;
+          b.setAttribute('aria-selected', active ? 'true' : 'false');
+          b.classList.toggle('btn-primary', active);
+        });
+      };
+
+      modeBtns.forEach((b) => {
+        b.addEventListener('click', () => {
+          mode = b.getAttribute('data-rpt-mode') === 'events' ? 'events' : 'financial';
+          syncUiVisibility();
+        });
+      });
+
+      body.querySelectorAll('input[name="acc-pdf-range"]').forEach((r) => {
+        r.addEventListener('change', syncUiVisibility);
+      });
+
+      const buildFinancial = (range) => {
         const st = ctx.store.getState();
         return buildAccountingPdfReportData({
           orders: st.orders || [],
@@ -1035,18 +1345,127 @@ export function openAccountingPdfReportDialog(ctx) {
         });
       };
 
-      body.querySelector('#acc-pdf-build')?.addEventListener('click', () => {
-        const data = buildCurrent();
-        if (!data) return;
-        close();
-        triggerInAppPrint(data);
+      const buildEventsAsync = async (range) => {
+        const mod = await import('./accountingEventsReport.js');
+        const st = ctx.store.getState();
+        const auditRes = await mod.fetchAdminAuditEvents(range, role);
+        const detailed = Boolean(body.querySelector('#acc-evt-detailed')?.checked);
+        const data = mod.buildEventsReportData(range, role, {
+          orders: st.orders || [],
+          accData: accRepo.getData(),
+          crmData: crmRepo.getData(),
+          customers: st.customers || [],
+          calls: st.calls || [],
+          parcels: st.parcels || [],
+          auditLog: st.auditLog || [],
+          serverAuditItems: auditRes.items,
+          serverAuditStatus: auditRes.status,
+          detailed,
+        });
+        return { mod, data };
+      };
+
+      const setBusy = (btn, busy, idleLabel) => {
+        if (!btn) return;
+        btn.disabled = busy;
+        btn.textContent = busy ? '⏳ در حال ساخت…' : idleLabel;
+      };
+
+      body.querySelector('#acc-pdf-build')?.addEventListener('click', async (ev) => {
+        const range = getPickedRange();
+        if (!range) return;
+        const btn = ev.currentTarget;
+        setBusy(btn, true, '📄 دانلود PDF واقعی');
+        try {
+          if (mode === 'events') {
+            const { mod, data } = await buildEventsAsync(range);
+            try {
+              const pdfBytes = await mod.generateEventsReportPdfBytes(data);
+              const fname = `emperor-events-${range.startIso.replace(/\//g, '-')}_to_${range.endIso.replace(/\//g, '-')}.pdf`;
+              downloadPdfBytesSafely(fname, pdfBytes, () =>
+                downloadReportHtml(data, {
+                  htmlOverride: mod.buildStandaloneEventsReportHtml(data),
+                  filePrefix: 'emperor-events-report',
+                })
+              );
+              close();
+            } catch {
+              showToast('ساخت PDF با خطا مواجه شد؛ نسخه چاپ/HTML جایگزین باز شد.', 'warn');
+              close();
+              triggerInAppPrint(data, mod.renderEventsReportInnerHtml(data));
+            }
+          } else {
+            const data = buildFinancial(range);
+            try {
+              const pdfBytes = await generateFinancialReportPdfBytes(data);
+              const fname = `emperor-accounting-${range.startIso.replace(/\//g, '-')}_to_${range.endIso.replace(/\//g, '-')}.pdf`;
+              downloadPdfBytesSafely(fname, pdfBytes, () => downloadReportHtml(data));
+              close();
+            } catch {
+              showToast('ساخت PDF با خطا مواجه شد؛ نسخه چاپ/HTML جایگزین باز شد.', 'warn');
+              close();
+              triggerInAppPrint(data);
+            }
+          }
+        } catch {
+          showToast('بارگذاری ماژول گزارش ناموفق بود.', 'bad');
+        } finally {
+          setBusy(btn, false, '📄 دانلود PDF واقعی');
+        }
       });
 
-      body.querySelector('#acc-pdf-dl-html')?.addEventListener('click', () => {
-        const data = buildCurrent();
-        if (!data) return;
-        downloadReportHtml(data);
+      body.querySelector('#acc-pdf-print')?.addEventListener('click', async () => {
+        const range = getPickedRange();
+        if (!range) return;
+        if (mode === 'events') {
+          try {
+            const { mod, data } = await buildEventsAsync(range);
+            close();
+            triggerInAppPrint(data, mod.renderEventsReportInnerHtml(data));
+          } catch {
+            showToast('ساخت نسخه چاپی رویدادها ناموفق بود.', 'bad');
+          }
+        } else {
+          const data = buildFinancial(range);
+          close();
+          triggerInAppPrint(data);
+        }
       });
+
+      body.querySelector('#acc-pdf-dl-html')?.addEventListener('click', async () => {
+        const range = getPickedRange();
+        if (!range) return;
+        if (mode === 'events') {
+          try {
+            const { mod, data } = await buildEventsAsync(range);
+            downloadReportHtml(data, {
+              htmlOverride: mod.buildStandaloneEventsReportHtml(data),
+              filePrefix: 'emperor-events-report',
+            });
+          } catch {
+            showToast('ساخت نسخه HTML رویدادها ناموفق بود.', 'bad');
+          }
+        } else {
+          const data = buildFinancial(range);
+          downloadReportHtml(data);
+        }
+      });
+
+      jsonBtn?.addEventListener('click', async () => {
+        const range = getPickedRange();
+        if (!range) return;
+        try {
+          const { mod, data } = await buildEventsAsync(range);
+          const payload = await mod.buildEventsReportJsonExport(data);
+          const fname = `emperor-events-${range.startIso.replace(/\//g, '-')}_to_${range.endIso.replace(/\//g, '-')}.json`;
+          downloadBlob(fname, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+          showToast('فایل JSON رویدادها (با sha256) دانلود شد.', 'ok');
+        } catch {
+          showToast('ساخت فایل JSON ناموفق بود.', 'bad');
+        }
+      });
+
+      syncUiVisibility();
     },
   });
 }

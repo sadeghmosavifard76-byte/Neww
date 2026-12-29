@@ -1,0 +1,108 @@
+/**
+ * سیاست هویت مشتری (مشترک بین سرور و مرورگر)
+ * - id شناسه داخلی پایدار است و code باید یکتا باشد.
+ * - شماره موبایل فقط سرنخ است؛ هیچ ادغامی فقط با شماره انجام نمی‌شود.
+ * - هیچ رکورد موجودی حذف نمی‌شود؛ ردیف متعارض «جدید» قرنطینه می‌شود.
+ */
+// خودبسنده نگه داشته شده تا حجم بارگذاری اولیه سایت بالا نرود (معادل toCanonicalPhone)
+const latinDigits = (v) =>
+  String(v || '').replace(/[۰-۹٠-٩]/g, (d) => d.charCodeAt(0) & 15);
+function toCanonicalPhone(raw) {
+  let d = latinDigits(raw).replace(/\D/g, '');
+  if (d.startsWith('0098')) d = d.slice(2);
+  if (d.startsWith('9809') && d.length === 13) d = `98${d.slice(3)}`;
+  else if (d.startsWith('09') && d.length === 11) d = `98${d.slice(1)}`;
+  else if (d.startsWith('9') && d.length === 10) d = `98${d}`;
+  return /^989\d{9}$/.test(d) ? d : '';
+}
+
+const validCode = (v) => (Number.isInteger(Number(v)) && Number(v) >= 1001 ? Number(v) : 0);
+export const normalizeName = (v) =>
+  latinDigits(v).replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/\u200c/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** کپی‌های کاملاً هم‌هویت (کد، شماره و نام یکسان) برای تطبیق سفارش یک نفر حساب می‌شوند. */
+const collapseClones = (list) => [
+  ...new Map(list.map((c) => [`${validCode(c.code)}|${toCanonicalPhone(c.phone)}|${normalizeName(c.name)}`, c])).values(),
+];
+
+/** آیا کد و شماره سفارش به دو مشتری متفاوت می‌رسند یا کد مبهم است؟ */
+export function resolveOrderCustomer(order, customers = []) {
+  const code = validCode(order?.customerCode || order?.cc);
+  const phone = toCanonicalPhone(order?.phone);
+  const byCode = code ? collapseClones(customers.filter((c) => c && validCode(c.code) === code)) : [];
+  const byPhone = phone ? collapseClones(customers.filter((c) => c && toCanonicalPhone(c.phone) === phone)) : [];
+  if (byCode.length) {
+    const agree = byCode.filter((c) => {
+      const p = toCanonicalPhone(c.phone);
+      return !phone || !p || p === phone;
+    });
+    if (agree.length === 1) return { customer: agree[0], conflict: null };
+    return { customer: null, conflict: agree.length ? 'ambiguous_code' : 'code_phone_mismatch' };
+  }
+  if (byPhone.length > 1) {
+    const name = normalizeName(order?.customerName);
+    const named = byPhone.filter((c) => normalizeName(c.name) === name);
+    return named.length === 1 ? { customer: named[0], conflict: null } : { customer: null, conflict: 'ambiguous_phone' };
+  }
+  return { customer: byPhone[0] || null, conflict: null };
+}
+
+/**
+ * ردیف‌های دریافتی را در برابر داده موجود و همین payload بررسی می‌کند.
+ * رکوردهای دارای id موجود همیشه پذیرفته می‌شوند (تغییر کد به کد دیگران برگردانده می‌شود).
+ */
+export function screenIncomingCustomers(prevList = [], incomingList = []) {
+  const prevById = new Map();
+  const codeOwner = new Map();
+  for (const c of prevList) {
+    if (!c) continue;
+    if (c.id) prevById.set(c.id, c);
+    const code = validCode(c.code);
+    if (code && !codeOwner.has(code)) codeOwner.set(code, c);
+  }
+  const accepted = [];
+  const conflicts = [];
+  const conflict = (row, owner, reason) => conflicts.push({ reason, existingId: owner.id || '', row });
+
+  // اول رکوردهای موجود، تا ترتیب payload مالک کد را عوض نکند
+  for (const row of incomingList) {
+    if (!row || !row.id || !prevById.has(row.id)) continue;
+    const old = prevById.get(row.id);
+    const code = validCode(row.code);
+    const owner = code && code !== validCode(old.code) ? codeOwner.get(code) : null;
+    if (owner && owner.id !== row.id) {
+      conflict(row, owner, 'code_change_collision');
+      accepted.push({ ...row, code: old.code });
+    } else {
+      if (code) codeOwner.set(code, row);
+      accepted.push(row);
+    }
+  }
+  for (const row of incomingList) {
+    if (!row || (row.id && prevById.has(row.id))) continue;
+    const code = validCode(row.code);
+    const owner = code ? codeOwner.get(code) : null;
+    if (owner && owner.id !== row.id) {
+      const samePhone = toCanonicalPhone(owner.phone) === toCanonicalPhone(row.phone);
+      const sameName = normalizeName(owner.name) === normalizeName(row.name);
+      conflict(row, owner, samePhone && sameName ? 'duplicate_clone' : 'code_collision');
+      continue;
+    }
+    if (code) codeOwner.set(code, row);
+    accepted.push(row);
+  }
+  return { customers: accepted, conflicts };
+}
+
+/** قرنطینه بدون تکرار: اجرای دوباره همان payload چیزی اضافه نمی‌کند. */
+export function appendConflicts(prevConflicts = [], conflicts = [], now = Date.now()) {
+  const out = Array.isArray(prevConflicts) ? [...prevConflicts] : [];
+  const seen = new Set(out.map((c) => `${c.reason}|${c.row?.id}|${c.existingId}`));
+  for (const c of conflicts) {
+    const key = `${c.reason}|${c.row?.id}|${c.existingId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...c, at: now });
+  }
+  return out;
+}

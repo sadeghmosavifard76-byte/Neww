@@ -288,3 +288,44 @@ test('Section permissions omit expenses and suppliers when disallowed and startu
   }
   assert.ok(totalBytes < 185_000, `Startup JS budget exceeded: ${totalBytes} >= 185000`);
 });
+
+test('Extended presets (yesterday, this_week, last_week, this_month, last_month) obey Tehran boundaries and leap years', async () => {
+  const { tehranDayBoundsMs, triggerInAppPrint, downloadReportHtml } = await import('../web/src/modules/accountingPdfReport.js');
+  assert.equal(typeof triggerInAppPrint, 'function');
+  assert.equal(typeof downloadReportHtml, 'function');
+
+  // 1405/10/07 is Monday (دوشنبه), so Saturday is 1405/10/05 and Friday is 1405/10/11
+  const yday = resolveReportRange('yesterday', { todayIso: '1405/10/07' });
+  assert.equal(yday.startIso, '1405/10/06');
+  assert.equal(yday.endIso, '1405/10/06');
+
+  const thisWeek = resolveReportRange('this_week', { todayIso: '1405/10/07' });
+  assert.equal(thisWeek.startIso, '1405/10/05');
+  assert.equal(thisWeek.endIso, '1405/10/11');
+
+  const lastWeek = resolveReportRange('last_week', { todayIso: '1405/10/07' });
+  assert.equal(lastWeek.startIso, '1405/09/28');
+  assert.equal(lastWeek.endIso, '1405/10/04');
+
+  const thisMonth = resolveReportRange('this_month', { todayIso: '1405/10/07' });
+  assert.equal(thisMonth.startIso, '1405/10/01');
+  assert.equal(thisMonth.endIso, '1405/10/30');
+
+  const lastMonth = resolveReportRange('last_month', { todayIso: '1405/01/05' });
+  assert.equal(lastMonth.startIso, '1404/12/01');
+  assert.equal(lastMonth.endIso, '1404/12/29');
+
+  // Leap year 1403 has 30 days in Esfand
+  const leapLastMonth = resolveReportRange('last_month', { todayIso: '1404/01/03' });
+  assert.equal(leapLastMonth.startIso, '1403/12/01');
+  assert.equal(leapLastMonth.endIso, '1403/12/30');
+
+  // Exact Tehran day bounds: 24h minus 1ms
+  const b = tehranDayBoundsMs('1405/10/07');
+  assert.equal(b.endMs - b.startMs, 86_400_000 - 1);
+  // Start must be 20:30 UTC of previous Gregorian day (00:00 +03:30)
+  const startUtc = new Date(b.startMs);
+  assert.equal(startUtc.getUTCHours(), 20);
+  assert.equal(startUtc.getUTCMinutes(), 30);
+});
+

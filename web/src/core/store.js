@@ -322,7 +322,7 @@ export function migrateStateToV5(rawState) {
 /**
  * مهاجرت امن و غیرمخرب شماره‌گذاری مشتریان و سفارش‌ها (شروع از ۱۰۰۱، یکتا و افزایشی ماندگار)
  * - هیچ مشتری یا سفارشی حذف نمی‌شود.
- * - کدهای معتبر موجود (>= 1001) حفظ می‌شوند و کدهای زیر ۱۰۰۱ یا تکراری یا خالی به‌صورت یکتا شماره‌گذاری می‌شوند.
+ * - کدهای معتبر موجود (>= 1001) حتی اگر تکراری باشند حفظ می‌شوند؛ فقط کدهای زیر ۱۰۰۱ یا خالی شماره می‌گیرند.
  * - شمارنده‌ها در state.counters ذخیره می‌شوند تا پس از حذف یا ایمپورت اکسل هرگز شماره تکراری تولید نشود.
  */
 export function migrateNumberingState(s) {
@@ -341,7 +341,8 @@ export function migrateNumberingState(s) {
     if (!c || typeof c !== 'object') continue;
     const ph = normalizePhone(c.phone);
     const cur = Number(c.code);
-    if (Number.isInteger(cur) && cur >= 1001 && !usedCustCodes.has(cur)) {
+    // کد تکراری معتبر دست‌نخورده می‌ماند؛ renumber بدون نگاشت سفارش‌ها خطرناک است (بررسی دستی)
+    if (Number.isInteger(cur) && cur >= 1001) {
       c.code = cur;
       usedCustCodes.add(cur);
       if (cur >= nextCust) nextCust = cur + 1;
@@ -1332,13 +1333,12 @@ export class AppStore {
   ensureCustomerForOrder(order) {
     const phone = normalizePhone(order.phone);
     const desiredCode = Number(order.customerCode);
-    let exists = null;
-
-    if (Number.isInteger(desiredCode) && desiredCode >= 1001) {
-      exists = this.#state.customers.find((c) => Number(c?.code) === desiredCode) || null;
-    }
-    if (!exists && phone) {
-      exists = this.#state.customers.find((c) => normalizePhone(c.phone) === phone) || null;
+    const byCode = this.#state.customers.filter((c) => desiredCode >= 1001 && Number(c?.code) === desiredCode);
+    let exists = byCode.find((c) => !phone || !c.phone || normalizePhone(c.phone) === phone) || null;
+    // کد و شماره به دو نفر می‌رسند: چیزی تغییر نمی‌کند
+    if (byCode.length && !exists) {
+      order.customerConflict = 'code_phone_mismatch';
+      return null;
     }
 
     if (!exists) {

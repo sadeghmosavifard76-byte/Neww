@@ -1026,6 +1026,16 @@ export function openNewContactModal(ctx) {
           body.querySelector('#nc-phone')?.focus();
           return;
         }
+        // شماره موجود: روی پروفایل قبلی نوشته نمی‌شود
+        const exists =
+          (ctx.store.getState().customers || []).some((c) => toCanonicalPhone(c.phone) === phone) ||
+          Boolean(crmRepo.getData().cx?.[phone]?.name);
+        if (exists) {
+          showToast('این شماره قبلاً ثبت شده؛ پروفایل موجود باز شد.', 'bad');
+          close();
+          ctx.actions.openCustomerProfile?.(phone);
+          return;
+        }
         submitting = true;
         let saved = false;
         const submitBtn = body.querySelector('#nc-form button[type="submit"]');

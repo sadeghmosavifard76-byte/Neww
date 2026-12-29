@@ -48,3 +48,33 @@ test('amadast routes: auth required, unconfigured is safe', async () => {
     assert.equal(sync.status, 503);
   } finally { await srv.close(); }
 });
+
+test('client gate: off by default; with MIN_CLIENT_PROTOCOL old clients get 426', async () => {
+  // پیش‌فرض خاموش: سرور بدون هدر هم جواب می‌دهد (تست اول همین را پوشش می‌دهد)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'emperor-gate-'));
+  const port = 44000 + Math.floor(Math.random() * 10000);
+  const child = spawn(process.execPath, ['server/server.mjs'], {
+    cwd: process.cwd(),
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: tmp,
+      ADMIN_EMAIL: 'admin@test.local', ADMIN_PASSWORD: 'AdminSecret!2026',
+      JWT_SECRET: 'test-jwt-secret-key-at-least-32-chars-long', MIN_CLIENT_PROTOCOL: '2', APK_DOWNLOAD_URL: 'https://example.test/app.apk' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('timeout')), 8000); child.stdout.on('data', (b) => { if (b.toString().includes('listening on')) { clearTimeout(t); res(); } }); });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const login = await api(base, '/api/v1/auth/login', { method: 'POST', body: { email: 'admin@test.local', password: 'AdminSecret!2026' } });
+    assert.equal(login.status, 200);
+    const token = login.json.accessToken;
+    const old = await api(base, '/api/v1/sync/snapshot', { token });
+    assert.equal(old.status, 426);
+    assert.equal(old.json.code, 'client_outdated');
+    assert.equal(old.json.downloadUrl, 'https://example.test/app.apk');
+    const r = await fetch(base + '/api/v1/sync/snapshot', { headers: { Authorization: `Bearer ${token}`, 'X-Emperor-Client': '2' } });
+    assert.notEqual(r.status, 426);
+    const me = await api(base, '/api/v1/auth/me', { token });
+    assert.notEqual(me.status, 426);
+  } finally {
+    await new Promise((d) => { child.once('exit', () => { fs.rmSync(tmp, { recursive: true, force: true }); d(); }); child.kill('SIGTERM'); });
+  }
+});

@@ -14,6 +14,8 @@ jobs:
   build-android:
     name: Build Emperor Panel APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -114,3 +116,15 @@ jobs:
           path: app/build/outputs/apk/release/emperor-leather.apk
           if-no-files-found: error
           retention-days: 30
+
+      # لینک ثابت دانلود مستقیم (برای قفل نسخه‌های قدیمی): .../releases/download/latest-apk/emperor-leather.apk
+      - name: Publish latest APK as GitHub Release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-apk --yes --cleanup-tag || true
+          gh release create latest-apk app/build/outputs/apk/release/emperor-leather.apk \
+            --title "آخرین نسخه اپلیکیشن" \
+            --notes "نسخه ساخته‌شده از commit ${GITHUB_SHA::7}" \
+            --target "$GITHUB_SHA"

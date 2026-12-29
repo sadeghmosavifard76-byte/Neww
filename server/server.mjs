@@ -66,6 +66,7 @@ import {
   normalizePersonName,
   operatorMatches,
 } from './permissions.mjs';
+import { screenIncomingCustomers, appendConflicts, normalizeName } from '../web/src/core/customerIdentity.js';
 import {
   WORKFLOW_STAGES,
   STAGE_ACCESS_KEYS,
@@ -755,6 +756,27 @@ const PRIVATE_SYNC_SECTIONS = new Set([
 
 const DELTA_ARRAY_SECTIONS = new Set(['orders', 'parcels', 'linkOrders', 'customers', 'calls', 'expenses']);
 
+// مشتری با «کد» تکراری و id متفاوت (از دستگاه/نسخه قدیمی) نباید به فهرست سرور اضافه شود
+function dropCustomerRowsWithForeignCode(prevList, nextList) {
+  if (!Array.isArray(prevList) || !Array.isArray(nextList)) return nextList;
+  const owner = new Map();
+  for (const c of prevList) {
+    if (c && c.code != null && c.id && !owner.has(c.code)) owner.set(c.code, c.id);
+  }
+  const seenNew = new Map();
+  return nextList.filter((c) => {
+    if (!c || c.code == null || !c.id) return true;
+    const o = owner.get(c.code);
+    if (o && o !== c.id) return false;
+    if (!o) {
+      const first = seenNew.get(c.code);
+      if (first && first !== c.id) return false;
+      seenNew.set(c.code, c.id);
+    }
+    return true;
+  });
+}
+
 function mergeRowsByIdDelta(prevList, nextList) {
   if (!Array.isArray(prevList)) return Array.isArray(nextList) ? nextList : [];
   if (!Array.isArray(nextList)) return prevList;
@@ -1216,7 +1238,11 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
       // ویرایش مشتری با مجوز customers.edit به‌صورت دلتای مبتنی بر id (غیرمخرب)
       if (canRole(user, 'customers', 'edit') && Array.isArray(cleanChat.customers)) {
         const prevCustomers = Array.isArray(prevPrivate.customers) ? prevPrivate.customers : [];
-        mergedStaffPriv.customers = mergeRowsByIdDelta(prevCustomers, cleanChat.customers);
+        const screened = screenIncomingCustomers(prevCustomers, cleanChat.customers);
+        mergedStaffPriv.customers = mergeRowsByIdDelta(prevCustomers, screened.customers);
+        if (screened.conflicts.length) {
+          mergedStaffPriv.customerConflicts = appendConflicts(prevPrivate.customerConflicts, screened.conflicts);
+        }
       }
       // کاربر با مجوز «ثبت تماس» (crm.create): ادغام کلیدبه‌کلید و غیرمخرب crmData و افزودن تماس‌ها
       if (user && user.customRules && canRole(user, 'calls', 'create')) {
@@ -1290,17 +1316,16 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
 
   const incomingPrivate = keepShape(prevPrivate, rawIncoming);
 
-  // دستگاه‌های قدیمی ممکن است مشتریانِ تکراری (کد یکسان، id متفاوت) بفرستند؛ این ردیف‌ها نادیده گرفته می‌شوند
-  if (Array.isArray(incomingPrivate.customers) && Array.isArray(prevPrivate.customers)) {
-    const codeOwner = new Map();
-    for (const c of prevPrivate.customers) {
-      if (c && c.code != null && c.id && !codeOwner.has(c.code)) codeOwner.set(c.code, c.id);
+  // کنترل هویت مشتری: هم در برابر داده سرور و هم ردیف‌های همین payload؛ تعارض‌ها قرنطینه می‌شوند
+  // صف تعارض فقط توسط سرور نوشته می‌شود
+  if (Array.isArray(prevPrivate.customerConflicts)) incomingPrivate.customerConflicts = prevPrivate.customerConflicts;
+  else delete incomingPrivate.customerConflicts;
+  if (roleName !== 'accountant' && Array.isArray(incomingPrivate.customers)) {
+    const screened = screenIncomingCustomers(prevPrivate.customers || [], incomingPrivate.customers);
+    incomingPrivate.customers = screened.customers;
+    if (screened.conflicts.length) {
+      incomingPrivate.customerConflicts = appendConflicts(prevPrivate.customerConflicts, screened.conflicts);
     }
-    incomingPrivate.customers = incomingPrivate.customers.filter((c) => {
-      if (!c || c.code == null) return true;
-      const owner = codeOwner.get(c.code);
-      return !owner || owner === c.id;
-    });
   }
 
   // حسابدار اجازه‌ی ویرایش مشتری‌ها، تماس‌ها و crmData را ندارد؛ داده‌های موجود سرور حفظ می‌شوند
@@ -1312,7 +1337,8 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
   } else if (delta) {
     for (const key of ['customers', 'calls']) {
       if (Array.isArray(prevPrivate[key]) && Array.isArray(incomingPrivate[key])) {
-        incomingPrivate[key] = mergeRowsByIdDelta(prevPrivate[key], incomingPrivate[key]);
+        const rows = key === 'customers' ? dropCustomerRowsWithForeignCode(prevPrivate[key], incomingPrivate[key]) : incomingPrivate[key];
+        incomingPrivate[key] = mergeRowsByIdDelta(prevPrivate[key], rows);
       }
     }
   }
@@ -3252,6 +3278,40 @@ async function handleApi(req, res, pathname) {
   ) {
     auditLog.append({ event: 'forbidden_403', target: pathname, status: 'bad_origin', ip: clientIp(req) });
     return sendJson(req, res, 403, { error: 'مبدا درخواست (Origin) مجاز نیست.' });
+  }
+
+  // ───── قفل نسخه‌های قدیمی کلاینت ─────
+  // با MIN_CLIENT_PROTOCOL=2 (یا بالاتر) فقط کلاینت‌هایی که هدر X-Emperor-Client با این شماره یا بیشتر می‌فرستند اجازه نوشتن/همگام‌سازی دارند.
+  // پیش‌فرض خاموش (0). لینک دانلود: APK_DOWNLOAD_URL
+  {
+    const minProto = Number(process.env.MIN_CLIENT_PROTOCOL || 0) || 0;
+    if (minProto > 0) {
+      const mutating = req.method !== 'GET' && req.method !== 'HEAD';
+      const exempt =
+        pathname.startsWith('/api/v1/auth/') ||
+        pathname === '/api/v1/health' ||
+        pathname === '/api/v1/link-orders' ||
+        pathname.startsWith('/api/v1/cdr/') ||
+        pathname.startsWith('/api/v1/monitor/') ||
+        pathname.startsWith('/api/v1/live/') ||
+        pathname === '/api/v1/supervisor/client-events' ||
+        pathname === '/api/v1/products/public';
+      const gated = !exempt && (mutating || pathname === '/api/v1/sync/snapshot');
+      const hasBearer = /^Bearer\s/i.test(String(req.headers.authorization || ''));
+      if (gated && hasBearer) {
+        const clientProto = Number(req.headers['x-emperor-client'] || 0) || 0;
+        if (clientProto < minProto) {
+          const url = String(process.env.APK_DOWNLOAD_URL || 'https://github.com/sadeghmosavifard76-byte/Neww/releases/download/latest-apk/emperor-leather.apk');
+          auditLog.append({ event: 'client_outdated_blocked', target: pathname, status: 'blocked', ip: clientIp(req), detail: { clientProto } });
+          return sendJson(req, res, 426, {
+            error: `این نسخه از برنامه قدیمی است و قفل شده. نسخه جدید را از این لینک دانلود و نصب کنید: ${url}`,
+            code: 'client_outdated',
+            minProtocol: minProto,
+            downloadUrl: url,
+          });
+        }
+      }
+    }
   }
 
   if (pathname === '/api/v1/monitor/summary' && req.method === 'GET') {
@@ -5416,6 +5476,10 @@ async function handleApi(req, res, pathname) {
       ? body.tables.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 25)
       : null;
     const persistToServer = body?.persistToServer === true;
+    // تا تکمیل تطبیق مشتریان و سفارش‌ها، ذخیره مستقیم روی سرور بسته است (fail-closed)
+    if (persistToServer && process.env.ALLOW_SUPABASE_PERSIST !== 'true') {
+      return sendJson(req, res, 409, { error: 'ذخیره مستقیم روی سرور فعلاً غیرفعال است؛ فقط پیش‌نمایش مجاز است.' });
+    }
 
     let result;
     try {
@@ -5477,13 +5541,13 @@ async function handleApi(req, res, pathname) {
       for (const c of existingCustomers) {
         if (!c || typeof c !== 'object') continue;
         const ph = normalizeIranPhone(c.phone);
-        const k = ph ? `ph:${ph}` : c.id ? `id:${c.id}` : '';
-        if (k) byPhoneOrId.set(k, { ...c });
+        const k = ph ? `ph:${ph}|${normalizeName(c.name)}` : c.id ? `id:${c.id}` : '';
+        if (k) byPhoneOrId.set(byPhoneOrId.has(k) ? `${k}|${c.id}` : k, { ...c });
       }
 
       for (const incoming of result.customers) {
         const ph = incoming.canonicalPhone || normalizeIranPhone(incoming.phone);
-        const k = ph ? `ph:${ph}` : `id:${incoming.id}`;
+        const k = ph ? `ph:${ph}|${normalizeName(incoming.name)}` : `id:${incoming.id}`;
         const cur = byPhoneOrId.get(k);
         if (!cur) {
           byPhoneOrId.set(k, {

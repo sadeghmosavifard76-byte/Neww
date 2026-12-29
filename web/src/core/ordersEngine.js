@@ -9,6 +9,7 @@
  * - تشخیص خودکار شهر از آدرس، برچسب‌زنی خودکار نیاز به بررسی، و ابزار انتقال داده از فایل پشتیبان اپ مرجع با پیش‌نمایش و برگشت
  */
 
+import { resolveOrderCustomer } from './customerIdentity.js';
 import { cleanText, safeJsonParse, uid } from './security.js';
 import {
   toLatinDigits,
@@ -2525,10 +2526,10 @@ export async function commitLegacyBackupMigration(
 
   for (const c of nextCustomers) {
     const cp = toCanonicalPhone(c.phone);
-    if (cp && !custByPhone.has(cp)) custByPhone.set(cp, c);
+    if (cp) custByPhone.set(cp, [...(custByPhone.get(cp) || []), c]);
     const code = Number(c.code);
     if (Number.isInteger(code) && code >= 1001) {
-      custByCode.set(code, c);
+      custByCode.set(code, [...(custByCode.get(code) || []), c]);
       usedCustCodes.add(code);
       if (code >= nextCustCode) nextCustCode = code + 1;
     }
@@ -2541,12 +2542,17 @@ export async function commitLegacyBackupMigration(
       const o = ordersToAdd[j];
       const cp = toCanonicalPhone(o.phone);
       const desiredCode = Number(o.customerCode || o.cc);
-      let cust = null;
-      if (Number.isInteger(desiredCode) && desiredCode >= 1001 && custByCode.has(desiredCode)) {
-        cust = custByCode.get(desiredCode);
-      } else if (cp && custByPhone.has(cp)) {
-        cust = custByPhone.get(cp);
+      // کد و شماره با هم بررسی می‌شوند؛ در تعارض، سفارش دست‌نخورده می‌ماند و علامت می‌خورد
+      const candidates = [
+        ...(custByCode.get(desiredCode) || []),
+        ...(cp ? custByPhone.get(cp) || [] : []),
+      ];
+      const match = resolveOrderCustomer(o, [...new Set(candidates)]);
+      if (match.conflict) {
+        o.customerConflict = match.conflict;
+        continue;
       }
+      let cust = match.customer;
       if (!cust && (cp || o.customerName)) {
         let assignedCode;
         if (Number.isInteger(desiredCode) && desiredCode >= 1001 && !usedCustCodes.has(desiredCode)) {
@@ -2573,8 +2579,8 @@ export async function commitLegacyBackupMigration(
           notes: '',
         };
         nextCustomers.push(cust);
-        custByCode.set(assignedCode, cust);
-        if (cp) custByPhone.set(cp, cust);
+        custByCode.set(assignedCode, [cust]);
+        if (cp) custByPhone.set(cp, [...(custByPhone.get(cp) || []), cust]);
         addedCustomersCount += 1;
       } else if (cust) {
         if (!cust.city && o.city) cust.city = o.city;

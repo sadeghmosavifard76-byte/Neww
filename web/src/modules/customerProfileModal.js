@@ -404,6 +404,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
     </div>
 
     <div class="dialog-body">
+      ${p.rawRecordCount > 1 ? `<div class="toolbar"><span class="pill pill-bad">⚠️ ${faNumber(p.rawRecordCount)} رکورد مشتری با این شماره ثبت شده؛ نیاز به بررسی</span></div>` : ''}
       ${
         p.tags.length
           ? `<div class="toolbar">

@@ -9,6 +9,7 @@
  * - نرمال‌سازی شماره موبایل ایران (989xxxxxxxxx)، حذف تکراری‌ها، حفظ کد مشتری و آمار دقیق خرید
  */
 
+import { normalizeName } from '../web/src/core/customerIdentity.js';
 import crypto from 'node:crypto';
 
 const SAFE_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/;
@@ -600,11 +601,13 @@ export function extractCustomersFromTables(tableRowsMap = {}) {
     linkOrdersProcessed: 0,
     jsonbBlobsUnpacked: 0,
     duplicatesMerged: 0,
+    phoneConflicts: 0,
     orderDuplicatesMerged: 0,
     skippedInvalidRows: 0,
     tableBreakdown: {},
   };
 
+  let anonymousRows = 0;
   function getOrCreateCustomer(rawPhone, fallbackId, fallbackCode, fallbackName) {
     const canonPhone = normalizeIranPhone(rawPhone);
     const displayPhone = formatDisplayPhone(rawPhone);
@@ -616,10 +619,22 @@ export function extractCustomersFromTables(tableRowsMap = {}) {
     else if (displayPhone && displayPhone.length >= 7) key = `rawph:${displayPhone}`;
     else if (fallbackCode >= 1001) key = `cc:${fallbackCode}`;
     else if (cleanFallbackId) key = `id:${cleanFallbackId}`;
-    else if (cleanName) key = `nm:${cleanName.toLowerCase()}`;
+    else if (cleanName) key = `row:${(anonymousRows += 1)}|${cleanName}`;
     else return null;
 
+    // شماره به‌تنهایی مجوز ادغام نیست: دو ردیف مشتری با شناسه مستقل و نام متفاوت جدا می‌مانند
+    const who = cleanName && cleanName !== 'مشتری' ? normalizeName(cleanName) : '';
+    const baseKey = key;
     let entry = byKey.get(key);
+    if (entry && who && normalizeName(entry.name) !== who) {
+      const named = byKey.get(`${baseKey}|${who}`);
+      if (named) entry = named;
+      else if (cleanFallbackId && entry.externalId && cleanFallbackId !== entry.externalId) {
+        key = `${baseKey}|${who}`;
+        entry = undefined;
+        stats.phoneConflicts += 1;
+      }
+    }
     if (!entry) {
       const stableHash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 12);
       entry = {
@@ -1000,7 +1015,10 @@ export function extractCustomersFromTables(tableRowsMap = {}) {
     }
     if (c.canonicalPhone) {
       codeMap[c.canonicalPhone] = c.code;
-      phoneToCustomerCode.set(c.canonicalPhone, c.code);
+      // برای شماره مشترک، کد بر اساس «شماره + نام» نگه داشته می‌شود؛ اگر نام نخواند سفارش حدس زده نمی‌شود
+      const p = c.canonicalPhone;
+      phoneToCustomerCode.set(`${p}|${normalizeName(c.name)}`, c.code);
+      phoneToCustomerCode.set(p, phoneToCustomerCode.has(p) ? 0 : c.code);
     }
   }
 
@@ -1026,7 +1044,10 @@ export function extractCustomersFromTables(tableRowsMap = {}) {
       nextOrdCode += 1;
     }
     if ((!o.customerCode || o.customerCode < 1001) && o.canonicalPhone && phoneToCustomerCode.has(o.canonicalPhone)) {
-      o.customerCode = phoneToCustomerCode.get(o.canonicalPhone);
+      const code =
+        phoneToCustomerCode.get(`${o.canonicalPhone}|${normalizeName(o.customerName)}`) ||
+        phoneToCustomerCode.get(o.canonicalPhone);
+      if (code) o.customerCode = code;
     }
   }
 

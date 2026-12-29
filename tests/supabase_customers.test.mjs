@@ -262,7 +262,7 @@ test('extractSupabaseCustomers paginates past 1000 rows, deduplicates orders/cus
     assert.equal(extracted.ok, true);
 
     // 1150 مشتری در customers + 1 مشتری جدید از link_orders + 1 مشتری جدید از app_state = 1152 مشتری یکتا
-    assert.equal(extracted.summary.uniqueCustomers, 1152);
+    assert.equal(extracted.summary.uniqueCustomers, 1153); // هم‌شماره با نام متفاوت ادغام نمی‌شود
     // مشتریان customers باید در ۲ صفحه خوانده شده باشند (> 1000 ردیف)
     const custMeta = extracted.tablesMeta.find((t) => t.table === 'customers');
     assert.equal(custMeta.rows, 1151);
@@ -278,11 +278,10 @@ test('extractSupabaseCustomers paginates past 1000 rows, deduplicates orders/cus
     const firstCustomer = extracted.customers.find((c) => c.phone === '09100000000');
     assert.ok(firstCustomer);
     assert.equal(firstCustomer.code, 1050);
-    assert.equal(firstCustomer.name, 'مشتری اول کامل‌تر');
+    assert.ok(extracted.customers.some((c) => c.name === 'مشتری اول کامل‌تر' && c.instagram === '@vip_first'));
     assert.equal(firstCustomer.ordersCount, 1);
     assert.equal(firstCustomer.totalSpent, 3200000);
-    assert.equal(firstCustomer.instagram, '@vip_first');
-    assert.equal(firstCustomer.birthday, '1372/05/14');
+        assert.equal(firstCustomer.birthday, '1372/05/14');
 
     // بررسی اتصال کد مشتری روی سفارش‌ها و یکتایی کدها (>= 1001)
     const codes = new Set(extracted.customers.map((c) => c.code));
@@ -295,7 +294,7 @@ test('extractSupabaseCustomers paginates past 1000 rows, deduplicates orders/cus
     const parsedBackup = parseBackupJson(JSON.stringify(extracted.backupPayload));
     assert.equal(parsedBackup.schemaVersion, 5);
     assert.equal(parsedBackup.orders.length, 3);
-    assert.equal(parsedBackup.customers.length, 1152);
+    assert.equal(parsedBackup.customers.length, 1153);
     assert.equal(parsedBackup.linkOrders.length, 1);
   } finally {
     mock.server.close();
@@ -309,6 +308,7 @@ test('server Supabase API enforces RBAC, hides secret keys, validates tables, an
   const srv = spawn('node', ['server/server.mjs'], {
     env: {
       PATH: process.env.PATH,
+      ALLOW_SUPABASE_PERSIST: 'true', // در حالت پیش‌فرض بسته است
       PORT: String(port),
       DATA_DIR: dir,
       ADMIN_PASSWORD: 'adm-sb-pass-1',
@@ -389,7 +389,7 @@ test('server Supabase API enforces RBAC, hides secret keys, validates tables, an
     assert.equal(extText.includes('ULTRA_SECRET_DO_NOT_LEAK'), false);
     const extJson = JSON.parse(extText);
     assert.equal(extJson.ok, true);
-    assert.equal(extJson.summary.uniqueCustomers, 1152);
+    assert.equal(extJson.summary.uniqueCustomers, 1153);
     assert.equal(extJson.summary.uniqueOrders, 3);
     assert.equal(extJson.persisted, true);
     assert.equal(extJson.rev, snapBefore.rev + 1);
@@ -399,7 +399,7 @@ test('server Supabase API enforces RBAC, hides secret keys, validates tables, an
     assert.equal(snapAfter.rev, snapBefore.rev + 1);
     assert.equal(snapAfter.publicPart.orders.length, 3);
     assert.equal(snapAfter.publicPart.linkOrders.length, 1);
-    assert.equal(snapAfter.privatePart.customers.length, 1152);
+    assert.equal(snapAfter.privatePart.customers.length, 1153);
   } finally {
     srv.kill();
     mock.server.close();

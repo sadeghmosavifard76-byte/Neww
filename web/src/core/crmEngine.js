@@ -1817,12 +1817,14 @@ function buildAllCustomerProfilesUncached(appState) {
   const phoneSet = new Set();
   const ordersByPhone = groupByPhoneAndCollect(orders, phoneSet);
   const dirByPhone = new Map();
+  const dirCountByPhone = new Map();
   for (let i = 0; i < rawCustomers.length; i += 1) {
     const c = rawCustomers[i];
     if (c.archived) continue;
     const p = toCanonicalPhone(c.phone);
     if (p) {
       phoneSet.add(p);
+      dirCountByPhone.set(p, (dirCountByPhone.get(p) || 0) + 1);
       if (!dirByPhone.has(p)) dirByPhone.set(p, c);
     }
   }
@@ -2354,6 +2356,7 @@ function buildAllCustomerProfilesUncached(appState) {
     profileObj.nextTier = nextTier;
     profileObj.taste = taste;
     profileObj.hasTaste = hasTaste;
+    profileObj.rawRecordCount = dirCountByPhone.get(phone) || 0;
     profileObj.expertNotes = expertNotes.length ? expertNotes : EMPTY_ARR;
     if (feedbackText) profileObj.feedback = feedbackText;
     if (cd.nextCall) profileObj.nextCall = cleanText(cd.nextCall, 20);
