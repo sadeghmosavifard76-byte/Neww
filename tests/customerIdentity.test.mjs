@@ -57,3 +57,18 @@ test('Supabase: شماره مشترک و هم‌نام بی‌شماره ادغ�
   });
   assert.equal(r.customers.length, 4);
 });
+
+test('نسخه دوم همان مشتری (همان نام و شماره، شناسه جدید، بدون کد) قرنطینه می‌شود', async () => {
+  const { screenIncomingCustomers } = await import('../web/src/core/customerIdentity.js');
+  const prev = [{ id: 'a1', code: 1001, name: 'نمونه الف', phone: '09120000001' }];
+  const incoming = [
+    ...prev,
+    { id: 'zz9', name: 'نمونه الف', phone: '+98 912 000 0001' },
+    { id: 'zz8', code: 1900, name: 'نمونه الف', phone: '09120000001' },
+    { id: 'n1', name: 'نمونه ب', phone: '09120000002' },
+    { id: 'n2', name: 'نمونه ب', phone: '09120000002' },
+  ];
+  const r = screenIncomingCustomers(prev, incoming);
+  assert.deepEqual(r.customers.map((c) => c.id).sort(), ['a1', 'n1']);
+  assert.equal(r.conflicts.length, 3);
+});

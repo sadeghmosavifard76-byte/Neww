@@ -78,8 +78,25 @@ export function screenIncomingCustomers(prevList = [], incomingList = []) {
       accepted.push(row);
     }
   }
+  // مشتری با همان نام و شماره (حتی بدون کد یا با کد جدید) نسخه دوم همان آدم است
+  const personKey = (r) => {
+    const ph = toCanonicalPhone(r && r.phone);
+    const nm = normalizeName(r && r.name);
+    return ph && nm ? `${ph}|${nm}` : '';
+  };
+  const personOwner = new Map();
+  for (const c of [...prevById.values(), ...accepted]) {
+    const k = personKey(c);
+    if (k && !personOwner.has(k)) personOwner.set(k, c);
+  }
   for (const row of incomingList) {
     if (!row || (row.id && prevById.has(row.id))) continue;
+    const pk = personKey(row);
+    const dup = pk ? personOwner.get(pk) : null;
+    if (dup && dup.id !== row.id) {
+      conflict(row, dup, 'duplicate_clone');
+      continue;
+    }
     const code = validCode(row.code);
     const owner = code ? codeOwner.get(code) : null;
     if (owner && owner.id !== row.id) {
@@ -89,6 +106,7 @@ export function screenIncomingCustomers(prevList = [], incomingList = []) {
       continue;
     }
     if (code) codeOwner.set(code, row);
+    if (pk) personOwner.set(pk, row);
     accepted.push(row);
   }
   return { customers: accepted, conflicts };
