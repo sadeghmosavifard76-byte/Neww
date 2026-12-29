@@ -51,6 +51,7 @@ import {
   isWarehouseSupplier,
   allocateNextLineId,
   deriveOrderLines,
+  deriveDisplayLines,
   computeOrderAmountFromLines,
   computeOrderBuyFromLines,
   summarizeOrderProductTitle,
@@ -1096,7 +1097,7 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carrier
         ? 'warn'
         : 'info';
 
-  const cardLines = deriveOrderLines(o);
+  const cardLines = deriveDisplayLines(o);
   const prodLine =
     cardLines.length > 1
       ? cardLines
@@ -1211,7 +1212,7 @@ function renderOrderTableRow(o, { canSms, getPayForOrder = null }) {
     </td>
     <td>
       <div class="toolbar gap-xs">
-        <span>${esc(o.product || 'محصول ثبت‌نشده')}</span>
+        <span>${esc(summarizeOrderProductTitle(deriveDisplayLines(o)) || o.product || 'محصول ثبت‌نشده')}</span>
         <span class="pill pill-${esc(shipMeta.tone)}">${esc(shipMeta.label)}</span>
       </div>
     </td>

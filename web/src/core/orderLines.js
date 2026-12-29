@@ -141,6 +141,34 @@ export function computeOrderBuyFromLines(lines = []) {
   return Math.max(0, Math.round(total));
 }
 
+/**
+ * خطوط «فقط نمایشی»: سفارش‌های قدیمی چندمحصولی که فقط `productItems` دارند (بدون `lines`).
+ * مبلغ و حسابداری دست نمی‌خورد؛ این خروجی نباید در محاسبه مالی استفاده شود.
+ */
+export function deriveDisplayLines(order, orderFin = null) {
+  const base = deriveOrderLines(order, orderFin);
+  if (!order || typeof order !== 'object') return base;
+  if (Array.isArray(order.lines) && order.lines.length > 0) return base;
+  const items = (Array.isArray(order.productItems) ? order.productItems : []).filter(
+    (it) => it && typeof it === 'object' && cleanText(it.name || '', 140)
+  );
+  if (items.length < 2) return base;
+  const first = base[0] || {};
+  return items.map((it, i) => ({
+    lineId: makeOrderLineId(order.id, i + 1),
+    name: cleanText(it.name, 140),
+    qty: Math.max(1, Math.trunc(Number(it.qty) || 1)),
+    unitPrice: 0,
+    supplierId: first.supplierId || '',
+    supplier: first.supplier || '',
+    sourcing: first.sourcing || 'supplier',
+    buyPrice: 0,
+    ...(it.color ? { color: cleanText(it.color, 40) } : {}),
+    ...(it.size ? { size: cleanText(String(it.size), 24) } : {}),
+    displayOnly: true,
+  }));
+}
+
 export function summarizeOrderProductTitle(lines = []) {
   const names = (Array.isArray(lines) ? lines : [])
     .map((ln) => {
@@ -230,8 +258,8 @@ export function formatOrderLineLabel(line, order = null, { includeQty = true, in
   return `${name}${csText}${qtyText}`;
 }
 
-export function formatOrderColorSizeSummary(order, orderFin = null) {
-  const lines = deriveOrderLines(order, orderFin);
+export function formatOrderColorSizeSummary(order, orderFin = null, { display = false } = {}) {
+  const lines = display ? deriveDisplayLines(order, orderFin) : deriveOrderLines(order, orderFin);
   if (lines.length <= 1) {
     const ln = lines[0] || {};
     const c = cleanText(ln.color || order?.color || '', 40);
@@ -590,11 +618,15 @@ export function renderOrderProductsListHtml(
   order,
   { compact = false, showSummaryHeader = true, showBarcode = true, wrapperClass = 'pk-lines-list' } = {}
 ) {
-  const lines = deriveOrderLines(order);
+  const lines = deriveDisplayLines(order);
   const cov = computeOrderShipmentCoverage(order);
   const bcMap = getLineBarcodeMap(order);
+  const displayOnly = lines.some((l) => l.displayOnly);
+  const orderShipped = displayOnly && (cov.legacyShippedFallback === true || cov.status === 'shipped');
   const headerHtml = showSummaryHeader
-    ? `<div class="small muted">📦 ${faNumber(cov.totalLines)} محصول (${faNumber(cov.shippedLines)} از ${faNumber(cov.totalLines)} ارسال‌شده)</div>`
+    ? displayOnly
+      ? `<div class="small muted">📦 ${faNumber(lines.length)} محصول${orderShipped ? ' (سفارش ارسال‌شده)' : ''}</div>`
+      : `<div class="small muted">📦 ${faNumber(cov.totalLines)} محصول (${faNumber(cov.shippedLines)} از ${faNumber(cov.totalLines)} ارسال‌شده)</div>`
     : '';
   if (!lines.length) {
     return { headerHtml, listHtml: '', fullHtml: headerHtml, cov, lines };
@@ -602,7 +634,7 @@ export function renderOrderProductsListHtml(
   const rowsHtml = lines
     .map((ln) => {
       const prc = bcMap.get(ln.lineId);
-      const isShipped = Boolean(prc?.barcode) || cov.legacyShippedFallback === true;
+      const isShipped = displayOnly ? orderShipped : Boolean(prc?.barcode) || cov.legacyShippedFallback === true;
       const lnCs = [ln.color ? String(ln.color).trim() : '', ln.size ? `سایز ${faNumber(ln.size)}` : '']
         .filter(Boolean)
         .join(' / ');

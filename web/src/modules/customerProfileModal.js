@@ -46,7 +46,7 @@ import {
   renderOpenPromisesHtml,
 } from '../ui/operatorCard.js';
 import { completeCustomerPromise, snoozeCustomerPromise, DEFAULT_PROMISE_HOURS } from '../core/crmEngine.js';
-import { deriveOrderLines, computeOrderShipmentCoverage, getLineBarcodeMap } from '../core/orderLines.js';
+import { deriveOrderLines, deriveDisplayLines, computeOrderShipmentCoverage, getLineBarcodeMap } from '../core/orderLines.js';
 
 let activeProfileDialog = null;
 let activeProfilePhone = '';
@@ -580,7 +580,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                         platformConfigs: accSnap.platformConfigs || null,
                         settings: accSnap.settings || null,
                       });
-                    const ordLines = deriveOrderLines(o, accSnap.orderFin?.[o.id] || null);
+                    const ordLines = deriveDisplayLines(o, accSnap.orderFin?.[o.id] || null);
                     const cov = computeOrderShipmentCoverage(o);
                     const bcMap = getLineBarcodeMap(o);
                     const linesHtml =

@@ -42,6 +42,8 @@ import { isOrderSellerApproved, getAmadastClient } from '../services/amadastApi.
 import { renderAmadastStatusHtml, renderAmadastSendButtonHtml, executeSendOrderToAmadast } from '../ui/amadastUi.js';
 import {
   deriveOrderLines,
+  deriveDisplayLines,
+  summarizeOrderProductTitle,
   formatOrderColorSizeSummary,
   computeOrderShipmentCoverage,
   isPackerRoleState,
@@ -160,6 +162,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
   const shipMeta = SHIP_STATUSES[o.shipStatus] || SHIP_STATUSES.unshipped;
   const orderLines = deriveOrderLines(rawOrder);
+  const displayLines = deriveDisplayLines(rawOrder);
   const shipmentCoverage = computeOrderShipmentCoverage(rawOrder);
   const crmOm = isPacker ? {} : (crmRepo.getData().om?.[o.id] || {});
   const accSnap = isPacker ? {} : accRepo.getData();
@@ -383,15 +386,15 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         <div class="order-meta">
           ${phoneMasked ? '' : `<span><strong>موبایل:</strong> <span class="ltr mono">${esc(rawPhone || '—')}</span></span>`}
           <span><strong>شهر:</strong> ${esc(o.city || 'نامشخص')}</span>
-          <span><strong>محصول:</strong> ${esc(o.product)}</span>
-          <span><strong>رنگ / سایز:</strong> ${esc(formatOrderColorSizeSummary(rawOrder, orderFinRec))}</span>
+          <span><strong>محصول:</strong> ${esc(summarizeOrderProductTitle(displayLines) || o.product)}</span>
+          <span><strong>رنگ / سایز:</strong> ${esc(formatOrderColorSizeSummary(rawOrder, orderFinRec, { display: true }))}</span>
           ${isPacker ? '' : `<span><strong>تأمین‌کننده:</strong> ${esc((orderLines.length > 1 ? [...new Set(orderLines.map((l) => l.supplier).filter(Boolean))] : (o.sups || [o.supplier]).filter(Boolean)).join(' + ') || '—')}</span>`}
           ${postalMasked ? '' : `<span><strong>کدپستی:</strong> <span class="ltr mono">${esc(o.postal_code || 'ثبت نشده')}</span></span>`}
         </div>
-        ${orderLines.length > 1
+        ${displayLines.length > 1
           ? `<div class="panel pad-sm stack gap-xs small">
-               <strong class="small">📦 اقلام سفارش (${faNumber(orderLines.length)})</strong>
-               ${orderLines.map((ln) => {
+               <strong class="small">📦 اقلام سفارش (${faNumber(displayLines.length)})</strong>
+               ${displayLines.map((ln) => {
                  const cs = [ln.color || '', ln.size ? `سایز ${faNumber(ln.size)}` : ''].filter(Boolean).join(' / ');
                  return `<div class="toolbar justify-between gap-xs">
                    <span>${esc(ln.name)}${cs ? ` <span class="muted">(${esc(cs)})</span>` : ''} × ${faNumber(ln.qty)}</span>
