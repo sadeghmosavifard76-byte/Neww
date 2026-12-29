@@ -106,3 +106,82 @@ test('سرور واقعی: مشتری هم‌کد در یک ارسال و ارس
     await s.stop();
   }
 });
+
+test('T12 & T22: سرور واقعی acknowledgement بدون PII (accepted/conflicted/rejected) برمی‌گرداند و CSP / X-Frame-Options دست‌نخورده می‌ماند', async () => {
+  const s = await startServer(tmp());
+  try {
+    const { accessToken: ownerToken } = await login(s, OWNER.email, OWNER.password);
+    const { accessToken: accToken } = await login(s, ACC.email, ACC.password);
+
+    // T12: owner sends valid customer 'a' + colliding duplicate 'b' -> accepted: ['a'], conflicted: ['b'], zero PII
+    const cur1 = await s.call('GET', '/api/v1/sync/snapshot', { token: ownerToken });
+    const putOwner = await s.call('PUT', '/api/v1/sync/snapshot', {
+      token: ownerToken,
+      body: {
+        expectedRev: cur1.json.rev,
+        publicPart: {},
+        privatePart: {
+          customers: [
+            { id: 'a', code: 1001, phone: '09000000001', name: 'مشتری تست الف', city: 'تهران' },
+            { id: 'b', code: 1001, phone: '09000000002', name: 'مشتری تست ب', city: 'مشهد' },
+          ],
+        },
+      },
+    });
+    assert.equal(putOwner.status, 200);
+    assert.deepEqual(putOwner.json.customerSync, {
+      acceptedIds: ['a'],
+      conflictedIds: ['b'],
+      rejectedIds: [],
+      acceptedCount: 1,
+      conflictedCount: 1,
+      rejectedCount: 0,
+    });
+    const ackJson = JSON.stringify(putOwner.json.customerSync);
+    assert.doesNotMatch(ackJson, /0900000000|مشتری/);
+
+    // T12: accountant trying to write customers -> rejectedIds populated, server data unchanged
+    const cur2 = await s.call('GET', '/api/v1/sync/snapshot', { token: accToken });
+    const putAcc = await s.call('PUT', '/api/v1/sync/snapshot', {
+      token: accToken,
+      body: {
+        expectedRev: cur2.json.rev,
+        publicPart: {},
+        privatePart: {
+          customers: [{ id: 'a', code: 1001, phone: '09000000001', name: 'مشتری تست الف', city: 'شیراز' }],
+        },
+      },
+    });
+    assert.equal(putAcc.status, 200);
+    assert.deepEqual(putAcc.json.customerSync?.rejectedIds, ['a']);
+    assert.equal(putAcc.json.customerSync?.acceptedCount, 0);
+
+    // Real-server city edit check (Prompt 0 end-to-end)
+    const cur3 = await s.call('GET', '/api/v1/sync/snapshot', { token: ownerToken });
+    const putEdit = await s.call('PUT', '/api/v1/sync/snapshot', {
+      token: ownerToken,
+      body: {
+        expectedRev: cur3.json.rev,
+        delta: true,
+        publicPart: {},
+        privatePart: {
+          customers: [{ id: 'a', code: 1001, phone: '09000000001', name: 'مشتری تست الف', city: 'اصفهان' }],
+        },
+      },
+    });
+    assert.equal(putEdit.status, 200);
+    assert.deepEqual(putEdit.json.customerSync?.acceptedIds, ['a']);
+    const afterEdit = await s.call('GET', '/api/v1/sync/snapshot', { token: ownerToken });
+    assert.equal(afterEdit.json.privatePart.customers.find((x) => x.id === 'a')?.city, 'اصفهان');
+
+    // T22: verify X-Frame-Options: SAMEORIGIN on API and frame-ancestors 'self' on HTML response
+    const apiHealth = await fetch(`${s.base}/api/v1/health`);
+    assert.equal(apiHealth.headers.get('x-frame-options'), 'SAMEORIGIN');
+    const htmlRes = await fetch(`${s.base}/`);
+    const csp = htmlRes.headers.get('content-security-policy') || '';
+    assert.match(csp, /frame-ancestors\s+'self'/);
+  } finally {
+    await s.stop();
+  }
+});
+

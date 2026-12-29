@@ -1204,9 +1204,25 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
   return merged;
 }
 
-function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { delta = false } = {}) {
+function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { delta = false, customerSyncAck = null } = {}) {
   const roleName = normalizeRoleName(user);
+  const setAck = (accepted = [], conflicted = [], rejected = [], { sent = true } = {}) => {
+    if (!customerSyncAck || typeof customerSyncAck !== 'object') return;
+    const rawId = (v) => (v && typeof v === 'object' ? v.id : v);
+    const uniq = (arr) => Array.from(new Set(arr.map(rawId).filter((v) => typeof v === 'string' && v)));
+    const confSet = new Set(uniq(conflicted));
+    const rejSet = new Set(uniq(rejected));
+    const accIds = uniq(accepted).filter((id) => !confSet.has(id) && !rejSet.has(id));
+    customerSyncAck.sent = sent;
+    customerSyncAck.acceptedIds = accIds;
+    customerSyncAck.conflictedIds = Array.from(confSet);
+    customerSyncAck.rejectedIds = Array.from(rejSet);
+    customerSyncAck.acceptedCount = accIds.length;
+    customerSyncAck.conflictedCount = Math.max(confSet.size, conflicted.length);
+    customerSyncAck.rejectedCount = Math.max(rejSet.size, rejected.length);
+  };
   if (roleName === 'viewer' || roleName === 'guest') {
+    if (Array.isArray(rawIncoming?.customers)) setAck([], [], rawIncoming.customers);
     return prevPrivate;
   }
 
@@ -1215,6 +1231,7 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
     const isPackerActor = roleName === 'packer' || isPackerUser(user);
     const cleanChat = stripDangerousKeys(isPlainObject(rawIncoming) ? rawIncoming : {});
     const mergedStaffPriv = { ...prevPrivate };
+    let handledStaffCustomers = false;
     if (canRole(user, 'teamChat', 'create')) {
       if (isPlainObject(cleanChat.teamChat)) {
         const incTeam = isPackerActor
@@ -1237,12 +1254,18 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
     if (!isPackerActor && roleName === 'staff') {
       // ویرایش مشتری با مجوز customers.edit به‌صورت دلتای مبتنی بر id (غیرمخرب)
       if (canRole(user, 'customers', 'edit') && Array.isArray(cleanChat.customers)) {
+        handledStaffCustomers = true;
         const prevCustomers = Array.isArray(prevPrivate.customers) ? prevPrivate.customers : [];
         const screened = screenIncomingCustomers(prevCustomers, cleanChat.customers);
         mergedStaffPriv.customers = mergeRowsByIdDelta(prevCustomers, screened.customers);
         if (screened.conflicts.length) {
           mergedStaffPriv.customerConflicts = appendConflicts(prevPrivate.customerConflicts, screened.conflicts);
         }
+        setAck(
+          screened.customers.map((r) => r?.id),
+          screened.conflicts.map((c) => c?.row?.id),
+          []
+        );
       }
       // کاربر با مجوز «ثبت تماس» (crm.create): ادغام کلیدبه‌کلید و غیرمخرب crmData و افزودن تماس‌ها
       if (user && user.customRules && canRole(user, 'calls', 'create')) {
@@ -1311,6 +1334,9 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
         }
       }
     }
+    if (!handledStaffCustomers && Array.isArray(cleanChat.customers)) {
+      setAck([], [], cleanChat.customers);
+    }
     return mergedStaffPriv;
   }
 
@@ -1320,16 +1346,19 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
   // صف تعارض فقط توسط سرور نوشته می‌شود
   if (Array.isArray(prevPrivate.customerConflicts)) incomingPrivate.customerConflicts = prevPrivate.customerConflicts;
   else delete incomingPrivate.customerConflicts;
+  let screenedConflictedRows = [];
   if (roleName !== 'accountant' && Array.isArray(incomingPrivate.customers)) {
     const screened = screenIncomingCustomers(prevPrivate.customers || [], incomingPrivate.customers);
     incomingPrivate.customers = screened.customers;
     if (screened.conflicts.length) {
+      screenedConflictedRows = screened.conflicts.map((c) => c?.row?.id);
       incomingPrivate.customerConflicts = appendConflicts(prevPrivate.customerConflicts, screened.conflicts);
     }
   }
 
   // حسابدار اجازه‌ی ویرایش مشتری‌ها، تماس‌ها و crmData را ندارد؛ داده‌های موجود سرور حفظ می‌شوند
   if (roleName === 'accountant') {
+    if (Array.isArray(rawIncoming?.customers)) setAck([], [], rawIncoming.customers);
     for (const readOnlyKey of ['customers', 'calls', 'crmData']) {
       if (readOnlyKey in prevPrivate) incomingPrivate[readOnlyKey] = prevPrivate[readOnlyKey];
       else delete incomingPrivate[readOnlyKey];
@@ -1337,10 +1366,20 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
   } else if (delta) {
     for (const key of ['customers', 'calls']) {
       if (Array.isArray(prevPrivate[key]) && Array.isArray(incomingPrivate[key])) {
-        const rows = key === 'customers' ? dropCustomerRowsWithForeignCode(prevPrivate[key], incomingPrivate[key]) : incomingPrivate[key];
+        const beforeRows = incomingPrivate[key];
+        const rows = key === 'customers' ? dropCustomerRowsWithForeignCode(prevPrivate[key], beforeRows) : beforeRows;
+        if (key === 'customers') {
+          const keptSet = new Set(rows);
+          const dropped = beforeRows.filter((r) => !keptSet.has(r)).map((r) => r?.id);
+          setAck(rows.map((r) => r?.id), screenedConflictedRows, dropped);
+        }
         incomingPrivate[key] = mergeRowsByIdDelta(prevPrivate[key], rows);
+      } else if (key === 'customers' && Array.isArray(incomingPrivate.customers)) {
+        setAck(incomingPrivate.customers.map((r) => r?.id), screenedConflictedRows, []);
       }
     }
+  } else if (Array.isArray(incomingPrivate.customers)) {
+    setAck(incomingPrivate.customers.map((r) => r?.id), screenedConflictedRows, []);
   }
 
   if (delta && Array.isArray(prevPrivate.expenses) && Array.isArray(incomingPrivate.expenses)) {
@@ -4975,18 +5014,18 @@ async function handleApi(req, res, pathname) {
     if (!filePath) {
       return sendJson(req, res, 500, { error: 'نام فایل پشتیبان نامعتبر است.' });
     }
-    const plainPayload = JSON.stringify({ createdAt: Date.now(), createdBy: user.email, contentHash, db, accountsFiles });
+    const coverage = { scope: 'db_and_accounts_only', fullVolume: false, includes: ['db', 'accountsFiles'] };
+    const plainPayload = JSON.stringify({ createdAt: Date.now(), createdBy: user.email, contentHash, coverage, db, accountsFiles });
     const toWrite = wantEncrypt ? encryptBackupPayload(plainPayload, encSecret, contentHash) : plainPayload;
     const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
     fs.writeFileSync(tmp, toWrite, { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, filePath);
     auditLog.append({
       event: 'backup_create',
-      actor: user.email,
+      actor: 'owner',
       role: user.role,
-      target: fileName,
-      ip: clientIp(req),
-      detail: { encrypted: wantEncrypt, accountsFiles: Object.keys(accountsFiles).length },
+      target: 'backup',
+      detail: { encrypted: wantEncrypt, accountsFiles: Object.keys(accountsFiles).length, scope: coverage.scope, fullVolume: false },
     });
     const cleanup = cleanupServerBackups();
     return sendJson(req, res, 201, {
@@ -4995,6 +5034,7 @@ async function handleApi(req, res, pathname) {
       rev: safeRev,
       encrypted: wantEncrypt,
       deduplicated: false,
+      coverage,
       cleanup,
     });
   }
@@ -5024,10 +5064,18 @@ async function handleApi(req, res, pathname) {
       return sendJson(req, res, 401, { error: 'ابتدا وارد سرور شوید.' });
     }
     if (user.role !== 'admin' || user.sid) {
-      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: pathname, ip: clientIp(req) });
+      auditLog.append({ event: 'forbidden_403', actor: 'non_owner', role: user.role, target: 'backups_restore' });
       return sendJson(req, res, 403, { error: 'فقط مالک سامانه مجاز به بازیابی پشتیبان سرور است.' });
     }
     const body = await readJsonBody(req, 4096);
+    const isDryRun = body?.dryRun === true;
+    if (!isDryRun && process.env.ALLOW_BACKUP_RESTORE !== 'true') {
+      auditLog.append({ event: 'forbidden_423', actor: 'owner', role: user.role, target: 'backups_restore', detail: { reason: 'flag_disabled' } });
+      return sendJson(req, res, 423, {
+        error: 'بازیابی پشتیبان سرور قفل است (ALLOW_BACKUP_RESTORE=true فعال نیست). برای بازیابی اضطراری از روش خارج از برنامه استفاده کنید.',
+        code: 'RESTORE_LOCKED',
+      });
+    }
     const fileName = typeof body?.file === 'string' ? body.file.trim() : '';
     const targetPath = resolveSafeBackupPath(fileName);
     if (!targetPath) {
@@ -5042,7 +5090,11 @@ async function handleApi(req, res, pathname) {
       const secret = typeof body?.passphrase === 'string' && body.passphrase.trim()
         ? body.passphrase.trim()
         : BACKUP_ENCRYPTION_KEY;
-      parsedPkg = decryptBackupPayload(rawFile, secret);
+      try {
+        parsedPkg = decryptBackupPayload(rawFile, secret);
+      } catch {
+        return sendJson(req, res, 400, { error: 'رمزگشایی فایل پشتیبان ناموفق بود.' });
+      }
     } else {
       parsedPkg = safeJsonParse(rawFile);
     }
@@ -5054,40 +5106,145 @@ async function handleApi(req, res, pathname) {
     if (!nextDb) {
       return sendJson(req, res, 400, { error: 'ساختار فایل پشتیبان برای بازیابی معتبر نیست.' });
     }
-    const cleanDb = stripDangerousKeys(nextDb);
-    const restoredRev = Math.max(1, Number(cleanDb.rev) || 1);
-    writeDbAtomic({
-      publicPart: isPlainObject(cleanDb.publicPart) ? cleanDb.publicPart : {},
-      privatePart: isPlainObject(cleanDb.privatePart) ? cleanDb.privatePart : {},
-      rev: restoredRev,
-      updatedAt: Date.now(),
-      updatedBy: user.email,
-    });
 
-    let restoredAccountFiles = 0;
-    if (isPlainObject(parsedPkg?.accountsFiles)) {
-      fs.mkdirSync(ACCOUNTS_DIR, { recursive: true, mode: 0o700 });
-      for (const [name, content] of Object.entries(parsedPkg.accountsFiles)) {
-        if (!SAFE_ACCOUNT_FILENAME_RE.test(name) || name.includes('.tmp.') || name.includes('.corrupt.')) continue;
-        if (typeof content !== 'string') continue;
-        const dst = resolveSafePath(ACCOUNTS_DIR, name);
-        if (!dst) continue;
-        const tmp = `${dst}.tmp.${process.pid}.${Date.now()}`;
-        fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 });
-        fs.renameSync(tmp, dst);
-        restoredAccountFiles += 1;
-      }
-      accounts.reload();
+    const cleanDb = stripDangerousKeys(nextDb);
+    const prevDb = readDb();
+    const currentRev = Math.max(1, Math.floor(Number(prevDb.rev) || 1));
+    const backupRev = Math.max(1, Math.floor(Number(cleanDb.rev) || 1));
+    const nextRev = Math.max(currentRev, backupRev) + 1;
+    const rawAccounts = isPlainObject(parsedPkg?.accountsFiles) ? parsedPkg.accountsFiles : {};
+    const validAccountEntries = Object.entries(rawAccounts).filter(
+      ([name, content]) =>
+        SAFE_ACCOUNT_FILENAME_RE.test(name) &&
+        !name.includes('.tmp.') &&
+        !name.includes('.corrupt.') &&
+        typeof content === 'string'
+    );
+    const computedHash = computeDbContentHash(nextDb, rawAccounts);
+    const hashValid = parsedPkg?.contentHash ? parsedPkg.contentHash === computedHash : null;
+    const coverage = {
+      scope: typeof parsedPkg?.coverage?.scope === 'string' ? parsedPkg.coverage.scope : 'db_and_accounts_only',
+      fullVolume: parsedPkg?.coverage?.fullVolume === true,
+      includes: Array.isArray(parsedPkg?.coverage?.includes) ? parsedPkg.coverage.includes : ['db', 'accountsFiles'],
+    };
+    const nextPub = isPlainObject(cleanDb.publicPart) ? cleanDb.publicPart : {};
+    const nextPriv = isPlainObject(cleanDb.privatePart) ? cleanDb.privatePart : {};
+    const sections = {
+      orders: Array.isArray(nextPub.orders) ? nextPub.orders.length : 0,
+      parcels: Array.isArray(nextPub.parcels) ? nextPub.parcels.length : 0,
+      customers: Array.isArray(nextPriv.customers) ? nextPriv.customers.length : 0,
+      calls: Array.isArray(nextPriv.calls) ? nextPriv.calls.length : 0,
+      accountFiles: validAccountEntries.length,
+    };
+
+    if (isDryRun) {
+      return sendJson(req, res, 200, {
+        ok: true,
+        dryRun: true,
+        file: fileName,
+        schemaVersion: Number(nextPub.schemaVersion || 0) || null,
+        rev: backupRev,
+        currentRev,
+        nextRev,
+        hashValid,
+        sections,
+        coverage,
+        restoreBlockedReason: coverage.fullVolume ? '' : 'missing_full_volume_coverage_marker',
+      });
     }
+
+    if (body?.confirm !== 'RESTORE') {
+      return sendJson(req, res, 400, { error: 'تأیید صریح بازیابی (confirm: "RESTORE") الزامی است.', code: 'CONFIRM_REQUIRED' });
+    }
+    const expectedRaw = body?.expectedRev;
+    if (expectedRaw === undefined || expectedRaw === null || !Number.isInteger(Number(expectedRaw))) {
+      return sendJson(req, res, 400, { error: 'ارسال expectedRev معتبر برای بازیابی الزامی است.', code: 'EXPECTED_REV_REQUIRED' });
+    }
+    if (Number(expectedRaw) !== currentRev) {
+      return sendJson(req, res, 409, { error: 'تداخل نسخه سرور هنگام بازیابی پشتیبان.', code: 'CONFLICT', serverRev: currentRev });
+    }
+    if (!coverage.fullVolume) {
+      return sendJson(req, res, 412, {
+        error: 'این پشتیبان فقط شامل پایگاه داده و فایل حساب‌هاست (full-volume marker ندارد) و بازیابی کامل آن مسدود است.',
+        code: 'MISSING_FULL_VOLUME_COVERAGE',
+        coverage,
+      });
+    }
+    if (hashValid === false) {
+      return sendJson(req, res, 400, { error: 'بررسی یکپارچگی (hash) فایل پشتیبان ناموفق بود.', code: 'HASH_MISMATCH' });
+    }
+    // ۱) ذخیره rollback backup تازه پیش از هرگونه تغییر
+    const prevAccounts = collectAccountsBackupFiles();
+    const rollbackFile = `backup_rollback_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}_rev${currentRev}.json`;
+    const rollbackPath = resolveSafeBackupPath(rollbackFile);
+    if (rollbackPath) {
+      const rbTmp = `${rollbackPath}.tmp.${process.pid}.${Date.now()}`;
+      fs.writeFileSync(rbTmp, JSON.stringify({ createdAt: Date.now(), reason: 'pre_restore_rollback', db: prevDb, accountsFiles: prevAccounts }), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(rbTmp, rollbackPath);
+    }
+
+    // ۲) staging فایل‌های حساب و اعتبارسنجی پیش از swap نهایی
+    const stagedFiles = [];
+    const createdPrevAbsent = [];
+    let dbSwapped = false;
+    try {
+      if (validAccountEntries.length) {
+        fs.mkdirSync(ACCOUNTS_DIR, { recursive: true, mode: 0o700 });
+        for (const [name, content] of validAccountEntries) {
+          const dst = resolveSafePath(ACCOUNTS_DIR, name);
+          if (!dst) throw new Error(`مسیر نامعتبر فایل حساب: ${name}`);
+          const tmp = `${dst}.tmp.${process.pid}.${Date.now()}`;
+          fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 });
+          if (!(name in prevAccounts)) createdPrevAbsent.push(dst);
+          stagedFiles.push({ name, tmp, dst });
+        }
+      }
+      writeDbAtomic({
+        publicPart: nextPub,
+        privatePart: nextPriv,
+        rev: nextRev,
+        updatedAt: Date.now(),
+        updatedBy: user.email,
+      });
+      dbSwapped = true;
+
+      for (const item of stagedFiles) {
+        fs.renameSync(item.tmp, item.dst);
+      }
+      if (stagedFiles.length) accounts.reload();
+    } catch (restoreErr) {
+      for (const item of stagedFiles) {
+        try { if (fs.existsSync(item.tmp)) fs.unlinkSync(item.tmp); } catch { /* ignore */ }
+      }
+      if (dbSwapped) {
+        try { writeDbAtomic(prevDb); } catch { /* best-effort rollback */ }
+      }
+      for (const [name, oldContent] of Object.entries(prevAccounts)) {
+        try {
+          const dst = resolveSafePath(ACCOUNTS_DIR, name);
+          if (dst && typeof oldContent === 'string') {
+            const rbTmp = `${dst}.rb.${process.pid}.${Date.now()}`;
+            fs.writeFileSync(rbTmp, oldContent, { encoding: 'utf8', mode: 0o600 });
+            fs.renameSync(rbTmp, dst);
+          }
+        } catch { /* best-effort rollback */ }
+      }
+      for (const dst of createdPrevAbsent) {
+        try { if (fs.existsSync(dst)) fs.unlinkSync(dst); } catch { /* ignore */ }
+      }
+      try { accounts.reload(); } catch { /* ignore */ }
+      auditLog.append({ event: 'backup_restore_failed', actor: 'owner', role: user.role, target: 'backups_restore', detail: { rolledBack: true } });
+      return sendJson(req, res, 500, { error: 'خطا در میانه بازیابی؛ وضعیت قبلی بازگردانی (rollback) شد.', code: 'RESTORE_ROLLED_BACK' });
+    }
+
     auditLog.append({
       event: 'backup_restore',
-      actor: user.email,
+      actor: 'owner',
       role: user.role,
-      target: fileName,
-      ip: clientIp(req),
-      detail: { rev: restoredRev, restoredAccountFiles },
+      target: 'backups_restore',
+      detail: { rev: nextRev, previousRev: currentRev, restoredAccountFiles: stagedFiles.length, rollbackFile },
     });
-    return sendJson(req, res, 200, { ok: true, file: fileName, rev: restoredRev, restoredAccountFiles });
+    return sendJson(req, res, 200, { ok: true, file: fileName, rev: nextRev, previousRev: currentRev, restoredAccountFiles: stagedFiles.length, rollbackFile });
   }
 
   if (pathname.startsWith('/api/v1/backups/') && pathname !== '/api/v1/backups/cleanup' && req.method === 'GET') {
@@ -5302,13 +5459,28 @@ async function handleApi(req, res, pathname) {
     const isDelta = body?.delta === true;
     const isReset = body?.reset === true;
 
-    if (isReset && user.role !== 'admin') {
-      auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: 'PUT:/sync/snapshot:reset', ip: clientIp(req) });
-      return sendJson(req, res, 403, { error: 'فقط مدیر سیستم مجاز به پاک‌سازی کامل داده‌های سرور است.' });
+    if (isReset) {
+      if (user.role !== 'admin' || user.sid) {
+        auditLog.append({ event: 'forbidden_403', actor: 'non_owner', role: user.role, target: 'PUT:/sync/snapshot:reset' });
+        return sendJson(req, res, 403, { error: 'فقط مالک اصلی سامانه مجاز به پاک‌سازی کامل داده‌های سرور است.' });
+      }
+      if (process.env.ALLOW_SNAPSHOT_RESET !== 'true') {
+        auditLog.append({ event: 'forbidden_423', actor: 'owner', role: user.role, target: 'PUT:/sync/snapshot:reset', detail: { reason: 'flag_disabled' } });
+        return sendJson(req, res, 423, {
+          error: 'پاک‌سازی کامل سرور قفل است (ALLOW_SNAPSHOT_RESET=true فعال نیست).',
+          code: 'RESET_LOCKED',
+        });
+      }
+      if (body.expectedRev === undefined || body.expectedRev === null || !Number.isInteger(Number(body.expectedRev))) {
+        return sendJson(req, res, 400, {
+          error: 'ارسال expectedRev معتبر برای پاک‌سازی سرور حتی در نسخه ۱ الزامی است.',
+          code: 'EXPECTED_REV_REQUIRED',
+        });
+      }
     }
 
     // Optimistic concurrency check: reject stale client writes with 409 Conflict
-    if (currentRev > 1 || (body.expectedRev !== undefined && body.expectedRev !== null)) {
+    if (isReset || currentRev > 1 || (body.expectedRev !== undefined && body.expectedRev !== null)) {
       const expected = Number(body.expectedRev);
       if (!Number.isInteger(expected) || expected !== currentRev) {
         return sendJson(req, res, 409, {
@@ -5322,9 +5494,23 @@ async function handleApi(req, res, pathname) {
     let nextPublic;
     let nextPrivate;
     const assignedOrderCodes = Object.create(null);
+    let customerSyncAck = null;
     if (isReset) {
-      const incPub = isPlainObject(body.publicPart) ? stripDangerousKeys(body.publicPart) : {};
-      const incPriv = isPlainObject(body.privatePart) ? stripDangerousKeys(body.privatePart) : {};
+      if (!isPlainObject(body.publicPart) || !isPlainObject(body.privatePart) || !Array.isArray(body.privatePart.customers)) {
+        return sendJson(req, res, 400, {
+          error: 'ساختار payload پاک‌سازی ناقص است؛ وجود publicPart، privatePart و آرایه صریح customers الزامی است.',
+          code: 'INVALID_RESET_PAYLOAD',
+        });
+      }
+      const existingBackups = listBackupFilesMeta('backup_');
+      if (!existingBackups.length) {
+        return sendJson(req, res, 412, {
+          error: 'برای پاک‌سازی سرور ابتدا یک پشتیبان معتبر روی سرور ایجاد کنید.',
+          code: 'BACKUP_REQUIRED',
+        });
+      }
+      const incPub = stripDangerousKeys(body.publicPart);
+      const incPriv = stripDangerousKeys(body.privatePart);
       const prevPub = prev.publicPart || {};
       const prevPriv = prev.privatePart || {};
       nextPublic = {
@@ -5341,13 +5527,13 @@ async function handleApi(req, res, pathname) {
       const resetLogEntry = {
         id: `aud_reset_${Date.now()}`,
         at: Date.now(),
-        actor: user.email,
-        action: 'پاک‌سازی کامل داده‌های سرور توسط مدیر برای بارگذاری تازه',
+        actor: 'owner',
+        action: 'پاک‌سازی کامل داده‌های سرور با مجوز مالک',
       };
       nextPrivate = {
         ...prevPriv,
         ...incPriv,
-        customers: Array.isArray(incPriv.customers) ? incPriv.customers : [],
+        customers: incPriv.customers,
         calls: Array.isArray(incPriv.calls) ? incPriv.calls : [],
         legacyArchive: isPlainObject(incPriv.legacyArchive)
           ? incPriv.legacyArchive
@@ -5393,9 +5579,10 @@ async function handleApi(req, res, pathname) {
           ? mergePublicPartSecurely(prev.publicPart || {}, body.publicPart, user, { delta: isDelta, assignedOrderCodes })
           : prev.publicPart || {};
 
+      customerSyncAck = {};
       nextPrivate =
         body.privatePart && typeof body.privatePart === 'object'
-          ? mergePrivatePartSecurely(prev.privatePart || {}, body.privatePart, user, { delta: isDelta })
+          ? mergePrivatePartSecurely(prev.privatePart || {}, body.privatePart, user, { delta: isDelta, customerSyncAck })
           : prev.privatePart || {};
     }
 
@@ -5440,6 +5627,16 @@ async function handleApi(req, res, pathname) {
       delta: isDelta,
       reset: isReset,
       ...(hasAssignedCodes ? { assignedOrderCodes } : {}),
+      ...(customerSyncAck?.sent ? {
+        customerSync: {
+          acceptedIds: customerSyncAck.acceptedIds,
+          conflictedIds: customerSyncAck.conflictedIds,
+          rejectedIds: customerSyncAck.rejectedIds,
+          acceptedCount: customerSyncAck.acceptedCount,
+          conflictedCount: customerSyncAck.conflictedCount,
+          rejectedCount: customerSyncAck.rejectedCount,
+        },
+      } : {}),
     });
   }
 

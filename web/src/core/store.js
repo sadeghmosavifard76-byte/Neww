@@ -1366,12 +1366,15 @@ export class AppStore {
         bonusPoints: 0,
         archived: false,
         notes: '',
+        updatedAt: Date.now(),
       };
       this.#state.customers.push(exists);
     } else {
-      if (!exists.city && order.city) exists.city = order.city;
-      if (!exists.phone && phone) exists.phone = phone;
-      if ((!exists.name || exists.name === 'مشتری') && order.customerName) exists.name = order.customerName;
+      let touched = false;
+      if (!exists.city && order.city) { exists.city = order.city; touched = true; }
+      if (!exists.phone && phone) { exists.phone = phone; touched = true; }
+      if ((!exists.name || exists.name === 'مشتری') && order.customerName) { exists.name = order.customerName; touched = true; }
+      if (touched) exists.updatedAt = Date.now();
     }
 
     order.customerCode = exists.code;

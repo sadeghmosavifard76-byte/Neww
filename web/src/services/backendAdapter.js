@@ -2,24 +2,11 @@
 import { sessionStore, safeJsonParse } from '../core/security.js';
 import { store } from '../core/store.js';
 
-let cachedCrmMod = null;
-let cachedAccMod = null;
-let cachedOrdersMod = null;
-
-async function getCrmRepo() {
-  if (!cachedCrmMod) cachedCrmMod = await import('../core/crmEngine.js');
-  return cachedCrmMod.crmRepo;
-}
-
-async function getAccRepo() {
-  if (!cachedAccMod) cachedAccMod = await import('../core/accountingEngine.js');
-  return cachedAccMod.accRepo;
-}
-
-async function getOrdersMetaRepo() {
-  if (!cachedOrdersMod) cachedOrdersMod = await import('../core/ordersEngine.js');
-  return cachedOrdersMod.ordersMetaRepo;
-}
+let cachedCrmMod,cachedAccMod,cachedOrdersMod,cachedCustDedupe;
+const getCrmRepo=async()=>(cachedCrmMod||=await import('../core/crmEngine.js')).crmRepo;
+const getAccRepo=async()=>(cachedAccMod||=await import('../core/accountingEngine.js')).accRepo;
+const getOrdersMetaRepo=async()=>(cachedOrdersMod||=await import('../core/ordersEngine.js')).ordersMetaRepo;
+const getCustDedupe=async()=>(cachedCustDedupe||=await import('./customerSyncDedupe.js'));
 
 const REV_KEY = 'emperor_sync_rev:';
 const SYNC_TS_KEY = 'emperor_sync_ts:';
@@ -128,42 +115,23 @@ function getRepoWatermarks(base) {
   return repoVersionWatermarks.get(base);
 }
 
-export function mergeById(localArr = [], remoteArr = []) {
-  if (!Array.isArray(remoteArr) || !remoteArr.length) {
-    return Array.isArray(localArr) ? localArr : [];
-  }
-  if (!Array.isArray(localArr) || !localArr.length) {
-    return remoteArr.filter((item) => item && item.id);
-  }
-  const map = new Map();
-  for (let i = 0; i < localArr.length; i += 1) {
-    const item = localArr[i];
-    if (item && item.id) map.set(item.id, item);
-  }
-  for (let i = 0; i < remoteArr.length; i += 1) {
-    const item = remoteArr[i];
-    if (!item || !item.id) continue;
-    const prev = map.get(item.id);
-    if (!prev) {
-      map.set(item.id, item);
-      continue;
+export function mergeById(localArr=[],remoteArr=[]){
+  if(!Array.isArray(remoteArr)||!remoteArr.length)return Array.isArray(localArr)?localArr:[];
+  if(!Array.isArray(localArr)||!localArr.length)return remoteArr.filter((x)=>x&&x.id);
+  const map=new Map();
+  for(const item of localArr)if(item&&item.id)map.set(item.id,item);
+  for(const item of remoteArr){
+    if(!item||!item.id)continue;
+    const prev=map.get(item.id);
+    if(!prev){map.set(item.id,item);continue}
+    const lt=Number(prev.updatedAt||0),rt=Number(item.updatedAt||0);
+    const w=lt>=rt?{...prev}:{...item};
+    if(prev.archived||item.archived){
+      const pr=+prev.restoredAt||0,ir=+item.restoredAt||0,pa=+prev.archivedAt||0,ia=+item.archivedAt||0,mr=Math.max(pr,ir),ma=Math.max(pa,ia);
+      if(pr>Math.max(ia,rt)||ir>Math.max(pa,lt)||(mr>0&&mr>ma&&mr>=Math.max(lt,rt))){w.archived=false;w.restoredAt=mr}else w.archived=true;
     }
-    const localTime = Number(prev.updatedAt || 0);
-    const remoteTime = Number(item.updatedAt || 0);
-    const winner = localTime >= remoteTime ? { ...prev } : { ...item };
-    if (prev.archived || item.archived) {
-      const pr = +prev.restoredAt || 0, ir = +item.restoredAt || 0;
-      const pa = +prev.archivedAt || 0, ia = +item.archivedAt || 0;
-      const mr = Math.max(pr, ir), ma = Math.max(pa, ia);
-      if (pr > Math.max(ia, remoteTime) || ir > Math.max(pa, localTime) || (mr > 0 && mr > ma && mr >= Math.max(localTime, remoteTime))) {
-        winner.archived = false;
-        winner.restoredAt = mr;
-      } else winner.archived = true;
-    }
-    if (prev.deletedAt || item.deletedAt) {
-      winner.deletedAt = winner.deletedAt || prev.deletedAt || item.deletedAt;
-    }
-    map.set(item.id, winner);
+    if(prev.deletedAt||item.deletedAt)w.deletedAt=w.deletedAt||prev.deletedAt||item.deletedAt;
+    map.set(item.id,w);
   }
   return Array.from(map.values());
 }
@@ -248,7 +216,7 @@ async function buildDeltaPayload(state, baseUrl, dirtySections) {
   return { hasChanges, publicPart, privatePart };
 }
 
-async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 'همگام‌سازی دریافت از سرور داکر', fullSync = false } = {}) {
+async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 'همگام‌سازی دریافت از سرور داکر', fullSync = false, baseUrl = '' } = {}) {
   const pub = data?.publicPart || {};
   const priv = data?.privatePart || {};
   const isFull = Boolean(fullSync && !data?.delta && !data?.partial);
@@ -262,7 +230,7 @@ async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 
 
   const touchedSections = [];
   const pubArr = ['orders', 'parcels', 'linkOrders', 'templates'].filter((k) => hasArr(pub[k]));
-  const privArr = ['customers', 'calls', 'expenses'].filter((k) => hasArr(priv[k]));
+  const privArr = ['customers', 'calls', 'expenses'].filter((k) => k === 'customers' ? Array.isArray(priv[k]) && priv[k].length > 0 : hasArr(priv[k]));
   touchedSections.push(...pubArr, ...privArr);
   if (pub.lists && typeof pub.lists === 'object') touchedSections.push('lists');
   if (priv.accountingSettings && typeof priv.accountingSettings === 'object') touchedSections.push('accountingSettings');
@@ -271,10 +239,12 @@ async function applyIncomingSyncData(data, { syncedBefore = false, auditLabel = 
   if (touchedSections.length) {
     const prevDirty = new Set(store.getDirtySections ? store.getDirtySections() : []);
     await store.ensureSectionsLoaded?.(touchedSections);
+    const cd=privArr.includes('customers')?await getCustDedupe():null;
+    if(cd)cd.rememberServerCustomers(baseUrl,priv.customers,{merge:Boolean(data?.delta||data?.partial)});
     store.update(
       (s) => {
         for (const k of pubArr) s[k] = mergeArr(s[k], pub[k]);
-        for (const k of privArr) s[k] = mergeArr(s[k], priv[k]);
+        for (const k of privArr) s[k] = k==='customers'&&cd ? cd.mergeCustomersByIdentity(s[k],priv[k]) : mergeArr(s[k], priv[k]);
         if (pub.lists && typeof pub.lists === 'object') s.lists = { ...s.lists, ...pub.lists };
         if (priv.accountingSettings && typeof priv.accountingSettings === 'object') {
           s.accountingSettings = { ...s.accountingSettings, ...priv.accountingSettings };
@@ -533,6 +503,7 @@ export class DockerRestAdapter {
       await applyIncomingSyncData(data, {
         syncedBefore,
         auditLabel: '',
+        baseUrl: this.baseUrl,
       });
 
       if (Number.isInteger(data?.rev)) {
@@ -595,6 +566,7 @@ export class DockerRestAdapter {
       syncedBefore,
       auditLabel: 'همگام‌سازی دریافت از سرور داکر',
       fullSync: !data?.delta && !data?.partial,
+      baseUrl: this.baseUrl,
     });
 
     if (Number.isInteger(data?.rev)) {
@@ -612,83 +584,57 @@ export class DockerRestAdapter {
     };
   }
 
-  async push(maxRetries = 3, { forceFull = false } = {}) {
-    let attempt = 0;
-    while (attempt < maxRetries) {
-      attempt += 1;
+  async push(maxRetries=3,{forceFull=false}={}){
+    let attempt=0,hadConflict=false;
+    while(attempt<maxRetries){
+      attempt+=1;
       await store.ensureAllLoaded?.();
-      const state = store.getState();
-      const knownRev = readRev(this.baseUrl);
-      const dirty = store.getDirtySections ? store.getDirtySections() : ['*'];
-      const pushedDirty = Array.isArray(dirty) ? [...dirty] : [];
-      const gm = await import('./dirtyGeneration.js');
-      const rp = { crm: cachedCrmMod?.crmRepo, acc: cachedAccMod?.accRepo, ordersMeta: cachedOrdersMod?.ordersMetaRepo };
-      const sn = gm.beginPush(store, pushedDirty, rp);
-      const canUseDelta = !forceFull && knownRev !== null && attempt === 1 && !dirty.includes('*');
-
-      let payload;
-      let sentDelta = false;
-      if (canUseDelta) {
-        const deltaBuilt = await buildDeltaPayload(state, this.baseUrl, dirty);
-        if (deltaBuilt.hasChanges) {
-          sentDelta = true;
-          payload = {
-            delta: true,
-            publicPart: deltaBuilt.publicPart,
-            privatePart: deltaBuilt.privatePart,
-            rev: state.rev,
-            expectedRev: knownRev,
-          };
-        }
+      const state=store.getState(),knownRev=readRev(this.baseUrl),dirty=store.getDirtySections?store.getDirtySections():['*'],pushedDirty=Array.isArray(dirty)?[...dirty]:[];
+      const gm=await import('./dirtyGeneration.js'),rp={crm:cachedCrmMod?.crmRepo,acc:cachedAccMod?.accRepo,ordersMeta:cachedOrdersMod?.ordersMetaRepo},sn=gm.beginPush(store,pushedDirty,rp);
+      const canUseDelta=!forceFull&&knownRev!==null&&attempt===1&&!dirty.includes('*');
+      let payload,sentDelta=false;
+      if(canUseDelta){
+        const db=await buildDeltaPayload(state,this.baseUrl,dirty);
+        if(db.hasChanges){sentDelta=true;payload={delta:true,publicPart:db.publicPart,privatePart:db.privatePart,rev:state.rev,expectedRev:knownRev}}
       }
-
-      if (!payload) {
-        payload = {
-          ...(await splitPayload(state)),
-          rev: state.rev,
-          ...(knownRev !== null ? { expectedRev: knownRev } : {}),
-        };
+      if(!payload){
+        const full=await splitPayload(state);
+        if(hadConflict){
+          sentDelta=true;
+          if(Array.isArray(full.privatePart?.customers)){
+            const cd=await getCustDedupe(),known=cd.getKnownServerCustomers(this.baseUrl);
+            if(known.length){
+              const {toSend}=cd.planCustomersForConflictRetry(full.privatePart.customers,known);
+              if(toSend.length)full.privatePart.customers=toSend;else delete full.privatePart.customers;
+            }
+          }
+        }
+        payload={...(sentDelta?{delta:true}:{}),...full,rev:state.rev,...(knownRev!==null?{expectedRev:knownRev}:{})};
       }
-
-      try {
-        const res = await this.#request('/sync/snapshot', {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
-        if (Number.isInteger(res?.rev)) {
-          writeRev(this.baseUrl, res.rev);
-          writeSyncTs(this.baseUrl, Number(res.updatedAt) || Date.now());
+      try{
+        const res=await this.#request('/sync/snapshot',{method:'PUT',body:JSON.stringify(payload)});
+        if(Number.isInteger(res?.rev)){writeRev(this.baseUrl,res.rev);writeSyncTs(this.baseUrl,Number(res.updatedAt)||Date.now())}
+        const sentCust=Array.isArray(payload.privatePart?.customers)&&payload.privatePart.customers.length>0;
+        const skipSections=[];
+        if(sentCust){
+          const ack=res?.customerSync;
+          if(ack&&Array.isArray(ack.acceptedIds)){
+            const accSet=new Set(ack.acceptedIds);
+            const accRows=payload.privatePart.customers.filter((c)=>c&&c.id&&accSet.has(String(c.id)));
+            if(accRows.length)(await getCustDedupe()).rememberServerCustomers(this.baseUrl,accRows,{merge:true});
+            if(Number(ack.conflictedCount||0)>0||Number(ack.rejectedCount||0)>0)skipSections.push('customers');
+          }else{
+            skipSections.push('customers');
+          }
         }
-        const assignedOrderCodes = res?.assignedOrderCodes || null;
-        if (assignedOrderCodes) {
-          const cm = await import('./orderCodeSync.js');
-          gm.runSilent(() => cm.applyAssignedOrderCodes(store, assignedOrderCodes, pushedDirty));
-        }
-        gm.commitPush(sn, pushedDirty, rp, getRepoWatermarks(this.baseUrl));
-
-        return {
-          ok: true,
-          rev: res?.rev,
-          delta: sentDelta,
-          resolvedConflict: attempt > 1,
-          ...(assignedOrderCodes ? { assignedOrderCodes } : {}),
-          message:
-            attempt > 1
-              ? 'تغییرات دو دستگاه با هم ادغام و روی سرور ذخیره شد.'
-              : sentDelta
-                ? 'تغییرات جدید (همگام‌سازی سریع دلتا) روی سرور ذخیره شد.'
-                : 'تغییرات با موفقیت روی سرور ذخیره شد.',
-        };
-      } catch (err) {
-        if (err.status === 409 && attempt < maxRetries) {
-          await this.pull({ forceFull: true });
-          await sleep(250 * Math.pow(2, attempt - 1));
-          continue;
-        }
+        const assignedOrderCodes=res?.assignedOrderCodes||null;
+        if(assignedOrderCodes){const cm=await import('./orderCodeSync.js');gm.runSilent(()=>cm.applyAssignedOrderCodes(store,assignedOrderCodes,pushedDirty))}
+        gm.commitPush(sn,pushedDirty,rp,getRepoWatermarks(this.baseUrl),skipSections.length?{skipSections}:undefined);
+        return{ok:true,rev:res?.rev,delta:sentDelta,resolvedConflict:attempt>1,...(assignedOrderCodes?{assignedOrderCodes}:{}),message:attempt>1?'تغییرات دو دستگاه با هم ادغام و روی سرور ذخیره شد.':sentDelta?'تغییرات جدید (همگام‌سازی سریع دلتا) روی سرور ذخیره شد.':'تغییرات با موفقیت روی سرور ذخیره شد.'};
+      }catch(err){
+        if(err.status===409&&attempt<maxRetries){hadConflict=true;await this.pull({forceFull:true});await sleep(250*Math.pow(2,attempt-1));continue}
         throw err;
-      } finally {
-        gm.endPush(sn);
-      }
+      }finally{gm.endPush(sn)}
     }
     throw new Error('همگام‌سازی پس از چند تلاش انجام نشد؛ دوباره امتحان کنید.');
   }
@@ -755,125 +701,42 @@ export class DockerRestAdapter {
   }
 }
 
-export function applyExtractedSupabaseCustomers(res) {
-  if (!res || (!Array.isArray(res.customers) && !Array.isArray(res.orders))) {
-    return { added: 0, updated: 0, ordersAdded: 0 };
-  }
-  let added = 0;
-  let updated = 0;
-  let ordersAdded = 0;
-
-  store.update(
-    (s) => {
-      const incomingOrders = Array.isArray(res.backupPayload?.orders)
-        ? res.backupPayload.orders
-        : Array.isArray(res.orders)
-          ? res.orders
-          : [];
-      if (incomingOrders.length) {
-        const curOrders = Array.isArray(s.orders) ? [...s.orders] : [];
-        const byOrdId = new Map();
-        const byOrdCode = new Map();
-        for (const o of curOrders) {
-          if (!o) continue;
-          if (o.id) byOrdId.set(o.id, o);
-          if (Number(o.code) >= 1001) byOrdCode.set(Number(o.code), o);
-        }
-        for (const incOrd of incomingOrders) {
-          if (!incOrd) continue;
-          const hit =
-            (incOrd.id && byOrdId.get(incOrd.id)) ||
-            (Number(incOrd.code) >= 1001 && byOrdCode.get(Number(incOrd.code))) ||
-            null;
-          if (!hit) {
-            const cleanOrd = { ...incOrd, updatedAt: Date.now() };
-            curOrders.push(cleanOrd);
-            if (cleanOrd.id) byOrdId.set(cleanOrd.id, cleanOrd);
-            if (Number(cleanOrd.code) >= 1001) byOrdCode.set(Number(cleanOrd.code), cleanOrd);
-            ordersAdded += 1;
-          } else {
-            if (!hit.barcode && incOrd.barcode) hit.barcode = incOrd.barcode;
-            if (!hit.city && incOrd.city) hit.city = incOrd.city;
-            if (!hit.address && incOrd.address) hit.address = incOrd.address;
-            if (!hit.postalCode && incOrd.postalCode) hit.postalCode = incOrd.postalCode;
-            if (!hit.notes && incOrd.notes) hit.notes = incOrd.notes;
-            hit.updatedAt = Date.now();
-          }
-        }
-        s.orders = curOrders;
+export function applyExtractedSupabaseCustomers(res){
+  if(!res||(!Array.isArray(res.customers)&&!Array.isArray(res.orders)))return{added:0,updated:0,ordersAdded:0};
+  let added=0,updated=0,ordersAdded=0;
+  const oF=['barcode','city','address','postalCode','notes'];
+  const cF=['phone','city','address','postalCode','birthday','instagram','email','favoriteColor','favoriteStyle','shoeSize','notes'];
+  store.update((s)=>{
+    const incO=Array.isArray(res.backupPayload?.orders)?res.backupPayload.orders:Array.isArray(res.orders)?res.orders:[];
+    if(incO.length){
+      const cur=Array.isArray(s.orders)?[...s.orders]:[],byId=new Map(),byC=new Map();
+      for(const o of cur){if(!o)continue;if(o.id)byId.set(o.id,o);if(Number(o.code)>=1001)byC.set(Number(o.code),o)}
+      for(const io of incO){
+        if(!io)continue;const hit=(io.id&&byId.get(io.id))||(Number(io.code)>=1001&&byC.get(Number(io.code)))||null;
+        if(!hit){const n={...io,updatedAt:Date.now()};cur.push(n);if(n.id)byId.set(n.id,n);if(Number(n.code)>=1001)byC.set(Number(n.code),n);ordersAdded+=1}
+        else{for(const k of oF)if(!hit[k]&&io[k])hit[k]=io[k];hit.updatedAt=Date.now()}
       }
-
-      if (Array.isArray(res.linkOrders) && res.linkOrders.length) {
-        s.linkOrders = mergeById(s.linkOrders, res.linkOrders);
+      s.orders=cur;
+    }
+    if(Array.isArray(res.linkOrders)&&res.linkOrders.length)s.linkOrders=mergeById(s.linkOrders,res.linkOrders);
+    const cur=Array.isArray(s.customers)?[...s.customers]:[],byP=new Map(),byId=new Map();
+    const pKey=(c)=>{const d=String(c?.canonicalPhone||c?.phone||'').replace(/\D/g,'');return d.length>=10?`${d.slice(-10)}|${c.name}`:''};
+    for(const c of cur){if(!c)continue;const k=pKey(c);if(k)byP.set(k,c);if(c.id)byId.set(c.id,c)}
+    for(const inc of res.customers||[]){
+      if(!inc)continue;const k=pKey(inc),ex=(inc.id&&byId.get(inc.id))||(k&&byP.get(k))||null;
+      if(!ex){
+        const cr={id:inc.id,code:inc.code,name:inc.name||'مشتری',bonusPoints:Number(inc.bonusPoints)||0,archived:Boolean(inc.archived),updatedAt:Date.now()};
+        for(const f of cF)cr[f]=inc[f]||'';
+        cur.push(cr);const ck=pKey(cr);if(ck)byP.set(ck,cr);if(cr.id)byId.set(cr.id,cr);added+=1;
+      }else{
+        if((!ex.code||ex.code<1001)&&inc.code>=1001)ex.code=inc.code;
+        if((!ex.name||ex.name==='مشتری')&&inc.name)ex.name=inc.name;
+        for(const f of cF)if(!ex[f]&&inc[f])ex[f]=inc[f];
+        ex.updatedAt=Date.now();updated+=1;
       }
-
-      const current = Array.isArray(s.customers) ? [...s.customers] : [];
-      const byPhone = new Map();
-      const byId = new Map();
-
-      for (const c of current) {
-        if (!c) continue;
-        const digits = String(c.phone || '').replace(/\D/g, '');
-        const key = digits.length >= 10 ? digits.slice(-10) : '';
-        if (key) byPhone.set(`${key}|${c.name}`, c);
-        if (c.id) byId.set(c.id, c);
-      }
-
-      for (const inc of res.customers || []) {
-        if (!inc) continue;
-        const digits = String(inc.canonicalPhone || inc.phone || '').replace(/\D/g, '');
-        const key = digits.length >= 10 ? digits.slice(-10) : '';
-        // شماره مشترک به‌تنهایی مجوز ادغام نیست؛ نام هم باید بخواند
-        const phoneHit = key ? byPhone.get(`${key}|${inc.name}`) : null;
-        const existing = (inc.id && byId.get(inc.id)) || phoneHit || null;
-        if (!existing) {
-          const created = {
-            id: inc.id,
-            code: inc.code,
-            name: inc.name || 'مشتری',
-            phone: inc.phone || '',
-            city: inc.city || '',
-            address: inc.address || '',
-            postalCode: inc.postalCode || '',
-            birthday: inc.birthday || '',
-            instagram: inc.instagram || '',
-            email: inc.email || '',
-            favoriteColor: inc.favoriteColor || '',
-            favoriteStyle: inc.favoriteStyle || '',
-            shoeSize: inc.shoeSize || '',
-            bonusPoints: Number(inc.bonusPoints) || 0,
-            archived: Boolean(inc.archived),
-            notes: inc.notes || '',
-            updatedAt: Date.now(),
-          };
-          current.push(created);
-          if (key) byPhone.set(`${key}|${created.name}`, created);
-          if (created.id) byId.set(created.id, created);
-          added += 1;
-        } else {
-          if ((!existing.code || existing.code < 1001) && inc.code >= 1001) existing.code = inc.code;
-          if ((!existing.name || existing.name === 'مشتری') && inc.name) existing.name = inc.name;
-          if (!existing.phone && inc.phone) existing.phone = inc.phone;
-          if (!existing.city && inc.city) existing.city = inc.city;
-          if (!existing.address && inc.address) existing.address = inc.address;
-          if (!existing.postalCode && inc.postalCode) existing.postalCode = inc.postalCode;
-          if (!existing.birthday && inc.birthday) existing.birthday = inc.birthday;
-          if (!existing.instagram && inc.instagram) existing.instagram = inc.instagram;
-          if (!existing.email && inc.email) existing.email = inc.email;
-          if (!existing.favoriteColor && inc.favoriteColor) existing.favoriteColor = inc.favoriteColor;
-          if (!existing.favoriteStyle && inc.favoriteStyle) existing.favoriteStyle = inc.favoriteStyle;
-          if (!existing.shoeSize && inc.shoeSize) existing.shoeSize = inc.shoeSize;
-          if (!existing.notes && inc.notes) existing.notes = inc.notes;
-          existing.updatedAt = Date.now();
-          updated += 1;
-        }
-      }
-
-      s.customers = current;
-    },
-    `استخراج و ادغام ${(res.customers || []).length} مشتری و ${(res.orders || []).length} سفارش از Supabase`,
-    ['orders', 'customers', 'linkOrders']
-  );
+    }
+    s.customers=cur;
+  },`استخراج و ادغام ${(res.customers||[]).length} مشتری و ${(res.orders||[]).length} سفارش از Supabase`,['orders','customers','linkOrders']);
 
   if (res.crmData && typeof res.crmData === 'object') {
     getCrmRepo()

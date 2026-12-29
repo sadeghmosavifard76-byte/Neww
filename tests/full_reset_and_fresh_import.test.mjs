@@ -166,6 +166,7 @@ test('پاک‌سازی سرور (فقط مدیر با expectedRev) + بارگذ
       STAFF_EMAIL: 'staff@emperor.local',
       STAFF_PASSWORD: 'StaffStrong#2026',
       JWT_SECRET: 'k'.repeat(48),
+      ALLOW_SNAPSHOT_RESET: 'true',
     },
     stdio: 'ignore',
   });
@@ -247,6 +248,10 @@ test('پاک‌سازی سرور (فقط مدیر با expectedRev) + بارگذ
       }),
     });
     assert.equal(staleResetRes.status, 409);
+
+    // بکاپ معتبر پیش از پاک‌سازی سرور (الزام جدید fail-closed)
+    const preBk = await fetch(`${base}/backups`, { method: 'POST', headers: adminHeaders, body: '{}' });
+    assert.equal(preBk.status, 201);
 
     // ۳) اجرای executeFullWipe با DockerRestAdapter و نقش admin
     store.update((s) => {

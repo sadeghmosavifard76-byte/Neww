@@ -133,7 +133,7 @@ async function wipeServerSnapshotAdmin({ baseUrl, token, state, adapter }) {
     body: JSON.stringify(emptyPayload),
   });
   const putBody = await putRes.json().catch(() => ({}));
-  if (!putRes.ok) {
+  if (!putRes.ok || putBody?.ok === false) {
     throw new Error(putBody?.error || `خطا در پاک‌سازی سرور (HTTP ${putRes.status})`);
   }
 
@@ -145,7 +145,9 @@ async function wipeServerSnapshotAdmin({ baseUrl, token, state, adapter }) {
 }
 
 /**
- * مراحل ۳ و ۴: پاک‌سازی کامل داده‌های محلی و (در صورت ورود مدیر و دسترسی سرور) خالی کردن سرور
+ * مراحل ۳ و ۴: ابتدا پاک‌سازی سرور (در حالت متصل) و فقط پس از موفقیت آن، پاک‌سازی کامل داده‌های محلی.
+ * اگر سرور رد کند، خطا بدهد یا feature flag خاموش باشد، هیچ دادهٔ محلی پاک نمی‌شود و ok: false برمی‌گردد.
+ * حالت localOnly: true صرفاً برای «پاک‌سازی فقط همین دستگاه» است و نباید با full reset اشتباه شود.
  */
 export async function executeFullWipe({
   storeInstance,
@@ -154,13 +156,92 @@ export async function executeFullWipe({
   ordersMeta = ordersMetaRepo,
   acc = accRepo,
   wipeAccounting = false,
+  localOnly = false,
   session = sessionStore,
 } = {}) {
   if (!storeInstance) {
     throw new Error('مخزن داده در دسترس نیست.');
   }
 
-  // ۳) پاک‌سازی کامل داده‌های محلی (سفارش‌ها، ارسال‌ها، مشتری‌ها، تماس‌ها، یادآورها و کدها)
+  const state = storeInstance.getState();
+  const settings = state.settings || {};
+  const isRest = !localOnly && settings.backendMode === 'rest';
+  const token = session?.getToken?.() || '';
+  const isAuthed = Boolean(token && session?.isAuthenticated?.());
+  const userObj = session?.getUser?.() || null;
+  const role = userObj?.role || '';
+  const isCollaboratorAdmin = Boolean(userObj?.sid);
+  const activeAdapter = adapter || getActiveAdapter();
+  const baseUrl = activeAdapter?.baseUrl || settings.domesticBaseUrl || '/api/v1';
+
+  const serverResult = {
+    attempted: false,
+    ok: false,
+    skippedReason: '',
+    rev: null,
+    error: '',
+    message: '',
+  };
+
+  // گام ۱: اگر به سرور متصل هستیم، ابتدا پاک‌سازی سرور باید موفق شود
+  if (localOnly) {
+    serverResult.skippedReason = 'local_only';
+    serverResult.message = 'پاک‌سازی فقط روی همین دستگاه درخواست شده است.';
+  } else if (!isRest || !isAuthed) {
+    serverResult.skippedReason = 'not_logged_in';
+    serverResult.message = 'حالت محلی یا عدم ورود به سرور.';
+  } else if (role !== 'admin' || isCollaboratorAdmin) {
+    serverResult.skippedReason = 'not_owner';
+    serverResult.error = 'پاک‌سازی سرور فقط برای مالک اصلی سامانه مجاز است.';
+    serverResult.message = serverResult.error;
+    return {
+      ok: false,
+      localWiped: false,
+      serverWipe: serverResult,
+      server: serverResult,
+    };
+  } else {
+    try {
+      const health = typeof activeAdapter?.healthCheck === 'function' ? await activeAdapter.healthCheck() : { ok: true };
+      if (!health?.ok) {
+        serverResult.skippedReason = 'server_unreachable';
+        serverResult.error = health?.message || 'سرور در دسترس نیست؛ دادهٔ محلی پاک نشد.';
+        serverResult.message = serverResult.error;
+        return {
+          ok: false,
+          localWiped: false,
+          serverWipe: serverResult,
+          server: serverResult,
+        };
+      }
+      serverResult.attempted = true;
+      const res = await wipeServerSnapshotAdmin({
+        baseUrl,
+        token,
+        state: storeInstance.getState(),
+        adapter: activeAdapter,
+      });
+      if (!res || res.ok === false) {
+        throw new Error(res?.error || 'پاک‌سازی سرور تأیید نشد.');
+      }
+      serverResult.ok = true;
+      serverResult.rev = res.rev ?? null;
+      serverResult.message = 'داده‌های سرور با موفقیت خالی شد.';
+    } catch (err) {
+      serverResult.attempted = true;
+      serverResult.ok = false;
+      serverResult.error = err?.message || 'خطا در پاک‌سازی داده‌های سرور؛ دادهٔ محلی پاک نشد.';
+      serverResult.message = serverResult.error;
+      return {
+        ok: false,
+        localWiped: false,
+        serverWipe: serverResult,
+        server: serverResult,
+      };
+    }
+  }
+
+  // گام ۲: فقط بعد از موفقیت سرور (یا حالت محلی صریح)، پاک‌سازی داده‌های محلی انجام می‌شود
   storeInstance.update(
     (s) => {
       s.orders = [];
@@ -181,58 +262,6 @@ export async function executeFullWipe({
     acc.replaceFromVerifiedBackup({ settings: acc.exportSnapshot()?.settings }, 'پاک‌سازی کامل');
   }
   await storeInstance.flushPersistence?.();
-
-  // ۴) پاک‌سازی سرور (فقط وقتی وارد شده، حالت rest است، سرور در دسترس است و نقش admin باشد)
-  const state = storeInstance.getState();
-  const settings = state.settings || {};
-  const isRest = settings.backendMode === 'rest';
-  const token = session?.getToken?.() || '';
-  const isAuthed = Boolean(token && session?.isAuthenticated?.());
-  const role = session?.getUser?.()?.role || '';
-  const activeAdapter = adapter || getActiveAdapter();
-  const baseUrl = activeAdapter?.baseUrl || settings.domesticBaseUrl || '/api/v1';
-
-  const serverResult = {
-    attempted: false,
-    ok: false,
-    skippedReason: '',
-    rev: null,
-    error: '',
-    message: '',
-  };
-
-  if (!isRest || !isAuthed) {
-    serverResult.skippedReason = 'not_logged_in';
-    serverResult.message = 'حالت محلی یا عدم ورود به سرور.';
-  } else if (role !== 'admin') {
-    serverResult.skippedReason = 'not_admin';
-    serverResult.message = 'پاک‌سازی سرور فقط برای نقش مدیر مجاز است.';
-  } else {
-    try {
-      const health = typeof activeAdapter?.healthCheck === 'function' ? await activeAdapter.healthCheck() : { ok: true };
-      if (!health?.ok) {
-        serverResult.skippedReason = 'server_unreachable';
-        serverResult.error = health?.message || 'سرور در دسترس نیست.';
-        serverResult.message = serverResult.error;
-      } else {
-        serverResult.attempted = true;
-        const res = await wipeServerSnapshotAdmin({
-          baseUrl,
-          token,
-          state: storeInstance.getState(),
-          adapter: activeAdapter,
-        });
-        serverResult.ok = Boolean(res?.ok !== false);
-        serverResult.rev = res?.rev ?? null;
-        serverResult.message = 'داده‌های سرور با موفقیت خالی شد.';
-      }
-    } catch (err) {
-      serverResult.attempted = true;
-      serverResult.ok = false;
-      serverResult.error = err?.message || 'خطا در پاک‌سازی داده‌های سرور.';
-      serverResult.message = serverResult.error;
-    }
-  }
 
   return {
     ok: true,

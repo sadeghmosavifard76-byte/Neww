@@ -101,8 +101,8 @@ export function getClearableSections(snap, extraSections = [], skipSet = null) {
   return out;
 }
 
-export function commitPush(snap, pushedDirty, repos = {}, wm = {}) {
-  const skipClear = new Set();
+export function commitPush(snap, pushedDirty, repos = {}, wm = {}, options = {}) {
+  const skipClear = new Set(Array.isArray(options?.skipSections) || options?.skipSections instanceof Set ? options.skipSections : []);
   const checks = [
     ['crm', 'crmData'],
     ['acc', 'accData'],

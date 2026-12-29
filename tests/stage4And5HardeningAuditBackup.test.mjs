@@ -130,8 +130,12 @@ test('مرحله ۴: GET /health بدون افشای نسخه/rev، رد non-JSO
   }
 });
 
-test('مرحله ۵: audit کامل سرور و پشتیبان + بازیابی کامل db و حساب‌های accounts', async () => {
-  const srv = await startServer({ BACKUP_ENCRYPTION_KEY: 'StrongBackupKey!2026' });
+test('مرحله ۵: audit کامل سرور و پشتیبان + dry-run و قفل بازیابی بدون full-volume marker', async () => {
+  const srv = await startServer({
+    BACKUP_ENCRYPTION_KEY: 'StrongBackupKey!2026',
+    ALLOW_SNAPSHOT_RESET: 'true',
+    ALLOW_BACKUP_RESTORE: 'true',
+  });
   try {
     const loginRes = await fetch(`${srv.base}/auth/login`, {
       method: 'POST',
@@ -168,38 +172,52 @@ test('مرحله ۵: audit کامل سرور و پشتیبان + بازیابی 
     const bk = await (await fetch(`${srv.base}/backups`, { method: 'POST', headers: H, body: '{}' })).json();
     assert.equal(bk.ok, true);
     assert.equal(bk.encrypted, true);
+    assert.equal(bk.coverage?.fullVolume, false);
+    assert.equal(bk.coverage?.scope, 'db_and_accounts_only');
 
-    // 3. تغییر مخرب/حذف بعدی روی کاربر و سفارش
+    // 3. تغییر مخرب/حذف بعدی روی کاربر و سفارش (با آرایه صریح customers)
     const listBefore = await (await fetch(`${srv.base}/admin/users`, { headers: H })).json();
     const aliId = listBefore.users.find((u) => u.email === 'ali.restore@test.local').id;
     await fetch(`${srv.base}/admin/users/${aliId}/block`, { method: 'POST', headers: H, body: '{}' });
-    await fetch(`${srv.base}/sync/snapshot`, {
+    const resetRes = await fetch(`${srv.base}/sync/snapshot`, {
       method: 'PUT',
       headers: H,
-      body: JSON.stringify({ expectedRev: 2, reset: true, publicPart: { orders: [] }, privatePart: {} }),
+      body: JSON.stringify({ expectedRev: 2, reset: true, publicPart: { orders: [] }, privatePart: { customers: [] } }),
     });
+    assert.equal(resetRes.status, 200);
 
-    // 4. بازیابی از پشتیبان (restore)
+    // 4a. پیش‌نمایش dry-run فقط‌خواندنی: بدون تغییر DB
+    const dryRes = await fetch(`${srv.base}/backups/restore`, {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({ file: bk.file, dryRun: true }),
+    });
+    assert.equal(dryRes.status, 200);
+    const dryJson = await dryRes.json();
+    assert.equal(dryJson.dryRun, true);
+    assert.equal(dryJson.sections.orders, 1);
+    assert.equal(dryJson.coverage.fullVolume, false);
+    assert.equal(dryJson.restoreBlockedReason, 'missing_full_volume_coverage_marker');
+
+    // 4b. بازیابی واقعی روی بکاپ بدون full-volume marker باید مسدود شود (412)
     const restRes = await fetch(`${srv.base}/backups/restore`, {
       method: 'POST',
       headers: H,
-      body: JSON.stringify({ file: bk.file }),
+      body: JSON.stringify({ file: bk.file, confirm: 'RESTORE', expectedRev: 3 }),
     });
-    assert.equal(restRes.status, 200);
+    assert.equal(restRes.status, 412);
     const restJson = await restRes.json();
-    assert.equal(restJson.ok, true);
-    assert.ok(restJson.restoredAccountFiles >= 1);
+    assert.equal(restJson.code, 'MISSING_FULL_VOLUME_COVERAGE');
 
-    // بررسی بازگشت سفارش و بازگشت وضعیت active کاربر
+    // سفارش بعد از dry-run و مسدودسازی بازیابی نباید تغییر کرده باشد
     const snapAfter = await (await fetch(`${srv.base}/sync/snapshot`, { headers: H })).json();
-    assert.equal(snapAfter.publicPart.orders[0].customerName, 'مشتری بکاپ');
-    const listAfter = await (await fetch(`${srv.base}/admin/users`, { headers: H })).json();
-    assert.equal(listAfter.users.find((u) => u.email === 'ali.restore@test.local')?.status, 'active');
+    assert.equal(snapAfter.publicPart.orders.length, 0);
+    assert.equal(snapAfter.rev, 3);
 
     // 5. بررسی گزارش رخدادهای سرور GET /api/v1/admin/audit (فقط مالک)
     const auditRes = await (await fetch(`${srv.base}/admin/audit?page=1&limit=20`, { headers: H })).json();
     assert.equal(auditRes.ok, true);
-    assert.ok(auditRes.items.some((e) => e.event === 'backup_restore'));
+    assert.ok(auditRes.items.some((e) => e.event === 'backup_create'));
     assert.ok(auditRes.items.some((e) => e.event === 'user_create'));
     assert.ok(auditRes.items.some((e) => e.event === 'invite_accept'));
 

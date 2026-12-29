@@ -1898,15 +1898,15 @@ export async function renderDataBackupView(root, ctx) {
         html: `
           <div id="wipe-step-1" class="view-container gap-sm">
             <div class="order-card">
-              <span class="pill pill-ok">✓ مرحله ۱ انجام شد: فایل پشتیبان دانلود شد</span>
+              <span class="pill pill-ok">✓ مرحله ۱ انجام شد: فایل پشتیبان دانلود شد (آزمایش بازیابی نشده)</span>
               <p class="small mt-2">
                 همهٔ داده‌های این دستگاه شامل <strong>سفارش‌ها، ارسال‌ها، مشتری‌ها، تماس‌ها، یادآورها و کدها</strong> پاک می‌شوند.
               </p>
               <p class="small muted mt-1">
                 ${
                   willWipeServer
-                    ? 'چون با نقش مدیر به سرور متصل هستید، داده‌های سرور هم خالی می‌شوند.'
-                    : 'داده‌های همین دستگاه پاک می‌شوند و بلافاصله بخش «وارد کردن فایل پشتیبان» باز می‌شود.'
+                    ? 'ابتدا پاک‌سازی سرور بررسی و اجرا می‌شود؛ تا وقتی سرور آن را تأیید نکند، دادهٔ این دستگاه دست‌نخورده می‌ماند. (عملیات مخرب سرور به‌صورت پیش‌فرض قفل است مگر مالک مجوز ALLOW_SNAPSHOT_RESET را فعال کند.)'
+                    : 'این عملیات فقط داده‌های همین دستگاه را پاک می‌کند و جایگزین پاک‌سازی کامل سرور نیست.'
                 }
               </p>
             </div>
@@ -1958,12 +1958,16 @@ export async function renderDataBackupView(root, ctx) {
                 storeInstance: ctx.store,
                 adapter: getActiveAdapter(),
               });
+              if (!res || res.ok === false) {
+                execBtn.disabled = false;
+                execBtn.textContent = 'تأیید و پاک‌سازی کامل';
+                showToast(`پاک‌سازی متوقف شد و داده‌های این دستگاه دست‌نخورده ماند: ${res?.serverWipe?.message || 'عملیات روی سرور مجاز نبود.'}`, 'bad');
+                return;
+              }
               close();
               ctx.actions.refreshConnectionBadge?.();
               if (res.serverWipe.attempted && res.serverWipe.ok) {
                 showToast('همهٔ داده‌های دستگاه و سرور پاک شد. حالا فایل پشتیبان را انتخاب کنید.', 'ok');
-              } else if (res.serverWipe.attempted && !res.serverWipe.ok) {
-                showToast(`داده‌های دستگاه پاک شد، اما خطا در پاک‌سازی سرور: ${res.serverWipe.message}`, 'warn');
               } else {
                 showToast('همهٔ داده‌های محلی پاک شد. حالا فایل پشتیبان را انتخاب کنید.', 'ok');
               }

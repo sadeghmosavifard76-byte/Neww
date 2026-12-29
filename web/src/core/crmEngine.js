@@ -2552,8 +2552,8 @@ export function getProfileSearchIndex(profiles) {
 
 const CALL_QUEUE_CACHE = new WeakMap();
 
-export function buildDailyCallQueue(profiles) {
-  const today = toJalaliISO();
+export function buildDailyCallQueue(profiles, opts = {}) {
+  const today = opts.todayIso || toJalaliISO();
   if (Array.isArray(profiles)) {
     const hit = CALL_QUEUE_CACHE.get(profiles);
     if (hit && hit.today === today && hit.ver === crmRepo.version) {
@@ -3236,7 +3236,7 @@ export function buildUnifiedContactQueue(profiles, appState = {}, opts = {}) {
   const handledMap = crmData?.dailyHandled?.[today] || {};
   const list = Array.isArray(profiles) ? profiles : [];
 
-  const buckets = buildDailyCallQueue(list);
+  const buckets = buildDailyCallQueue(list, { todayIso: today });
   const byPhone = new Map();
 
   const ensureEntry = (phone, profile, fallbackName = 'شماره ناشناس') => {

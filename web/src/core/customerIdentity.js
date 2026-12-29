@@ -7,7 +7,7 @@
 // خودبسنده نگه داشته شده تا حجم بارگذاری اولیه سایت بالا نرود (معادل toCanonicalPhone)
 const latinDigits = (v) =>
   String(v || '').replace(/[۰-۹٠-٩]/g, (d) => d.charCodeAt(0) & 15);
-function toCanonicalPhone(raw) {
+export function toCanonicalPhone(raw) {
   let d = latinDigits(raw).replace(/\D/g, '');
   if (d.startsWith('0098')) d = d.slice(2);
   if (d.startsWith('9809') && d.length === 13) d = `98${d.slice(3)}`;
@@ -16,7 +16,13 @@ function toCanonicalPhone(raw) {
   return /^989\d{9}$/.test(d) ? d : '';
 }
 
-const validCode = (v) => (Number.isInteger(Number(v)) && Number(v) >= 1001 ? Number(v) : 0);
+export function validCustomerCode(v) {
+  const s = latinDigits(v).trim();
+  if (!s) return 0;
+  const n = Number(s);
+  return Number.isInteger(n) && n >= 1001 ? n : 0;
+}
+const validCode = validCustomerCode;
 export const normalizeName = (v) =>
   latinDigits(v).replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/\u200c/g, ' ').replace(/\s+/g, ' ').trim();
 

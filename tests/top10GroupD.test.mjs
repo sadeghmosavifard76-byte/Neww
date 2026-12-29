@@ -70,7 +70,12 @@ test('Bug 10: push() preserves mid-flight dirty section changes via generation c
         return {
           ok: true,
           status: 200,
-          text: async () => JSON.stringify({ ok: true, rev: 2, updatedAt: 1500 }),
+          text: async () => JSON.stringify({
+            ok: true,
+            rev: 2,
+            updatedAt: 1500,
+            customerSync: { acceptedIds: ['cus_b10'], conflictedIds: [], rejectedIds: [], acceptedCount: 1, conflictedCount: 0, rejectedCount: 0 },
+          }),
         };
       }
       if (capturedPuts.length === 2) {
