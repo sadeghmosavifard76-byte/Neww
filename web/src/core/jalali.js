@@ -126,6 +126,9 @@ export function validateIranPostBarcode(code) {
       reason: `کد پست باید ۲۴ رقم باشد (فعلی: ${faNumber(normalized.length)} رقم)`,
     };
   }
+  if (/^(\d)\1+$/.test(normalized) || /^0{12}/.test(normalized)) {
+    return { valid: false, normalized, reason: 'کد پست ساختگی یا نامعتبر به نظر می‌رسد (صفرهای ابتدایی/ارقام تکراری)' };
+  }
   return { valid: true, normalized, reason: 'معتبر' };
 }
 

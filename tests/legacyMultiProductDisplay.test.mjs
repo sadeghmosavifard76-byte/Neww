@@ -65,3 +65,10 @@ test('qty نامعتبر و لیست خیلی بلند محدود می‌شود'
   assert.equal(l[1].qty, 9999);
   assert.equal(l[2].qty, 1);
 });
+
+test('کد پست ساختگی تمام‌صفر یا با صفرهای ابتدایی رد می‌شود، کد معمولی قبول', async () => {
+  const { validateIranPostBarcode } = await import('../web/src/core/jalali.js');
+  assert.equal(validateIranPostBarcode('0'.repeat(24)).valid, false);
+  assert.equal(validateIranPostBarcode('000000000000000000001368').valid, false);
+  assert.equal(validateIranPostBarcode('587692839616950619625541').valid, true);
+});
