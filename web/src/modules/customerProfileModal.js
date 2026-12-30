@@ -595,7 +595,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
                                   ${
                                     prc?.barcode
                                       ? `<span class="pill pill-ok">ارسال‌شده · <bdi dir="ltr" class="mono">${esc(prc.barcode)}</bdi></span>`
-                                      : '<span class="pill pill-warn">ارسال‌نشده</span>'
+                                      : ln.displayOnly
+                                        ? '<span class="muted small">—</span>'
+                                        : '<span class="pill pill-warn">ارسال‌نشده</span>'
                                   }
                                 </div>`;
                               })

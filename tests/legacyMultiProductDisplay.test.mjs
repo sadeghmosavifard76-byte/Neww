@@ -55,3 +55,13 @@ test('کارت: عنوان «۳ محصول» و خلاصه رنگ/سایز', () 
   assert.match(sum, /مشکی/);
   assert.match(sum, /قهوه‌ای/);
 });
+
+test('qty نامعتبر و لیست خیلی بلند محدود می‌شود', async () => {
+  const { deriveDisplayLines } = await import('../web/src/core/orderLines.js');
+  const items = Array.from({ length: 80 }, (_, i) => ({ name: 'کالا' + i, qty: i === 0 ? 'Infinity' : i === 1 ? 1e12 : -3 }));
+  const l = deriveDisplayLines({ id: 'o1', productItems: items, amount: 100 });
+  assert.equal(l.length, 50);
+  assert.equal(l[0].qty, 1);
+  assert.equal(l[1].qty, 9999);
+  assert.equal(l[2].qty, 1);
+});

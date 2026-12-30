@@ -149,15 +149,15 @@ export function deriveDisplayLines(order, orderFin = null) {
   const base = deriveOrderLines(order, orderFin);
   if (!order || typeof order !== 'object') return base;
   if (Array.isArray(order.lines) && order.lines.length > 0) return base;
-  const items = (Array.isArray(order.productItems) ? order.productItems : []).filter(
-    (it) => it && typeof it === 'object' && cleanText(it.name || '', 140)
-  );
+  const items = (Array.isArray(order.productItems) ? order.productItems : [])
+    .filter((it) => it && typeof it === 'object' && cleanText(it.name || '', 140))
+    .slice(0, 50);
   if (items.length < 2) return base;
   const first = base[0] || {};
   return items.map((it, i) => ({
     lineId: makeOrderLineId(order.id, i + 1),
     name: cleanText(it.name, 140),
-    qty: Math.max(1, Math.trunc(Number(it.qty) || 1)),
+    qty: Number.isFinite(Number(it.qty)) ? Math.min(9999, Math.max(1, Math.trunc(Number(it.qty)))) : 1,
     unitPrice: 0,
     supplierId: first.supplierId || '',
     supplier: first.supplier || '',

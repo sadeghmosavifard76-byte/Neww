@@ -1160,7 +1160,9 @@ function renderOrderCard(o, { canSms, payStatus = null, tierInfo = null, carrier
     wrapperClass: 'oc-lines-list',
   });
   const prodSummaryText = linesCardView.lines.length
-    ? `📦 ${faNumber(linesCardView.cov.totalLines)} محصول (${faNumber(linesCardView.cov.shippedLines)} از ${faNumber(linesCardView.cov.totalLines)} ارسال‌شده)`
+    ? (linesCardView.lines.some((l) => l.displayOnly)
+      ? `📦 ${faNumber(linesCardView.lines.length)} محصول`
+      : `📦 ${faNumber(linesCardView.cov.totalLines)} محصول (${faNumber(linesCardView.cov.shippedLines)} از ${faNumber(linesCardView.cov.totalLines)} ارسال‌شده)`)
     : prodLine;
   const productPriceHtml = `
     <div class="oc-prod-row">
