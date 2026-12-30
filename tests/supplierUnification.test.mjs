@@ -440,3 +440,14 @@ test('۱۱) بررسی ساختاری رسید پستی، انتخابگر رد�
   assert.equal(legacyMissing.length, 1);
   assert.equal(legacyMissing[0].parcelId, 'lp1');
 });
+
+test('resolveSupplier: دو شناسه با نام یکسان ambiguous می‌شود', async () => {
+  const { resolveSupplier } = await import('../web/src/core/supplierDirectory.js');
+  const dir = [
+    { id: 'sup-A', name: 'تامین نمونه', active: true },
+    { id: 'sup-B', name: 'تامین نمونه', active: true },
+  ];
+  const r = resolveSupplier('تامین نمونه', dir, []);
+  assert.equal(r.ambiguous, true);
+  assert.deepEqual(r.candidateIds.sort(), ['sup-A', 'sup-B']);
+});

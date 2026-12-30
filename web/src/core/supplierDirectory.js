@@ -237,9 +237,17 @@ export function resolveSupplier(ref, directory = [], accSuppliers = []) {
   const matchByExactKey = (key) => {
     if (!key) return null;
     // ۱) نام اصلی در دایرکتوری (ترجیح با فعال)
-    const dirActiveName = dirList.find((e) => e.active && normalizeSupplierKey(e.name) === key);
+    const dirActiveNames = dirList.filter((e) => e.active && normalizeSupplierKey(e.name) === key);
+    const dirActiveName = dirActiveNames[0];
     if (dirActiveName) {
-      return { ...dirActiveName, inDirectory: true, hasAccount: accById.has(dirActiveName.id), source: 'dir_name' };
+      const ids = [...new Set(dirActiveNames.map((e) => e.id))];
+      return {
+        ...dirActiveName,
+        inDirectory: true,
+        hasAccount: accById.has(dirActiveName.id),
+        source: 'dir_name',
+        ...(ids.length > 1 ? { ambiguous: true, candidateIds: ids } : {}),
+      };
     }
     const dirAnyName = dirList.find((e) => normalizeSupplierKey(e.name) === key);
     if (dirAnyName) {

@@ -876,6 +876,7 @@ button.kpi-card:hover {
 .pad-sm { padding: 14px; }
 .fw-bold { font-weight: 700; }
 .scroll-y-md { max-height: 290px; overflow-y: auto; }
+.scroll-y-md.bar-list > * { flex-shrink: 0; }
 .stack { display: flex; flex-direction: column; gap: var(--space-3); }
 .card { background: var(--surface-tint); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4); }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }

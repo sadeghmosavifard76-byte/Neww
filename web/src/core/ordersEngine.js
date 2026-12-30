@@ -399,7 +399,11 @@ class OrdersMetaRepository {
       };
     }
     const savedLists = readLs(LEGACY_ORDER_KEYS.lists, null);
-    if (savedLists && Array.isArray(savedLists.matchEligibleSuppliers) && savedLists.matchEligibleSuppliers.length) {
+    if (
+      savedLists &&
+      Array.isArray(savedLists.matchEligibleSuppliers) &&
+      (savedLists.matchEligibleSuppliers.length || savedLists.matchEligibleExplicit === true)
+    ) {
       this.#matchEligibleSuppliers = savedLists.matchEligibleSuppliers;
       this.#matchEligibleExplicit = Boolean(savedLists.matchEligibleExplicit ?? true);
       this.#matchEligibleUpdatedAt = Number(savedLists.matchEligibleUpdatedAt || 0) || 0;

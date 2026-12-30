@@ -18,7 +18,7 @@ import { syncLinkOrderBack } from './ordersLinkModal.js';
 import { workflowApi, fileToBase64, resolveClientWorkflowRole } from '../core/orderWorkflow.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { fetchProductCovers, fetchProductPhotoBlobUrl } from '../services/productPhotosApi.js';
-import { seedSupplierDirectory, lookupCatalogSupplier } from '../core/supplierDirectory.js';
+import { seedSupplierDirectory, lookupCatalogSupplier, resolveSupplier } from '../core/supplierDirectory.js';
 import { showToast, showBusy, hideBusy, pushOverlayHistory, clearOverlayHistoryTag } from '../ui/feedback.js';
 
 const ICON_BACK = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
@@ -1123,6 +1123,10 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
         qty: Math.max(1, Number(ln.qty) || 1),
         unitPrice: Math.max(0, Number(ln.unitPrice) || 0),
         supplier: String(ln.supplier || '').trim(),
+        ...(() => {
+          const hit = ln.supplier ? resolveSupplier(String(ln.supplier).trim(), dirRes.directory, accData?.suppliers || []) : null;
+          return hit && hit.id && !hit.ambiguous ? { supplierId: String(hit.id) } : {};
+        })(),
         note: String(ln.note || '').trim(),
       })),
       workflow: {
