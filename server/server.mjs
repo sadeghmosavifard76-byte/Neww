@@ -925,22 +925,136 @@ function protectLinkedParcelsFromSoftDelete(prevParcels, nextParcels, orders) {
   });
 }
 
+function normalizeSupKeyServer(raw) {
+  if (raw === null || raw === undefined) return '';
+  return String(raw)
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u064a\u0626]/g, '\u06cc')
+    .replace(/\u0643/g, '\u06a9')
+    .replace(/[\u0623\u0625\u0622]/g, '\u0627')
+    .replace(/\u0629/g, '\u0647')
+    .replace(/[\u064b-\u065f\u0670\u0640]/g, '')
+    .replace(/[\u200c\u200d\u200e\u200f\u00a0]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function sanitizeSupplierDirEntryServer(raw) {
+  if (!isPlainObject(raw)) return null;
+  const id = String(raw.id || '').trim().slice(0, 80);
+  const name = String(raw.name || '').trim().slice(0, 80);
+  if (!id || !name || id === 'self') return null;
+  const createdAt = Number.isFinite(Number(raw.createdAt)) && Number(raw.createdAt) > 0 ? Math.trunc(Number(raw.createdAt)) : Date.now();
+  const updatedAt = Number.isFinite(Number(raw.updatedAt)) && Number(raw.updatedAt) > 0 ? Math.trunc(Number(raw.updatedAt)) : createdAt;
+  const aliases = Array.isArray(raw.aliases)
+    ? Array.from(new Set(raw.aliases.map((a) => String(a || '').trim().slice(0, 80)).filter((a) => a && normalizeSupKeyServer(a) !== normalizeSupKeyServer(name))))
+    : [];
+  // هیچ مانده، مبلغ یا تلفنی در دایرکتوری عمومی ذخیره نمی‌شود
+  return { id, name, aliases, active: raw.active !== false, createdAt, updatedAt };
+}
+
+function mergeSupplierDirectorySecurely(prevDir, incomingDir, { canManage = false } = {}) {
+  const byId = new Map();
+  for (const raw of Array.isArray(prevDir) ? prevDir : []) {
+    const e = sanitizeSupplierDirEntryServer(raw);
+    if (e) byId.set(e.id, e);
+  }
+  for (const raw of Array.isArray(incomingDir) ? incomingDir : []) {
+    const e = sanitizeSupplierDirEntryServer(raw);
+    if (!e) continue;
+    const prev = byId.get(e.id);
+    if (!prev) {
+      byId.set(e.id, canManage ? e : { ...e, active: true });
+      continue;
+    }
+    if (!canManage) continue;
+    if (e.updatedAt > prev.updatedAt) {
+      const mergedAliases = Array.from(new Set([
+        ...(prev.aliases || []),
+        ...(e.aliases || []),
+        ...(normalizeSupKeyServer(prev.name) !== normalizeSupKeyServer(e.name) ? [prev.name] : []),
+      ].filter((a) => a && normalizeSupKeyServer(a) !== normalizeSupKeyServer(e.name))));
+      byId.set(e.id, { ...e, aliases: mergedAliases, createdAt: Math.min(prev.createdAt, e.createdAt) });
+    } else if (e.updatedAt === prev.updatedAt) {
+      const mergedAliases = Array.from(new Set([...(prev.aliases || []), ...(e.aliases || [])].filter((a) => a && normalizeSupKeyServer(a) !== normalizeSupKeyServer(prev.name))));
+      byId.set(prev.id, { ...prev, aliases: mergedAliases });
+    }
+  }
+  return Array.from(byId.values());
+}
+
+function deriveActiveSupplierNamesServer(dir = []) {
+  const out = [];
+  const seen = new Set();
+  for (const e of Array.isArray(dir) ? dir : []) {
+    if (!e || e.active === false || !e.name) continue;
+    const k = normalizeSupKeyServer(e.name);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(e.name);
+  }
+  return out;
+}
+
+const PROTECTED_PACKER_PARCEL_FIELDS = [
+  'supplierId',
+  'postageCost',
+  'postagePaidBySupplier',
+  'postagePending',
+  'postagePendingAt',
+  'postageCreatedBy',
+  'postageSettledAt',
+  'postageReversalReason',
+];
+
+function preserveProtectedParcelFieldsForPacker(prevParcels, nextParcels) {
+  if (!Array.isArray(prevParcels) || !Array.isArray(nextParcels)) return nextParcels;
+  const prevById = new Map(prevParcels.filter((p) => p && p.id).map((p) => [p.id, p]));
+  return nextParcels.map((p) => {
+    if (!p || !p.id) return p;
+    const prev = prevById.get(p.id);
+    if (!prev) return p;
+    const copy = { ...p };
+    for (const f of PROTECTED_PACKER_PARCEL_FIELDS) {
+      if (f in prev && prev[f] !== undefined && prev[f] !== null && prev[f] !== '') {
+        copy[f] = prev[f];
+      }
+    }
+    return copy;
+  });
+}
+
 function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, { delta = false, assignedOrderCodes = null } = {}) {
   const wfRole = resolveEffectiveWorkflowRole(user);
+  const canManageSuppliers = user.role === 'admin' || normalizeRoleName(user) === 'accountant' || canRole(user, 'accounting', 'edit');
   // مسئول بسته‌بندی فقط مجاز به ادغام ایمن بخش parcels است؛ سفارش‌ها و سایر کلیدها دست‌نخورده می‌مانند
   if (user.role !== 'admin' && (wfRole === 'packer' || isPackerUser(user))) {
     const incomingPublic = stripDangerousKeys(isPlainObject(rawIncoming) ? rawIncoming : {});
     if (Array.isArray(incomingPublic.parcels)) {
       const prevParcels = Array.isArray(prevPublic.parcels) ? prevPublic.parcels : [];
-      const nextParcels = delta
+      const mergedParcels = delta
         ? mergeRowsByIdDelta(prevParcels, incomingPublic.parcels)
         : keepMissingRows(prevParcels, incomingPublic.parcels);
-      return { ...prevPublic, parcels: protectLinkedParcelsFromSoftDelete(prevParcels, nextParcels, prevPublic.orders) };
+      const protectedFields = preserveProtectedParcelFieldsForPacker(prevParcels, mergedParcels);
+      return { ...prevPublic, parcels: protectLinkedParcelsFromSoftDelete(prevParcels, protectedFields, prevPublic.orders) };
     }
     return prevPublic;
   }
   // حسابدار و مشاهده‌گر حق بازنویسی سفارش‌ها از مسیر sync را ندارند (تغییرات گردش‌کار فقط از /api/v1/workflow/*)
   if (user.role !== 'admin' && !canRole(user, 'orders', 'edit')) {
+    if (canManageSuppliers && isPlainObject(rawIncoming) && isPlainObject(rawIncoming.lists) && Array.isArray(rawIncoming.lists.supplierDirectory)) {
+      const cleanIncLists = stripDangerousKeys(rawIncoming.lists);
+      const prevLists = isPlainObject(prevPublic.lists) ? prevPublic.lists : {};
+      const nextDir = mergeSupplierDirectorySecurely(prevLists.supplierDirectory, cleanIncLists.supplierDirectory, { canManage: true });
+      const nextLists = {
+        ...prevLists,
+        supplierDirectory: nextDir,
+        suppliers: deriveActiveSupplierNamesServer(nextDir),
+      };
+      return { ...prevPublic, lists: nextLists };
+    }
     return prevPublic;
   }
 
@@ -1188,6 +1302,17 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
   if (user.role !== 'admin' && Array.isArray(prevPublic.parcels)) {
     merged.parcels = protectLinkedParcelsFromSoftDelete(prevPublic.parcels, merged.parcels, prevPublic.orders);
   }
+  // ادغام دایرکتوری تأمین‌کنندگان با اولویت updatedAt (مدیر و حسابدار مجاز به تغییر نام و غیرفعال‌سازی)
+  if (isPlainObject(prevPublic.lists) || isPlainObject(incomingPublic.lists)) {
+    const prevLists = isPlainObject(prevPublic.lists) ? prevPublic.lists : {};
+    const incLists = isPlainObject(incomingPublic.lists) ? incomingPublic.lists : {};
+    if (Array.isArray(prevLists.supplierDirectory) || Array.isArray(incLists.supplierDirectory)) {
+      const nextDir = mergeSupplierDirectorySecurely(prevLists.supplierDirectory, incLists.supplierDirectory, { canManage: canManageSuppliers });
+      const lists = { ...(merged.lists || prevLists), supplierDirectory: nextDir };
+      if (nextDir.length > 0) lists.suppliers = deriveActiveSupplierNamesServer(nextDir);
+      merged.lists = lists;
+    }
+  }
   if (user.role !== 'admin') {
     for (const restricted of ['users', 'roles', 'settings', 'workflowSettings']) {
       if (restricted in prevPublic) merged[restricted] = prevPublic[restricted];
@@ -1195,9 +1320,27 @@ function mergePublicPartSecurely(prevPublic = {}, rawIncoming = {}, user = {}, {
     }
     if (prevPublic.templates) merged.templates = keepMissingRows(prevPublic.templates, incomingPublic.templates);
     if (isPlainObject(prevPublic.lists)) {
+      const nextDirSaved = merged.lists?.supplierDirectory;
       const lists = { ...incomingPublic.lists };
-      for (const [k, v] of Object.entries(prevPublic.lists)) lists[k] = keepMissingRows(v, lists[k]);
+      for (const [k, v] of Object.entries(prevPublic.lists)) {
+        if (k === 'supplierDirectory') continue;
+        // تنظیم تأمین‌کنندگان مجاز تطبیق رسید پستی فقط توسط مدیر قابل تغییر است
+        if (k === 'matchEligibleSuppliers' || k === 'matchEligibleUpdatedAt') {
+          lists[k] = v;
+          continue;
+        }
+        lists[k] = keepMissingRows(v, lists[k]);
+      }
+      if (Array.isArray(nextDirSaved)) {
+        lists.supplierDirectory = nextDirSaved;
+        if (nextDirSaved.length > 0) lists.suppliers = deriveActiveSupplierNamesServer(nextDirSaved);
+      }
+      if (!('matchEligibleSuppliers' in prevPublic.lists)) delete lists.matchEligibleSuppliers;
+      if (!('matchEligibleUpdatedAt' in prevPublic.lists)) delete lists.matchEligibleUpdatedAt;
       merged.lists = lists;
+    } else if (isPlainObject(merged.lists)) {
+      delete merged.lists.matchEligibleSuppliers;
+      delete merged.lists.matchEligibleUpdatedAt;
     }
   }
 

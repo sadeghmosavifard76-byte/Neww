@@ -18,6 +18,7 @@ import { syncLinkOrderBack } from './ordersLinkModal.js';
 import { workflowApi, fileToBase64, resolveClientWorkflowRole } from '../core/orderWorkflow.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { fetchProductCovers, fetchProductPhotoBlobUrl } from '../services/productPhotosApi.js';
+import { seedSupplierDirectory, lookupCatalogSupplier } from '../core/supplierDirectory.js';
 import { showToast, showBusy, hideBusy, pushOverlayHistory, clearOverlayHistoryTag } from '../ui/feedback.js';
 
 const ICON_BACK = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
@@ -131,7 +132,15 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
   const colors = Array.isArray(state.lists?.colors) ? state.lists.colors : [];
   const sizes = Array.isArray(state.lists?.sizes) ? state.lists.sizes : [];
   const sellers = Array.isArray(state.lists?.sellers) ? state.lists.sellers : [];
-  const suppliers = Array.isArray(state.lists?.suppliers) ? state.lists.suppliers : [];
+  const catalogList = Array.isArray(accData?.productCatalog) ? accData.productCatalog : [];
+  const dirRes = seedSupplierDirectory({
+    currentDirectory: state.lists?.supplierDirectory || [],
+    accSuppliers: accData?.suppliers || [],
+    listsSuppliers: state.lists?.suppliers || [],
+    orders: state.orders || [],
+    catalog: catalogList,
+  });
+  const suppliers = dirRes.directory.filter((e) => e.active).map((e) => e.name);
   const allProfiles = buildAllCustomerProfiles(state);
   const user = sessionStore.getUser?.() || null;
   const wfRole = resolveClientWorkflowRole(ctx.store.getRoleState?.() || user);
@@ -150,11 +159,15 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
     address: String(linkOrder?.address || prefill?.address || '').trim(),
   };
 
-  // رنگ، سایز و تأمین‌کننده به‌صورت پیش‌فرض خالی هستند (هیچ گزینهٔ اولی بی‌صدا انتخاب نمی‌شود)
+  // رنگ، سایز و تأمین‌کننده به‌صورت پیش‌فرض خالی هستند (هیچ گزینهٔ اولی بی‌صدا انتخاب نمی‌شود؛ فقط اگر در کاتالوگ ثبت شده باشد پر می‌شود)
+  const initialProductName = linkOrder?.product || prefill?.product || '';
+  const initialCatSup = !prefill?.supplier && initialProductName
+    ? lookupCatalogSupplier(initialProductName, catalogList, dirRes.directory, accData?.suppliers || [])
+    : null;
   const lines = [
     {
       lineId: `ln_${Date.now()}_0`,
-      name: linkOrder?.product || prefill?.product || '',
+      name: initialProductName,
       color: prefill?.color || '',
       size: prefill?.size || '',
       qty: 1,
@@ -164,6 +177,9 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
       noteOpen: false,
     },
   ];
+  if (!lines[0].supplier && initialCatSup?.name && initialCatSup.active !== false) {
+    lines[0].supplier = initialCatSup.name;
+  }
 
   const receiptFiles = [];
   const previewUrls = [];
@@ -912,6 +928,12 @@ export function openOrderRegisterPage(ctx, { linkOrder = null, prefill = null, o
       onConfirm: (picked) => {
         const merged = mod.mergePickedProductsIntoLines(lines, picked);
         if (!merged.length) return;
+        for (const ln of merged) {
+          if (!String(ln.supplier || '').trim() && ln.name) {
+            const hit = lookupCatalogSupplier(ln.name, catalogList, dirRes.directory, accData?.suppliers || []);
+            if (hit?.name && hit.active !== false) ln.supplier = hit.name;
+          }
+        }
         lines.splice(0, lines.length, ...merged);
         linesWrap.innerHTML = renderLinesHtml();
         bindLineInputs();

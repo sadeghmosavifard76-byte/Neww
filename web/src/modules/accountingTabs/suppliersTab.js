@@ -52,6 +52,15 @@ import {
 import { copyToClipboard } from '../../services/messaging.js';
 import { generatePersianPdfBytes } from '../../services/pdfExportService.js';
 import { detectColorAndSize, normalizeSupplierName } from '../../core/crmEngine.js';
+import {
+  seedSupplierDirectory,
+  upsertDirectorySupplier,
+  syncLegacySuppliersList,
+  resolveSupplier,
+  buildLegacyOrderSupplierPlan,
+  applyLegacyOrderSupplierPlan,
+  rollbackLegacyOrderSupplierFix,
+} from '../../core/supplierDirectory.js';
 import { PAY_LABEL, ACC_LABEL, fmt, fmtShort, isMob, bindSubKpiTaps, SUB_PAGE_STEP } from './shared.js';
 
 /* ============================================================================
@@ -66,8 +75,65 @@ let dispStatusFilter = 'all';
 
 export function renderSuppliersTab(container, shared) {
   const { ctx, state, accData, omMap, role, actor, masked, viewMode = 'r', supplierLedgers = null } = shared;
-  const rawSuppliers = supplierLedgers || Reports.computeSupplierLedgers(state.orders, accData, omMap);
-  const suppliers = [...rawSuppliers].sort((a, b) => {
+  const canEdit = hasPermission(role, 'acc.supplier');
+  const isAdminActor = Boolean(role?.isAdmin);
+  const catalogForDir = loadCatalog(accData);
+  const seedResult = seedSupplierDirectory({
+    currentDirectory: state.lists?.supplierDirectory || [],
+    accSuppliers: accData?.suppliers || [],
+    listsSuppliers: state.lists?.suppliers || [],
+    orders: state.orders || [],
+    catalog: catalogForDir,
+  });
+  const dirList = seedResult.directory;
+
+  // شمارش مرسوله‌های مرتبط با هر تأمین‌کننده
+  const parcelCountBySupId = new Map();
+  for (const prc of state.parcels || []) {
+    if (!prc || prc.deletedAt || !prc.supplierId || prc.supplierId === 'self') continue;
+    const res = resolveSupplier({ supplierId: prc.supplierId }, dirList, accData?.suppliers || []);
+    const keyId = res && !res.isSelf && !res.isWarehouse ? res.id : prc.supplierId;
+    parcelCountBySupId.set(keyId, (parcelCountBySupId.get(keyId) || 0) + 1);
+  }
+
+  const rawLedgers = supplierLedgers || Reports.computeSupplierLedgers(state.orders, { ...accData, supplierDirectory: dirList }, omMap);
+  const ledgerIds = new Set(rawLedgers.map((s) => s.id));
+  const combinedSuppliers = rawLedgers.map((s) => {
+    const dHit = dirList.find((d) => d.id === s.id);
+    return {
+      ...s,
+      active: dHit ? dHit.active !== false : !s.deletedAt,
+      aliases: Array.isArray(dHit?.aliases) ? dHit.aliases : (Array.isArray(s.aliases) ? s.aliases : []),
+      parcelsCount: parcelCountBySupId.get(s.id) || 0,
+      hasAccount: (accData?.suppliers || []).some((a) => a && a.id === s.id),
+    };
+  });
+  for (const d of dirList) {
+    if (ledgerIds.has(d.id)) continue;
+    combinedSuppliers.push({
+      id: d.id,
+      name: d.name,
+      aliases: d.aliases || [],
+      active: d.active !== false,
+      hasAccount: (accData?.suppliers || []).some((a) => a && a.id === d.id),
+      phone: '',
+      openingBalance: 0,
+      totalOrdered: 0,
+      totalPurchases: 0,
+      totalDelivered: 0,
+      pendingDelivery: 0,
+      totalPaid: 0,
+      dueBalance: 0,
+      balance: 0,
+      ordersCount: 0,
+      parcelsCount: parcelCountBySupId.get(d.id) || 0,
+      pendingLinesCount: 0,
+      profit: 0,
+      returnRateBp: 0,
+      deliveries: [],
+    });
+  }
+  const suppliers = [...combinedSuppliers].sort((a, b) => {
     if (supSortMode === 'buy_desc') return (b.totalOrdered || b.totalPurchases || 0) - (a.totalOrdered || a.totalPurchases || 0);
     if (supSortMode === 'pending_desc') return (b.pendingDelivery || 0) - (a.pendingDelivery || 0);
     if (supSortMode === 'profit_desc') return (b.profit || 0) - (a.profit || 0);
@@ -75,7 +141,6 @@ export function renderSuppliersTab(container, shared) {
     return (b.dueBalance ?? b.balance ?? 0) - (a.dueBalance ?? a.balance ?? 0);
   });
   const visibleSuppliers = suppliers.slice(0, supVisibleLimit);
-  const canEdit = hasPermission(role, 'acc.supplier');
   const canPack = hasPermission(role, 'w.pack') || hasPermission(role, 'packing.update');
   const canRecordDelivery = canEdit || canPack;
   const canDispatch = canEdit || canPack || hasPermission(role, 'o.edit') || hasPermission(role, 'orders.create');
@@ -154,7 +219,10 @@ export function renderSuppliersTab(container, shared) {
         : `<span class="pill pill-info">${faNumber(s.pendingLinesCount || 0)} قلم منتظر</span>`,
       metaItems: [
         s.phone ? `<span class="ltr mono">${esc(s.phone)}</span>` : '',
-        `<span>${faNumber(s.ordersCount)} سفارش</span>`,
+        `<span>${faNumber(s.ordersCount || 0)} سفارش</span>`,
+        `<span>${faNumber(s.parcelsCount || 0)} مرسوله</span>`,
+        s.active === false ? `<span class="pill pill-muted">غیرفعال</span>` : '',
+        Array.isArray(s.aliases) && s.aliases.length ? `<span class="small muted">قبلی: ${esc(s.aliases.join('، '))}</span>` : '',
       ],
       financeHtml: canEdit
         ? `<div class="sup-hero-balance">
@@ -191,6 +259,8 @@ export function renderSuppliersTab(container, shared) {
                    ${canRecordDelivery ? `<button type="button" class="btn btn-sm" data-sup-deliv="${esc(s.id)}">📥 ثبت تحویل (${faNumber(s.pendingLinesCount || 0)})</button>` : ''}
                    ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-statement="${esc(s.id)}">📄 صورت‌حساب</button>` : ''}
                    ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-charge="${esc(s.id)}">⚠️ کسر از تأمین‌کننده</button>` : ''}
+                   ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-rename="${esc(s.id)}">✏️ تغییر نام</button>` : ''}
+                   ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-toggle="${esc(s.id)}" data-sup-next-active="${s.active === false ? '1' : '0'}">${s.active === false ? '▶ فعال‌سازی' : '⏸ غیرفعال'}</button>` : ''}
                  </div>
                </div>
              </details>`
@@ -206,8 +276,8 @@ export function renderSuppliersTab(container, shared) {
     const pending = s.pendingDelivery ?? 0;
     const balanceTitle = due > 0 ? 'باید بدهیم' : isCredit ? 'طلب داریم' : 'تسویه';
     return `<tr>
-      <td><strong>${esc(s.name)}</strong>${s.phone ? `<div class="small muted ltr">${esc(s.phone)}</div>` : ''}</td>
-      <td>${faNumber(s.ordersCount)}${canEdit && (s.cancelledOrdersCount || 0) > 0 ? `<div class="small muted">کنسلی: ${faNumber(s.cancelledOrdersCount)}</div>` : ''}</td>
+      <td><strong>${esc(s.name)}</strong>${s.active === false ? ' <span class="pill pill-muted">غیرفعال</span>' : ''}${Array.isArray(s.aliases) && s.aliases.length ? `<div class="small muted">نام قبلی: ${esc(s.aliases.join('، '))}</div>` : ''}${s.phone ? `<div class="small muted ltr">${esc(s.phone)}</div>` : ''}</td>
+      <td>${faNumber(s.ordersCount || 0)}<div class="small muted">${faNumber(s.parcelsCount || 0)} مرسوله</div>${canEdit && (s.cancelledOrdersCount || 0) > 0 ? `<div class="small muted">کنسلی: ${faNumber(s.cancelledOrdersCount)}</div>` : ''}</td>
       <td class="toman-amt">${canEdit ? esc(fmt(ordered, masked)) : '—'}</td>
       <td class="toman-amt">${canEdit ? esc(fmt(delivered, masked)) : '—'}${canEdit && (s.postageParcelsCount || 0) > 0 ? `<div class="small muted">پست (${faNumber(s.postageParcelsCount)}): ${esc(fmt(s.totalPostagePayable || 0, masked))}</div>` : ''}</td>
       <td class="warn-text toman-amt">${canEdit ? esc(fmt(pending, masked)) : `${faNumber(s.pendingLinesCount || 0)} قلم`}</td>
@@ -229,6 +299,8 @@ export function renderSuppliersTab(container, shared) {
                 ${canRecordDelivery ? `<button type="button" class="btn btn-sm" data-sup-deliv="${esc(s.id)}">📥 تحویل</button>` : ''}
                 ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-statement="${esc(s.id)}">📄 صورت‌حساب</button>` : ''}
                 ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-charge="${esc(s.id)}">⚠️ کسر/جریمه</button>` : ''}
+                ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-rename="${esc(s.id)}">✏️ تغییر نام</button>` : ''}
+                ${canEdit ? `<button type="button" class="btn btn-sm" data-sup-toggle="${esc(s.id)}" data-sup-next-active="${s.active === false ? '1' : '0'}">${s.active === false ? '▶ فعال' : '⏸ غیرفعال'}</button>` : ''}
               </div>
             </div>
           </details>
@@ -430,6 +502,7 @@ export function renderSuppliersTab(container, shared) {
           ${canRecordDelivery ? '<button type="button" class="btn btn-sm btn-gold" id="sup-deliv-btn">📥 ثبت تحویل به انبار</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-sm" id="sup-statement-btn">📄 صورت‌حساب</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-sm" id="sup-charge-btn">⚠️ کسر از تأمین‌کننده</button>' : ''}
+          ${canEdit ? '<button type="button" class="btn btn-sm" id="sup-audit-btn">📊 گزارش و ابزار قدیمی</button>' : ''}
           ${canEdit && totalOurCredit > 0 ? '<button type="button" class="btn btn-sm btn-gold" id="sup-refund-btn">📥 دریافت پول از تأمین‌کننده</button>' : ''}
           ${canEdit ? '<button type="button" class="btn btn-primary btn-sm" id="sup-pay-btn">💳 تسویه با تأمین‌کننده</button>' : ''}
         </div>
@@ -862,6 +935,78 @@ export function renderSuppliersTab(container, shared) {
       });
       return;
     }
+    const renameBtn = ev.target.closest('[data-sup-rename]');
+    if (renameBtn) {
+      const target = suppliers.find((x) => x.id === renameBtn.dataset.supRename);
+      if (!target) return;
+      openDialog({
+        title: `✏️ تغییر نام «${target.name}»`,
+        bottomSheet: true,
+        html: `
+          <form id="sup-ren-form" class="stack gap-sm">
+            <p class="small muted">نام قبلی به‌صورت خودکار به‌عنوان نام مستعار (alias) حفظ می‌شود و هیچ سفارش یا سابقه مالی تغییر نمی‌کند.</p>
+            <div class="field"><label for="sr-name">نام جدید *</label><input class="input" id="sr-name" value="${esc(target.name)}" required maxlength="80" /></div>
+            <div class="toolbar justify-end gap-xs"><button type="submit" class="btn btn-primary">ذخیره تغییر نام</button></div>
+          </form>
+        `,
+        onMount(body, close) {
+          body.querySelector('#sup-ren-form')?.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const nextName = body.querySelector('#sr-name')?.value || '';
+            const res = upsertDirectorySupplier(dirList, { id: target.id, name: nextName });
+            if (!res.ok) {
+              showToast(res.error || 'خطا در تغییر نام', 'bad');
+              return;
+            }
+            try {
+              if ((accData?.suppliers || []).some((a) => a && a.id === target.id)) {
+                accRepo.renameSupplier(target.id, nextName, actor);
+              }
+            } catch (err) {
+              showToast(err.message, 'bad');
+              return;
+            }
+            ctx.store.update((s) => {
+              s.lists = s.lists || {};
+              s.lists.supplierDirectory = res.directory;
+              s.lists.suppliers = syncLegacySuppliersList(res.directory);
+            }, `تغییر نام تأمین‌کننده ${target.name} به ${res.entry.name}`);
+            showToast('نام تأمین‌کننده به‌روزرسانی و نام قبلی به‌عنوان alias حفظ شد.', 'ok');
+            close();
+            renderSuppliersTab(container, shared);
+          });
+        },
+      });
+      return;
+    }
+    const toggleBtn = ev.target.closest('[data-sup-toggle]');
+    if (toggleBtn) {
+      const id = toggleBtn.dataset.supToggle;
+      const nextActive = toggleBtn.dataset.supNextActive === '1';
+      const target = suppliers.find((x) => x.id === id);
+      if (!target) return;
+      const res = upsertDirectorySupplier(dirList, { id, name: target.name, active: nextActive });
+      if (!res.ok) {
+        showToast(res.error || 'خطا در تغییر وضعیت', 'bad');
+        return;
+      }
+      try {
+        if ((accData?.suppliers || []).some((a) => a && a.id === id)) {
+          accRepo.setSupplierActive(id, nextActive, actor);
+        }
+      } catch (err) {
+        showToast(err.message, 'bad');
+        return;
+      }
+      ctx.store.update((s) => {
+        s.lists = s.lists || {};
+        s.lists.supplierDirectory = res.directory;
+        s.lists.suppliers = syncLegacySuppliersList(res.directory);
+      }, `${nextActive ? 'فعال‌سازی' : 'غیرفعال‌سازی'} تأمین‌کننده ${target.name}`);
+      showToast(nextActive ? 'تأمین‌کننده فعال شد.' : 'تأمین‌کننده غیرفعال شد (سوابق قبلی محفوظ ماندند).', 'ok');
+      renderSuppliersTab(container, shared);
+      return;
+    }
     const dispShipBtn = ev.target.closest('[data-disp-ship]');
     if (dispShipBtn) {
       try {
@@ -873,6 +1018,134 @@ export function renderSuppliersTab(container, shared) {
     }
   };
   container.querySelectorAll(':scope > *').forEach((el) => el.addEventListener('click', onSupActionClick));
+
+  // همگام‌سازی خودکار مرسوله‌های postagePending (فقط مدیر و حسابدار)
+  if (canEdit && Array.isArray(state.parcels) && state.parcels.some((p) => p && p.postagePending === true)) {
+    const rec = accRepo.reconcilePendingPostageParcels(state.parcels, { actor, directory: dirList });
+    if (rec.convertedParcelIds.length > 0) {
+      ctx.store.update((s) => {
+        const doneSet = new Set(rec.convertedParcelIds);
+        for (const p of s.parcels || []) {
+          if (p && doneSet.has(p.id)) p.postagePending = false;
+        }
+      }, `ثبت ${faNumber(rec.created.length)} بدهی هزینه ارسال از مرسوله‌های در انتظار`);
+    }
+    if (rec.warnings.length > 0) {
+      showToast(rec.warnings[0], 'warn');
+    }
+  }
+
+  container.querySelector('#sup-audit-btn')?.addEventListener('click', () => {
+    const dups = seedResult.duplicateAccountsReport || [];
+    const legacyMerges = seedResult.legacyIncludesMergeReport || [];
+    const legacyPostage = accRepo.findLegacyPostageParcelsWithoutPayable(state.parcels || [], dirList);
+    const plan = buildLegacyOrderSupplierPlan({
+      orders: state.orders || [],
+      accData,
+      catalog: catalogForDir,
+      directory: dirList,
+    });
+    const activeDirOptions = dirList.filter((d) => d.active !== false);
+    const lastBatch = (state.lists?.legacySupplierFixHistory || []).slice(-1)[0] || null;
+    openDialog({
+      title: '📊 گزارش یکپارچه‌سازی و ابزار سفارش‌های قدیمی',
+      html: `
+        <div class="stack gap-sm">
+          <div class="panel pad-sm">
+            <strong>حساب‌های تکراری در حسابداری (${faNumber(dups.length)})</strong>
+            ${dups.length ? dups.map((g) => `<div class="small muted">• ${g.items.map((i) => `${esc(i.name)} (${esc(i.id)})`).join(' — ')}</div>`).join('') : '<div class="small ok-text">حساب تکراری یافت نشد.</div>'}
+          </div>
+          <div class="panel pad-sm">
+            <strong>نام‌های متأثر از قانون قدیمی «شامل بودن» (${faNumber(legacyMerges.length)})</strong>
+            ${legacyMerges.length ? legacyMerges.map((m) => `<div class="small muted">• «${esc(m.name)}» قبلاً در «${esc(m.legacyMergedInto)}» ادغام می‌شد (${esc(m.reason)})</div>`).join('') : '<div class="small ok-text">موردی یافت نشد.</div>'}
+          </div>
+          <div class="panel pad-sm">
+            <strong>مرسوله‌های قدیمی دارای هزینه ولی بدون بدهی (${faNumber(legacyPostage.length)})</strong>
+            <p class="small muted">این موارد خودکار تبدیل نمی‌شوند؛ فقط با تأیید تک‌تک شما ثبت می‌شوند.</p>
+            ${legacyPostage.slice(0, 15).map((lp) => `<div class="toolbar justify-between small"><span>${esc(lp.barcode)} · ${esc(lp.supplierName)} · ${esc(fmt(lp.amount, masked))}</span>${isAdminActor ? `<button type="button" class="btn btn-xs" data-lp-confirm="${esc(lp.parcelId)}">تأیید و ثبت</button>` : ''}</div>`).join('') || '<div class="small ok-text">موردی یافت نشد.</div>'}
+          </div>
+          ${isAdminActor ? `
+            <div class="panel pad-sm stack gap-xs">
+              <strong>اصلاح تأمین‌کننده سفارش‌های قدیمی (${faNumber(plan.items.length)} قابل بررسی · ${faNumber(plan.skippedLocked.length)} قفل‌شده)</strong>
+              <p class="small muted">سفارش‌های دارای تحویل، ارسال به تأمین‌کننده، پرداخت یا تسویه هرگز تغییر نمی‌کنند.</p>
+              ${lastBatch ? `<div class="toolbar justify-between small"><span>آخرین دسته اصلاح: ${faNumber(lastBatch.count)} سفارش</span><button type="button" class="btn btn-xs btn-danger" id="leg-rollback-btn">بازگشت آخرین اصلاح</button></div>` : ''}
+              <div class="scroll-y-md stack gap-xs">
+                ${plan.items.slice(0, 30).map((it, idx) => `
+                  <div class="toolbar justify-between small">
+                    <label><input type="checkbox" data-leg-chk="${idx}" ${it.suggestedSupplier ? 'checked' : ''} /> #${faOrderCode(it.code)} · ${esc(it.product)} (${esc(it.currentSupplier)})</label>
+                    <select class="select" data-leg-sel="${idx}">
+                      <option value="">انتخاب...</option>
+                      ${activeDirOptions.map((d) => `<option value="${esc(d.id)}" data-name="${esc(d.name)}" ${it.suggestedSupplier === d.name ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
+                    </select>
+                  </div>
+                `).join('') || '<div class="small muted">سفارش قابل اصلاحی یافت نشد.</div>'}
+              </div>
+              ${plan.items.length ? '<button type="button" class="btn btn-sm btn-primary" id="leg-apply-btn">اعمال موارد تیک‌خورده</button>' : ''}
+            </div>
+          ` : ''}
+        </div>
+      `,
+      onMount(body, close) {
+        body.querySelectorAll('[data-lp-confirm]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const lp = legacyPostage.find((x) => x.parcelId === btn.dataset.lpConfirm);
+            if (!lp) return;
+            try {
+              accRepo.upsertSupplierPostagePayable({
+                parcelId: lp.parcelId,
+                barcode: lp.barcode,
+                supplierId: lp.supplierId,
+                amount: lp.amount,
+                date: lp.date || toJalaliISO(),
+                note: 'تأیید دستی مدیر برای مرسوله قدیمی',
+              }, { actor });
+              showToast(`بدهی پست ${lp.barcode} ثبت شد.`, 'ok');
+              btn.disabled = true;
+              btn.textContent = 'ثبت شد ✓';
+            } catch (err) {
+              showToast(err.message, 'bad');
+            }
+          });
+        });
+        body.querySelector('#leg-apply-btn')?.addEventListener('click', () => {
+          const approved = [];
+          plan.items.slice(0, 30).forEach((it, idx) => {
+            const chk = body.querySelector(`[data-leg-chk="${idx}"]`);
+            const sel = body.querySelector(`[data-leg-sel="${idx}"]`);
+            if (!chk?.checked || !sel?.value) return;
+            const opt = sel.options[sel.selectedIndex];
+            approved.push({
+              orderId: it.orderId,
+              newSupplierId: sel.value,
+              newSupplier: opt?.getAttribute('data-name') || opt?.textContent || '',
+            });
+          });
+          if (!approved.length) {
+            showToast('موردی برای اعمال انتخاب نشده است.', 'warn');
+            return;
+          }
+          ctx.store.update((s) => {
+            const { batch } = applyLegacyOrderSupplierPlan(s.orders, approved, { actor });
+            s.lists = s.lists || {};
+            s.lists.legacySupplierFixHistory = [...(s.lists.legacySupplierFixHistory || []), batch].slice(-10);
+          }, `اصلاح تأمین‌کننده ${faNumber(approved.length)} سفارش قدیمی`);
+          showToast(`${faNumber(approved.length)} سفارش به‌روزرسانی شد (قابل بازگشت).`, 'ok');
+          close();
+          renderSuppliersTab(container, shared);
+        });
+        body.querySelector('#leg-rollback-btn')?.addEventListener('click', () => {
+          if (!lastBatch) return;
+          ctx.store.update((s) => {
+            rollbackLegacyOrderSupplierFix(s.orders, lastBatch);
+            s.lists.legacySupplierFixHistory = (s.lists.legacySupplierFixHistory || []).slice(0, -1);
+          }, `بازگشت اصلاح تأمین‌کننده ${lastBatch.id}`);
+          showToast('آخرین اصلاح سفارش‌های قدیمی بازگردانی شد.', 'ok');
+          close();
+          renderSuppliersTab(container, shared);
+        });
+      },
+    });
+  });
 
   container.querySelector('#sup-new-btn')?.addEventListener('click', () => {
     openDialog({
@@ -895,13 +1168,27 @@ export function renderSuppliersTab(container, shared) {
           if (submitting) return;
           submitting = true;
           try {
+            const rawName = body.querySelector('#sn-name').value;
+            const dirRes = upsertDirectorySupplier(dirList, { name: rawName });
+            if (!dirRes.ok) {
+              submitting = false;
+              showToast(dirRes.error, 'bad');
+              return;
+            }
             accRepo.saveSupplier({
-              name: body.querySelector('#sn-name').value,
+              id: dirRes.entry.id,
+              name: dirRes.entry.name,
               phone: body.querySelector('#sn-phone').value,
               openingBalance: body.querySelector('#sn-open').value,
             }, actor);
+            ctx.store.update((s) => {
+              s.lists = s.lists || {};
+              s.lists.supplierDirectory = dirRes.directory;
+              s.lists.suppliers = syncLegacySuppliersList(dirRes.directory);
+            }, `افزودن تأمین‌کننده جدید: ${dirRes.entry.name}`);
             showToast('تأمین‌کننده ثبت شد.', 'ok');
             close();
+            renderSuppliersTab(container, shared);
           } catch (err) {
             submitting = false;
             showToast(err.message, 'bad');

@@ -127,6 +127,13 @@ import {
 } from '../ui/lazyList.js';
 import { renderSectionAlertsHtml } from '../ui/sectionAlerts.js';
 import {
+  normalizeSupplierKey,
+  seedSupplierDirectory,
+  upsertDirectorySupplier,
+  syncLegacySuppliersList,
+  lookupCatalogSupplier,
+} from '../core/supplierDirectory.js';
+import {
   createDefaultCaseFilterState,
   loadCaseFilterState,
   saveCaseFilterState,
@@ -425,6 +432,20 @@ export function renderOrdersView(root, ctx) {
   const visible = list.slice(0, filters.limit);
   const totalAmount = list._totalAmount ?? 0;
   const activeChips = getActiveFilterChips();
+  const accSnapView = (() => { try { return accRepo.getData() || {}; } catch { return {}; } })();
+  const filterDirRes = seedSupplierDirectory({
+    currentDirectory: state.lists?.supplierDirectory || [],
+    accSuppliers: accSnapView.suppliers || [],
+    listsSuppliers: state.lists?.suppliers || [],
+    orders: state.orders || [],
+    catalog: accSnapView.productCatalog || [],
+  });
+  const filterSuppliers = filterDirRes.directory
+    .filter((e) => e.active || (filters.supplier && normalizeSupplierKey(e.name) === normalizeSupplierKey(filters.supplier)))
+    .map((e) => e.name);
+  if (filters.supplier && !filterSuppliers.some((nm) => normalizeSupplierKey(nm) === normalizeSupplierKey(filters.supplier))) {
+    filterSuppliers.push(filters.supplier);
+  }
 
   // محاسبه تنبل سطح مشتری فقط برای ردیف‌های دیده‌شده (۴۰ ردیف) با استفاده از نقشه کش‌شده
   const customerTierCache = new Map();
@@ -594,7 +615,7 @@ export function renderOrdersView(root, ctx) {
                 <label for="f-supplier">تأمین‌کننده</label>
                 <select class="select" id="f-supplier">
                   <option value="">همه</option>
-                  ${state.lists.suppliers.map((s) => `<option value="${esc(s)}" ${filters.supplier === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+                  ${filterSuppliers.map((s) => `<option value="${esc(s)}" ${filters.supplier === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
                 </select>
               </div>
               <div class="field">
@@ -1432,22 +1453,36 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
       ...state.orders.filter((ord) => ord && !ord.archived && ord.product).map((ord) => String(ord.product).trim()),
     ])
   ).slice(0, 200);
+  const formDirRes = seedSupplierDirectory({
+    currentDirectory: state.lists?.supplierDirectory || [],
+    accSuppliers: accSnapForm.suppliers || [],
+    listsSuppliers: state.lists?.suppliers || [],
+    orders: state.orders || [],
+    catalog: catalogList,
+  });
+  const existingSupNames = new Set(
+    [
+      ...(existing?.sups || []),
+      existing?.supplier || '',
+      ...((existing?.lines || []).map((ln) => ln?.supplier || '')),
+    ]
+      .map((x) => normalizeSupplierKey(x))
+      .filter(Boolean)
+  );
   const registeredSuppliers = [];
   const seenSupKey = new Set();
-  for (const s of accSnapForm.suppliers || []) {
-    if (!s || s.deletedAt || !s.name) continue;
-    const nm = String(s.name).trim();
-    const k = normalizeProdSearchKey(nm);
+  for (const entry of formDirRes.directory) {
+    if (!entry || !entry.name) continue;
+    const k = normalizeSupplierKey(entry.name);
     if (!k || seenSupKey.has(k)) continue;
+    if (!entry.active && !existingSupNames.has(k)) continue;
     seenSupKey.add(k);
-    registeredSuppliers.push({ id: String(s.id || ''), name: nm });
-  }
-  for (const sName of state.lists?.suppliers || []) {
-    const nm = String(sName || '').trim();
-    const k = normalizeProdSearchKey(nm);
-    if (!k || seenSupKey.has(k)) continue;
-    seenSupKey.add(k);
-    registeredSuppliers.push({ id: '', name: nm });
+    registeredSuppliers.push({
+      id: String(entry.id || ''),
+      name: entry.name,
+      aliases: Array.isArray(entry.aliases) ? entry.aliases : [],
+      active: entry.active !== false,
+    });
   }
   const allSupplierOptions = registeredSuppliers.map((s) => s.name);
   const allProfiles = buildAllCustomerProfiles(state);
@@ -1480,7 +1515,11 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
     deposit: linkOrder?.amount || '',
     paymentMethod: linkOrder ? 'gateway' : 'card',
     seller: linkOrder?.seller || state.lists.sellers[0] || '',
-    sups: [state.lists.suppliers[0] || ''],
+    sups: (() => {
+      if (prefill?.supplier) return [cleanText(prefill.supplier, 60)];
+      const catSup = lookupCatalogSupplier(linkOrder?.product || prefill?.product || '', catalogList, formDirRes.directory, accSnapForm.suppliers || []);
+      return catSup?.name && catSup.active !== false ? [catSup.name] : [];
+    })(),
     rt: '',
     notes: linkOrder ? 'ثبت‌شده از سفارش لینکی' : '',
     accounting: { buyCost: '', shipCost: 85000, packCost: 45000, otherCost: 0 },
@@ -1822,33 +1861,57 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
       const addConfirmedNewSupplier = async (rawName, { lineIdx = null } = {}) => {
         const nm = cleanText(rawName, 60);
         if (!nm) return '';
-        if (!registeredSuppliers.some((r) => normalizeProdSearchKey(r.name) === normalizeProdSearchKey(nm))) {
-          registeredSuppliers.push({ id: '', name: nm });
-          allSupplierOptions.push(nm);
+        let addedEntry = null;
+        let dupError = '';
+        let existingActiveName = '';
+        ctx.store.update((s) => {
+          if (!s.lists) s.lists = {};
+          const seeded = seedSupplierDirectory({
+            currentDirectory: s.lists.supplierDirectory || [],
+            accSuppliers: accSnapForm.suppliers || [],
+            listsSuppliers: s.lists.suppliers || [],
+            orders: s.orders || [],
+            catalog: catalogList,
+          });
+          const res = upsertDirectorySupplier(seeded.directory, { name: nm });
+          if (!res.ok) {
+            dupError = res.error || 'ثبت تأمین‌کننده انجام نشد.';
+            if (res.code === 'duplicate' && res.existing?.active) {
+              existingActiveName = res.existing.name;
+            }
+            return;
+          }
+          addedEntry = res.entry;
+          s.lists.supplierDirectory = res.directory;
+          s.lists.suppliers = syncLegacySuppliersList(res.directory);
+        }, `افزودن تأمین‌کننده جدید: ${nm}`);
+
+        if (dupError) {
+          showToast(dupError, 'warn', 2600);
+          if (!existingActiveName) return '';
+        }
+        const finalName = addedEntry?.name || existingActiveName;
+        const finalId = addedEntry?.id || '';
+        if (!registeredSuppliers.some((r) => normalizeSupplierKey(r.name) === normalizeSupplierKey(finalName))) {
+          registeredSuppliers.push({ id: finalId, name: finalName, aliases: [], active: true });
+          allSupplierOptions.push(finalName);
           if (supSelect) {
             const opt = document.createElement('option');
-            opt.value = nm;
-            opt.textContent = nm;
+            opt.value = finalName;
+            opt.textContent = finalName;
             const newOpt = supSelect.querySelector('option[value="__new__"]');
             supSelect.insertBefore(opt, newOpt || null);
           }
-          ctx.store.update((s) => {
-            if (!s.lists) s.lists = {};
-            if (!Array.isArray(s.lists.suppliers)) s.lists.suppliers = [];
-            if (!s.lists.suppliers.some((x) => normalizeProdSearchKey(x) === normalizeProdSearchKey(nm))) {
-              s.lists.suppliers.push(nm);
-            }
-          }, `افزودن تأمین‌کننده جدید: ${nm}`);
         }
         if (lineIdx === null) {
-          if (!selectedSuppliers.some((x) => normalizeProdSearchKey(x) === normalizeProdSearchKey(nm))) {
-            selectedSuppliers.push(nm);
+          if (!selectedSuppliers.some((x) => normalizeSupplierKey(x) === normalizeSupplierKey(finalName))) {
+            selectedSuppliers.push(finalName);
           }
           renderSupplierChips();
           applyDefaultPrices();
         }
-        showToast(`تأمین‌کننده «${nm}» اضافه شد.`, 'ok', 1800);
-        return nm;
+        if (!dupError) showToast(`تأمین‌کننده «${finalName}» اضافه شد.`, 'ok', 1800);
+        return finalName;
       };
 
       const newSupRow = body.querySelector('#of-new-sup-row');
@@ -1944,9 +2007,13 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
       const modifiedProtectedLogs = [];
 
       const findSupIdByName = (supName) => {
-        const key = normalizeProdSearchKey(supName);
+        const key = normalizeSupplierKey(supName);
         if (!key || isWarehouseSupplier(supName)) return '';
-        const hit = registeredSuppliers.find((r) => normalizeProdSearchKey(r.name) === key);
+        const hit = registeredSuppliers.find(
+          (r) =>
+            normalizeSupplierKey(r.name) === key ||
+            (Array.isArray(r.aliases) && r.aliases.some((a) => normalizeSupplierKey(a) === key))
+        );
         return hit?.id || '';
       };
 
@@ -2470,8 +2537,19 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
         const pName = String(pNameOverride || prodInp?.value || '').trim();
         if (!pName) return;
         syncVariantsForProduct(pName);
+        if (!selectedSuppliers.length) {
+          const catSup = lookupCatalogSupplier(pName, catalogList, formDirRes.directory, accSnapForm.suppliers || []);
+          if (catSup?.name && catSup.active !== false) {
+            selectedSuppliers.push(catSup.name);
+            renderSupplierChips();
+          }
+        }
         const primarySup = selectedSuppliers[0] || '';
-        const primarySupObj = registeredSuppliers.find((r) => normalizeProdSearchKey(r.name) === normalizeProdSearchKey(primarySup));
+        const primarySupObj = registeredSuppliers.find(
+          (r) =>
+            normalizeSupplierKey(r.name) === normalizeSupplierKey(primarySup) ||
+            (Array.isArray(r.aliases) && r.aliases.some((a) => normalizeSupplierKey(a) === normalizeSupplierKey(primarySup)))
+        );
         const defaults = resolveDefaultProductPrices(pName, {
           catalog: catalogList,
           orders: state.orders,
@@ -3595,9 +3673,21 @@ export function openExcelImportModal(ctx) {
         return;
       }
       const createdOrders = [];
+      const accSnapImport = (() => { try { return accRepo.getData() || {}; } catch { return {}; } })();
+      const importCatalog = Array.isArray(accSnapImport.productCatalog) ? accSnapImport.productCatalog : [];
       ctx.store.update((s) => {
+        const importDir = seedSupplierDirectory({
+          currentDirectory: s.lists?.supplierDirectory || [],
+          accSuppliers: accSnapImport.suppliers || [],
+          listsSuppliers: s.lists?.suppliers || [],
+          orders: s.orders || [],
+          catalog: importCatalog,
+        }).directory;
         for (const d of selected) {
-          const sups = parseSuppliersList(d.supplier, s.lists.suppliers[0]);
+          const catSup = !String(d.supplier || '').trim()
+            ? lookupCatalogSupplier(d.product || '', importCatalog, importDir, accSnapImport.suppliers || [])
+            : null;
+          const sups = parseSuppliersList(d.supplier || catSup?.name || '', '');
           const ordId = uid('ord');
           const lineId = `${ordId}_ln_1`;
           const created = {
@@ -3736,7 +3826,7 @@ export function openExcelImportModal(ctx) {
           const rows = await readSpreadsheetFile(file);
           const mapped = mapRowsToDraftOrders(rows, {
             seller: state.lists.sellers[0] || '',
-            supplier: state.lists.suppliers[0] || '',
+            supplier: '',
             color: state.lists.colors[0] || '',
           });
           drafts = classifyDrafts(mapped);

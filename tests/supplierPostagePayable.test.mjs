@@ -469,13 +469,13 @@ test('صورت‌حساب تأمین‌کننده، CSV، پشتیبان‌گی�
   assert.equal(blocked.length, 0);
 });
 
-test('ورود رسید پستی فقط یک فایل و یک تأمین‌کننده می‌پذیرد (بدون انتخابگر تأمین‌کننده ردیف‌به‌ردیف)', async () => {
+test('ورود رسید پستی فقط یک فایل می‌پذیرد و انتخاب پیش‌فرض کل فایل با امکان تغییر اختیاری هر ردیف دارد', async () => {
   const fs = await import('node:fs');
   const src = fs.readFileSync('web/src/modules/parcels.js', 'utf8');
   assert.match(src, /id="rcp-file"[^>]*>/);
   assert.equal(/id="rcp-file"[^>]*\bmultiple\b/.test(src), false, 'ورودی فایل رسید نباید multiple باشد');
-  assert.equal(src.includes('data-rcp-sup='), false, 'انتخابگر تأمین‌کننده ردیف‌به‌ردیف نباید وجود داشته باشد');
-  assert.equal(src.includes('id="rcp-supplier"'), true, 'یک انتخابگر تأمین‌کننده برای کل فایل باید وجود داشته باشد');
+  assert.equal(src.includes('id="rcp-supplier"'), true, 'یک انتخابگر تأمین‌کننده پیش‌فرض برای کل فایل باید وجود داشته باشد');
+  assert.equal(src.includes('data-rcp-sup='), true, 'امکان تغییر اختیاری تأمین‌کننده هر ردیف باید وجود داشته باشد');
 });
 
 test('حریم خصوصی نقش بسته‌بند: ماسک‌کردن شماره/آدرس/کدپستی در سفارش، مرسوله، لینک‌سفارش و هشدار تصویر پیوست', async () => {

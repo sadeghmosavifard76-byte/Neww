@@ -500,28 +500,22 @@ const SUPPLIER_NAME_CACHE = new Map();
  */
 export function normalizeSupplierName(name) {
   if (!name) return 'نامشخص';
-  if (typeof name === 'string') {
-    const hit = SUPPLIER_NAME_CACHE.get(name);
-    if (hit !== undefined) return hit;
-    const n = normalizePersian(name);
-    let res;
-    if (!n) res = 'نامشخص';
-    else if (n.includes('مرکز') || n.includes('اصلی')) res = 'کارگاه مرکزی';
-    else if (n.includes('تبریز')) res = 'تأمین تبریز';
-    else if (n.includes('مشهد')) res = 'تأمین مشهد';
-    else if (n.includes('تهران')) res = 'تأمین تهران';
-    else res = cleanText(name, 50);
-    if (SUPPLIER_NAME_CACHE.size > 2000) SUPPLIER_NAME_CACHE.clear();
-    SUPPLIER_NAME_CACHE.set(name, res);
-    return res;
-  }
-  const n = normalizePersian(name || '');
-  if (!n) return 'نامشخص';
-  if (n.includes('مرکز') || n.includes('اصلی')) return 'کارگاه مرکزی';
-  if (n.includes('تبریز')) return 'تأمین تبریز';
-  if (n.includes('مشهد')) return 'تأمین مشهد';
-  if (n.includes('تهران')) return 'تأمین تهران';
-  return cleanText(name, 50);
+  const raw = String(name);
+  const hit = SUPPLIER_NAME_CACHE.get(raw);
+  if (hit !== undefined) return hit;
+  const cleaned = cleanText(
+    raw
+      .replace(/\u064a/g, '\u06cc')
+      .replace(/\u0643/g, '\u06a9')
+      .replace(/[\u200c]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    50
+  );
+  const res = cleaned && normalizePersian(cleaned) ? cleaned : 'نامشخص';
+  if (SUPPLIER_NAME_CACHE.size > 2000) SUPPLIER_NAME_CACHE.clear();
+  SUPPLIER_NAME_CACHE.set(raw, res);
+  return res;
 }
 
 /* ---------- مخزن داده‌های تخصصی CRM با کلیدهای جداگانه ---------- */

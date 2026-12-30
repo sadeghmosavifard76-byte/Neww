@@ -374,6 +374,8 @@ class OrdersMetaRepository {
   #pk = {};
   #codes = { orderCodes: {}, nextOc: 1001 };
   #matchEligibleSuppliers = ['همراه چرم', 'کارگاه مرکزی'];
+  #matchEligibleExplicit = false;
+  #matchEligibleUpdatedAt = 0;
   #linkConfig = { formUrl: '' };
   #listeners = new Set();
   #enrichedCache = null;
@@ -399,6 +401,8 @@ class OrdersMetaRepository {
     const savedLists = readLs(LEGACY_ORDER_KEYS.lists, null);
     if (savedLists && Array.isArray(savedLists.matchEligibleSuppliers) && savedLists.matchEligibleSuppliers.length) {
       this.#matchEligibleSuppliers = savedLists.matchEligibleSuppliers;
+      this.#matchEligibleExplicit = Boolean(savedLists.matchEligibleExplicit ?? true);
+      this.#matchEligibleUpdatedAt = Number(savedLists.matchEligibleUpdatedAt || 0) || 0;
     }
     if (savedLists && typeof savedLists.linkFormUrl === 'string') {
       this.#linkConfig.formUrl = savedLists.linkFormUrl;
@@ -514,15 +518,25 @@ class OrdersMetaRepository {
     return [...this.#matchEligibleSuppliers];
   }
 
-  setMatchEligibleSuppliers(arr) {
+  getMatchEligibleMeta() {
+    return {
+      suppliers: [...this.#matchEligibleSuppliers],
+      explicit: this.#matchEligibleExplicit,
+      updatedAt: this.#matchEligibleUpdatedAt,
+    };
+  }
+
+  setMatchEligibleSuppliers(arr, { updatedAt = Date.now() } = {}) {
     const clean = (Array.isArray(arr) ? arr : []).map((x) => cleanText(x, 60)).filter(Boolean);
-    if (clean.length) {
-      this.#matchEligibleSuppliers = Array.from(new Set(clean));
-      const lists = readLs(LEGACY_ORDER_KEYS.lists, {}) || {};
-      lists.matchEligibleSuppliers = this.#matchEligibleSuppliers;
-      writeLs(LEGACY_ORDER_KEYS.lists, lists);
-      this.#emit();
-    }
+    this.#matchEligibleSuppliers = Array.from(new Set(clean));
+    this.#matchEligibleExplicit = true;
+    this.#matchEligibleUpdatedAt = Math.max(Number(updatedAt) || Date.now(), this.#matchEligibleUpdatedAt + 1);
+    const lists = readLs(LEGACY_ORDER_KEYS.lists, {}) || {};
+    lists.matchEligibleSuppliers = this.#matchEligibleSuppliers;
+    lists.matchEligibleExplicit = true;
+    lists.matchEligibleUpdatedAt = this.#matchEligibleUpdatedAt;
+    writeLs(LEGACY_ORDER_KEYS.lists, lists);
+    this.#emit();
   }
 
   getLinkFormUrl() {
@@ -844,6 +858,8 @@ class OrdersMetaRepository {
       pk: this.#pk,
       codes: this.#codes,
       matchEligibleSuppliers: this.#matchEligibleSuppliers,
+      matchEligibleExplicit: this.#matchEligibleExplicit,
+      matchEligibleUpdatedAt: this.#matchEligibleUpdatedAt,
       linkFormUrl: this.#linkConfig.formUrl,
     };
   }
@@ -892,8 +908,23 @@ class OrdersMetaRepository {
         nextOc: Math.max(1001, Number(rawCodes.nextOc || rawCodes.no || rawCodes.nextOrder || 1001) || 1001),
       };
     }
-    if (Array.isArray(snap.matchEligibleSuppliers) && snap.matchEligibleSuppliers.length) {
-      this.#matchEligibleSuppliers = [...snap.matchEligibleSuppliers];
+    if (Array.isArray(snap.matchEligibleSuppliers)) {
+      const incExplicit = snap.matchEligibleExplicit === true || Number(snap.matchEligibleUpdatedAt || 0) > 0;
+      const incAt = Number(snap.matchEligibleUpdatedAt || 0) || 0;
+      const shouldTake =
+        !merge ||
+        (incExplicit && (!this.#matchEligibleExplicit || incAt >= this.#matchEligibleUpdatedAt)) ||
+        (!this.#matchEligibleExplicit && snap.matchEligibleSuppliers.length > 0);
+      if (shouldTake && (snap.matchEligibleSuppliers.length > 0 || incExplicit)) {
+        this.#matchEligibleSuppliers = [...snap.matchEligibleSuppliers];
+        this.#matchEligibleExplicit = incExplicit;
+        this.#matchEligibleUpdatedAt = Math.max(this.#matchEligibleUpdatedAt, incAt);
+        const lists = readLs(LEGACY_ORDER_KEYS.lists, {}) || {};
+        lists.matchEligibleSuppliers = this.#matchEligibleSuppliers;
+        lists.matchEligibleExplicit = this.#matchEligibleExplicit;
+        lists.matchEligibleUpdatedAt = this.#matchEligibleUpdatedAt;
+        writeLs(LEGACY_ORDER_KEYS.lists, lists);
+      }
     }
     if (typeof snap.linkFormUrl === 'string') {
       this.#linkConfig.formUrl = snap.linkFormUrl;

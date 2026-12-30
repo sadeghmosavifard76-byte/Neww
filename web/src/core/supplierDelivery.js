@@ -23,6 +23,12 @@ import {
   parseJalaliV6,
   validateStrictIntToman,
 } from './accountingModelV6.js';
+import {
+  resolveSupplier,
+  normalizeSupplierKey,
+  extractLegacySupplierIdName,
+  makeDeterministicSupplierId,
+} from './supplierDirectory.js';
 
 export const DELIVERY_MODES = Object.freeze(['warehouse', 'post', 'courier', 'freight']);
 export const DELIVERY_MODE_LABELS = Object.freeze({
@@ -502,7 +508,10 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
   const map = new Map();
   const nameToId = new Map();
 
-  for (const sup of (accData?.suppliers || []).filter((s) => s && !s.deletedAt)) {
+  const dirList = Array.isArray(accData?.supplierDirectory) ? accData.supplierDirectory : [];
+  const accSuppliers = Array.isArray(accData?.suppliers) ? accData.suppliers : [];
+
+  for (const sup of accSuppliers.filter((s) => s && !s.deletedAt)) {
     const openBal = roundInt(sup.openingBalance || 0);
     const entry = {
       ...sup,
@@ -539,20 +548,40 @@ export function computeSupplierLedgersV6(orders, accData, omMap = {}, { calcOrde
       unpaidPostageEntries: [],
     };
     map.set(sup.id, entry);
-    nameToId.set(normalizePersian(sup.name), sup.id);
+    const mainKey = normalizeSupplierKey(sup.name);
+    if (mainKey && !nameToId.has(mainKey)) nameToId.set(mainKey, sup.id);
+    if (Array.isArray(sup.aliases)) {
+      for (const al of sup.aliases) {
+        const ak = normalizeSupplierKey(al);
+        if (ak && !nameToId.has(ak)) nameToId.set(ak, sup.id);
+      }
+    }
   }
 
   const ensureSupplier = (supId, fallbackName) => {
     if (supId && map.has(supId)) return map.get(supId);
-    const normName = normalizeSupName(fallbackName);
-    const byNameId = nameToId.get(normalizePersian(normName));
+    const resolved = resolveSupplier({ supplierId: supId || '', supplier: fallbackName || '' }, dirList, accSuppliers);
+    if (resolved && !resolved.isSelf && !resolved.isWarehouse) {
+      if (map.has(resolved.id)) return map.get(resolved.id);
+      const byResolvedKey = nameToId.get(normalizeSupplierKey(resolved.name));
+      if (byResolvedKey && map.has(byResolvedKey)) return map.get(byResolvedKey);
+    }
+    const legacyFromId = extractLegacySupplierIdName(supId || '');
+    const normName = normalizeSupName(resolved?.name || fallbackName || legacyFromId);
+    const byNameId = nameToId.get(normalizeSupplierKey(normName));
     if (byNameId && map.has(byNameId)) return map.get(byNameId);
-    const dynId = supId || `dyn_${normName}`;
+    const dynId =
+      resolved && !resolved.isSelf && !resolved.isWarehouse
+        ? resolved.id
+        : (supId && !String(supId).startsWith('dyn_') && !String(supId).startsWith('sup_name_')
+            ? supId
+            : (makeDeterministicSupplierId(normName) || `dyn_${normName}`));
     if (!map.has(dynId)) {
       map.set(dynId, {
         id: dynId,
         name: normName,
         phone: '',
+        ...(resolved ? { active: resolved.active !== false, hasAccount: Boolean(resolved.hasAccount) } : {}),
         openingBalance: 0,
         totalOrdered: 0,
         totalPurchases: 0,

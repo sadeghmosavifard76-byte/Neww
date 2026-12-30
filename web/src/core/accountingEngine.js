@@ -36,6 +36,13 @@ import { Reconcile } from './platformReconcile.js';
 import { SupplierDelivery } from './supplierDelivery.js';
 import { deriveOrderLines } from './orderLines.js';
 import {
+  normalizeSupplierKey,
+  cleanSupplierDisplayName,
+  isNonSupplierLabel,
+  makeDeterministicSupplierId,
+  resolveSupplier,
+} from './supplierDirectory.js';
+import {
   SupplierDispatch,
   DISPATCH_STATUSES,
   DISPATCH_TO_US_SUBMODES,
@@ -1584,13 +1591,24 @@ export const Calc = Object.freeze({
       if (filters.category && detectProductCategory(o.product) !== filters.category) continue;
       const fin = accData.orderFin?.[o.id];
       if (filters.supplier) {
-        const supName = normalizeSupplierName(o.supplier);
-        const supId = fin?.supplierId || '';
+        const filterResolved = resolveSupplier(filters.supplier, accData.supplierDirectory || [], accData.suppliers || []);
+        const targetKeys = new Set([normalizeSupplierKey(filters.supplier)]);
+        const targetIds = new Set([String(filters.supplier)]);
+        if (filterResolved && !filterResolved.isSelf && !filterResolved.isWarehouse) {
+          targetIds.add(String(filterResolved.id));
+          targetKeys.add(normalizeSupplierKey(filterResolved.name));
+          for (const al of filterResolved.aliases || []) targetKeys.add(normalizeSupplierKey(al));
+        }
+        const matchSupRef = (sId, sName) => {
+          if (sId && targetIds.has(String(sId))) return true;
+          const k = normalizeSupplierKey(sName);
+          if (k && targetKeys.has(k)) return true;
+          const r = resolveSupplier({ supplierId: sId || '', supplier: sName || '' }, accData.supplierDirectory || [], accData.suppliers || []);
+          return Boolean(r && !r.isSelf && !r.isWarehouse && targetIds.has(String(r.id)));
+        };
         const ordLines = deriveOrderLines(o, fin);
-        const lineMatch = ordLines.some(
-          (ln) => normalizeSupplierName(ln.supplier) === filters.supplier || (ln.supplierId && ln.supplierId === filters.supplier)
-        );
-        if (supName !== filters.supplier && supId !== filters.supplier && !lineMatch) continue;
+        const lineMatch = ordLines.some((ln) => matchSupRef(ln.supplierId, ln.supplier));
+        if (!matchSupRef(fin?.supplierId || o.supplierId || '', o.supplier || '') && !lineMatch) continue;
       }
       const r = finByOrderId?.get(o.id) || Calc.calculateOrderFinancial(o, accData.settings, fin, omMap?.[o.id] || {}, autoApproxBp, calcExtraCtx);
       if (filters.payMethod && r.payKey !== filters.payMethod) continue;
@@ -1650,17 +1668,23 @@ export const Calc = Object.freeze({
     for (const ch of accData.supplierCharges || []) {
       if (!ch || ch.deletedAt || ch.status === 'voided') continue;
       if (filters.supplier) {
-        const targetNorm = normalizeSupplierName(filters.supplier);
-        const supName = normalizeSupplierName(ch.supplierName || supNameById.get(ch.supplierId) || '');
-        const mappedFromFilter = supNameById.get(filters.supplier) || '';
-        if (
-          ch.supplierId !== filters.supplier &&
-          supName !== filters.supplier &&
-          supName !== targetNorm &&
-          (!mappedFromFilter || supName !== mappedFromFilter)
-        ) {
-          continue;
+        const filterResolved = resolveSupplier(filters.supplier, accData.supplierDirectory || [], accData.suppliers || []);
+        const targetKeys = new Set([normalizeSupplierKey(filters.supplier)]);
+        const targetIds = new Set([String(filters.supplier)]);
+        if (filterResolved && !filterResolved.isSelf && !filterResolved.isWarehouse) {
+          targetIds.add(String(filterResolved.id));
+          targetKeys.add(normalizeSupplierKey(filterResolved.name));
+          for (const al of filterResolved.aliases || []) targetKeys.add(normalizeSupplierKey(al));
         }
+        const mappedFromFilter = supNameById.get(filters.supplier) || '';
+        if (mappedFromFilter) targetKeys.add(normalizeSupplierKey(mappedFromFilter));
+        const chSupKey = normalizeSupplierKey(ch.supplierName || supNameById.get(ch.supplierId) || '');
+        const chResolved = resolveSupplier({ supplierId: ch.supplierId || '', supplier: ch.supplierName || '' }, accData.supplierDirectory || [], accData.suppliers || []);
+        const matched =
+          (ch.supplierId && targetIds.has(String(ch.supplierId))) ||
+          (chSupKey && targetKeys.has(chSupKey)) ||
+          Boolean(chResolved && !chResolved.isSelf && !chResolved.isWarehouse && targetIds.has(String(chResolved.id)));
+        if (!matched) continue;
       }
       if (!Dates.isDateInRange(ch.date, startIso, endIso)) continue;
       supplierChargesCostTotal += Math.max(0, Money.roundMoney(ch.totalCost || 0));
@@ -4441,16 +4465,37 @@ export class AccountingRepository {
   }
 
   saveSupplier(input, actor = 'کاربر') {
-    const name = cleanText(input.name, 80);
+    const name = cleanSupplierDisplayName(input.name);
     if (!name) throw new Error('نام تأمین‌کننده الزامی است.');
+    if (isNonSupplierLabel(name)) {
+      throw new Error('«انبار» و «ارسال خودمان» تأمین‌کننده محسوب نمی‌شوند.');
+    }
+    const key = normalizeSupplierKey(name);
+    const dup = (this.#data.suppliers || []).find((s) => {
+      if (!s) return false;
+      if (input.id && String(s.id) === String(input.id)) return false;
+      if (normalizeSupplierKey(s.name) === key) return true;
+      return Array.isArray(s.aliases) && s.aliases.some((a) => normalizeSupplierKey(a) === key);
+    });
+    if (dup && !input.allowDuplicate) {
+      throw new Error(
+        dup.deletedAt
+          ? `تأمین‌کننده «${dup.name}» قبلاً ثبت شده ولی غیرفعال است. می‌توانید آن را دوباره فعال کنید.`
+          : `تأمین‌کننده «${dup.name}» قبلاً ثبت شده است.`
+      );
+    }
     const bal = Money.parseToman(input.openingBalance || 0, { allowNegative: true });
     if (!bal.ok) throw new Error(bal.error);
+    const now = Date.now();
     const rec = {
-      id: newUuid(),
+      id: cleanText(input.id || newUuid(), 80),
       name,
+      aliases: Array.isArray(input.aliases) ? input.aliases.map(cleanSupplierDisplayName).filter(Boolean) : [],
       phone: cleanText(input.phone, 20),
       openingBalance: bal.value,
       deletedAt: null,
+      createdAt: now,
+      updatedAt: now,
       version: 1,
     };
     this.#data.suppliers.push(rec);
@@ -4458,6 +4503,79 @@ export class AccountingRepository {
     this.#persist(this.#data);
     this.#emit();
     return rec;
+  }
+
+  /** ساخت رکورد حسابداری با همان شناسه دایرکتوری و مانده صفر (فقط وقتی مدیر ثبت کند یا سند مالی لازم شود) */
+  ensureSupplierAccountFromDirectory(dirEntry, actor = 'کاربر') {
+    if (!dirEntry || !dirEntry.name || isNonSupplierLabel(dirEntry.name)) return null;
+    const id = cleanText(dirEntry.id || makeDeterministicSupplierId(dirEntry.name), 80);
+    const existing = (this.#data.suppliers || []).find((s) => s && String(s.id) === id);
+    if (existing) return existing;
+    const resolved = resolveSupplier({ supplierId: id, supplier: dirEntry.name }, [], this.#data.suppliers || []);
+    if (resolved && resolved.hasAccount) {
+      const byRes = (this.#data.suppliers || []).find((s) => s && String(s.id) === resolved.id);
+      if (byRes) return byRes;
+    }
+    return this.saveSupplier(
+      { id, name: dirEntry.name, aliases: dirEntry.aliases || [], openingBalance: 0, phone: '' },
+      actor
+    );
+  }
+
+  /** تغییر نام تأمین‌کننده با نگه‌داشتن نام قبلی در aliases و بدون بازنویسی سوابق تاریخی */
+  renameSupplier(supplierId, nextRawName, actor = 'کاربر') {
+    const id = String(supplierId || '');
+    const sup = (this.#data.suppliers || []).find((s) => s && String(s.id) === id);
+    if (!sup) throw new Error('تأمین‌کننده در حسابداری پیدا نشد.');
+    const nextName = cleanSupplierDisplayName(nextRawName);
+    if (!nextName) throw new Error('نام جدید الزامی است.');
+    if (isNonSupplierLabel(nextName)) throw new Error('این نام تأمین‌کننده معتبر نیست.');
+    const nextKey = normalizeSupplierKey(nextName);
+    const dup = (this.#data.suppliers || []).find(
+      (s) =>
+        s &&
+        String(s.id) !== id &&
+        (normalizeSupplierKey(s.name) === nextKey ||
+          (Array.isArray(s.aliases) && s.aliases.some((a) => normalizeSupplierKey(a) === nextKey)))
+    );
+    if (dup) throw new Error(`نام «${nextName}» قبلاً برای «${dup.name}» ثبت شده است.`);
+    const before = JSON.parse(JSON.stringify(sup));
+    const oldName = sup.name;
+    const aliases = Array.isArray(sup.aliases) ? [...sup.aliases] : [];
+    if (normalizeSupplierKey(oldName) !== nextKey && !aliases.some((a) => normalizeSupplierKey(a) === normalizeSupplierKey(oldName))) {
+      aliases.push(oldName);
+    }
+    sup.name = nextName;
+    sup.aliases = aliases.filter((a) => normalizeSupplierKey(a) !== nextKey);
+    sup.updatedAt = Date.now();
+    sup.version = (sup.version || 1) + 1;
+    this.#appendAudit({ by: actor, action: 'rename', entity: 'supplier', entityId: sup.id, before, after: sup });
+    this.#persist(this.#data);
+    this.#emit();
+    return sup;
+  }
+
+  /** فعال/غیرفعال‌سازی نرم تأمین‌کننده بدون حذف سوابق قبلی */
+  setSupplierActive(supplierId, active, actor = 'کاربر') {
+    const id = String(supplierId || '');
+    const sup = (this.#data.suppliers || []).find((s) => s && String(s.id) === id);
+    if (!sup) throw new Error('تأمین‌کننده در حسابداری پیدا نشد.');
+    const before = JSON.parse(JSON.stringify(sup));
+    const now = Date.now();
+    sup.deletedAt = active ? null : now;
+    sup.updatedAt = now;
+    sup.version = (sup.version || 1) + 1;
+    this.#appendAudit({
+      by: actor,
+      action: active ? 'restore' : 'deactivate',
+      entity: 'supplier',
+      entityId: sup.id,
+      before,
+      after: sup,
+    });
+    this.#persist(this.#data);
+    this.#emit();
+    return sup;
   }
 
   #collectPaymentTouchedOrderIds(payment) {
@@ -6764,6 +6882,7 @@ export class AccountingRepository {
       postagePaidBySupplier = false,
       orderId = '',
       note = '',
+      id: inputIdOverride = '',
     } = {},
     { expectedVersion = null, actor = 'کاربر' } = {}
   ) {
@@ -6888,7 +7007,7 @@ export class AccountingRepository {
 
     const now = Date.now();
     const rec = {
-      id: newUuid(),
+      id: cleanText(inputIdOverride || newUuid(), 80),
       supplierId: cleanSupId,
       parcelId: cleanParcelId,
       barcode: cleanBc,
@@ -6918,6 +7037,129 @@ export class AccountingRepository {
     this.#persist(this.#data);
     this.#emit();
     return { entry: rec, action: 'created' };
+  }
+
+  /** شناسه قطعی بدهی پست بر اساس بارکد (ضد تکرار حتی بین دو دستگاه حسابدار) */
+  makeDeterministicPostagePayableId(barcode) {
+    const cleanBc = this.#normalizePostageBarcode(barcode);
+    return cleanBc ? `pp_bc_${cleanBc}` : '';
+  }
+
+  /** بررسی وجود هرگونه بدهی پست (حتی برگشت‌خورده/حذف‌نرم‌شده) برای یک بارکد */
+  getAnySupplierPostagePayableByBarcode(barcode) {
+    const cleanBc = this.#normalizePostageBarcode(barcode);
+    if (!cleanBc) return null;
+    const list = Array.isArray(this.#data.supplierPostagePayables) ? this.#data.supplierPostagePayables : [];
+    return list.find((pp) => pp && this.#normalizePostageBarcode(pp.barcode) === cleanBc) || null;
+  }
+
+  /**
+   * تبدیل مرسوله‌های `postagePending: true` (ثبت‌شده توسط operator/packer) به بدهی پستی
+   * روی دستگاه مدیر یا حسابدار:
+   * - فقط `postagePending === true`
+   * - شناسه قطعی بر اساس بارکد (بدون تکرار حتی با دو دستگاه حسابدار)
+   * - اگر هر بدهی (حتی برگشت‌خورده) برای آن بارکد باشد، دوباره ساخته نمی‌شود
+   * - اگر دوره بسته باشد، pending می‌ماند و هشدار برمی‌گرداند
+   */
+  reconcilePendingPostageParcels(parcels = [], { actor = 'مدیر', directory = [] } = {}) {
+    const created = [];
+    const convertedParcelIds = [];
+    const skippedExisting = [];
+    const skippedNonSupplier = [];
+    const skippedClosedPeriod = [];
+    const warnings = [];
+
+    if (!Array.isArray(this.#data.supplierPostagePayables)) {
+      this.#data.supplierPostagePayables = [];
+    }
+
+    for (const p of Array.isArray(parcels) ? parcels : []) {
+      if (!p || p.postagePending !== true || p.deletedAt) continue;
+      const cleanBc = this.#normalizePostageBarcode(p.barcode);
+      if (!cleanBc) continue;
+      const amt = Math.round(Number(p.postageCost || 0));
+      const supId = String(p.supplierId || '').trim();
+      const resolvedSup = resolveSupplier({ supplierId: supId }, directory, this.#data.suppliers || []);
+      if (!supId || supId === 'self' || resolvedSup?.isSelf || resolvedSup?.isWarehouse || p.postagePaidBySupplier || amt <= 0) {
+        skippedNonSupplier.push(p.id);
+        convertedParcelIds.push(p.id);
+        continue;
+      }
+      // اگر برای این بارکد قبلاً بدهی (حتی برگشت‌خورده) وجود دارد، دوباره نساز
+      const anyExisting = this.getAnySupplierPostagePayableByBarcode(cleanBc);
+      if (anyExisting) {
+        skippedExisting.push(p.id);
+        convertedParcelIds.push(p.id);
+        continue;
+      }
+      const detId = this.makeDeterministicPostagePayableId(cleanBc);
+      if (this.#data.supplierPostagePayables.some((x) => x && x.id === detId)) {
+        skippedExisting.push(p.id);
+        convertedParcelIds.push(p.id);
+        continue;
+      }
+      const pDate = p.date || toJalaliISO();
+      try {
+        this.assertPeriodOpen(pDate);
+      } catch (err) {
+        skippedClosedPeriod.push({ parcelId: p.id, barcode: cleanBc, date: pDate, reason: err?.message || 'دوره بسته است' });
+        warnings.push(`مرسوله ${cleanBc} در دوره بسته (${pDate}) است و در حالت انتظار باقی ماند.`);
+        continue;
+      }
+      const finalSupId = resolvedSup && !resolvedSup.isSelf && !resolvedSup.isWarehouse ? resolvedSup.id : supId;
+      const now = Date.now();
+      const rec = {
+        id: detId,
+        supplierId: finalSupId,
+        parcelId: cleanText(p.id || '', 80),
+        barcode: cleanBc,
+        amount: amt,
+        date: pDate,
+        orderId: cleanText(p.orderId || '', 80),
+        note: cleanText(`ثبت خودکار از رسید در انتظار (${p.postageCreatedBy || 'کاربر'})`, 200),
+        deletedAt: null,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        updatedBy: cleanText(actor, 60),
+      };
+      this.#data.supplierPostagePayables.unshift(rec);
+      this.#appendAudit({ by: actor, action: 'create', entity: 'supplierPostagePayable', entityId: rec.id, before: null, after: rec });
+      created.push(rec);
+      convertedParcelIds.push(p.id);
+    }
+
+    if (created.length > 0) {
+      this.#persist(this.#data);
+      this.#emit();
+    }
+    return { created, convertedParcelIds, skippedExisting, skippedNonSupplier, skippedClosedPeriod, warnings };
+  }
+
+  /** گزارش مرسوله‌های قدیمیِ دارای هزینه پستی ولی بدون بدهی (صرفاً گزارش برای تأیید تک‌به‌تک مدیر) */
+  findLegacyPostageParcelsWithoutPayable(parcels = [], directory = []) {
+    const report = [];
+    for (const p of Array.isArray(parcels) ? parcels : []) {
+      if (!p || p.deletedAt || p.postagePending === true) continue;
+      if (p.postagePaidBySupplier) continue;
+      const amt = Math.round(Number(p.postageCost || 0));
+      if (amt <= 0) continue;
+      const supId = String(p.supplierId || '').trim();
+      if (!supId || supId === 'self') continue;
+      const resolvedSup = resolveSupplier({ supplierId: supId }, directory, this.#data.suppliers || []);
+      if (resolvedSup?.isSelf || resolvedSup?.isWarehouse) continue;
+      if (this.getAnySupplierPostagePayableByBarcode(p.barcode)) continue;
+      report.push({
+        parcelId: p.id,
+        barcode: p.barcode,
+        date: p.date || '',
+        supplierId: supId,
+        supplierName: resolvedSup?.name || supId,
+        amount: amt,
+        orderId: p.orderId || '',
+      });
+    }
+    return report;
   }
 
   /** برگشت/حذف نرم بدهی هزینه ارسال یک مرسوله (با بررسی قفل دوره، تسویه‌نشدن و دلیل اختیاری/اجباری) */

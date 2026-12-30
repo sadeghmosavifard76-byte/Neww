@@ -26,6 +26,12 @@ import {
   bindUnifiedSettingsHeaderEvents,
   resolveSettingsGroupForCard,
 } from './settingsHub.js';
+import {
+  seedSupplierDirectory,
+  upsertDirectorySupplier,
+  syncLegacySuppliersList,
+  normalizeSupplierKey,
+} from '../core/supplierDirectory.js';
 
 const openToolCards = new Set();
 let activeToolsGroup = '';
@@ -2225,12 +2231,49 @@ export async function renderToolsView(root, ctx) {
             <input class="input" id="list-sellers" value="${esc(state.lists.sellers.join('، '))}" ${isAdmin ? '' : 'disabled'} />
           </div>
           <div class="field">
-            <label for="list-suppliers">تأمین‌کنندگان (با ویرگول جدا کنید)</label>
-            <input class="input" id="list-suppliers" value="${esc(state.lists.suppliers.join('، '))}" ${isAdmin ? '' : 'disabled'} />
+            <label for="list-suppliers">تأمین‌کنندگان (با ویرگول جدا کنید — حذف نام یعنی غیرفعال‌سازی، بدون حذف سوابق)</label>
+            <input class="input" id="list-suppliers" value="${esc((() => {
+              const sd = seedSupplierDirectory({
+                currentDirectory: state.lists?.supplierDirectory || [],
+                accSuppliers: (() => { try { return accRepo.getData()?.suppliers || []; } catch { return []; } })(),
+                listsSuppliers: state.lists?.suppliers || [],
+                orders: state.orders || [],
+              });
+              return sd.legacySuppliers.join('، ');
+            })())}" ${isAdmin ? '' : 'disabled'} />
           </div>
           <div class="field">
-            <label for="list-match-sups">تأمین‌کنندگان مجاز برای تطبیق رسید پستی</label>
-            <input class="input" id="list-match-sups" value="${esc(eligibleSuppliers.join('، '))}" ${isAdmin ? '' : 'disabled'} />
+            <label>تأمین‌کنندگان مجاز برای تطبیق هوشمند رسید پستی (مستقل از فهرست رسید — فقط مدیر)</label>
+            <div class="toolbar gap-sm" id="list-match-sups-wrap">
+              ${(() => {
+                const sd = seedSupplierDirectory({
+                  currentDirectory: state.lists?.supplierDirectory || [],
+                  accSuppliers: (() => { try { return accRepo.getData()?.suppliers || []; } catch { return []; } })(),
+                  listsSuppliers: state.lists?.suppliers || [],
+                  orders: state.orders || [],
+                });
+                const curMatch = Array.isArray(state.lists?.matchEligibleSuppliers) && state.lists.matchEligibleSuppliers.length
+                  ? state.lists.matchEligibleSuppliers
+                  : eligibleSuppliers;
+                const curKeys = new Set(curMatch.map(normalizeSupplierKey));
+                const optNames = [];
+                const seen = new Set();
+                for (const d of sd.directory) {
+                  if (!d || d.active === false) continue;
+                  const k = normalizeSupplierKey(d.name);
+                  if (!k || seen.has(k)) continue;
+                  seen.add(k);
+                  optNames.push(d.name);
+                }
+                for (const m of curMatch) {
+                  const k = normalizeSupplierKey(m);
+                  if (!k || seen.has(k)) continue;
+                  seen.add(k);
+                  optNames.push(m);
+                }
+                return optNames.map((nm) => `<label class="db-check-row small"><input type="checkbox" data-match-sup-chk="${esc(nm)}" ${curKeys.has(normalizeSupplierKey(nm)) ? 'checked' : ''} ${isAdmin ? '' : 'disabled'} /><span>${esc(nm)}</span></label>`).join('') || '<span class="small muted">تأمین‌کننده‌ای ثبت نشده است.</span>';
+              })()}
+            </div>
           </div>
           <div class="field">
             <label for="list-colors">رنگ‌های چرم (با ویرگول جدا کنید)</label>
@@ -2728,24 +2771,55 @@ export async function renderToolsView(root, ctx) {
 
   // فهرست‌های پایه
   root.querySelector('#save-lists-btn')?.addEventListener('click', () => {
+    if (!isAdmin) {
+      showToast('فقط مدیر مجاز به ویرایش فهرست‌های پایه است.', 'warn');
+      return;
+    }
     const splitList = (val) =>
       String(val || '')
         .split(/[،,]+/)
-        .map((x) => cleanText(x, 40))
+        .map((x) => cleanText(x, 60))
         .filter(Boolean);
-    const matchSups = splitList(root.querySelector('#list-match-sups').value);
-    if (matchSups.length) {
-      ordersMetaRepo.setMatchEligibleSuppliers(matchSups);
-    }
+    const matchSups = Array.from(root.querySelectorAll('[data-match-sup-chk]:checked'))
+      .map((el) => cleanText(el.dataset.matchSupChk || '', 60))
+      .filter(Boolean);
+    const matchUpdatedAt = Date.now();
+    ordersMetaRepo.setMatchEligibleSuppliers(matchSups, { updatedAt: matchUpdatedAt });
     ctx.store.update((s) => {
       const sellers = splitList(root.querySelector('#list-sellers').value);
-      const suppliers = splitList(root.querySelector('#list-suppliers').value);
+      const rawSuppliers = splitList(root.querySelector('#list-suppliers').value);
       const colors = splitList(root.querySelector('#list-colors').value);
+      const seeded = seedSupplierDirectory({
+        currentDirectory: s.lists?.supplierDirectory || [],
+        accSuppliers: (() => { try { return accRepo.getData()?.suppliers || []; } catch { return []; } })(),
+        listsSuppliers: s.lists?.suppliers || [],
+        orders: s.orders || [],
+      });
+      let nextDir = seeded.directory;
+      const wantedKeys = new Set(rawSuppliers.map(normalizeSupplierKey).filter(Boolean));
+      // افزودن یا فعال‌سازی مجدد موارد جدید
+      for (const nm of rawSuppliers) {
+        const res = upsertDirectorySupplier(nextDir, { name: nm, reactivate: true });
+        if (res.ok) nextDir = res.directory;
+      }
+      // مواردی که از متن حذف شده‌اند غیرفعال می‌شوند (بدون حذف سوابق)
+      for (const e of [...nextDir]) {
+        if (!e || e.active === false) continue;
+        const ek = normalizeSupplierKey(e.name);
+        const aliasHit = (e.aliases || []).some((a) => wantedKeys.has(normalizeSupplierKey(a)));
+        if (!wantedKeys.has(ek) && !aliasHit) {
+          const deact = upsertDirectorySupplier(nextDir, { id: e.id, name: e.name, active: false });
+          if (deact.ok) nextDir = deact.directory;
+        }
+      }
       if (sellers.length) s.lists.sellers = sellers;
-      if (suppliers.length) s.lists.suppliers = suppliers;
+      s.lists.supplierDirectory = nextDir;
+      s.lists.suppliers = syncLegacySuppliersList(nextDir);
+      s.lists.matchEligibleSuppliers = Array.from(new Set(matchSups));
+      s.lists.matchEligibleUpdatedAt = matchUpdatedAt;
       if (colors.length) s.lists.colors = colors;
     }, 'به‌روزرسانی فهرست‌های پایه فروشگاه');
-    showToast('فهرست‌ها ذخیره شدند.', 'ok');
+    showToast('فهرست‌ها ذخیره شدند (حذف نام باعث غیرفعال‌سازی می‌شود و سوابق حفظ می‌شوند).', 'ok');
   });
 
   // باز کردن تنظیمات ویجت من از بخش تیم و تنظیمات

@@ -18,6 +18,7 @@ import { normalizeSupplierName } from './crmEngine.js';
 import { SupplierDelivery, computeOrderLinesDeliveryState, normalizeOrderPurchaseLines } from './supplierDelivery.js';
 import { SUPPLIER_CHARGE_REASON_LABELS } from './accountingModelV6.js';
 import { DEFAULT_CARRIERS } from './carriers.js';
+import { resolveSupplier, normalizeSupplierKey, makeDeterministicSupplierId } from './supplierDirectory.js';
 
 export const DISPATCH_MODES = Object.freeze(['summary', 'detailed']);
 export const DISPATCH_MODE_LABELS = Object.freeze({
@@ -90,15 +91,16 @@ function buildSafeCsvText(headers, rows) {
 }
 
 function findSupplierIdForLine(line, order, accData, { isMultiLine = false } = {}) {
-  if (line?.supplierId) return line.supplierId;
-  const supName = normalizeSupplierName(line?.supplier || (isMultiLine ? '' : (order?.supplier || '')));
+  const dir = Array.isArray(accData?.supplierDirectory) ? accData.supplierDirectory : [];
   const suppliers = Array.isArray(accData?.suppliers) ? accData.suppliers : [];
-  const normTarget = normalizePersian(supName);
-  const found = normTarget
-    ? suppliers.find((s) => s && !s.deletedAt && normalizePersian(s.name) === normTarget)
-    : null;
-  if (found) return found.id;
-  return `sup_name_${normTarget || 'unknown'}`;
+  const supNameRaw = line?.supplier || (isMultiLine ? '' : (order?.supplier || ''));
+  const resolved = resolveSupplier({ supplierId: line?.supplierId || '', supplier: supNameRaw }, dir, suppliers);
+  if (resolved && !resolved.isSelf && !resolved.isWarehouse) return resolved.id;
+  if (line?.supplierId) return line.supplierId;
+  const supName = normalizeSupplierName(supNameRaw);
+  const normTarget = normalizeSupplierKey(supName);
+  if (normTarget) return makeDeterministicSupplierId(supName);
+  return 'sup_name_unknown';
 }
 
 /**
