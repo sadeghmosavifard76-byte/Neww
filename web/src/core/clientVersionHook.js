@@ -8,10 +8,9 @@ export const isApiV1Url=(input,base='http://localhost')=>{
 };
 export function installClientVersionHook(win=globalThis,onLock=null){
   if(!win||typeof win.fetch!=='function'||wrapped)return false;
-  wrapped=true;
   const orig=win.fetch.bind(win);
   const show=onLock||(d=>import('../ui/clientVersionLock.js').then(m=>m.showClientVersionLock(d)).catch(()=>{}));
-  win.fetch=async(input,init)=>{
+  const next=async(input,init)=>{
     if(!isApiV1Url(input,win.location?.origin||'http://localhost'))return orig(input,init);
     if(locked)throw Object.assign(new Error('client_outdated'),{code:'client_outdated',status:426});
     const h=new Headers(init?.headers??(input instanceof Request?input.headers:undefined));
@@ -20,6 +19,10 @@ export function installClientVersionHook(win=globalThis,onLock=null){
     if(r?.status===426)try{const d=await(r.clone?r.clone():r).json();if(d?.code==='client_outdated'){locked=true;Promise.resolve(show(d)).catch(()=>{})}}catch{}
     return r;
   };
+  try{win.fetch=next;}catch{
+    try{Object.defineProperty(win,'fetch',{value:next,writable:true,configurable:true,enumerable:true});}catch{return false;}
+  }
+  wrapped=true;
   return true;
 }
 export const _resetHookForTest=()=>{wrapped=false;locked=false};

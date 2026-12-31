@@ -193,16 +193,29 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
   const totalRefunded = refundLimit.totalRefunded;
   const canReturn = canPersistOrderReturn(role, o);
 
-  // سفارش‌های دیگر همین مشتری
-  const otherOrders = o.canonicalPhone
+  // سفارش‌های دیگر همین مشتری (بر اساس customerId؛ شماره فقط برای سفارش قدیمی تک‌مالک)
+  let phoneOwnerCnt = 0;
+  if (!o.customerId && o.canonicalPhone) {
+    for (const c of state.customers || []) {
+      if (c && !c.archived && toCanonicalPhone(c.phone) === o.canonicalPhone) phoneOwnerCnt += 1;
+    }
+  }
+  const singleOwnerPhone = !o.customerId && Boolean(o.canonicalPhone) && phoneOwnerCnt <= 1;
+  const sameCustomerOrder = (x) => {
+    if (!x) return false;
+    if (o.customerId) return String(x.customerId || '') === String(o.customerId);
+    if (x.customerId) return false;
+    return singleOwnerPhone && toCanonicalPhone(x.phone) === o.canonicalPhone;
+  };
+  const otherOrders = o.customerId || singleOwnerPhone
     ? state.orders
-        .filter((x) => x.id !== o.id && toCanonicalPhone(x.phone) === o.canonicalPhone)
+        .filter((x) => x.id !== o.id && sameCustomerOrder(x))
         .map((x) => ordersMetaRepo.enrichOrder(x))
         .slice(0, 6)
     : [];
 
-  const custOrders = o.canonicalPhone
-    ? state.orders.filter((x) => !x.archived && toCanonicalPhone(x.phone) === o.canonicalPhone)
+  const custOrders = o.customerId || singleOwnerPhone
+    ? state.orders.filter((x) => !x.archived && sameCustomerOrder(x))
     : [rawOrder];
   const tierInfo = calculateCustomerTier(custOrders, { omMap: crmRepo.getData().om || {} });
   const barcodeVal = String(o.parcel?.barcode || o.barcode || '').trim();
@@ -1407,7 +1420,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
 
       body.querySelector('#od-customer-profile')?.addEventListener('click', () => {
         close();
-        ctx.actions.openCustomerProfile?.(o.phone);
+        ctx.actions.openCustomerProfile?.(o.customerId ? { customerId: o.customerId, phone: o.phone } : o.phone);
       });
 
       body.querySelector('#od-acc-edit')?.addEventListener('click', () => {

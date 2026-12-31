@@ -1502,6 +1502,10 @@ export function buildAllCustomerProfiles(appState) {
   return value;
 }
 
+export function getAmbiguousCustomerOrders(appState) {
+  return buildAllCustomerProfiles(appState).ambiguousOrders || EMPTY_ARR;
+}
+
 const EMPTY_OBJ = Object.freeze({});
 const EMPTY_ARR = Object.freeze([]);
 const DEFAULT_OM_MERGED = Object.freeze({ payment: 'unset', type: 'none', orderCost: 0, cancelled: false });
@@ -1807,21 +1811,86 @@ function buildAllCustomerProfilesUncached(appState) {
   const appCalls = appState.calls || EMPTY_ARR;
   const orderCodesChanged = crmRepo.ensureOrderCodes(orders, { deferPersist: true });
 
-  // جمع‌آوری کل شماره‌های یکتای نرمال‌شده و گروه‌بندی در یک عبور به ازای هر منبع
+  // گروه‌بندی مشتریان بر اساس customerId پایدار (fallback شماره فقط برای سفارش قدیمی تک‌مالک)
   const phoneSet = new Set();
-  const ordersByPhone = groupByPhoneAndCollect(orders, phoneSet);
-  const dirByPhone = new Map();
+  const dirListByPhone = new Map();
   const dirCountByPhone = new Map();
+  const profileEntries = [];
+  const entryById = new Map();
+  const entryByRec = new Map();
+  const entryByPhone = new Map();
+  const ambiguousOrders = [];
+
   for (let i = 0; i < rawCustomers.length; i += 1) {
     const c = rawCustomers[i];
-    if (c.archived) continue;
+    if (!c || c.archived) continue;
     const p = toCanonicalPhone(c.phone);
     if (p) {
       phoneSet.add(p);
       dirCountByPhone.set(p, (dirCountByPhone.get(p) || 0) + 1);
-      if (!dirByPhone.has(p)) dirByPhone.set(p, c);
+      const list = dirListByPhone.get(p);
+      if (list) list.push(c);
+      else dirListByPhone.set(p, [c]);
     }
   }
+
+  for (let i = 0; i < rawCustomers.length; i += 1) {
+    const c = rawCustomers[i];
+    if (!c || c.archived) continue;
+    const cid = String(c.id || '').trim();
+    const p = toCanonicalPhone(c.phone);
+    const isSharedPhone = Boolean(p) && (dirCountByPhone.get(p) || 0) > 1;
+    const entry = {
+      key: cid ? `id_${cid}` : `idx_${i}`,
+      id: cid,
+      dirRec: c,
+      phone: p,
+      isSharedPhone,
+      orders: [],
+    };
+    profileEntries.push(entry);
+    entryByRec.set(c, entry);
+    if (cid && !entryById.has(cid)) entryById.set(cid, entry);
+  }
+
+  const getOrCreateLegacyPhoneEntry = (p) => {
+    let entry = entryByPhone.get(p);
+    if (!entry) {
+      entry = { key: `ph_${p}`, id: '', dirRec: null, phone: p, isSharedPhone: false, orders: [] };
+      entryByPhone.set(p, entry);
+      profileEntries.push(entry);
+    }
+    return entry;
+  };
+
+  for (let i = 0; i < orders.length; i += 1) {
+    const o = orders[i];
+    const cid = String(o.customerId || '').trim();
+    const p = toCanonicalPhone(o.phone);
+    if (cid) {
+      const hit = entryById.get(cid);
+      if (hit) hit.orders.push(o);
+      else ambiguousOrders.push({ order: o, reason: 'missing_customer_id', customerId: cid, phone: p });
+      continue;
+    }
+    if (p) {
+      phoneSet.add(p);
+      const owners = dirListByPhone.get(p);
+      if (owners && owners.length === 1) {
+        const oid = String(owners[0].id || '').trim();
+        const hit = (oid ? entryById.get(oid) : null) || entryByRec.get(owners[0]);
+        if (hit) hit.orders.push(o);
+        else ambiguousOrders.push({ order: o, reason: 'missing_customer_id', phone: p });
+      } else if (owners && owners.length > 1) {
+        ambiguousOrders.push({ order: o, reason: 'ambiguous_phone', phone: p, candidateIds: owners.map((x) => x.id) });
+      } else {
+        getOrCreateLegacyPhoneEntry(p).orders.push(o);
+      }
+    } else {
+      ambiguousOrders.push({ order: o, reason: 'missing_identity' });
+    }
+  }
+
   const callsByPhone = groupByPhoneAndCollect(appCalls, phoneSet);
   const pbxByPhone = groupByPhoneAndCollect(data.pbxCalls || EMPTY_ARR, phoneSet);
   const remByPhone = groupByPhoneAndCollect(data.rem || EMPTY_ARR, phoneSet);
@@ -1853,6 +1922,12 @@ function buildAllCustomerProfilesUncached(appState) {
     if (c) phoneSet.add(c);
   }
 
+  for (const p of phoneSet) {
+    if (!dirListByPhone.has(p) && !entryByPhone.has(p)) {
+      getOrCreateLegacyPhoneEntry(p);
+    }
+  }
+
   const today = toJalaliISO();
   const curJalaliYear = Number(today.slice(0, 4)) || 1405;
   const todayM = Number(today.slice(5, 7)) || 1;
@@ -1865,15 +1940,17 @@ function buildAllCustomerProfilesUncached(appState) {
   const orderCodesMap = data.codes.orders;
   const custCodesMap = data.codes.customers;
 
-  for (const phone of phoneSet) {
-    const cx = data.cx[phone] || EMPTY_OBJ;
-    const cr = data.crm[phone] || EMPTY_OBJ;
-    const cd = data.cd[phone] || EMPTY_OBJ;
-    const dirRec = dirByPhone.get(phone) || null;
+  for (let ei = 0; ei < profileEntries.length; ei += 1) {
+    const entry = profileEntries[ei];
+    const { dirRec, phone, isSharedPhone } = entry;
+    const usePhoneMeta = Boolean(phone) && !isSharedPhone;
+    const cx = usePhoneMeta ? (data.cx[phone] || EMPTY_OBJ) : EMPTY_OBJ;
+    const cr = usePhoneMeta ? (data.crm[phone] || EMPTY_OBJ) : EMPTY_OBJ;
+    const cd = usePhoneMeta ? (data.cd[phone] || EMPTY_OBJ) : EMPTY_OBJ;
 
-    // سفارش‌های این شماره (مرتب جدیدترین اول)
-    const rawMyOrders = ordersByPhone.get(phone);
-    const myOrders = rawMyOrders ? (rawMyOrders.length > 1 ? rawMyOrders.slice() : rawMyOrders) : EMPTY_ARR;
+    // سفارش‌های این مشتری (مرتب جدیدترین اول)
+    const rawMyOrders = entry.orders;
+    const myOrders = rawMyOrders.length > 1 ? rawMyOrders.slice() : (rawMyOrders.length ? rawMyOrders : EMPTY_ARR);
     if (myOrders.length > 1) {
       myOrders.sort((a, b) => {
         const ad = a.date || '';
@@ -1885,7 +1962,7 @@ function buildAllCustomerProfilesUncached(appState) {
     // حذف نرم مشتری فقط اگر سفارش نداشته باشد
     if (cx.del && myOrders.length === 0) continue;
 
-    const rawMyCalls = callsByPhone.get(phone);
+    const rawMyCalls = usePhoneMeta ? callsByPhone.get(phone) : undefined;
     const myCalls = rawMyCalls ? (rawMyCalls.length > 1 ? rawMyCalls.slice() : rawMyCalls) : EMPTY_ARR;
     if (myCalls.length > 1) {
       myCalls.sort((a, b) => {
@@ -1895,7 +1972,7 @@ function buildAllCustomerProfilesUncached(appState) {
       });
     }
 
-    const pbxSrc = pbxByPhone.get(phone);
+    const pbxSrc = usePhoneMeta ? pbxByPhone.get(phone) : undefined;
     let myPbx = EMPTY_ARR;
     if (pbxSrc || myCalls.length > 0) {
       const pbxArr = [];
@@ -1938,7 +2015,7 @@ function buildAllCustomerProfilesUncached(appState) {
       if (pbxArr.length > 0) myPbx = pbxArr;
     }
 
-    const rawMyRems = remByPhone.get(phone);
+    const rawMyRems = usePhoneMeta ? remByPhone.get(phone) : undefined;
     const myReminders = rawMyRems ? (rawMyRems.length > 1 ? rawMyRems.slice() : rawMyRems) : EMPTY_ARR;
     if (myReminders.length > 1) {
       myReminders.sort((a, b) => {
@@ -2297,16 +2374,21 @@ function buildAllCustomerProfilesUncached(appState) {
         }
       }
     }
-    const code = custCodesMap[phone] || null;
-    if (!code) codeRequests.push([phone, preferredCode]);
+    const code = (dirRec && Number(dirRec.code) >= 1001)
+      ? Number(dirRec.code)
+      : (usePhoneMeta ? (custCodesMap[phone] || null) : null);
+    if (!code && usePhoneMeta) codeRequests.push([phone, preferredCode]);
     const hasQuestionnaire = Boolean(cd.questionnaire && Object.values(cd.questionnaire).some(Boolean));
     const hasReferral = Boolean(cd.referredBy || (sourceMask & 16));
-    const displayPhone = `0${phone.slice(2)}`;
+    const displayPhone = phone ? `0${phone.slice(2)}` : '';
     const noteText = cx.note || dirRec?.notes ? cleanText(cx.note || dirRec?.notes || '', 500) : '';
     const feedbackText = cd.feedback ? cleanText(cd.feedback, 300) : '';
     const openReminders = myReminders.length > 0 ? myReminders.filter((r) => !r.done) : EMPTY_ARR;
 
     const profileObj = new CustomerProfile();
+    profileObj.id = entry.id || '';
+    profileObj.customerId = entry.id || '';
+    profileObj.sharedPhone = isSharedPhone;
     profileObj.phone = phone;
     profileObj.displayPhone = displayPhone;
     profileObj.code = code;
@@ -2365,7 +2447,7 @@ function buildAllCustomerProfilesUncached(appState) {
     profileObj.pbxCalls = myPbx.length ? myPbx : EMPTY_ARR;
     profileObj.reminders = myReminders.length ? myReminders : EMPTY_ARR;
     profileObj.openReminders = openReminders;
-    const rawMyPromises = promisesByPhone.get(phone);
+    const rawMyPromises = usePhoneMeta ? promisesByPhone.get(phone) : undefined;
     const myPromises = rawMyPromises ? rawMyPromises.slice().sort((a, b) => (a.dueAt || 0) - (b.dueAt || 0)) : EMPTY_ARR;
     const openProm = myPromises.length > 0 ? myPromises.filter((pr) => !pr.doneAt) : EMPTY_ARR;
     const nowMs = Date.now();
@@ -2383,7 +2465,7 @@ function buildAllCustomerProfilesUncached(appState) {
     crmRepo.ensureCustomerCodesBatch(codeRequests);
     for (let i = 0; i < profiles.length; i += 1) {
       const p = profiles[i];
-      if (!p.code) {
+      if (!p.code && p.phone && !p.sharedPhone) {
         p.code = custCodesMap[p.phone] || null;
         p._codeStr = p.code ? String(p.code) : '';
       }
@@ -2458,6 +2540,7 @@ function buildAllCustomerProfilesUncached(appState) {
     p.tags = tags;
   }
 
+  profiles.ambiguousOrders = ambiguousOrders;
   return profiles;
 }
 

@@ -26,11 +26,14 @@ export async function paintConnBadge({ isLocal, cached, authed }) {
   const label = document.getElementById('conn-label');
   const timeEl = document.getElementById('conn-time');
   if (!dot || !label) return;
+  const last = getSyncInfo().lastSyncAt;
+  const recentlySynced = Boolean(last && Date.now() - last < 2 * 60_000);
   if (cached) lastHealthOk = true; // رویداد همگام‌سازی موفق = سرور در دسترس است
   else {
-    lastHealthOk = Boolean((await getActiveAdapter().healthCheck()).ok);
+    const hcOk = Boolean((await getActiveAdapter().healthCheck()).ok);
+    lastHealthOk = hcOk || (authed && recentlySynced);
   }
-  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false && !(authed && recentlySynced);
   let text = 'محلی';
   let shortTime = '';
   let title = 'حالت محلی (ذخیره روی دستگاه)';
@@ -46,7 +49,6 @@ export async function paintConnBadge({ isLocal, cached, authed }) {
     title = 'نیاز به ورود به حساب سرور';
     cls = 'conn-dot warn';
   } else {
-    const last = getSyncInfo().lastSyncAt;
     shortTime = last ? clockFa(last) : '';
     text = shortTime ? `آنلاین ${shortTime}` : 'آنلاین';
     title = shortTime ? `آنلاین — آخرین همگام‌سازی ساعت ${shortTime}` : 'آنلاین و متصل به سرور';

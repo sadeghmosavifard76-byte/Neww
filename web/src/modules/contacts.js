@@ -345,7 +345,7 @@ function renderUnifiedQueueTab(state, role, unified, profiles, { canCus = true }
       <div class="panel-header">
         <div class="min-w-0">
           <div class="toolbar gap-xs">
-            <h3>📋 کار امروز من: <span id="op-queue-total-count">${faNumber(unified.todayTaskCount || 0)}</span> نفر</h3>
+            <h3>📋 ${queueFastFilter === 'today' ? `کار امروز من: <span id="op-queue-total-count">${faNumber(activeRows.length)}</span> نفر` : `صف پیگیری: <span id="op-queue-total-count">${faNumber(activeRows.length)}</span> نفر (امروز: ${faNumber(unified.todayTaskCount || 0)})`}</h3>
             ${
               canViewAllCalls
                 ? '<button type="button" class="btn btn-xs" id="crm-call-order-btn" aria-haspopup="dialog">⚙️ ترتیب تماس</button>'
@@ -597,7 +597,18 @@ export function renderContactsView(root, ctx, { mode = 'crm', initialTab } = {})
     tabBody = built.html;
     crmListCtx = built;
   } else if (activeTab === 'list') {
-    const built = renderListTab(profiles, canEditCus, canExportCsv, canImportData);
+    const regIds = new Set();
+    let registeredCount = 0;
+    for (const c of state.customers || []) {
+      if (!c || c.archived) continue;
+      const cid = String(c.id || '').trim();
+      if (cid) {
+        if (regIds.has(cid)) continue;
+        regIds.add(cid);
+      }
+      registeredCount += 1;
+    }
+    const built = renderListTab(profiles, canEditCus, canExportCsv, canImportData, { registeredCount });
     tabBody = built.html;
     cusListCtx = built;
   } else if (activeTab === 'cards') {
@@ -648,7 +659,18 @@ export function renderContactsView(root, ctx, { mode = 'crm', initialTab } = {})
   } else if (activeTab === 'import' && canCrm) {
     tabBody = renderImportTab();
   } else {
-    const built = renderListTab(profiles, canEditCus, canExportCsv, canImportData);
+    const regIds = new Set();
+    let registeredCount = 0;
+    for (const c of state.customers || []) {
+      if (!c || c.archived) continue;
+      const cid = String(c.id || '').trim();
+      if (cid) {
+        if (regIds.has(cid)) continue;
+        regIds.add(cid);
+      }
+      registeredCount += 1;
+    }
+    const built = renderListTab(profiles, canEditCus, canExportCsv, canImportData, { registeredCount });
     tabBody = built.html;
     cusListCtx = built;
   }

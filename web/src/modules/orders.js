@@ -450,8 +450,17 @@ export function renderOrdersView(root, ctx) {
   // محاسبه تنبل سطح مشتری فقط برای ردیف‌های دیده‌شده (۴۰ ردیف) با استفاده از نقشه کش‌شده
   const customerTierCache = new Map();
   const ordersByCustomer = cachedBundle.ordersByCustomer;
+  const custOwnersByPhone = new Map();
+  for (const c of state.customers || []) {
+    if (!c || c.archived) continue;
+    const p = toCanonicalPhone(c.phone);
+    if (p) custOwnersByPhone.set(p, (custOwnersByPhone.get(p) || 0) + 1);
+  }
   const getTierForOrder = (ord) => {
-    const key = ord.canonicalPhone || (ord.cc ? `cc_${ord.cc}` : '');
+    if (!ord.customerId && (ord.customerConflict || (ord.canonicalPhone && (custOwnersByPhone.get(ord.canonicalPhone) || 0) > 1))) {
+      return calculateCustomerTier([ord]);
+    }
+    const key = ord.customerId ? `id_${ord.customerId}` : (ord.canonicalPhone || (ord.cc ? `cc_${ord.cc}` : ''));
     if (!key) return calculateCustomerTier([ord]);
     let tier = customerTierCache.get(key);
     if (!tier) {
@@ -3017,10 +3026,16 @@ export function openOrderFormModal(ctx, editId = null, { linkOrder = null, prefi
 
         // ثبت سطح مشتری پیش از ذخیره سفارش برای تشخیص خودکار ارتقای سطح
         const beforeState = ctx.store.getState();
+        const editCustId = String(existing?.customerId || '').trim();
+        const phoneOwnerCount = canonPhone
+          ? (beforeState.customers || []).filter((c) => c && !c.archived && toCanonicalPhone(c.phone) === canonPhone).length
+          : 0;
         const ordersForCustomerBefore = beforeState.orders.filter((ord) => {
           if (ord.archived) return false;
-          if (canonPhone && toCanonicalPhone(ord.phone) === canonPhone) return true;
-          return Number(ord.customerCode) === customerCode;
+          if (editCustId) return String(ord.customerId || '') === editCustId;
+          if (ord.customerId) return false;
+          if (canonPhone && phoneOwnerCount <= 1 && toCanonicalPhone(ord.phone) === canonPhone) return true;
+          return customerCode >= 1001 && Number(ord.customerCode) === customerCode && !ord.customerConflict;
         });
         const tierBefore = calculateCustomerTier(ordersForCustomerBefore);
 

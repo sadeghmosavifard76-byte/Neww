@@ -37,8 +37,10 @@ test('تعارض کد و شماره سفارش', () => {
   assert.equal(resolve({ customerCode: 1001, phone: '09120000002' }, list).conflict, 'code_phone_mismatch');
   assert.equal(resolve({ customerCode: 1001, phone: '09120000001' }, list).customer.id, 'a');
 });
-test('کپی کامل، سفارش را مبهم نمی‌کند', () => {
-  assert.equal(resolve({ customerCode: 1001, phone: '09120000001' }, [c('a', 1001), c('b', 1001)]).conflict, null);
+test('دو شناسه متفاوت با مشخصات یکسان، سفارش را مبهم می‌کنند', () => {
+  const r = resolve({ customerCode: 1001, phone: '09120000001' }, [c('a', 1001), c('b', 1001)]);
+  assert.equal(r.customer, null);
+  assert.equal(r.conflict, 'ambiguous_code');
 });
 test('migration کد تکراری معتبر را renumber نمی‌کند', () => {
   const s = { customers: [c('a', 1001), c('b', 1001), c('d', 0, '09120000003')], orders: [] };

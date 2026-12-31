@@ -1011,6 +1011,24 @@ button.kpi-card:hover {
 .profile-dialog {
   width: min(920px, calc(100vw - 20px));
 }
+.profile-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: 90dvh;
+  overflow: hidden;
+}
+.profile-dialog .dialog-header {
+  flex: 0 0 auto;
+}
+.profile-dialog .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
+}
 .prof-section {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -11907,21 +11925,20 @@ html[dir="rtl"] .op-kebab-panel {
 
 .prod-top-chips {
   display: flex;
-  gap: 8px;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  gap: 6px;
   padding-bottom: 2px;
-  -webkit-overflow-scrolling: touch;
 }
 
 .prod-tab-chip {
-  flex: 0 0 auto;
-  min-height: 44px;
-  padding: 0 14px;
+  flex: 0 1 auto;
+  min-height: 40px;
+  padding: 0 11px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink);
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;

@@ -50,6 +50,7 @@ import { deriveOrderLines, deriveDisplayLines, computeOrderShipmentCoverage, get
 
 let activeProfileDialog = null;
 let activeProfilePhone = '';
+let activeProfileTarget = null;
 let activeProfileHistoryOpen = false;
 let profileHistoryPopped = false;
 let timelineFilter = 'all';
@@ -202,20 +203,33 @@ function callResultTone(res) {
 }
 
 export function refreshOpenCustomerProfile(ctx) {
-  if (activeProfileDialog?.open && activeProfilePhone) {
-    renderProfileIntoDialog(activeProfileDialog, activeProfilePhone, ctx);
+  if (activeProfileDialog?.open && (activeProfileTarget || activeProfilePhone)) {
+    renderProfileIntoDialog(activeProfileDialog, activeProfileTarget || activeProfilePhone, ctx);
   }
 }
 
 let _lastInvalidPhoneToastAt = 0;
 
-export function openCustomerProfileModal(ctx, phoneOrRaw) {
-  const canon = toCanonicalPhone(phoneOrRaw);
-  if (!canon) {
+function normalizeProfileTarget(targetOrPhone) {
+  if (targetOrPhone && typeof targetOrPhone === 'object') {
+    const customerId = String(targetOrPhone.customerId || targetOrPhone.id || '').trim();
+    const phone = toCanonicalPhone(targetOrPhone.phone || '');
+    return { customerId, phone };
+  }
+  const raw = String(targetOrPhone || '').trim();
+  const phone = toCanonicalPhone(raw);
+  if (phone) return { customerId: '', phone };
+  if (raw) return { customerId: raw, phone: '' };
+  return { customerId: '', phone: '' };
+}
+
+export function openCustomerProfileModal(ctx, targetOrPhone) {
+  const target = normalizeProfileTarget(targetOrPhone);
+  if (!target.customerId && !target.phone) {
     const now = Date.now();
     if (now - _lastInvalidPhoneToastAt > 1500) {
       _lastInvalidPhoneToastAt = now;
-      showToast('شماره موبایل معتبر نیست.', 'warn');
+      showToast('شناسه یا شماره موبایل مشتری معتبر نیست.', 'warn');
     }
     return;
   }
@@ -228,6 +242,7 @@ export function openCustomerProfileModal(ctx, phoneOrRaw) {
     });
     activeProfileDialog.addEventListener('close', () => {
       activeProfilePhone = '';
+      activeProfileTarget = null;
       if (profileHistoryPopped) {
         profileHistoryPopped = false;
         activeProfileHistoryOpen = false;
@@ -246,25 +261,78 @@ export function openCustomerProfileModal(ctx, phoneOrRaw) {
     document.body.appendChild(activeProfileDialog);
   }
 
-  activeProfilePhone = canon;
+  activeProfileTarget = target;
+  activeProfilePhone = target.phone;
   if (!activeProfileDialog.open) {
     pushOverlayHistory('customer-profile', { force: true });
     activeProfileHistoryOpen = true;
   }
-  renderProfileIntoDialog(activeProfileDialog, canon, ctx);
+  renderProfileIntoDialog(activeProfileDialog, target, ctx);
   if (!activeProfileDialog.open) {
     activeProfileDialog.showModal();
   }
 }
 
-function renderProfileIntoDialog(dialog, canonPhone, ctx) {
+function renderProfileChooser(dialog, matches, phone, ctx) {
+  const dispPhone = phone ? `0${phone.slice(2)}` : '';
+  dialog.innerHTML = `
+    <div class="dialog-head">
+      <div>
+        <h3>انتخاب مشتری با شماره مشترک</h3>
+        <div class="small muted ltr">${esc(dispPhone)}</div>
+      </div>
+      <button type="button" class="icon-btn" id="prof-close" aria-label="بستن">✕</button>
+    </div>
+    <div class="dialog-body stack gap-sm">
+      <p class="small muted">برای این شماره بیش از یک پروفایل ثبت شده است. لطفاً مشتری مورد نظر را انتخاب کنید:</p>
+      <div class="stack gap-xs">
+        ${matches
+          .map(
+            (m) => `
+          <button type="button" class="btn btn-soft justify-between" data-pick-customer-id="${esc(m.customerId || m.id)}">
+            <span>${esc(m.name || 'بدون نام')} ${m.code ? `· #${formatCodeFa(m.code)}` : ''}</span>
+            <span class="small muted">${faNumber(m.orderCount || 0)} سفارش</span>
+          </button>`
+          )
+          .join('')}
+      </div>
+    </div>`;
+  dialog.querySelector('#prof-close')?.addEventListener('click', () => dialog.close());
+  dialog.querySelectorAll('[data-pick-customer-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pickedId = btn.getAttribute('data-pick-customer-id') || '';
+      const nextTarget = { customerId: pickedId, phone };
+      activeProfileTarget = nextTarget;
+      activeProfilePhone = phone;
+      renderProfileIntoDialog(dialog, nextTarget, ctx);
+    });
+  });
+}
+
+function renderProfileIntoDialog(dialog, targetOrPhone, ctx) {
+  const target = normalizeProfileTarget(targetOrPhone);
   const state = ctx.store.getState();
   const allProfiles = buildAllCustomerProfiles(state);
-  const p = allProfiles.find((x) => x.phone === canonPhone);
+  let p = null;
+  if (target.customerId) {
+    p = allProfiles.find((x) => (x.customerId && x.customerId === target.customerId) || (x.id && x.id === target.customerId)) || null;
+  }
+  if (!p && target.phone) {
+    const matches = allProfiles.filter((x) => x.phone === target.phone);
+    if (matches.length > 1) {
+      renderProfileChooser(dialog, matches, target.phone, ctx);
+      return;
+    }
+    p = matches[0] || null;
+  }
   if (!p) {
     dialog.close();
     return;
   }
+  const canonPhone = p.phone || target.phone || '';
+  const rerenderTarget = p.customerId ? { customerId: p.customerId, phone: canonPhone } : { customerId: '', phone: canonPhone };
+  activeProfileTarget = rerenderTarget;
+  activeProfilePhone = canonPhone;
 
   const role = ctx.store.getRoleState?.() || { permissions: ['*'], isAdmin: true };
   const canEditCustomer = can(role, 'customers.edit');
@@ -280,8 +348,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   const unshippedCnt = p.orders.filter((o) => o.unshipped).length;
 
   // هزینه‌های متفرقه حسابداری که به این مشتری وصل شده‌اند (فاز ۲.۵)
-  const accCustExpenses = (accRepo.getData().expenses || [])
-    .filter((e) => !e.deletedAt && toCanonicalPhone(e.customerPhone) === canonPhone);
+  const accCustExpenses = canonPhone && !p.sharedPhone
+    ? (accRepo.getData().expenses || []).filter((e) => !e.deletedAt && toCanonicalPhone(e.customerPhone) === canonPhone)
+    : [];
   const accCustCostsTotal = accCustExpenses.reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
   const combinedCustomerCosts = p.totalCosts + accCustCostsTotal;
   const combinedNetProfit = p.netSales - combinedCustomerCosts;
@@ -306,8 +375,9 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
     orders: state.orders || [],
     omMap: crmRepo.getData().om || {},
   });
+  const myOrderIdSet = new Set(p.orders.map((o) => String(o.id)));
   const custAccReminders = [...dueBundle.overdue, ...dueBundle.today, ...dueBundle.upcoming]
-    .filter((item) => toCanonicalPhone(item.customerPhone) === canonPhone)
+    .filter((item) => (p.sharedPhone ? myOrderIdSet.has(String(item.orderId || '')) : (Boolean(canonPhone) && toCanonicalPhone(item.customerPhone) === canonPhone)))
     .map((item) => Reminders.sanitizeReminderForRole(item, role))
     .filter(Boolean);
   const custAccRemById = new Map(custAccReminders.map((r) => [r.id, r]));
@@ -1007,7 +1077,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
     openPromiseModal(ctx, {
       phone: p.displayPhone,
       name: p.name,
-      onSaved: () => renderProfileIntoDialog(dialog, canonPhone, ctx),
+      onSaved: () => renderProfileIntoDialog(dialog, rerenderTarget, ctx),
     });
   });
   dialog.querySelectorAll('[data-prof-outcome]').forEach((btn) => {
@@ -1017,7 +1087,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         name: p.name,
         outcome: btn.dataset.profOutcome,
         topic: 'پیگیری سفارش و ارسال',
-        onDone: () => renderProfileIntoDialog(dialog, canonPhone, ctx),
+        onDone: () => renderProfileIntoDialog(dialog, rerenderTarget, ctx),
       });
     });
   });
@@ -1026,7 +1096,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       const actor = state.settings.operatorName || 'اپراتور';
       if (completeCustomerPromise(btn.dataset.prmComplete, { byUser: actor })) {
         showToast('وعده انجام‌شده ثبت شد.', 'ok');
-        renderProfileIntoDialog(dialog, canonPhone, ctx);
+        renderProfileIntoDialog(dialog, rerenderTarget, ctx);
       }
     });
   });
@@ -1034,7 +1104,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
     btn.addEventListener('click', () => {
       if (snoozeCustomerPromise(btn.dataset.prmSnooze, DEFAULT_PROMISE_HOURS)) {
         showToast('موعد وعده ۲۴ ساعت به تعویق افتاد.', 'info');
-        renderProfileIntoDialog(dialog, canonPhone, ctx);
+        renderProfileIntoDialog(dialog, rerenderTarget, ctx);
       }
     });
   });
@@ -1101,21 +1171,43 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
     const note = cleanText(dialog.querySelector('#pi-note').value, 500);
     const bp = parseBirthdayInput(bRaw);
 
-    crmRepo.mutate((d) => {
-      const curCx = d.cx[canonPhone] || { expenses: [], del: false };
-      d.cx[canonPhone] = { ...curCx, name, city, instagram, note, del: false };
-      if (bp.mmdd) d.crm[canonPhone] = { mmdd: bp.mmdd, full: bp.full };
-      else if (!bRaw) delete d.crm[canonPhone];
+    if (p.sharedPhone && !p.customerId) {
+      showToast('این شماره بین چند مشتری مشترک است و شناسه یکتا ندارد؛ ذخیره انجام نشد.', 'warn');
+      return;
+    }
 
-      const curCd = d.cd[canonPhone] || { sourceMask: 1, taste: {}, notes: [] };
-      curCd.nextCall = nextCall;
-      curCd.feedback = feedback;
-      if (bp.mmdd) curCd.sourceMask = (curCd.sourceMask || 0) | 2;
-      d.cd[canonPhone] = curCd;
-    });
+    if (p.customerId && typeof ctx.store?.update === 'function') {
+      ctx.store.update((s) => {
+        const list = Array.isArray(s.customers) ? s.customers : [];
+        const rec = list.find((c) => c && String(c.id || '').trim() === p.customerId);
+        if (!rec) return;
+        if (name) rec.name = name;
+        rec.city = city;
+        rec.instagram = instagram;
+        rec.note = note;
+        if (bp.mmdd) rec.birthday = bp.full || bp.mmdd;
+        else if (!bRaw) rec.birthday = '';
+        rec.updatedAt = Date.now();
+      }, `ویرایش اطلاعات مشتری ${name || p.name}`);
+    }
+
+    if (canonPhone && !p.sharedPhone) {
+      crmRepo.mutate((d) => {
+        const curCx = d.cx[canonPhone] || { expenses: [], del: false };
+        d.cx[canonPhone] = { ...curCx, name, city, instagram, note, del: false };
+        if (bp.mmdd) d.crm[canonPhone] = { mmdd: bp.mmdd, full: bp.full };
+        else if (!bRaw) delete d.crm[canonPhone];
+
+        const curCd = d.cd[canonPhone] || { sourceMask: 1, taste: {}, notes: [] };
+        curCd.nextCall = nextCall;
+        curCd.feedback = feedback;
+        if (bp.mmdd) curCd.sourceMask = (curCd.sourceMask || 0) | 2;
+        d.cd[canonPhone] = curCd;
+      });
+    }
 
     showToast('اطلاعات مشتری و تولد ذخیره شد.', 'ok');
-    renderProfileIntoDialog(dialog, canonPhone, ctx);
+    renderProfileIntoDialog(dialog, rerenderTarget, ctx);
   });
 
   // ذخیره سلیقه‌ها
@@ -1131,7 +1223,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       d.cd[canonPhone] = curCd;
     });
     showToast('سلیقه‌های مشتری ذخیره شد.', 'ok');
-    renderProfileIntoDialog(dialog, canonPhone, ctx);
+    renderProfileIntoDialog(dialog, rerenderTarget, ctx);
   });
 
   // دکمه‌های سریع تاریخ یادآوری
@@ -1167,7 +1259,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       d.rem.unshift({ id: uid('rem'), phone: canonPhone, date, text, done: false });
     });
     showToast('یادآوری تماس ثبت شد.', 'ok');
-    renderProfileIntoDialog(dialog, canonPhone, ctx);
+    renderProfileIntoDialog(dialog, rerenderTarget, ctx);
   });
 
   // انجام شدن یادآوری
@@ -1179,12 +1271,12 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
         if (item) item.done = true;
       });
       showToast('یادآوری انجام‌شده ثبت شد.', 'ok');
-      renderProfileIntoDialog(dialog, canonPhone, ctx);
+      renderProfileIntoDialog(dialog, rerenderTarget, ctx);
     });
   });
 
   // اکشن‌های یادآور اقساط و پیگیری بیعانه در پروفایل مشتری
-  const refreshProf = () => renderProfileIntoDialog(dialog, canonPhone, ctx);
+  const refreshProf = () => renderProfileIntoDialog(dialog, rerenderTarget, ctx);
   const actorName = state.settings.operatorName || 'کاربر';
   dialog.querySelectorAll('[data-prof-accrem-pay]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1310,7 +1402,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
       d.cx[canonPhone] = curCx;
     });
     showToast('هزینه دستی ثبت شد.', 'ok');
-    renderProfileIntoDialog(dialog, canonPhone, ctx);
+    renderProfileIntoDialog(dialog, rerenderTarget, ctx);
   });
 
   dialog.querySelectorAll('[data-del-cxexp]').forEach((btn) => {
@@ -1322,7 +1414,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           curCx.expenses = curCx.expenses.filter((x) => x.id !== id);
         }
       });
-      renderProfileIntoDialog(dialog, canonPhone, ctx);
+      renderProfileIntoDialog(dialog, rerenderTarget, ctx);
     });
   });
 
@@ -1330,7 +1422,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
   dialog.querySelectorAll('[data-prof-edit-om]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const ord = p.orders.find((o) => o.id === btn.dataset.profEditOm);
-      if (ord) openOrderMetaEditor(ord, () => renderProfileIntoDialog(dialog, canonPhone, ctx));
+      if (ord) openOrderMetaEditor(ord, () => renderProfileIntoDialog(dialog, rerenderTarget, ctx));
     });
   });
 
@@ -1350,7 +1442,7 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
           if (target) target.archived = true;
         }, 'انتقال سفارش به بایگانی از پروفایل مشتری');
         showToast('سفارش به بایگانی منتقل شد.', 'ok');
-        renderProfileIntoDialog(dialog, canonPhone, ctx);
+        renderProfileIntoDialog(dialog, rerenderTarget, ctx);
       } finally {
         hideBusy(btn);
       }
@@ -1362,12 +1454,12 @@ function renderProfileIntoDialog(dialog, canonPhone, ctx) {
     btn.addEventListener('click', () => {
       timelineFilter = btn.dataset.tlFlt;
       timelineLimit = 50;
-      renderProfileIntoDialog(dialog, canonPhone, ctx);
+      renderProfileIntoDialog(dialog, rerenderTarget, ctx);
     });
   });
   dialog.querySelector('#prof-tl-more')?.addEventListener('click', () => {
     timelineLimit += 50;
-    renderProfileIntoDialog(dialog, canonPhone, ctx);
+    renderProfileIntoDialog(dialog, rerenderTarget, ctx);
   });
 
   // حذف نرم مخاطب غیرخریدار

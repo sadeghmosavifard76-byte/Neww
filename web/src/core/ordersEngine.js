@@ -821,7 +821,7 @@ class OrdersMetaRepository {
       if (bucketCounts[e.ws] !== undefined) bucketCounts[e.ws] += 1;
 
       if (!e.archived) {
-        const custKey = e.canonicalPhone || (e.cc ? `cc_${e.cc}` : '');
+        const custKey = e.customerId ? `id_${e.customerId}` : (e.customerConflict ? '' : (e.canonicalPhone || (e.cc ? `cc_${e.cc}` : '')));
         if (custKey) {
           let arr = ordersByCustomer.get(custKey);
           if (!arr) {
@@ -2622,7 +2622,11 @@ export async function commitLegacyBackupMigration(
         if (!cust.phone && cp) cust.phone = formatDisplayPhone(cp);
         if ((!cust.name || cust.name === 'مشتری') && o.customerName) cust.name = o.customerName;
       }
-      if (cust) o.customerCode = cust.code;
+      if (cust) {
+        o.customerId = cust.id;
+        o.customerCode = cust.code;
+        delete o.customerConflict;
+      }
     }
     const pct = 55 + Math.round((end / Math.max(1, ordersToAdd.length)) * 12);
     onProgress?.({ stage: 'customers', label: 'در حال تطبیق و به‌روزرسانی مشتریان...', pct });

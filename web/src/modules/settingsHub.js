@@ -65,11 +65,29 @@ export function getVisibleSettingsCategories(role) {
   });
 }
 
+export function buildActiveRoleDisplayInfo(role = null, sessionUser = null) {
+  const activeLabel = role?.label || 'کاربر';
+  const activeCode = String(role?.role || role?.roleKey || role?.key || '').trim().toLowerCase();
+  const invitedRaw = String(sessionUser?.invitedRole || sessionUser?.inviteRole || sessionUser?.invited_role || '').trim();
+  const invitedCode = invitedRaw.toLowerCase();
+  const roleMismatch = Boolean(invitedCode && activeCode && invitedCode !== activeCode);
+  return {
+    activeLabel,
+    activeCode,
+    invitedRole: invitedRaw,
+    roleMismatch,
+    warningText: roleMismatch
+      ? `هشدار: نقش دعوت (${invitedRaw}) با نقش فعال حساب (${activeLabel}) متفاوت است.`
+      : '',
+  };
+}
+
 export function renderUnifiedSettingsHeaderHtml({
   activeRoute = 'tools',
   activeCard = '',
   activeGroup = null,
   role = null,
+  sessionUser = null,
 } = {}) {
   const items = getVisibleSettingsCategories(role);
   const canTools = hasPermission(role, 'admin.roles');
@@ -79,6 +97,7 @@ export function renderUnifiedSettingsHeaderHtml({
       : activeRoute === 'data'
         ? 'system'
         : resolveSettingsGroupForCard(activeCard);
+  const roleInfo = buildActiveRoleDisplayInfo(role, sessionUser);
 
   return `
     <section class="settings-hub-strip" data-settings-hub="1" aria-label="مرکز یکپارچه تنظیمات و مدیریت">
@@ -87,8 +106,9 @@ export function renderUnifiedSettingsHeaderHtml({
           <strong>⚙️ تنظیمات و مدیریت</strong>
           <div class="small muted">مدیریت یکپارچه پنل امپراطور</div>
         </div>
-        <span class="pill pill-gold">${esc(role?.label || 'کاربر')}</span>
+        <span class="pill pill-gold" title="نقش فعال حساب">${esc(roleInfo.activeLabel)}</span>
       </div>
+      ${roleInfo.roleMismatch ? `<div class="notice notice-warn small mt-1" role="alert">⚠️ ${esc(roleInfo.warningText)}</div>` : ''}
       <div class="settings-hub-chips" role="tablist" aria-label="منوهای اصلی تنظیمات">
         ${items
           .map((cat) => {

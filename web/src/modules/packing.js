@@ -567,13 +567,11 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
                             `<span>📍 ${esc(o.detectedCity)}</span>`,
                             `<span>📅 ${displayJalali(o.date)}</span>`,
                             `<span>مسئول: ${esc(o.seller || 'نامشخص')}</span>`,
-                            `<span>مدت: ${formatDurationHoursFa(o._wfOv?.ageHours || 0)}</span>`,
-                            `<span>تعداد: ${faNumber(linesView.lines.length ? linesView.lines.reduce((s, l) => s + (Number(l.qty) || 1), 0) : ordLines.length ? ordLines.reduce((s, l) => s + l.qty, 0) : qty)}</span>`,
+                            Number(o._wfOv?.ageHours) > 0 ? `<span>در این مرحله: ${formatDurationHoursFa(o._wfOv.ageHours)}</span>` : '',
+                            `<span>تعداد: ${faNumber(ordLines.length ? ordLines.reduce((s, l) => s + l.qty, 0) : qty)}</span>`,
                             (o.amountToman || o.amount) ? `<span>مبلغ: ${formatToman(o.amountToman || o.amount || 0)}</span>` : '',
                           ].filter(Boolean),
-                          highlightHtml: linesView.lines.some((l) => l.displayOnly)
-                            ? `<span>📦 ${faNumber(linesView.lines.length)} محصول</span>`
-                            : `<span>📦 ${faNumber(cov.totalLines)} محصول (${faNumber(cov.shippedLines)} از ${faNumber(cov.totalLines)} ارسال‌شده)</span>`,
+                          highlightHtml: `<span>📦 ${faNumber(cov.totalLines)} محصول (${faNumber(cov.shippedLines)} از ${faNumber(cov.totalLines)} ارسال‌شده)</span>`,
                           financeHtml:
                             !isPacker && pay && (pay.hasRemaining || pay.status === 'platform_pending')
                               ? `<div class="toolbar gap-xs">${renderPaymentStatusPillsHtml(pay, { compact: false, showWhenSettled: false })}</div>`

@@ -457,7 +457,7 @@ export function renderCrmCardsTab(profiles, role) {
   const html = `
     <section class="panel">
       <div class="panel-header">
-        <h3>📇 کارت‌های مشتریان CRM (${faNumber(visible.length)})</h3>
+        <h3>📇 کارت‌های مشتریان CRM (${visible.length > pagedCards.length ? `${faNumber(pagedCards.length)} از ${faNumber(visible.length)}` : faNumber(visible.length)})</h3>
         <div class="toolbar">
           ${renderViewToggleHtml('crm', viewMode)}
         </div>

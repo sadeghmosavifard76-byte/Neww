@@ -303,7 +303,7 @@ function renderCustomerTableRowHtml(p) {
   </tr>`;
 }
 
-export function renderListTab(allProfiles, canEdit, canExportCsv, canImportData = false) {
+export function renderListTab(allProfiles, canEdit, canExportCsv, canImportData = false, opts = {}) {
   const compiledSearch = compileCustomerSearch(ui.query);
   const seg = ui.segment;
   const dateFrom = ui.dateFrom;
@@ -339,7 +339,7 @@ export function renderListTab(allProfiles, canEdit, canExportCsv, canImportData 
         <div>
           <h3>👥 فهرست واحد مشتریان و مخاطبان (${faNumber(filtered.length)})</h3>
           <p class="small muted">
-            کل پروفایل‌ها: ${faNumber(allProfiles.length)} · خریداران: ${faNumber(buyersCnt)} · مخاطبان و سرنخ‌ها: ${faNumber(leadsCnt)} · پرسشنامه: ${faNumber(questCnt)} · معرفی‌شده: ${faNumber(refCnt)}
+            ${Number.isFinite(opts?.registeredCount) ? `مشتریان ثبت‌شده: ${faNumber(opts.registeredCount)} · ` : ''}کل پروفایل‌ها: ${faNumber(allProfiles.length)} · خریداران: ${faNumber(buyersCnt)} · مخاطبان و سرنخ‌ها: ${faNumber(leadsCnt)} · پرسشنامه: ${faNumber(questCnt)} · معرفی‌شده: ${faNumber(refCnt)}
           </p>
         </div>
         <div class="toolbar cus-head-actions">

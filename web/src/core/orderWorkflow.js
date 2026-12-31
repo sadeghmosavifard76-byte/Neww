@@ -177,8 +177,12 @@ export function formatDurationHoursFa(hours) {
   if (!Number.isFinite(h) || h < 0) return '—';
   if (h < 1) return `${Math.max(1, Math.round(h * 60)).toLocaleString('fa-IR')} دقیقه`;
   if (h < 24) return `${Math.round(h).toLocaleString('fa-IR')} ساعت`;
-  const days = Math.floor(h / 24);
-  const rem = Math.round(h % 24);
+  let days = Math.floor(h / 24);
+  let rem = Math.round(h % 24);
+  if (rem === 24) {
+    days += 1;
+    rem = 0;
+  }
   return rem > 0
     ? `${days.toLocaleString('fa-IR')} روز و ${rem.toLocaleString('fa-IR')} ساعت`
     : `${days.toLocaleString('fa-IR')} روز`;

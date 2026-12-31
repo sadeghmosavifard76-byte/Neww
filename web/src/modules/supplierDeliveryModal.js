@@ -394,7 +394,7 @@ export function openSupplierDeliveryWizardModal({
               ${picked
                 .map(
                   (ln) => `<div class="toolbar justify-between small">
-                    <span>#${faOrderCode(ln.code, ln.orderId)} · ${esc(ln.name)} (${faNumber(ln.qtyDelivered)} عدد)</span>
+                    <span>#${faOrderCode(ln.code, ln.orderId)} · ${esc(ln.name)}${Number(ln.qtyDelivered) > 0 ? ` (${faNumber(ln.qtyDelivered)} عدد)` : ''}</span>
                     ${canSeePrices ? `<span class="toman-amt">${esc(fmtToman(ln.qtyDelivered * ln.unitBuyPrice, masked))}</span>` : ''}
                   </div>`
                 )
@@ -958,7 +958,7 @@ export function openSupplierStatementModal({
                        const canReturn = (ln.deliveredQty || 0) > (ln.returnedQty || 0) && ln.deliveryState !== 'cancelled' && ln.deliveryState !== 'returned_to_supplier';
                        return `<div class="panel small toolbar justify-between gap-xs">
                          <div>
-                           <strong>#${faOrderCode(ln.code, ln.orderId)}</strong> · ${esc(ln.product)} (${faNumber(ln.deliveredQty)} عدد)
+                           <strong>#${faOrderCode(ln.code, ln.orderId)}</strong> · ${esc(ln.product)}${Number(ln.deliveredQty) > 0 ? ` (${faNumber(ln.deliveredQty)} عدد)` : ''}
                            <div class="muted">${esc(ln.deliveredAt || ln.date || '')} · ${esc(SupplierDelivery.DELIVERY_STATE_LABELS[ln.deliveryState] || ln.deliveryState)}</div>
                          </div>
                          <div class="toolbar gap-xs">

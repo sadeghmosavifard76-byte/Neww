@@ -5,7 +5,7 @@
  */
 
 import { sessionStore } from '../core/security.js';
-import { faNumber } from '../core/jalali.js';
+import { formatCodeFa } from '../core/jalali.js';
 import { resolveServerApiBase } from '../ui/invitePage.js';
 
 export const AMADAST_STATUS_META = Object.freeze({
@@ -120,7 +120,7 @@ export function formatAmadastTrackingNotification(event) {
   const rawCode = event?.oc ?? event?.orderCode ?? event?.code ?? event?.orderNumber ?? event?.orderId ?? '';
   const codeStr = String(rawCode || '').trim();
   const displayCode = codeStr
-    ? (/^\d+$/.test(codeStr) ? faNumber(codeStr) : codeStr)
+    ? (/^\d+$/.test(codeStr) ? formatCodeFa(codeStr) : codeStr)
     : 'نامشخص';
   return `کد رهگیری سفارش ${displayCode} ثبت شد`;
 }

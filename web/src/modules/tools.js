@@ -25,6 +25,7 @@ import {
   renderUnifiedSettingsHeaderHtml,
   bindUnifiedSettingsHeaderEvents,
   resolveSettingsGroupForCard,
+  buildActiveRoleDisplayInfo,
 } from './settingsHub.js';
 import {
   seedSupplierDirectory,
@@ -1949,9 +1950,11 @@ export async function renderToolsView(root, ctx) {
       ? (sessionStore.getUser()?.name || state.settings.operatorName || 'همکار')
       : (state.settings.operatorName || 'همکار');
 
+    const roleDisp = buildActiveRoleDisplayInfo(role, sessUser);
+
     root.innerHTML = `
       <div class="tools-page-shell">
-        ${renderUnifiedSettingsHeaderHtml({ activeRoute: 'tools', activeGroup: 'appearance', role })}
+        ${renderUnifiedSettingsHeaderHtml({ activeRoute: 'tools', activeGroup: 'appearance', role, sessionUser: sessUser })}
         <div class="tools-submenu-scroll">
           <div class="tools-stack">
             <details class="tool-acc" data-tool-card="appearance" open>
@@ -1989,9 +1992,10 @@ export async function renderToolsView(root, ctx) {
                   <input class="input" id="op-name-in" value="${esc(displayOpName)}" readonly aria-readonly="true" />
                 </div>
                 <div class="field">
-                  <label for="role-readonly-in">نقش شما</label>
-                  <input class="input" id="role-readonly-in" value="${esc(role.label || 'همکار')}" readonly aria-readonly="true" />
+                  <label for="role-readonly-in">نقش فعال حساب شما</label>
+                  <input class="input" id="role-readonly-in" value="${esc(roleDisp.activeLabel)}" readonly aria-readonly="true" />
                 </div>
+                ${roleDisp.roleMismatch ? `<div class="notice notice-warn small mt-1" role="alert">⚠️ ${esc(roleDisp.warningText)}</div>` : ''}
                 <p class="small muted">تنظیمات مدیریتی فروشگاه و همگام‌سازی خودکار توسط مدیر مدیریت می‌شود.</p>
               </div>
             </details>
@@ -2042,6 +2046,7 @@ export async function renderToolsView(root, ctx) {
         activeCard: activeCardKey,
         activeGroup: activeToolsGroup,
         role,
+        sessionUser: sessUser,
       })}
 
       <div class="tools-submenu-scroll">

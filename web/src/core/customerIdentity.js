@@ -26,13 +26,29 @@ const validCode = validCustomerCode;
 export const normalizeName = (v) =>
   latinDigits(v).replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/\u200c/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** کپی‌های کاملاً هم‌هویت (کد، شماره و نام یکسان) برای تطبیق سفارش یک نفر حساب می‌شوند. */
-const collapseClones = (list) => [
-  ...new Map(list.map((c) => [`${validCode(c.code)}|${toCanonicalPhone(c.phone)}|${normalizeName(c.name)}`, c])).values(),
-];
+/** فقط رکوردهای دارای id یکسان یکی می‌شوند؛ دو id متفاوت هرگز ادغام نمی‌شوند. */
+const collapseClones = (list) => {
+  const out = [];
+  const seen = new Set();
+  for (const c of list) {
+    if (!c) continue;
+    if (c.id) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+    }
+    out.push(c);
+  }
+  return out;
+};
 
-/** آیا کد و شماره سفارش به دو مشتری متفاوت می‌رسند یا کد مبهم است؟ */
+/** آیا سفارش به یک مشتری یکتا می‌رسد یا مبهم/متعارض است؟ */
 export function resolveOrderCustomer(order, customers = []) {
+  const cid = String(order?.customerId || '').trim();
+  if (cid) {
+    const byId = collapseClones(customers.filter((c) => c && String(c.id || '') === cid));
+    if (byId.length === 1) return { customer: byId[0], conflict: null };
+    return { customer: null, conflict: byId.length > 1 ? 'ambiguous_id' : 'missing_customer_id' };
+  }
   const code = validCode(order?.customerCode || order?.cc);
   const phone = toCanonicalPhone(order?.phone);
   const byCode = code ? collapseClones(customers.filter((c) => c && validCode(c.code) === code)) : [];
@@ -47,7 +63,7 @@ export function resolveOrderCustomer(order, customers = []) {
   }
   if (byPhone.length > 1) {
     const name = normalizeName(order?.customerName);
-    const named = byPhone.filter((c) => normalizeName(c.name) === name);
+    const named = name ? byPhone.filter((c) => normalizeName(c.name) === name) : [];
     return named.length === 1 ? { customer: named[0], conflict: null } : { customer: null, conflict: 'ambiguous_phone' };
   }
   return { customer: byPhone[0] || null, conflict: null };

@@ -597,11 +597,11 @@ body.user-menu-open {
 }
 
 body.hc-edge-right .main-content {
-  padding-right: max(var(--space-5), 22px);
+  padding-right: max(var(--space-5), 32px);
 }
 
 body.hc-edge-left .main-content {
-  padding-left: max(var(--space-5), 22px);
+  padding-left: max(var(--space-5), 32px);
 }
 
 /* Non-intrusive Urgent Alert Banner */
@@ -963,10 +963,10 @@ body.hc-edge-left .main-content {
     overflow-x: clip;
   }
   body.hc-edge-right .main-content {
-    padding-right: 18px;
+    padding-right: 30px;
   }
   body.hc-edge-left .main-content {
-    padding-left: 18px;
+    padding-left: 30px;
   }
   .view-container {
     gap: 10px;

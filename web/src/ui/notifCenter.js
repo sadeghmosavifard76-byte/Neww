@@ -8,7 +8,7 @@
  * - بستن با دکمه Back گوشی (popstate) و Escape
  */
 import { esc } from '../core/security.js';
-import { faNumber, toJalaliISO, toLatinDigits, normalizePersian } from '../core/jalali.js';
+import { faNumber, formatCodeFa, toJalaliISO, toLatinDigits, normalizePersian } from '../core/jalali.js';
 import { pushOverlayHistory, clearOverlayHistoryTag } from './feedback.js';
 
 const READ_KEY = 'emperor_notif_read_v1';
@@ -114,7 +114,7 @@ export function buildNotificationSnapshot(state, myTasks = []) {
           id: `ord:${o.id}:${st}`,
           type: 'order',
           kind: 'review',
-          title: `سفارش #${faNumber(o.oc || o.code || '')} · ${o.customerName || 'مشتری'}`,
+          title: `سفارش #${formatCodeFa(o.oc || o.code || '')} · ${o.customerName || 'مشتری'}`,
           sub: 'منتظر بررسی',
           orderId: o.id,
           route: 'orders',

@@ -394,3 +394,25 @@ test('clientVersionLock.js remains lazy-loaded and startup JS graph stays strict
   assert.ok(visited.has(path.resolve('web/src/core/clientVersionHook.js')), 'clientVersionHook.js should load statically');
   assert.ok(totalBytes < 185_000, `Startup JS budget exceeded: ${totalBytes} >= 185000`);
 });
+
+test('installClientVersionHook handles getter-only window.fetch without crashing bootstrap', async () => {
+  _resetHookForTest();
+  let seenHeaders = null;
+  const baseFetch = async (_input, init) => {
+    seenHeaders = new Headers(init?.headers);
+    return new Response('{}', { status: 200 });
+  };
+  // Configurable getter-only fetch (wraps via Object.defineProperty)
+  const cfgWin = { location: { origin: 'https://emperor.example.ir' } };
+  Object.defineProperty(cfgWin, 'fetch', { get: () => baseFetch, configurable: true, enumerable: true });
+  assert.equal(installClientVersionHook(cfgWin), true);
+  await cfgWin.fetch('/api/v1/health');
+  assert.equal(seenHeaders?.get('X-Emperor-Client'), String(CLIENT_PROTOCOL));
+
+  // Non-configurable getter-only fetch (fails gracefully instead of throwing TypeError)
+  _resetHookForTest();
+  const lockedWin = { location: { origin: 'https://emperor.example.ir' } };
+  Object.defineProperty(lockedWin, 'fetch', { get: () => baseFetch, configurable: false, enumerable: true });
+  assert.equal(installClientVersionHook(lockedWin), false);
+});
+

@@ -335,7 +335,13 @@ export function migrateNumberingState(s) {
   let nextOrd = Math.max(1001, Number(prevCounters.nextOrderCode) || 1001);
 
   const usedCustCodes = new Set();
-  const phoneToCust = new Map();
+  const phoneToCusts = new Map();
+  const addTo = (m, k, v) => {
+    if (!k) return;
+    const a = m.get(k);
+    if (a) a.push(v);
+    else m.set(k, [v]);
+  };
 
   for (const c of s.customers) {
     if (!c || typeof c !== 'object') continue;
@@ -349,7 +355,7 @@ export function migrateNumberingState(s) {
     } else {
       c.code = 0; // نیاز به تخصیص جدید در گام بعد
     }
-    if (ph && !phoneToCust.has(ph)) phoneToCust.set(ph, c);
+    if (ph) addTo(phoneToCusts, ph, c);
   }
 
   for (const c of s.customers) {
@@ -392,52 +398,30 @@ export function migrateNumberingState(s) {
     nextOrd += 1;
   }
 
-  const byCustCode = new Map(s.customers.filter((c) => c?.code >= 1001).map((c) => [Number(c.code), c]));
-  const ordersChrono = [...s.orders]
-    .filter((o) => o && typeof o === 'object')
-    .sort(cmpDate);
-
-  for (const o of ordersChrono) {
-    const ph = normalizePhone(o.phone);
-    let cust = null;
-    if (Number.isInteger(Number(o.customerCode)) && byCustCode.has(Number(o.customerCode))) {
-      cust = byCustCode.get(Number(o.customerCode));
-    } else if (ph && phoneToCust.has(ph)) {
-      cust = phoneToCust.get(ph);
-    }
-
-    if (!cust && (ph || o.customerName)) {
-      let desired = Number(o.customerCode);
-      if (!Number.isInteger(desired) || desired < 1001 || usedCustCodes.has(desired)) {
-        while (usedCustCodes.has(nextCust)) nextCust += 1;
-        desired = nextCust;
-        nextCust += 1;
-      } else if (desired >= nextCust) {
-        nextCust = desired + 1;
-      }
+  const custById=new Map(),codeToCusts=new Map();
+  for(const c of s.customers){if(!c||typeof c!=='object')continue;if(c.id)custById.set(String(c.id),c);if(Number(c.code)>=1001)addTo(codeToCusts,Number(c.code),c)}
+  const ordersChrono=[...s.orders].filter((o)=>o&&typeof o==='object').sort(cmpDate);
+  for(const o of ordersChrono){
+    const cid=String(o.customerId||'').trim();
+    if(cid){const hit=custById.get(cid);if(hit&&!(Number(o.customerCode)>=1001))o.customerCode=hit.code;continue}
+    const ph=normalizePhone(o.phone),oCode=Number(o.customerCode);
+    const codeHits=Number.isInteger(oCode)&&oCode>=1001?codeToCusts.get(oCode)||[]:[];
+    const phoneHits=ph?phoneToCusts.get(ph)||[]:[];
+    let cust=null,conflict=false;
+    if(codeHits.length){
+      if(codeHits.length===1){const cPh=normalizePhone(codeHits[0].phone);if(!ph||!cPh||ph===cPh)cust=codeHits[0];else conflict=true}
+      else conflict=true;
+    }else if(phoneHits.length){if(phoneHits.length===1)cust=phoneHits[0];else conflict=true}
+    if(conflict)continue;
+    if(!cust&&(ph||o.customerName)){
+      let desired=oCode;
+      if(!Number.isInteger(desired)||desired<1001||usedCustCodes.has(desired)){while(usedCustCodes.has(nextCust))nextCust+=1;desired=nextCust;nextCust+=1}
+      else if(desired>=nextCust)nextCust=desired+1;
       usedCustCodes.add(desired);
-      cust = {
-        id: uid('cus'),
-        code: desired,
-        name: o.customerName || 'مشتری',
-        phone: ph || '',
-        city: o.city || '',
-        birthday: '',
-        favoriteColor: o.color || '',
-        favoriteStyle: '',
-        shoeSize: o.size || '',
-        bonusPoints: 0,
-        archived: false,
-        notes: '',
-      };
-      s.customers.push(cust);
-      byCustCode.set(cust.code, cust);
-      if (ph) phoneToCust.set(ph, cust);
+      cust={id:uid('cus'),code:desired,name:o.customerName||'مشتری',phone:ph||'',city:o.city||'',birthday:'',favoriteColor:o.color||'',favoriteStyle:'',shoeSize:o.size||'',bonusPoints:0,archived:false,notes:''};
+      s.customers.push(cust);custById.set(String(cust.id),cust);addTo(codeToCusts,cust.code,cust);if(ph)addTo(phoneToCusts,ph,cust);
     }
-
-    if (cust) {
-      o.customerCode = cust.code;
-    }
+    if(cust){o.customerId=cust.id;o.customerCode=cust.code}
   }
 
   s.counters = {
@@ -1330,55 +1314,34 @@ export class AppStore {
     return this.#state.customers.find((c) => Number(c?.code) === code) || null;
   }
 
-  ensureCustomerForOrder(order) {
-    const phone = normalizePhone(order.phone);
-    const desiredCode = Number(order.customerCode);
-    const byCode = this.#state.customers.filter((c) => desiredCode >= 1001 && Number(c?.code) === desiredCode);
-    let exists = byCode.find((c) => !phone || !c.phone || normalizePhone(c.phone) === phone) || null;
-    // کد و شماره به دو نفر می‌رسند: چیزی تغییر نمی‌کند
-    if (byCode.length && !exists) {
-      order.customerConflict = 'code_phone_mismatch';
-      return null;
+  ensureCustomerForOrder(order){
+    const cid=String(order.customerId||'').trim();
+    if(cid){
+      const hit=this.#state.customers.find((c)=>c&&String(c.id||'')===cid);
+      if(hit){order.customerId=hit.id;order.customerCode=hit.code;delete order.customerConflict;return hit}
+      order.customerConflict='missing_customer_id';return null;
     }
-
-    if (!exists) {
-      const used = new Set(this.#state.customers.map((c) => Number(c?.code)).filter((n) => Number.isInteger(n) && n >= 1001));
-      let assignedCode;
-      if (Number.isInteger(desiredCode) && desiredCode >= 1001 && !used.has(desiredCode)) {
-        assignedCode = desiredCode;
-        if (!this.#state.counters) this.#state.counters = { nextCustomerCode: 1001, nextOrderCode: 1001 };
-        if (assignedCode >= (Number(this.#state.counters.nextCustomerCode) || 1001)) {
-          this.#state.counters.nextCustomerCode = assignedCode + 1;
-        }
-      } else {
-        assignedCode = this.nextCustomerCode();
-      }
-      exists = {
-        id: uid('cus'),
-        code: assignedCode,
-        name: order.customerName || 'مشتری',
-        phone: phone || '',
-        city: order.city || '',
-        birthday: '',
-        favoriteColor: order.color || '',
-        favoriteStyle: '',
-        shoeSize: order.size || '',
-        bonusPoints: 0,
-        archived: false,
-        notes: '',
-        updatedAt: Date.now(),
-      };
+    const phone=normalizePhone(order.phone),desiredCode=Number(order.customerCode);
+    const byCode=desiredCode>=1001?this.#state.customers.filter((c)=>Number(c?.code)===desiredCode):[];
+    let exists=null;
+    if(byCode.length>1){order.customerConflict='ambiguous_code';return null}
+    if(byCode.length===1){const cPh=normalizePhone(byCode[0].phone);if(!phone||!cPh||cPh===phone)exists=byCode[0];else{order.customerConflict='code_phone_mismatch';return null}}
+    else if(phone){const bp=this.#state.customers.filter((c)=>normalizePhone(c?.phone)===phone);if(bp.length>1){order.customerConflict='ambiguous_phone';return null}if(bp.length===1)exists=bp[0]}
+    if(!exists){
+      const used=new Set(this.#state.customers.map((c)=>Number(c?.code)).filter((n)=>Number.isInteger(n)&&n>=1001));
+      let ac;
+      if(Number.isInteger(desiredCode)&&desiredCode>=1001&&!used.has(desiredCode)){ac=desiredCode;if(!this.#state.counters)this.#state.counters={nextCustomerCode:1001,nextOrderCode:1001};if(ac>=(Number(this.#state.counters.nextCustomerCode)||1001))this.#state.counters.nextCustomerCode=ac+1}
+      else ac=this.nextCustomerCode();
+      exists={id:uid('cus'),code:ac,name:order.customerName||'مشتری',phone:phone||'',city:order.city||'',birthday:'',favoriteColor:order.color||'',favoriteStyle:'',shoeSize:order.size||'',bonusPoints:0,archived:false,notes:'',updatedAt:Date.now()};
       this.#state.customers.push(exists);
-    } else {
-      let touched = false;
-      if (!exists.city && order.city) { exists.city = order.city; touched = true; }
-      if (!exists.phone && phone) { exists.phone = phone; touched = true; }
-      if ((!exists.name || exists.name === 'مشتری') && order.customerName) { exists.name = order.customerName; touched = true; }
-      if (touched) exists.updatedAt = Date.now();
+    }else{
+      let t=false;
+      if(!exists.city&&order.city){exists.city=order.city;t=true}
+      if(!exists.phone&&phone){exists.phone=phone;t=true}
+      if((!exists.name||exists.name==='مشتری')&&order.customerName){exists.name=order.customerName;t=true}
+      if(t)exists.updatedAt=Date.now();
     }
-
-    order.customerCode = exists.code;
-    return exists;
+    order.customerId=exists.id;order.customerCode=exists.code;delete order.customerConflict;return exists;
   }
 
   /**

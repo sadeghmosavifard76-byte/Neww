@@ -702,10 +702,13 @@ export class DockerRestAdapter {
 }
 
 export function applyExtractedSupabaseCustomers(res){
-  if(!res||(!Array.isArray(res.customers)&&!Array.isArray(res.orders)))return{added:0,updated:0,ordersAdded:0};
-  let added=0,updated=0,ordersAdded=0;
+  if(!res||(!Array.isArray(res.customers)&&!Array.isArray(res.orders)))return{added:0,updated:0,ordersAdded:0,conflicts:[]};
+  let added=0,updated=0,ordersAdded=0;const conflicts=[];
   const oF=['barcode','city','address','postalCode','notes'];
   const cF=['phone','city','address','postalCode','birthday','instagram','email','favoriteColor','favoriteStyle','shoeSize','notes'];
+  const nPh=(v)=>{const d=String(v||'').replace(/\D/g,'');return d.length>=10?d.slice(-10):''};
+  const nNm=(v)=>String(v||'').replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\s+/g,' ').trim();
+  const idMap=res.customerIdMap&&typeof res.customerIdMap==='object'?res.customerIdMap:{};
   store.update((s)=>{
     const incO=Array.isArray(res.backupPayload?.orders)?res.backupPayload.orders:Array.isArray(res.orders)?res.orders:[];
     if(incO.length){
@@ -714,22 +717,27 @@ export function applyExtractedSupabaseCustomers(res){
       for(const io of incO){
         if(!io)continue;const hit=(io.id&&byId.get(io.id))||(Number(io.code)>=1001&&byC.get(Number(io.code)))||null;
         if(!hit){const n={...io,updatedAt:Date.now()};cur.push(n);if(n.id)byId.set(n.id,n);if(Number(n.code)>=1001)byC.set(Number(n.code),n);ordersAdded+=1}
-        else{for(const k of oF)if(!hit[k]&&io[k])hit[k]=io[k];hit.updatedAt=Date.now()}
+        else{for(const k of oF)if(!hit[k]&&io[k])hit[k]=io[k];if(!hit.customerId&&io.customerId)hit.customerId=io.customerId;hit.updatedAt=Date.now()}
       }
       s.orders=cur;
     }
     if(Array.isArray(res.linkOrders)&&res.linkOrders.length)s.linkOrders=mergeById(s.linkOrders,res.linkOrders);
-    const cur=Array.isArray(s.customers)?[...s.customers]:[],byP=new Map(),byId=new Map();
-    const pKey=(c)=>{const d=String(c?.canonicalPhone||c?.phone||'').replace(/\D/g,'');return d.length>=10?`${d.slice(-10)}|${c.name}`:''};
-    for(const c of cur){if(!c)continue;const k=pKey(c);if(k)byP.set(k,c);if(c.id)byId.set(c.id,c)}
+    const cur=Array.isArray(s.customers)?[...s.customers]:[],byId=new Map(),byPh=new Map(),byCd=new Map(),byNm=new Map();
+    const reg=(c)=>{if(c.id)byId.set(c.id,c);const p=nPh(c.canonicalPhone||c.phone);if(p&&!byPh.has(p))byPh.set(p,c);const cd=Number(c.code);if(cd>=1001&&!byCd.has(cd))byCd.set(cd,c);const nm=nNm(c.name);if(nm&&nm!=='مشتری'&&!byNm.has(nm))byNm.set(nm,c)};
+    for(const c of cur)if(c)reg(c);
     for(const inc of res.customers||[]){
-      if(!inc)continue;const k=pKey(inc),ex=(inc.id&&byId.get(inc.id))||(k&&byP.get(k))||null;
+      if(!inc)continue;
+      const mid=(inc.id&&idMap[inc.id])||inc.id;
+      const ex=(mid&&byId.get(mid))||null;
       if(!ex){
-        const cr={id:inc.id,code:inc.code,name:inc.name||'مشتری',bonusPoints:Number(inc.bonusPoints)||0,archived:Boolean(inc.archived),updatedAt:Date.now()};
+        const p=nPh(inc.canonicalPhone||inc.phone),cd=Number(inc.code),nm=nNm(inc.name);
+        const col=(cd>=1001&&byCd.get(cd))||(p&&byPh.get(p))||(nm&&nm!=='مشتری'&&byNm.get(nm))||null;
+        if(col){conflicts.push({reason:cd>=1001&&byCd.get(cd)?'code_collision':p&&byPh.get(p)?'phone_collision':'name_collision',existingId:col.id||'',row:inc});continue}
+        const cr={id:mid,code:inc.code,name:inc.name||'مشتری',bonusPoints:Number(inc.bonusPoints)||0,archived:Boolean(inc.archived),updatedAt:Date.now()};
         for(const f of cF)cr[f]=inc[f]||'';
-        cur.push(cr);const ck=pKey(cr);if(ck)byP.set(ck,cr);if(cr.id)byId.set(cr.id,cr);added+=1;
+        cur.push(cr);reg(cr);added+=1;
       }else{
-        if((!ex.code||ex.code<1001)&&inc.code>=1001)ex.code=inc.code;
+        if((!ex.code||ex.code<1001)&&inc.code>=1001&&!byCd.has(Number(inc.code)))ex.code=inc.code;
         if((!ex.name||ex.name==='مشتری')&&inc.name)ex.name=inc.name;
         for(const f of cF)if(!ex[f]&&inc[f])ex[f]=inc[f];
         ex.updatedAt=Date.now();updated+=1;
@@ -744,7 +752,7 @@ export function applyExtractedSupabaseCustomers(res){
       .catch(() => {});
   }
 
-  return { added, updated, ordersAdded };
+  return { added, updated, ordersAdded, conflicts };
 }
 
 export function getActiveAdapter() {
