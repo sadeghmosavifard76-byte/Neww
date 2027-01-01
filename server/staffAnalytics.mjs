@@ -263,11 +263,6 @@ export function computeStaffManagementReport(
     let callsPrevWeek = 0;
 
     for (const c of myCalls) {
-      const resTxt = String(c.result || '').trim();
-      if (!resTxt) noResultCalls += 1;
-      else if (resTxt.includes('بی‌پاسخ') || resTxt.includes('جواب نداد')) missedCalls += 1;
-      else answeredCalls += 1;
-
       const diff = dayDiffFromToday(c.date, c.createdAt, todayDay, nowMs);
       if (diff !== null) {
         if (diff >= 0 && diff < 7) callsThisWeek += 1;
@@ -275,13 +270,15 @@ export function computeStaffManagementReport(
       }
       const bucket = inWindowByTsOrDate(c.createdAt, c.date, win, todayDay, nowMs);
       if (bucket === 'cur') {
+        const resTxt = String(c.result || '').trim();
+        if (!resTxt) noResultCalls += 1;
+        else if (resTxt.includes('بی‌پاسخ') || resTxt.includes('جواب نداد')) missedCalls += 1;
+        else answeredCalls += 1;
         act.call += 1;
         touchTs(c.createdAt);
       } else if (bucket === 'prev') prevTotal += 1;
     }
     for (const p of myPbx) {
-      if (p.missed) missedCalls += 1;
-      else answeredCalls += 1;
       const diff = dayDiffFromToday(p.date, p.at || p.createdAt, todayDay, nowMs);
       if (diff !== null) {
         if (diff >= 0 && diff < 7) callsThisWeek += 1;
@@ -290,6 +287,8 @@ export function computeStaffManagementReport(
       const ts = p.at || p.createdAt;
       const bucket = inWindowByTsOrDate(ts, p.date, win, todayDay, nowMs);
       if (bucket === 'cur') {
+        if (p.missed) missedCalls += 1;
+        else answeredCalls += 1;
         act.call += 1;
         touchTs(ts);
       } else if (bucket === 'prev') prevTotal += 1;

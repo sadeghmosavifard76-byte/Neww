@@ -6,7 +6,7 @@
  */
 
 import { esc } from '../core/security.js';
-import { faNumber, toJalaliISO, toLatinDigits } from '../core/jalali.js';
+import { faNumber, toFaDigits, toJalaliISO, toLatinDigits } from '../core/jalali.js';
 
 const PERSIAN_MONTHS = [
   'فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور',
@@ -65,7 +65,7 @@ export function openJalaliDatePicker(initialValue, onSelect, { mode = 'date', in
       bodyGridHtml = `
         <div class="toolbar justify-between">
           <button type="button" class="btn btn-sm" data-cal-yr="-1">‹ سال قبل</button>
-          <strong>${faNumber(viewYear)}</strong>
+          <strong>${toFaDigits(viewYear)}</strong>
           <button type="button" class="btn btn-sm" data-cal-yr="1">سال بعد ›</button>
         </div>
         <div class="cal-month-grid">
@@ -87,7 +87,7 @@ export function openJalaliDatePicker(initialValue, onSelect, { mode = 'date', in
       bodyGridHtml = `
         <div class="toolbar justify-between">
           <button type="button" class="btn btn-sm" data-cal-nav="-1">‹ ماه قبل</button>
-          <strong>${esc(PERSIAN_MONTHS[viewMonth - 1])} ${faNumber(viewYear)}</strong>
+          <strong>${esc(PERSIAN_MONTHS[viewMonth - 1])} ${toFaDigits(viewYear)}</strong>
           <button type="button" class="btn btn-sm" data-cal-nav="1">ماه بعد ›</button>
         </div>
         <div class="cal-grid">${daysHtml}</div>`;

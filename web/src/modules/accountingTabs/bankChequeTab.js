@@ -1,5 +1,5 @@
 import { esc, hasPermission } from '../../core/security.js';
-import { faNumber, faOrderCode, toJalaliISO, toFaDigits } from '../../core/jalali.js';
+import { faNumber, faOrderCode, toJalaliISO, toFaDigits, displayJalali } from '../../core/jalali.js';
 import { downloadBlob } from '../../services/importExport.js';
 import { openDialog, showToast } from '../../ui/feedback.js';
 import { renderEntityCard } from '../../ui/listCards.js';
@@ -147,6 +147,11 @@ export function renderBankChequeTab(container, shared) {
     </tr>`;
   };
 
+  const formatChequeDueDate = (raw) => {
+    const decoded = String(raw ?? '').replace(/&amp;#(?:x2f|47);|&#(?:x2f|47);/gi, '/');
+    return displayJalali(decoded);
+  };
+
   const renderChequeCard = (c) =>
     renderEntityCard({
       tone: c.status === 'bounced' ? 'bad' : c.status === 'cleared' ? 'ok' : c.dir === 'in' ? 'info' : 'warn',
@@ -154,7 +159,7 @@ export function renderBankChequeTab(container, shared) {
       statusHtml: `<span class="pill ${c.dir === 'in' ? 'pill-ok' : 'pill-warn'}">${c.dir === 'in' ? 'دریافتی' : 'پرداختی'}</span>`,
       metaItems: [
         `<span>شماره ${esc(c.no)} · ${esc(c.bank)}</span>`,
-        `<span>سررسید: ${esc(c.due)}</span>`,
+        `<span>سررسید: ${formatChequeDueDate(c.due)}</span>`,
         c.accountId && accNameById.get(c.accountId) ? `<span>حساب: ${esc(accNameById.get(c.accountId))}</span>` : '',
       ],
       financeHtml: `<strong class="u-ord-amount toman-amt">${esc(fmt(c.amount, masked))}</strong>`,
@@ -172,7 +177,7 @@ export function renderBankChequeTab(container, shared) {
     <td class="small">${esc(c.no)} · ${esc(c.bank)}</td>
     <td>${esc(c.partyName)}</td>
     <td class="toman-amt"><strong>${esc(fmt(c.amount, masked))}</strong></td>
-    <td class="small">${esc(c.due)}</td>
+    <td class="small">${formatChequeDueDate(c.due)}</td>
     <td>
       ${
         canCheque

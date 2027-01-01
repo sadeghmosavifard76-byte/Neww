@@ -381,7 +381,7 @@ test('Stage 3: Live server enforces strict 4-role RBAC on direct API requests (a
     });
     assert.equal(sReset.status, 403, 'staff full reset must be rejected with 403');
 
-    // Staff attempting to tamper with privatePart must be silently ignored by server
+    // Staff attempting to tamper with accounting privatePart must be rejected with 403
     const sTamper = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${staffTok}` },
@@ -391,8 +391,8 @@ test('Stage 3: Live server enforces strict 4-role RBAC on direct API requests (a
         privatePart: { accState: { secretLedger: 0 } },
       }),
     });
-    assert.equal(sTamper.status, 200);
-    const revAfterStaff = (await sTamper.json()).rev;
+    assert.equal(sTamper.status, 403, 'staff tampering with accounting accState must be rejected with 403');
+    const revAfterStaff = currentRev;
 
     // 3. Accountant: receives intact privatePart (accounting), allowed supabase status, rejected on /backups (403) and reset (403)
     const aGet = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {

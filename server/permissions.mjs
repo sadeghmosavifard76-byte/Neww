@@ -127,7 +127,13 @@ export function deriveCustomRules(perms) {
       contact ? {} : { maskPhone: true, maskAddress: true }),
     customers: buildRule(has('customers.view'), false, has('customers.edit'), false, has('crm.export_csv')),
     calls: buildRule(has('crm.view'), has('crm.create'), has('crm.create'), false, has('crm.export_csv')),
-    accounting: buildRule(any('accounting.view', 'acc.exp'), has('accounting.edit'), any('accounting.edit', 'acc.edit'), has('acc.del'), has('acc.csv')),
+    accounting: buildRule(
+      any('accounting.view', 'acc.exp', 'acc.cheque', 'acc.ledger', 'acc.supplier', 'acc.set', 'acc.audit'),
+      any('accounting.edit', 'acc.add', 'acc.edit'),
+      any('accounting.edit', 'acc.edit', 'acc.add', 'acc.set', 'acc.cheque', 'acc.ledger', 'acc.supplier', 'acc.miss', 'acc.settle', 'acc.close', 'acc.unlock'),
+      has('acc.del'),
+      has('acc.csv')
+    ),
     privateInfo: buildRule(has('priv.view'), false, false, false, false),
     settings: NO_ACCESS,
     backups: NO_ACCESS,
@@ -536,10 +542,110 @@ const STAFF_PRIVATE_KEYS = new Set([
   'supportChat',
 ]);
 
-const CUSTOM_ACC_KEYS = ['expenses', 'accountingSettings', 'accData', 'accState', 'auditLog', 'legacyArchive'];
+export const ACCOUNTING_PRIVATE_KEYS = Object.freeze([
+  'expenses',
+  'accountingSettings',
+  'accData',
+  'accState',
+  'auditLog',
+  'legacyArchive',
+]);
+const CUSTOM_ACC_KEYS = ACCOUNTING_PRIVATE_KEYS;
+
+function hasFinePerm(user, keys = []) {
+  if (!user || typeof user !== 'object') return false;
+  const role = normalizeRoleName(user);
+  if (role === 'admin' || role === 'accountant') return true;
+  const rawKeys = Array.isArray(user.perms?.keys) ? user.perms.keys : Array.isArray(user.permissions) ? user.permissions : [];
+  if (rawKeys.includes('*')) return true;
+  return keys.some((k) => rawKeys.includes(k));
+}
+
+function isNonEmptyAccountingValue(v) {
+  if (v === null || v === undefined || v === '' || v === false) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === 'object') return Object.values(v).some((item) => isNonEmptyAccountingValue(item));
+  return true;
+}
+
+function accountingValChanged(prevVal, incVal) {
+  if (!isNonEmptyAccountingValue(incVal)) return false;
+  try {
+    return JSON.stringify(prevVal) !== JSON.stringify(incVal);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * بررسی دقیق مجوز نوشتن بخش‌های حسابداری در PUT /api/v1/sync/snapshot.
+ * - مدیر و حسابدار: مجاز.
+ * - کارمند فروش/پشتیبانی، انباردار یا بیننده: فقط در صورت داشتن مجوز ریزدانه‌ی همان زیربخش مجاز است؛ در غیر این صورت 403 برمی‌گردد.
+ */
+export function checkAccountingSnapshotWritePermission(user, prevPrivate = {}, incomingPrivate = {}) {
+  const role = normalizeRoleName(user);
+  if (role === 'admin' || role === 'accountant') return { ok: true, denied: [], authorizedAccKeys: [] };
+  if (!incomingPrivate || typeof incomingPrivate !== 'object') return { ok: true, denied: [], authorizedAccKeys: [] };
+
+  const denied = [];
+  const authorizedAccKeys = [];
+
+  for (const key of ACCOUNTING_PRIVATE_KEYS) {
+    if (!(key in incomingPrivate)) continue;
+    const incVal = incomingPrivate[key];
+    const prevVal = prevPrivate?.[key];
+    if (!accountingValChanged(prevVal, incVal)) continue;
+
+    if (key === 'accData' && incVal && typeof incVal === 'object' && !Array.isArray(incVal)) {
+      const prevAcc = prevVal && typeof prevVal === 'object' ? prevVal : {};
+      for (const [subKey, subVal] of Object.entries(incVal)) {
+        if (!accountingValChanged(prevAcc[subKey], subVal)) continue;
+        let allowed = false;
+        if (subKey === 'payroll') {
+          allowed = hasFinePerm(user, ['payroll.manage', 'payroll.pay']);
+        } else if (subKey === 'commitments') {
+          allowed = hasFinePerm(user, ['commitments.manage', 'commitments.pay']);
+        } else if (subKey === 'settings') {
+          allowed = hasFinePerm(user, ['acc.set', 'accounting.edit']);
+        } else if (subKey === 'cheques') {
+          allowed = hasFinePerm(user, ['acc.cheque', 'acc.edit', 'accounting.edit']);
+        } else if (subKey === 'expenses') {
+          allowed = hasFinePerm(user, ['acc.add', 'acc.edit', 'acc.del', 'accounting.edit']);
+        } else if (subKey === 'journal' || subKey === 'manualEntries' || subKey === 'ledger') {
+          allowed = hasFinePerm(user, ['acc.ledger', 'acc.edit', 'accounting.edit']);
+        } else if (subKey === 'suppliers' || subKey === 'supplierPayments' || subKey === 'supplierDeliveries' || subKey === 'supplierDispatches') {
+          allowed = hasFinePerm(user, ['acc.supplier', 'acc.edit', 'accounting.edit']);
+        } else {
+          allowed = hasFinePerm(user, ['accounting.edit', 'acc.edit', 'acc.add', 'acc.settle', 'acc.miss', 'acc.close', 'acc.unlock']);
+        }
+        if (allowed) authorizedAccKeys.push(`accData.${subKey}`);
+        else denied.push(`accData.${subKey}`);
+      }
+      continue;
+    }
+
+    let keyAllowed = false;
+    if (key === 'expenses') keyAllowed = hasFinePerm(user, ['acc.add', 'acc.edit', 'acc.del', 'accounting.edit']);
+    else if (key === 'accountingSettings') keyAllowed = hasFinePerm(user, ['acc.set', 'accounting.edit']);
+    else keyAllowed = hasFinePerm(user, ['accounting.edit']);
+
+    if (keyAllowed) authorizedAccKeys.push(key);
+    else denied.push(key);
+  }
+
+  return {
+    ok: denied.length === 0,
+    denied,
+    authorizedAccKeys,
+  };
+}
 
 function customPrivateKeyAllowed(key, user) {
-  if (CUSTOM_ACC_KEYS.includes(key)) return canRole(user, 'accounting', 'view');
+  if (CUSTOM_ACC_KEYS.includes(key)) {
+    if (key === 'accountingSettings') return hasFinePerm(user, ['acc.set', 'accounting.view']);
+    if (key === 'expenses') return hasFinePerm(user, ['acc.exp', 'accounting.view']);
+    return canRole(user, 'accounting', 'view') || canRole(user, 'payroll', 'view') || canRole(user, 'commitments', 'view');
+  }
   if (key === 'customers') return canRole(user, 'customers', 'view') || canRole(user, 'accounting', 'view');
   if (key === 'calls') return canRole(user, 'calls', 'view');
   if (key === 'crmData') return canRole(user, 'calls', 'view') || canRole(user, 'customers', 'view') || canRole(user, 'accounting', 'view');

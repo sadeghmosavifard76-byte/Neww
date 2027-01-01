@@ -430,7 +430,7 @@ test('Bug 4: CDR calls write both op and operator, stay hidden from other staff,
     assert.equal(pbxB.some((c) => c.id === 'cdr_test_opA_1'), false, 'staff B must not see staff A CDR call');
 
     // Legacy call having only .op must also be filtered correctly & attributed in staffAnalytics
-    const legacyRows = [{ id: 'legacy_opA', op: staffA.name }];
+    const legacyRows = [{ id: 'legacy_opA', op: staffA.name, at: Date.now() }];
     assert.equal(filterRowsByOperator(legacyRows, { role: 'staff', name: staffB.name }).length, 0);
     assert.equal(filterRowsByOperator(legacyRows, { role: 'staff', name: staffA.name }).length, 1);
 

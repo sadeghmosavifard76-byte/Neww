@@ -166,7 +166,7 @@ test('Stage 3 (#2, #4, #8): Live server enforces private DMs, supervisor audit l
           ],
         },
         privatePart: {
-          calls: [{ id: 'c1', operator: 'بهار', phone: '09121112233', result: '', date: '1405/09/29' }],
+          calls: [{ id: 'c1', operator: 'بهار', phone: '09121112233', result: '', date: '1405/09/29', createdAt: Date.now() }],
           crmData: { promises: [{ id: 'pr1', operator: 'بهار', dueDate: '1405/09/20', done: false }] },
           teamChat: {
             channels: [{ id: 'ch_general', name: 'عمومی' }],
@@ -312,7 +312,7 @@ test('Stage 3 unit: rich chat helpers escape XSS, filter messages, and gate anal
     publicPart: { orders: [] },
     privatePart: {
       teamChat: { tasks: [{ id: 't1', assignee: 'علی', done: true }, { id: 't2', assignee: 'علی', done: false }] },
-      calls: [{ id: 'c1', operator: 'علی', result: 'پاسخ داد', date: '1405/09/29' }],
+      calls: [{ id: 'c1', operator: 'علی', result: 'پاسخ داد', date: '1405/09/29', createdAt: Date.now() }],
       crmData: { promises: [], pbxCalls: [] },
     },
   });

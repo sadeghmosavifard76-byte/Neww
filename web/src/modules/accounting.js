@@ -6,7 +6,7 @@
  */
 
 import { esc, safeImageDataUrl, cleanText, hasPermission } from '../core/security.js';
-import { faNumber, faOrderCode, toJalaliISO, toFaDigits } from '../core/jalali.js';
+import { faNumber, faOrderCode, toJalaliISO, toFaDigits, displayJalali } from '../core/jalali.js';
 import { downloadBlob } from '../services/importExport.js';
 import { openDialog, showToast, showBusy, hideBusy } from '../ui/feedback.js';
 import { renderVideoLoaderHtml } from '../ui/loader.js';
@@ -99,6 +99,51 @@ export const ACC_INNER_TABS = Object.freeze({
   ],
 });
 
+export function isAccountingInnerTabAllowed(subTab, innerId, role) {
+  if (!role) return false;
+  if (role.isAdmin || role.role === 'admin' || role.permissions?.includes?.('*')) return true;
+  if (subTab === 'sales') {
+    if (innerId === 'orders' || innerId === 'receivables') {
+      return hasPermission(role, 'accounting.view') || hasPermission(role, 'priv.view');
+    }
+  }
+  if (subTab === 'money') {
+    if (innerId === 'bank') {
+      return hasPermission(role, 'acc.cheque') || hasPermission(role, 'accounting.view') || hasPermission(role, 'priv.view');
+    }
+    if (innerId === 'expenses') return hasPermission(role, 'acc.exp');
+    if (innerId === 'payroll') return hasPermission(role, 'payroll.view');
+    if (innerId === 'commitments') return hasPermission(role, 'commitments.view');
+  }
+  if (subTab === 'more') {
+    if (innerId === 'reports') return hasPermission(role, 'accounting.view') || hasPermission(role, 'priv.view');
+    if (innerId === 'ledger') return hasPermission(role, 'acc.ledger') || hasPermission(role, 'accounting.view');
+    if (innerId === 'audit') return hasPermission(role, 'acc.audit');
+    if (innerId === 'settings') return hasPermission(role, 'acc.set');
+  }
+  return false;
+}
+
+export function getAllowedAccountingInnerTabs(subTab, role) {
+  const list = ACC_INNER_TABS[subTab];
+  if (!Array.isArray(list)) return null;
+  return list.filter((it) => isAccountingInnerTabAllowed(subTab, it.id, role));
+}
+
+export function getAllowedAccountingMainTabs(role) {
+  if (!role) return [];
+  return ACC_MAIN_TABS.filter((t) => {
+    if (t.id === 'summary') {
+      return hasPermission(role, 'accounting.view') || hasPermission(role, 'priv.view');
+    }
+    if (t.id === 'suppliers') {
+      return hasPermission(role, 'acc.supplier') || hasPermission(role, 'accounting.view') || hasPermission(role, 'priv.view');
+    }
+    const inner = getAllowedAccountingInnerTabs(t.id, role);
+    return Array.isArray(inner) && inner.length > 0;
+  });
+}
+
 const LEGACY_TAB_MAP = Object.freeze({
   summary: { subTab: 'summary' },
   sales: { subTab: 'sales' },
@@ -143,8 +188,8 @@ const JALALI_MONTH_NAMES = [
 function faMonth(ym) {
   const parts = String(ym || '').split('/');
   const mIdx = Number(parts[1]) - 1;
-  const mName = JALALI_MONTH_NAMES[mIdx] || parts[1] || '';
-  return `${mName} ${faNumber(parts[0] || '')}`.trim();
+  const mName = JALALI_MONTH_NAMES[mIdx] || toFaDigits(parts[1] || '');
+  return `${mName} ${toFaDigits(parts[0] || '')}`.trim();
 }
 
 const BREAKDOWN_DIMS = Object.freeze([
@@ -322,7 +367,7 @@ function buildSvgTrendChart(series, masked) {
         <rect class="svg-bar-sales" x="${cx - barW * 1.5}" y="${ySales}" width="${barW - 1}" height="${hSales}" rx="3" />
         <rect class="svg-bar-profit" x="${cx - barW * 0.5}" y="${yProfit}" width="${barW - 1}" height="${hProfit}" rx="3" />
         <rect class="svg-bar-exp" x="${cx + barW * 0.5}" y="${yExp}" width="${barW - 1}" height="${hExp}" rx="3" />
-        <text class="svg-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${esc(faNumber(s.ym.slice(2)))}</text>
+        <text class="svg-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${esc(toFaDigits(String(s.ym || '').slice(2)))}</text>
       </g>`;
     })
     .join('');
@@ -686,9 +731,20 @@ export function renderAccountingView(root, ctx) {
   const actor = state.settings.operatorName || 'کاربر';
   const accData = accRepo.getData();
 
-  if (!hasPermission(role, 'accounting.view') && !hasPermission(role, 'priv.view')) {
+  const allowedMainTabs = getAllowedAccountingMainTabs(role);
+  if (!allowedMainTabs.length) {
     root.innerHTML = `<div class="panel"><div class="empty-state">🔒 نقش فعلی (${esc(role.label)}) دسترسی به اطلاعات خصوصی و حسابداری ندارد.</div></div>`;
     return;
+  }
+  if (!allowedMainTabs.some((t) => t.id === uiState.subTab)) {
+    uiState.subTab = allowedMainTabs[0].id;
+  }
+  const initialAllowedInner = getAllowedAccountingInnerTabs(uiState.subTab, role);
+  if (Array.isArray(initialAllowedInner) && initialAllowedInner.length > 0) {
+    const k = `${uiState.subTab}Tab`;
+    if (!initialAllowedInner.some((it) => it.id === uiState[k])) {
+      uiState[k] = initialAllowedInner[0].id;
+    }
   }
 
   // بررسی قطع خودکار نشست بی‌کاری بخش حسابداری
@@ -777,7 +833,7 @@ export function renderAccountingView(root, ctx) {
   ].filter(Boolean).length;
   const canClose = hasPermission(role, 'acc.close');
   const canUnlock = hasPermission(role, 'acc.unlock');
-  const activeInnerTabs = ACC_INNER_TABS[uiState.subTab] || null;
+  const activeInnerTabs = getAllowedAccountingInnerTabs(uiState.subTab, role);
   const activeInnerKey = uiState.subTab === 'sales' ? uiState.salesTab : uiState.subTab === 'money' ? uiState.moneyTab : uiState.subTab === 'more' ? uiState.moreTab : '';
 
   const openFilterSheet = () => {
@@ -908,11 +964,11 @@ export function renderAccountingView(root, ctx) {
           ${
             !isClosed && canClose
               ? `<button type="button" class="acc-ov-item acc-ov-danger" id="acc-ov-close-period">
-                   <span>🔐</span><span>بستن دوره مالی ${faNumber(uiState.month)}</span>
+                   <span>🔐</span><span>بستن دوره مالی ${displayJalali(uiState.month)}</span>
                  </button>`
               : isClosed && canUnlock
                 ? `<button type="button" class="acc-ov-item" id="acc-ov-reopen-period">
-                     <span>🔓</span><span>باز کردن دوره مالی ${faNumber(uiState.month)}</span>
+                     <span>🔓</span><span>باز کردن دوره مالی ${displayJalali(uiState.month)}</span>
                    </button>`
                 : ''
           }
@@ -961,26 +1017,26 @@ export function renderAccountingView(root, ctx) {
         body.querySelector('#acc-ov-close-period')?.addEventListener('click', () => {
           close();
           openInAppConfirm({
-            title: `بستن دوره مالی ${faNumber(uiState.month)}`,
-            message: `با بستن ماه ${faNumber(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
+            title: `بستن دوره مالی ${displayJalali(uiState.month)}`,
+            message: `با بستن ماه ${displayJalali(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
             confirmLabel: '🔒 بستن قطعی ماه',
             danger: true,
             onConfirm() {
               accRepo.closePeriod(uiState.month, actor, role);
-              showToast(`دوره مالی ${faNumber(uiState.month)} با موفقیت بسته شد.`, 'ok');
+              showToast(`دوره مالی ${displayJalali(uiState.month)} با موفقیت بسته شد.`, 'ok');
             },
           });
         });
         body.querySelector('#acc-ov-reopen-period')?.addEventListener('click', () => {
           close();
           openInAppConfirm({
-            title: `باز کردن دوره بسته‌شده ${faNumber(uiState.month)}`,
+            title: `باز کردن دوره بسته‌شده ${displayJalali(uiState.month)}`,
             message: 'بازگشایی ماه بسته‌شده در لاگ ممیزی ثبت دائمی می‌شود.',
             confirmLabel: '🔓 بازگشایی دوره',
             requireReason: true,
             onConfirm(reason) {
               accRepo.reopenPeriod(uiState.month, reason, actor, role);
-              showToast(`دوره ${faNumber(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
+              showToast(`دوره ${displayJalali(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
             },
           });
         });
@@ -1018,7 +1074,7 @@ export function renderAccountingView(root, ctx) {
         <div class="toolbar justify-between">
           <div class="toolbar">
             <h2 class="acc-title">🧮 حسابداری امپراطور چرم</h2>
-            <span class="pill ${isClosed ? 'pill-bad' : 'pill-ok'}">${isClosed ? `🔒 ماه ${faNumber(uiState.month)} بسته است` : `📂 دوره ${faNumber(uiState.month)} باز`}</span>
+            <span class="pill ${isClosed ? 'pill-bad' : 'pill-ok'}">${isClosed ? `🔒 ماه ${displayJalali(uiState.month)} بسته است` : `📂 دوره ${displayJalali(uiState.month)} باز`}</span>
           </div>
           <div class="toolbar">
             ${renderViewToggleHtml('accounting', viewMode)}
@@ -1055,7 +1111,7 @@ export function renderAccountingView(root, ctx) {
 
         <!-- ۵ تب اصلی یکپارچه حسابداری (دسکتاپ) -->
         <div class="subtabs mt-2 acc-desk-tabs" role="tablist">
-          ${ACC_MAIN_TABS.map(
+          ${allowedMainTabs.map(
             (t) => `<button type="button" class="subtab-btn ${uiState.subTab === t.id ? 'active' : ''}" data-acc-tab="${esc(t.id)}" role="tab">${esc(t.label)}</button>`
           ).join('')}
         </div>
@@ -1084,9 +1140,9 @@ export function renderAccountingView(root, ctx) {
           : ''
       }
 
-      <!-- نوار ۵ تب یکسان چسبان موبایل (خلاصه، فروش، تأمین، پول، بیشتر) -->
+      <!-- نوار تب‌های یکسان چسبان موبایل (فقط تب‌های مجاز) -->
       <nav class="acc-mob-tabs no-print" aria-label="زیربخش‌های حسابداری">
-        ${ACC_MAIN_TABS.map(
+        ${allowedMainTabs.map(
           (t) => `<button type="button" class="acc-mtab ${uiState.subTab === t.id ? 'active' : ''}" data-acc-mob-tab="${esc(t.id)}">
             <span>${t.icon} ${esc(t.mobLabel)}</span>
           </button>`
@@ -1891,26 +1947,26 @@ function renderSummaryTab(container, shared) {
 
   container.querySelector('#sum-close-period')?.addEventListener('click', () => {
     openInAppConfirm({
-      title: `بستن دوره مالی ${faNumber(uiState.month)}`,
-      message: `با بستن ماه ${faNumber(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
+      title: `بستن دوره مالی ${displayJalali(uiState.month)}`,
+      message: `با بستن ماه ${displayJalali(uiState.month)}، هیچ سفارش، هزینه یا سندی در این ماه قابل ویرایش یا حذف نخواهد بود مگر با مجوز سرپرست و ثبت دلیل.`,
       confirmLabel: '🔒 بستن قطعی ماه',
       danger: true,
       onConfirm() {
         accRepo.closePeriod(uiState.month, actor, role);
-        showToast(`دوره مالی ${faNumber(uiState.month)} با موفقیت بسته شد.`, 'ok');
+        showToast(`دوره مالی ${displayJalali(uiState.month)} با موفقیت بسته شد.`, 'ok');
       },
     });
   });
 
   container.querySelector('#sum-reopen-period')?.addEventListener('click', () => {
     openInAppConfirm({
-      title: `باز کردن دوره بسته‌شده ${faNumber(uiState.month)}`,
+      title: `باز کردن دوره بسته‌شده ${displayJalali(uiState.month)}`,
       message: 'بازگشایی ماه بسته‌شده در لاگ ممیزی ثبت دائمی می‌شود.',
       confirmLabel: '🔓 بازگشایی دوره',
       requireReason: true,
       onConfirm(reason) {
         accRepo.reopenPeriod(uiState.month, reason, actor, role);
-        showToast(`دوره ${faNumber(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
+        showToast(`دوره ${displayJalali(uiState.month)} با ثبت دلیل بازگشایی شد.`, 'ok');
       },
     });
   });
@@ -2344,7 +2400,7 @@ function renderExpensesTab(container, { summary, accData, role, actor, masked, v
     if (skipBtn) {
       try {
         accRepo.skipExpenseMonth(skipBtn.dataset.expSkip, skipBtn.dataset.expYm, actor);
-        showToast(`هزینه برای ماه ${faNumber(skipBtn.dataset.expYm)} استثنا شد.`, 'ok');
+        showToast(`هزینه برای ماه ${displayJalali(skipBtn.dataset.expYm)} استثنا شد.`, 'ok');
       } catch (err) {
         showToast(err.message, 'bad');
       }

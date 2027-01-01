@@ -13,7 +13,7 @@
  */
 
 import { esc, can, sessionStore } from '../core/security.js';
-import { faNumber, formatCodeFa, formatToman, displayJalali, normalizePersian, toJalaliISO } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, displayJalali, normalizePersian, toJalaliISO, toLatinDigits } from '../core/jalali.js';
 import { ordersMetaRepo, computeOrderDelayDays } from '../core/ordersEngine.js';
 import { deriveOrderLines, deriveOrderParcels, computeOrderShipmentCoverage, getLineBarcodeMap, renderOrderProductsListHtml, maskSensitiveTextForPacker } from '../core/orderLines.js';
 import { crmRepo } from '../core/crmEngine.js';
@@ -347,8 +347,9 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
         const safeName = o.customerName || '';
         const lineHay = Array.isArray(o.lines) ? o.lines.map((l) => l?.name || '').join(' ') : '';
         const parcelBcHay = Array.isArray(o.parcels) ? o.parcels.map((p) => p?.barcode || '').join(' ') : '';
+        const supsHay = Array.isArray(o.sups) ? o.sups.join(' ') : '';
         hay = normalizePersian(
-          `${o.oc} ${o.cc} ${safeName} ${safePhone} ${safeDispPhone} ${o.city || ''} ${safeAddr} ${o.product || ''} ${lineHay} ${o.parcel?.barcode || o.barcode || ''} ${parcelBcHay} ${o.seller || ''} ${o.sups.join(' ')} ${o.manualNote?.t || o.notes || ''}`
+          `${o.oc} ${o.cc} ${safeName} ${safePhone} ${safeDispPhone} ${o.city || ''} ${safeAddr} ${o.product || ''} ${lineHay} ${o.parcel?.barcode || o.barcode || ''} ${parcelBcHay} ${o.seller || ''} ${supsHay} ${o.manualNote?.t || o.notes || ''}`
         );
         o._searchHay = hay;
       }
@@ -358,6 +359,11 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
   }
 
   const pkCtbState = ensurePkCaseState(role);
+  const pkHasExternalFilters = Boolean(
+    String(pkQuery || '').trim() ||
+    String(pkDateFilter || '').trim() ||
+    (pkTab === 'review' && pkReviewFilter !== 'all')
+  );
   const ctbHasAny = Boolean(pkCtbState.query || pkCtbState.activeOnly || pkCtbState.datePreset || pkCtbState.dateFrom || pkCtbState.dateTo || (pkCtbState.names && pkCtbState.names.length));
   const filteredQueue = ctbHasAny || (pkCtbState.sort && pkCtbState.sort !== 'newest')
     ? filterAndSortCases(queue, pkCtbState, { roleState: role })
@@ -520,7 +526,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
       </section>
     ` : ''}
 
-    ${renderCaseToolbarHtml({ idPrefix: 'pk-ctb', state: pkCtbState, resultCount: filteredQueue.length })}
+    ${renderCaseToolbarHtml({ idPrefix: 'pk-ctb', state: pkCtbState, resultCount: filteredQueue.length, hasExternalFilters: pkHasExternalFilters })}
 
     ${
       !filteredQueue.length
@@ -528,7 +534,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
         : Array.from(groups.entries())
             .map(([label, items], idx) => {
               const gKey = `${pkTab}:${pkBy}:${label}`;
-              const isOpen = Boolean(pkQuery) || Boolean(pkDateFilter) || (pkOpen.has(gKey) ? pkOpen.get(gKey) : idx === 0);
+              const isOpen = Boolean(pkQuery) || Boolean(pkCtbState.query) || Boolean(pkDateFilter) || (pkOpen.has(gKey) ? pkOpen.get(gKey) : idx === 0);
               return `
           <details class="panel pk-group" data-pkgroup="${esc(gKey)}" ${isOpen ? 'open' : ''}>
             <summary>
@@ -701,6 +707,7 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
       pkCaseState = createDefaultCaseFilterState();
       pkQuery = '';
       pkDateFilter = '';
+      pkReviewFilter = 'all';
       pkLimit = PACKING_PAGE_SIZE;
       saveCaseFilterState('packing', pkCaseUserKey, pkCaseState);
       renderPackingView(root, ctx, { skipMetaFetch: true });
@@ -778,7 +785,24 @@ export function renderPackingView(root, ctx, { skipMetaFetch = false } = {}) {
   });
 
   root.querySelector('#pk-date-filter')?.addEventListener('input', (e) => {
-    pkDateFilter = e.target.value;
+    const inp = e.target;
+    const raw = toLatinDigits(inp.value || '').trim().replace(/-/g, '/');
+    const fullMatch = raw.match(/^(\d{4})\/(\d{1,2})(?:\/(\d{1,2}))?$/);
+    if (fullMatch) {
+      const y = Number(fullMatch[1]);
+      const m = Number(fullMatch[2]);
+      const d = fullMatch[3] !== undefined ? Number(fullMatch[3]) : null;
+      const badDate = y < 1300 || y > 1550 || m < 1 || m > 12 || (d !== null && (d < 1 || d > (m <= 6 ? 31 : 30)));
+      if (badDate) {
+        inp.setAttribute('aria-invalid', 'true');
+        showToast('تاریخ واردشده معتبر نیست (مثلاً 1405/09 یا 1405/09/15).', 'warn');
+        pkDateFilter = '';
+        clearTimeout(pkSearchTimer);
+        return;
+      }
+    }
+    inp.removeAttribute('aria-invalid');
+    pkDateFilter = raw;
     pkLimit = PACKING_PAGE_SIZE;
     clearTimeout(pkSearchTimer);
     pkSearchTimer = setTimeout(() => renderPackingView(root, ctx, { skipMetaFetch: true }), 250);

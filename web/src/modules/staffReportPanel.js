@@ -148,14 +148,18 @@ export async function mountStaffReportPanel(hostEl, ctx, opts = {}) {
     hostEl.innerHTML = `<div class="panel pad-sm empty-state" aria-busy="true">${renderVideoLoaderHtml({ size: 'md', label: 'در حال دریافت گزارش فعالیت از سرور...' })}</div>`;
   };
 
+  let loadSeq = 0;
   async function loadAndRender() {
+    const seq = ++loadSeq;
     renderLoading();
     let data = null;
     try {
       const reqs = [fetch(`${base}/analytics/staff-report?period=${encodeURIComponent(period)}`, { headers: authHeaders })];
       if (isOwner) reqs.push(fetch(`${base}/admin/bale-links`, { headers: authHeaders }));
       const [repRes, baleRes] = await Promise.all(reqs);
+      if (seq !== loadSeq) return;
       const repJson = await repRes.json().catch(() => null);
+      if (seq !== loadSeq) return;
       if (repRes.status === 401 || baleRes?.status === 401) {
         sessionStore.clear('unauthorized');
         hostEl.innerHTML = `<div class="panel pad-sm">

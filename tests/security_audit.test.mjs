@@ -257,7 +257,27 @@ test('server.mjs security hardening: headers, no wildcard CORS, 128-bit link IDs
         },
       }),
     });
-    assert.equal(putRes.status, 200);
+    assert.equal(putRes.status, 403);
+    assert.equal((await putRes.json()).code, 'ACCOUNTING_FORBIDDEN');
+
+    const safePutRes = await fetch(`${srv.baseUrl}/api/v1/sync/snapshot`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${staffToken}`,
+      },
+      body: JSON.stringify({
+        expectedRev: snapBefore.rev,
+        publicPart: {
+          orders: [],
+          users: [{ email: 'attacker@evil.local', role: 'admin' }],
+          roles: { staff: 'admin' },
+          settings: { activeRoleKey: 'admin' },
+          '__proto__': { polluted: true },
+        },
+      }),
+    });
+    assert.equal(safePutRes.status, 200);
 
     // Admin inspects persisted snapshot: no users/roles/settings injected, no privatePart overwritten
     const adminLogin = await (await fetch(`${srv.baseUrl}/api/v1/auth/login`, {

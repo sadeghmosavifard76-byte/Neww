@@ -65,6 +65,8 @@ import {
   filterLiveCallsStrict,
   normalizePersonName,
   operatorMatches,
+  ACCOUNTING_PRIVATE_KEYS,
+  checkAccountingSnapshotWritePermission,
 } from './permissions.mjs';
 import { screenIncomingCustomers, appendConflicts, normalizeName } from '../web/src/core/customerIdentity.js';
 import {
@@ -1479,6 +1481,27 @@ function mergePrivatePartSecurely(prevPrivate = {}, rawIncoming = {}, user, { de
     }
     if (!handledStaffCustomers && Array.isArray(cleanChat.customers)) {
       setAck([], [], cleanChat.customers);
+    }
+    // ادغام کنترل‌شده‌ی بخش‌های حسابداری فقط برای کلیدهایی که کاربر مجوز ریزدانه‌ی آن‌ها را دارد
+    if (!isPackerActor && roleName === 'staff' && user?.customRules) {
+      const accCheck = checkAccountingSnapshotWritePermission(user, prevPrivate, cleanChat);
+      if (accCheck.ok && accCheck.authorizedAccKeys.length > 0) {
+        const prevAcc = isPlainObject(prevPrivate.accData) ? prevPrivate.accData : {};
+        const nextAcc = { ...prevAcc };
+        let touchedAccData = false;
+        for (const authKey of accCheck.authorizedAccKeys) {
+          if (authKey.startsWith('accData.')) {
+            const sub = authKey.slice('accData.'.length);
+            if (isPlainObject(cleanChat.accData) && sub in cleanChat.accData) {
+              nextAcc[sub] = cleanChat.accData[sub];
+              touchedAccData = true;
+            }
+          } else if (authKey in cleanChat) {
+            mergedStaffPriv[authKey] = cleanChat[authKey];
+          }
+        }
+        if (touchedAccData) mergedStaffPriv.accData = nextAcc;
+      }
     }
     return mergedStaffPriv;
   }
@@ -5599,8 +5622,12 @@ async function handleApi(req, res, pathname) {
     const publicPart = {};
     const privatePart = {};
     const servedSections = [];
+    const deniedAccSections = [];
     for (const sec of requestedSections) {
-      if (!isSectionAllowedInGetSnapshot(sec, user, { hasScopedDelegation: hasScopedPriv })) continue;
+      if (!isSectionAllowedInGetSnapshot(sec, user, { hasScopedDelegation: hasScopedPriv })) {
+        if (ACCOUNTING_PRIVATE_KEYS.includes(sec)) deniedAccSections.push(sec);
+        continue;
+      }
       if (PUBLIC_SYNC_SECTIONS.has(sec) && sec in fullPub) {
         publicPart[sec] = filterSectionValue(sec, fullPub[sec]);
         servedSections.push(sec);
@@ -5608,6 +5635,20 @@ async function handleApi(req, res, pathname) {
         privatePart[sec] = filterSectionValue(sec, fullPriv[sec]);
         servedSections.push(sec);
       }
+    }
+    if (deniedAccSections.length > 0 && servedSections.length === 0) {
+      auditLog.append({
+        event: 'forbidden_403',
+        actor: user.email,
+        role: user.role,
+        target: `${pathname}?sections=${deniedAccSections.join(',')}`,
+        ip: clientIp(req),
+      });
+      return sendJson(req, res, 403, {
+        error: 'دسترسی به بخش حسابداری برای نقش کاربری شما مجاز نیست.',
+        code: 'ACCOUNTING_FORBIDDEN',
+        denied: deniedAccSections,
+      });
     }
 
     return sendJson(
@@ -5755,6 +5796,23 @@ async function handleApi(req, res, pathname) {
         if (hasSupportWrite || hasNewChSupportMsg || hasNewChSupportChannel) {
           auditLog.append({ event: 'forbidden_403', actor: user.email, role: user.role, target: 'PUT:/sync/snapshot:supportChat', ip: clientIp(req) });
           return sendJson(req, res, 403, { error: 'نقش بسته‌بندی مجاز به دسترسی یا ارسال پیام در بخش پشتیبانی نیست.' });
+        }
+      }
+      if (body.privatePart && typeof body.privatePart === 'object') {
+        const accWritePerm = checkAccountingSnapshotWritePermission(user, prev.privatePart || {}, body.privatePart);
+        if (!accWritePerm.ok) {
+          auditLog.append({
+            event: 'forbidden_403',
+            actor: user.email,
+            role: user.role,
+            target: `PUT:/sync/snapshot:${accWritePerm.denied.join(',')}`.slice(0, 120),
+            ip: clientIp(req),
+          });
+          return sendJson(req, res, 403, {
+            error: 'نقش کاربری شما مجوز ثبت یا تغییر اطلاعات حسابداری را ندارد.',
+            code: 'ACCOUNTING_FORBIDDEN',
+            denied: accWritePerm.denied,
+          });
         }
       }
       nextPublic =

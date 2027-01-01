@@ -958,7 +958,39 @@ function ensureMyTasksFloatEl() {
   return el;
 }
 
+let myTasksDismissCleanup = null;
+
+function detachMyTasksDismissListeners() {
+  if (myTasksDismissCleanup) {
+    const fn = myTasksDismissCleanup;
+    myTasksDismissCleanup = null;
+    fn();
+  }
+}
+
+function attachMyTasksDismissListeners(el) {
+  detachMyTasksDismissListeners();
+  const onEsc = (e) => {
+    if (e.key === 'Escape' && el && !el.hidden && el.classList.contains('is-card')) {
+      snoozeMyTasks(MY_TASKS_SNOOZE_MS);
+    }
+  };
+  const onOutside = (e) => {
+    if (el && !el.hidden && el.classList.contains('is-card') && !el.contains(e.target)) {
+      snoozeMyTasks(MY_TASKS_SNOOZE_MS);
+    }
+  };
+  document.addEventListener('keydown', onEsc);
+  const timer = window.setTimeout(() => document.addEventListener('click', onOutside), 0);
+  myTasksDismissCleanup = () => {
+    clearTimeout(timer);
+    document.removeEventListener('keydown', onEsc);
+    document.removeEventListener('click', onOutside);
+  };
+}
+
 function hideMyTasksFloat() {
+  detachMyTasksDismissListeners();
   if (!myTasksFloatEl) return;
   myTasksFloatEl.hidden = true;
   myTasksFloatEl.classList.remove('is-open', 'is-pill', 'is-entering');
@@ -993,6 +1025,7 @@ export function renderMyTasksFloat({ animate = false } = {}) {
   const count = myTasksItems.length;
 
   if (snoozeUntil > now) {
+    detachMyTasksDismissListeners();
     el.className = 'my-tasks-float is-pill is-open';
     el.innerHTML = `
       <button type="button" class="mt-pill-btn" data-mt-expand="1" aria-label="نمایش کار من">
@@ -1022,6 +1055,7 @@ export function renderMyTasksFloat({ animate = false } = {}) {
         <div class="mt-title-row">
           <strong class="mt-title">پرونده ${esc(ocLabel)} منتظر شماست</strong>
           ${moreCount > 0 ? `<span class="mt-more">+${faNumber(moreCount)} دیگر</span>` : ''}
+          <button type="button" class="mt-close-btn" data-mt-close="1" aria-label="بستن">×</button>
         </div>
         <div class="mt-sub">
           <span class="mt-customer">${esc(top.customerName || 'مشتری')}</span>
@@ -1037,6 +1071,10 @@ export function renderMyTasksFloat({ animate = false } = {}) {
     </div>
   `;
 
+  el.querySelector('[data-mt-close]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    snoozeMyTasks(MY_TASKS_SNOOZE_MS);
+  });
   el.querySelector('[data-mt-snooze]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     snoozeMyTasks(MY_TASKS_SNOOZE_MS);
@@ -1057,6 +1095,7 @@ export function renderMyTasksFloat({ animate = false } = {}) {
     }
   });
   el.hidden = false;
+  attachMyTasksDismissListeners(el);
 }
 
 export async function refreshMyTasks({ triggerAlert = false, reason = '' } = {}) {

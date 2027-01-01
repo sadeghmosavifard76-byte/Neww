@@ -18622,6 +18622,28 @@ details[open] > summary .wfd-chev {
   border: 1px solid color-mix(in srgb, var(--gold) 55%, var(--border));
   white-space: nowrap;
 }
+.mt-close-btn {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--mt-border);
+  background: var(--surface-tint);
+  color: var(--mt-ink);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.mt-close-btn:hover,
+.mt-close-btn:focus-visible {
+  background: var(--brand-soft);
+  color: var(--brand);
+  outline: none;
+}
 .mt-sub {
   display: flex;
   align-items: center;
@@ -18899,19 +18921,30 @@ details[open] > summary .wfd-chev {
 }
 .case-pop-host {
   position: relative;
-  z-index: 40;
+  z-index: 60;
 }
 .case-pop-card {
   position: absolute;
   top: 2px;
   inset-inline-start: 0;
   width: min(300px, calc(100vw - 24px));
+  max-height: min(65vh, 360px);
+  overflow-y: auto;
   padding: 10px;
   border-radius: var(--radius-sm);
   background: var(--surface-elevated);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-md);
   color: var(--ink);
+  z-index: 61;
+}
+.case-pop-card.is-end {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+.case-date-err {
+  margin: 0;
+  font-weight: 700;
 }
 .case-pop-input {
   width: 100%;

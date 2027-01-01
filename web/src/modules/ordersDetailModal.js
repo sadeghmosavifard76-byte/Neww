@@ -879,17 +879,53 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         openOrderDetailModalUnified(ctx, o.id, { onEdit, onMessage });
       });
 
-      // ثبت دستی بارکد با اعتبارسنجی تاریخ، شرکت ارسال، جلوگیری از تکرار و تأیید جایگزینی
+      // ثبت دستی بارکد با اعتبارسنجی زنده، تاریخ، شرکت ارسال، جلوگیری از تکرار و تأیید جایگزینی
       let odCarrierTouched = false;
       const odCarrierSel = body.querySelector('#od-carrier');
       const odBarcodeInp = body.querySelector('#od-barcode');
       const odCarrierHintEl = body.querySelector('#od-carrier-hint');
+      const odSaveBarcodeBtn = body.querySelector('#od-save-barcode');
+      const updateOdBarcodeLiveValidation = () => {
+        const carrierId = odCarrierSel?.value || resolveOrderCarrierId(o);
+        const carrier = getCarrierById(carrierId, ctx.store.getState()?.settings?.carriers);
+        const rawVal = String(odBarcodeInp?.value || '').trim();
+        if (odBarcodeInp && carrier?.codeHint) odBarcodeInp.placeholder = carrier.codeHint;
+        if (odCarrierHintEl) odCarrierHintEl.classList.remove('ok-text', 'bad-text');
+        if (!rawVal) {
+          if (odSaveBarcodeBtn) odSaveBarcodeBtn.disabled = true;
+          odBarcodeInp?.removeAttribute('aria-invalid');
+          if (odCarrierHintEl) odCarrierHintEl.textContent = carrier?.codeHint || '';
+          return;
+        }
+        if (carrierId === 'post') {
+          const check = validateIranPostBarcode(rawVal);
+          if (check.valid) {
+            if (odSaveBarcodeBtn) odSaveBarcodeBtn.disabled = false;
+            odBarcodeInp?.removeAttribute('aria-invalid');
+            if (odCarrierHintEl) {
+              odCarrierHintEl.textContent = '✅ کد رهگیری پست معتبر است (۲۴ رقم)';
+              odCarrierHintEl.classList.add('ok-text');
+            }
+          } else {
+            if (odSaveBarcodeBtn) odSaveBarcodeBtn.disabled = true;
+            odBarcodeInp?.setAttribute('aria-invalid', 'true');
+            if (odCarrierHintEl) {
+              odCarrierHintEl.textContent = check.reason || 'کد رهگیری پست باید ۲۴ رقم معتبر باشد.';
+              odCarrierHintEl.classList.add('bad-text');
+            }
+          }
+          return;
+        }
+        if (odSaveBarcodeBtn) odSaveBarcodeBtn.disabled = false;
+        odBarcodeInp?.removeAttribute('aria-invalid');
+        if (odCarrierHintEl) odCarrierHintEl.textContent = carrier?.codeHint || '';
+      };
       odCarrierSel?.addEventListener('change', () => {
         odCarrierTouched = true;
-        const c = getCarrierById(odCarrierSel.value, ctx.store.getState()?.settings?.carriers);
-        if (odBarcodeInp && c?.codeHint) odBarcodeInp.placeholder = c.codeHint;
-        if (odCarrierHintEl) odCarrierHintEl.textContent = c?.codeHint || '';
+        updateOdBarcodeLiveValidation();
       });
+      odBarcodeInp?.addEventListener('input', updateOdBarcodeLiveValidation);
+      updateOdBarcodeLiveValidation();
 
       const commitManualBarcode = (bc, shipDate, carrierId = 'post') => {
         const lines = deriveOrderLines(rawOrder);

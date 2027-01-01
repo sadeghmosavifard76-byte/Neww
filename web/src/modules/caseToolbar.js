@@ -127,13 +127,57 @@ export function parseAnyDateToMs(raw) {
   return Number.isFinite(ts) ? ts : null;
 }
 
+function isJalaliLeapYear(year) {
+  const rem = ((year - 474) % 2820 + 2820) % 2820 + 474;
+  return (((rem + 38) * 682) % 2816) < 682;
+}
+
+function maxDaysInJalaliMonth(year, month) {
+  if (month <= 6) return 31;
+  if (month <= 11) return 30;
+  return isJalaliLeapYear(year) ? 30 : 29;
+}
+
+/**
+ * اعتبارسنجی تاریخ فیلتر شمسی (رد کردن مقادیری مثل 9999/99/99 یا ماه/روز نامعتبر)
+ */
+export function validateJalaliFilterDate(raw, { allowEmpty = true, allowMonth = false } = {}) {
+  const s = toLatinDigits(String(raw ?? '')).trim().replace(/-/g, '/');
+  if (!s) return allowEmpty ? { ok: true, normalized: '' } : { ok: false, normalized: '', error: 'تاریخ خالی است.' };
+  const full = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+  if (full) {
+    const y = Number(full[1]);
+    const m = Number(full[2]);
+    const d = Number(full[3]);
+    if (y < 1300 || y > 1550) return { ok: false, normalized: '', error: 'سال شمسی باید بین ۱۳۰۰ تا ۱۵۵۰ باشد.' };
+    if (m < 1 || m > 12) return { ok: false, normalized: '', error: 'ماه باید بین ۰۱ تا ۱۲ باشد.' };
+    const maxD = maxDaysInJalaliMonth(y, m);
+    if (d < 1 || d > maxD) return { ok: false, normalized: '', error: `روز برای این ماه باید بین ۰۱ تا ${faNumber(maxD)} باشد.` };
+    return { ok: true, normalized: `${y}/${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}` };
+  }
+  if (allowMonth) {
+    const ym = s.match(/^(\d{4})\/(\d{1,2})$/);
+    if (ym) {
+      const y = Number(ym[1]);
+      const m = Number(ym[2]);
+      if (y < 1300 || y > 1550) return { ok: false, normalized: '', error: 'سال شمسی باید بین ۱۳۰۰ تا ۱۵۵۰ باشد.' };
+      if (m < 1 || m > 12) return { ok: false, normalized: '', error: 'ماه باید بین ۰۱ تا ۱۲ باشد.' };
+      return { ok: true, normalized: `${y}/${String(m).padStart(2, '0')}` };
+    }
+  }
+  return { ok: false, normalized: '', error: allowMonth ? 'فرمت تاریخ باید YYYY/MM یا YYYY/MM/DD باشد.' : 'فرمت تاریخ باید YYYY/MM/DD باشد.' };
+}
+
 /** تاریخ شمسی ISO (YYYY/MM/DD) از یک مقدار تاریخ دلخواه */
 export function toJalaliDateKey(raw) {
   if (!raw) return '';
   const s = toLatinDigits(String(raw)).trim().replace(/-/g, '/');
   const jm = s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
-  if (jm && Number(jm[1]) >= 1300 && Number(jm[1]) <= 1550) {
-    return `${jm[1]}/${jm[2].padStart(2, '0')}/${jm[3].padStart(2, '0')}`;
+  if (jm) {
+    const chk = validateJalaliFilterDate(`${jm[1]}/${jm[2]}/${jm[3]}`, { allowEmpty: false });
+    if (chk.ok) return chk.normalized;
+    const y = Number(jm[1]);
+    if (y < 1970 || y > 2200) return '';
   }
   const ms = parseAnyDateToMs(raw);
   if (ms === null) return '';
@@ -224,8 +268,11 @@ function buildSearchHay(o) {
   const lines = Array.isArray(o.lines)
     ? o.lines.map((ln) => `${ln?.name || ''} ${ln?.product || ''}`).join(' ')
     : '';
+  const parcelBcs = Array.isArray(o.parcels)
+    ? o.parcels.map((p) => p?.barcode || '').join(' ')
+    : '';
   const hay = normalizeCaseQuery(
-    `${o.customerName || ''} ${o.phone || ''} ${o.displayPhone || ''} ${o.oc || ''} ${o.code || ''} ${o.cc || ''} ${o.customerCode || ''} ${o.product || ''} ${lines} ${o.parcel?.barcode || o.barcode || ''}`
+    `${o.customerName || ''} ${o.phone || ''} ${o.displayPhone || ''} ${o.oc || ''} ${o.code || ''} ${o.cc || ''} ${o.customerCode || ''} ${o.product || ''} ${o.city || ''} ${o.seller || ''} ${lines} ${o.parcel?.barcode || o.barcode || ''} ${parcelBcs}`
   );
   try { o._caseHay = hay; } catch { /* frozen object */ }
   return hay;
@@ -322,10 +369,10 @@ export function getActiveCaseChips(f = {}) {
   return chips;
 }
 
-export function renderCaseToolbarHtml({ idPrefix = 'ctb', state, resultCount = 0 } = {}) {
+export function renderCaseToolbarHtml({ idPrefix = 'ctb', state, resultCount = 0, hasExternalFilters = false } = {}) {
   const f = state || createDefaultCaseFilterState();
   const chips = getActiveCaseChips(f);
-  const hasAny = chips.length > 0;
+  const hasAny = chips.length > 0 || Boolean(hasExternalFilters) || Boolean(String(f.query || '').trim());
   const dateActive = Boolean(f.datePreset || f.dateFrom || f.dateTo);
   const namesActive = Array.isArray(f.names) && f.names.length > 0;
   const sortActive = Boolean(f.sort && f.sort !== 'newest');
@@ -461,6 +508,7 @@ export function bindCaseToolbar({
             <div class="case-date-range" id="${esc(idPrefix)}-dr" ${state.datePreset === 'custom' ? '' : 'hidden'}>
               <input type="text" class="case-pop-input ltr" id="${esc(idPrefix)}-from" data-jalali-date placeholder="1405/01/01" value="${esc(state.dateFrom || '')}" aria-label="از تاریخ" />
               <input type="text" class="case-pop-input ltr" id="${esc(idPrefix)}-to" data-jalali-date placeholder="1405/12/29" value="${esc(state.dateTo || '')}" aria-label="تا تاریخ" />
+              <p class="case-date-err small bad-text" id="${esc(idPrefix)}-dr-err" role="alert" hidden></p>
               <button type="button" class="case-mini-apply" id="${esc(idPrefix)}-dr-ok">اعمال</button>
             </div>
           </div>
@@ -487,10 +535,27 @@ export function bindCaseToolbar({
             });
           });
           el.querySelector(`#${idPrefix}-dr-ok`)?.addEventListener('click', () => {
-            const from = el.querySelector(`#${idPrefix}-from`)?.value?.trim() || '';
-            const to = el.querySelector(`#${idPrefix}-to`)?.value?.trim() || '';
+            const fromInp = el.querySelector(`#${idPrefix}-from`);
+            const toInp = el.querySelector(`#${idPrefix}-to`);
+            const errEl = el.querySelector(`#${idPrefix}-dr-err`);
+            const fChk = validateJalaliFilterDate(fromInp?.value || '');
+            const tChk = validateJalaliFilterDate(toInp?.value || '');
+            if (!fChk.ok || !tChk.ok) {
+              if (errEl) {
+                errEl.textContent = !fChk.ok ? fChk.error : tChk.error;
+                errEl.hidden = false;
+              }
+              if (!fChk.ok) fromInp?.setAttribute('aria-invalid', 'true');
+              else fromInp?.removeAttribute('aria-invalid');
+              if (!tChk.ok) toInp?.setAttribute('aria-invalid', 'true');
+              else toInp?.removeAttribute('aria-invalid');
+              return;
+            }
+            if (errEl) errEl.hidden = true;
+            fromInp?.removeAttribute('aria-invalid');
+            toInp?.removeAttribute('aria-invalid');
             close();
-            emit({ datePreset: 'custom', dateFrom: from, dateTo: to });
+            emit({ datePreset: 'custom', dateFrom: fChk.normalized, dateTo: tChk.normalized });
           });
         });
         return;
@@ -550,7 +615,7 @@ export function bindCaseToolbar({
       }
       if (act === 'sort') {
         openPop('sort', `
-          <div class="case-pop-card stack gap-xs">
+          <div class="case-pop-card is-end stack gap-xs">
             ${CASE_SORT_OPTIONS.map((o) => `<button type="button" class="case-sort-opt ${state.sort === o.key ? 'is-active' : ''}" data-sort="${esc(o.key)}">${esc(o.label)}</button>`).join('')}
           </div>
         `, (el, close) => {

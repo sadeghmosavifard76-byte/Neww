@@ -246,10 +246,10 @@ test('Stage 1.2-1.5: Live HTTP API enforces per-role read/write separation, mask
     assert.equal(stFull.json.privatePart.accData, undefined, 'staff must NEVER get accData');
     assert.equal(stFull.json.privatePart.expenses, undefined, 'staff must NEVER get expenses');
 
-    // Direct section pull for accData/expenses by staff returns empty privatePart
+    // Direct section pull for accData/expenses by staff returns 403
     const stAccReq = await apiReq(srv.baseUrl, '/api/v1/sync/snapshot?sections=accData,expenses', { token: staffTok });
-    assert.equal(stAccReq.status, 200);
-    assert.deepEqual(stAccReq.json.privatePart, {});
+    assert.equal(stAccReq.status, 403);
+    assert.equal(stAccReq.json?.code, 'ACCOUNTING_FORBIDDEN');
 
     // Staff cannot access backups, backup download, supabase, telefonchy token/config PUT, or admin routes
     assert.equal((await apiReq(srv.baseUrl, '/api/v1/backups', { token: staffTok })).status, 403);
@@ -262,6 +262,21 @@ test('Stage 1.2-1.5: Live HTTP API enforces per-role read/write separation, mask
 
     // Staff cannot tamper with accounting, expenses, customers, or order buyCost, and cannot delete orders;
     // Allowed edits (e.g. new order + new teamChat message) succeed while preserving server accounting/customers/calls!
+    const stAccTamper = await apiReq(srv.baseUrl, '/api/v1/sync/snapshot', {
+      method: 'PUT',
+      token: staffTok,
+      body: {
+        expectedRev: rev,
+        delta: true,
+        privatePart: {
+          accData: { accounts: [{ id: 'acc_hacked', balance: 0 }] },
+          expenses: [{ id: 'exp_hack', amount: 1 }],
+        },
+      },
+    });
+    assert.equal(stAccTamper.status, 403);
+    assert.equal(stAccTamper.json?.code, 'ACCOUNTING_FORBIDDEN');
+
     const stWrite = await apiReq(srv.baseUrl, '/api/v1/sync/snapshot', {
       method: 'PUT',
       token: staffTok,
@@ -296,8 +311,6 @@ test('Stage 1.2-1.5: Live HTTP API enforces per-role read/write separation, mask
           users: [{ id: 'evil_usr', name: 'هکر' }],
         },
         privatePart: {
-          accData: { accounts: [{ id: 'acc_hacked', balance: 0 }] },
-          expenses: [{ id: 'exp_hack', amount: 1 }],
           customers: [], // wipe attempt!
           calls: [], // wipe attempt!
           teamChat: { messages: [{ id: 'm_2', text: 'پیام جدید کارمند' }] },
