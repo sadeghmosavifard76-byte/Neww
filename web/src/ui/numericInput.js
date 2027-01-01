@@ -13,13 +13,17 @@ const PERSIAN_THOUSANDS_RE = /[\u066C\u060C,\s\u00A0\u200C]+/g;
 /**
  * پاک‌سازی رشته عددی: تبدیل ارقام فارسی/عربی به لاتین، اصلاح ممیز فارسی و حذف کاراکترهای غیرمجاز
  */
-export function normalizeNumericString(raw, { allowDecimal = true, allowNegative = false } = {}) {
+export function normalizeNumericString(raw, { allowDecimal = true, allowNegative = false, truncateAtDot = false } = {}) {
   let s = toLatinDigits(String(raw ?? ''))
     .replace(/\u066B/g, '.')        // ممیز عربی/فارسی (٫)
     .replace(/\u2212/g, '-')        // علامت منفی یونیکد (−)
     .replace(PERSIAN_THOUSANDS_RE, '');
 
   // اگر فقط یک «.» نیست و کاربر ممکن است جداکننده هزارگان با ویرگول فارسی/انگلیسی وارد کرده باشد، حذف شده‌اند.
+  if (truncateAtDot && !allowDecimal) {
+    const di = s.indexOf('.');
+    if (di >= 0) s = s.slice(0, di);
+  }
   let out = '';
   let hasDot = false;
   let hasSign = false;
@@ -163,7 +167,7 @@ export function enhanceNumericInputs(container) {
     const mode = input.dataset?.numeric || '';
     const step = input.dataset?.step || input.getAttribute?.('step') || '';
     const allowDecimal = mode === 'decimal' || step.includes('.');
-    bind(input, { digitsOnly: false, allowDecimal, allowNegative: true });
+    bind(input, { digitsOnly: false, allowDecimal, allowNegative: true, truncateAtDot: mode === 'int' && !allowDecimal });
   });
 
   container.querySelectorAll('input[data-digits-only], input[type="tel"]').forEach((input) => {

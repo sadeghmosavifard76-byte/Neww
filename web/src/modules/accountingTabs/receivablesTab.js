@@ -469,6 +469,14 @@ export function renderReceivablesTab(container, shared) {
     recSearchQuery = ev.target.value;
     recPendingLimit = SUB_PAGE_STEP;
     renderReceivablesTab(container, shared);
+    {
+      const pos = ev.target.selectionStart ?? String(ev.target.value).length;
+      const nx = container.querySelector('#rec-search-inp');
+      if (nx) {
+        nx.focus();
+        try { nx.setSelectionRange(pos, pos); } catch { /* ignore */ }
+      }
+    }
   });
 
   container.querySelector('#rec-import-sales-btn')?.addEventListener('click', () => {

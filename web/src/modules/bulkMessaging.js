@@ -153,7 +153,7 @@ export async function openBulkMessagingModal(initialSegment = 'all') {
 
   const syncPool = () => {
     const nextPool = buildRecipientPool(segment);
-    selectedPhones = new Set(nextPool.map((r) => r.canonPhone));
+    selectedPhones = new Set();
     poolLimit = BULK_POOL_PAGE_SIZE;
     return nextPool;
   };

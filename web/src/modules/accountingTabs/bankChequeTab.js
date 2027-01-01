@@ -454,6 +454,14 @@ export function renderBankChequeTab(container, shared) {
     clSearchQuery = ev.target.value;
     clVisibleLimit = SUB_PAGE_STEP;
     renderBankChequeTab(container, shared);
+    {
+      const pos = ev.target.selectionStart ?? String(ev.target.value).length;
+      const nx = container.querySelector('#cl-search');
+      if (nx) {
+        nx.focus();
+        try { nx.setSelectionRange(pos, pos); } catch { /* ignore */ }
+      }
+    }
   });
 
   bindProgressiveList({
