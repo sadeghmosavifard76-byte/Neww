@@ -110,7 +110,7 @@ export function calculateOrderPaymentStatus(order, om = {}, orderFin = null, opt
   const cancelled = Boolean(
     om?.cancelled || order?.status === 'cancelled' || order?.status === 'canceled'
   );
-  const depositOnly = Boolean(om?.depositOnly);
+  const depositOnly = Boolean(om?.depositOnly || om?.dpo);
   const type = om?.type || (order?.status === 'exchange' ? 'exchange' : 'none');
 
   let returnAmount = 0;

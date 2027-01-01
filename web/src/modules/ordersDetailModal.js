@@ -14,7 +14,7 @@
 
 import { esc, safeUrl, safeImageDataUrl, cleanText, uid, can } from '../core/security.js';
 import { renderVideoLoaderHtml } from '../ui/loader.js';
-import { faNumber, formatCodeFa, formatToman, parseAmount, displayJalali, toJalaliISO, toLatinDigits } from '../core/jalali.js';
+import { faNumber, formatCodeFa, formatToman, parseAmount, displayJalali, toJalaliISO, toLatinDigits, validateIranPostBarcode } from '../core/jalali.js';
 import { PAYMENT_METHODS } from '../core/store.js';
 import {
   SHIP_STATUSES,
@@ -452,7 +452,9 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                        const qtyLbl =
                          st.pendingQty > 0 && st.deliveredQty > 0
                            ? `تحویل ${faNumber(st.deliveredQty)} از ${faNumber(st.orderedQty)} (مانده ${faNumber(st.pendingQty)})`
-                           : `${faNumber(st.orderedQty)} عدد`;
+                           : Number(st.orderedQty) > 0
+                             ? `${faNumber(st.orderedQty)} عدد`
+                             : '';
                        const delivBtns = canViewSupDocs && Array.isArray(st.deliveryIds) && st.deliveryIds.length
                          ? st.deliveryIds
                              .map((did, idx) => `<button type="button" class="btn btn-sm" data-od-open-deliv="${esc(did)}">📄 رسید تحویل${st.deliveryIds.length > 1 ? ` ${faNumber(idx + 1)}` : ''}</button>`)
@@ -468,7 +470,7 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
                          ? `<button type="button" class="btn btn-sm" data-od-sup-return="${esc(st.lineId)}">↩️ برگشت به تأمین‌کننده</button>`
                          : '';
                        return `<div class="toolbar justify-between small">
-                         <span>${st.sourcing === 'warehouse' ? '📦 انبار خودمان' : '🏭 تأمین‌کننده'}: <strong>${esc(st.name)}</strong> (${qtyLbl}) — <span>${esc(stateLbl)}</span></span>
+                         <span>${st.sourcing === 'warehouse' ? '📦 انبار خودمان' : '🏭 تأمین‌کننده'}: <strong>${esc(st.name)}</strong>${qtyLbl ? ` (${qtyLbl})` : ''} — <span>${esc(stateLbl)}</span></span>
                          <span class="toolbar gap-xs">${delivBtns}${returnBtn}</span>
                        </div>`;
                      })
@@ -1185,6 +1187,13 @@ export function openOrderDetailModalUnified(ctx, orderId, { onEdit, onMessage } 
         if (!rawBc) {
           showToast('ابتدا شماره بارکد / کد رهگیری را وارد کنید.', 'warn');
           return;
+        }
+        if (carrierId === 'post') {
+          const bcCheck = validateIranPostBarcode(rawBc);
+          if (!bcCheck.valid) {
+            showToast(bcCheck.reason || 'کد رهگیری پست معتبر نیست (۲۴ رقم).', 'bad');
+            return;
+          }
         }
         const dateCheck = validateOrderInput({
           date: rawDate,
