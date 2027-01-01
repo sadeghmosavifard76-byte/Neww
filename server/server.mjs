@@ -2096,7 +2096,18 @@ function readJsonBody(req, limit = MAX_BODY_BYTES, { requireJsonContentType = tr
         finishReject(Object.assign(new Error('ساختار JSON نامعتبر است.'), { status: 400 }));
       }
     });
-    req.on('error', finishReject);
+    req.on('aborted', () => {
+      finishReject(Object.assign(new Error('ارتباط کلاینت قطع شد.'), { status: 499, code: 'client_aborted', silent: true }));
+    });
+    req.on('error', (err) => {
+      const code = String(err?.code || '');
+      const msg = String(err?.message || '').toLowerCase();
+      if (code === 'ECONNRESET' || msg.includes('aborted')) {
+        finishReject(Object.assign(new Error('ارتباط کلاینت قطع شد.'), { status: 499, code: code || 'client_aborted', silent: true }));
+        return;
+      }
+      finishReject(err);
+    });
   });
 }
 
@@ -3388,7 +3399,26 @@ async function handleAccountsApi(req, res, pathname) {
     }
     if (!action && method === 'PATCH') {
       const before = accounts.getUser(id);
-      const body = await readJsonBody(req, 32768);
+      let body;
+      try {
+        body = await readJsonBody(req, 32768);
+      } catch (err) {
+        const errStatus = Number(err?.status) || (err?.code === 'ECONNRESET' || String(err?.message || '').toLowerCase().includes('aborted') ? 499 : 400);
+        const errCode = String(err?.code || (errStatus === 499 ? 'client_aborted' : 'body_read_failed')).slice(0, 40);
+        auditLog.append({
+          event: 'user_update_failed',
+          actor: owner.email,
+          role: owner.role,
+          target: id,
+          ip: clientIp(req),
+          detail: { status: errStatus, code: errCode },
+        });
+        if (errStatus === 499) {
+          if (!res.headersSent) sendJson(req, res, 499, { error: 'ارتباط قطع شد.', code: errCode });
+          return true;
+        }
+        throw err;
+      }
       const patch = {};
       for (const k of ['name', 'title', 'role', 'permissions', 'sections', 'roleKey', 'clearPermissions']) if (body[k] !== undefined) patch[k] = body[k];
       const result = accounts.updateUser(id, patch);
@@ -3401,6 +3431,16 @@ async function handleAccountsApi(req, res, pathname) {
           target: result.user.email,
           ip: clientIp(req),
           detail: { fromRole: before?.role, toRole: result.user.role },
+        });
+      } else {
+        const failStatus = ACCOUNT_ERROR_STATUS[result.code] || 400;
+        auditLog.append({
+          event: 'user_update_failed',
+          actor: owner.email,
+          role: owner.role,
+          target: id,
+          ip: clientIp(req),
+          detail: { status: failStatus, code: String(result.code || 'update_failed').slice(0, 40) },
         });
       }
       return (result.ok ? sendJson(req, res, 200, { user: result.user }) : accountFail(req, res, result)), true;
@@ -6596,10 +6636,19 @@ const server = http.createServer(async (req, res) => {
       serveStatic(req, res, url.pathname);
     }
   } catch (err) {
+    const isAborted =
+      err?.status === 499 ||
+      err?.silent === true ||
+      err?.code === 'ECONNRESET' ||
+      String(err?.message || '').toLowerCase().includes('aborted');
+    if (isAborted) {
+      if (!res.headersSent) sendJson(req, res, 499, { error: 'ارتباط قطع شد.', code: 'client_aborted' });
+      return;
+    }
     const status = err?.status || 500;
     if (status >= 500) console.error(err);
     const safe = status < 500 || err?.expose;
-    sendJson(req, res, status, { error: safe ? err.message : 'خطای داخلی سرور' });
+    if (!res.headersSent) sendJson(req, res, status, { error: safe ? err.message : 'خطای داخلی سرور' });
   }
 });
 server.headersTimeout = 15_000;

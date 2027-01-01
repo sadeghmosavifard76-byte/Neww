@@ -244,5 +244,5 @@ test('Single-day events PDF has <= 2 pages via pdf-lib and financial/detailed PD
 
   // Version bump sanity check
   const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-  assert.equal(pkg.version, '4.6.0');
+  assert.equal(pkg.version, '4.6.1');
 });

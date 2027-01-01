@@ -19779,3 +19779,83 @@ body.client-version-locked {
   gap: 8px;
 }
 
+/* دسترسی همکار: برچسب آخرین ذخیره سرور، هشدار اختلاف و پنل ثابت خطا */
+.perm-srv-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--ink);
+}
+
+.perm-srv-warn {
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+  color: var(--ink);
+}
+
+.perm-err-panel {
+  padding: 10px 12px;
+  margin: 8px 0 0;
+  border-radius: var(--radius-xs);
+  border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent);
+  background: var(--bad-soft);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.perm-err-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.perm-err-title {
+  font-size: 0.9rem;
+  color: var(--bad);
+}
+
+.perm-err-code {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bad) 18%, transparent);
+  color: var(--ink);
+}
+
+.perm-err-msg {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.perm-err-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.perm-err-dl {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+

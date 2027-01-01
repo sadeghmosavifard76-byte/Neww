@@ -311,9 +311,8 @@ class LocalAdapter {
     return { ok: true, message: 'نسخه پشتیبان روی دستگاه ذخیره شد.' };
   }
   async saveTeamUsers(nextUsers, auditMessage = 'به‌روزرسانی فهرست اعضای تیم') {
-    store.update((s) => {
-      s.users = nextUsers;
-    }, auditMessage, ['users']);
+    const { mergeUsersByPermsUpdatedAt } = await import('./teamUsersMerge.js');
+    store.update((s) => { s.users = mergeUsersByPermsUpdatedAt(s.users, nextUsers); }, auditMessage, ['users']);
     return { ok: true, localOnly: true };
   }
 }
@@ -640,9 +639,8 @@ export class DockerRestAdapter {
   }
 
   async saveTeamUsers(nextUsers, auditMessage = 'به‌روزرسانی فهرست اعضای تیم') {
-    store.update((s) => {
-      s.users = nextUsers;
-    }, auditMessage, ['users']);
+    const { mergeUsersByPermsUpdatedAt } = await import('./teamUsersMerge.js');
+    store.update((s) => { s.users = mergeUsersByPermsUpdatedAt(s.users, nextUsers); }, auditMessage, ['users']);
     return { ok: true, localOnly: true };
   }
 

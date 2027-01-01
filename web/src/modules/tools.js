@@ -11,7 +11,7 @@
  */
 
 import { esc, cleanText, uid, ROLE_PRESETS, can, sessionStore, safeJsonParse } from '../core/security.js';
-import { faNumber } from '../core/jalali.js';
+import { faNumber, toJalaliISO, formatJalaliDateTimeFa, toFaDigits } from '../core/jalali.js';
 import { ordersMetaRepo } from '../core/ordersEngine.js';
 import { getActiveAdapter } from '../services/backendAdapter.js';
 import { resolveServerApiBase } from '../ui/invitePage.js';
@@ -724,8 +724,9 @@ export function getManagerPresetSelection() {
 export function normalizeBaseRole(roleOrKey) {
   const raw = String(roleOrKey || '').trim().toLowerCase();
   if (raw === 'accountant') return 'accountant';
+  if (raw === 'packer') return 'packer';
   if (raw === 'viewer' || raw === 'none') return 'viewer';
-  // هر نقش دیگر (شامل admin/supervisor/operator/packer) در رابط به admin نگاشت نمی‌شود
+  // هر نقش دیگر (شامل admin/supervisor/operator) در رابط به admin نگاشت نمی‌شود
   return 'staff';
 }
 
@@ -822,15 +823,279 @@ export function buildMemberAccessSummary({ perms, canViewPrivate = false } = {})
   ];
 }
 
-export async function saveMemberAccessToServer(store, payload, { fetchFn = globalThis.fetch, targetServerId = '' } = {}) {
+export const MEMBER_ACCESS_TIMEOUT_MS = 20_000;
+
+export function extractServerUserPerms(serverUser) {
+  if (!serverUser || typeof serverUser !== 'object') {
+    return { permissions: null, sections: null, roleKey: '', permsUpdatedAt: null };
+  }
+  const permissions = Array.isArray(serverUser.permissions)
+    ? serverUser.permissions
+    : Array.isArray(serverUser.perms?.keys)
+      ? serverUser.perms.keys
+      : null;
+  const sections = Array.isArray(serverUser.sections)
+    ? serverUser.sections
+    : Array.isArray(serverUser.perms?.sections)
+      ? serverUser.perms.sections
+      : null;
+  const roleKey = String(serverUser.roleKey || serverUser.perms?.roleKey || '').trim();
+  const rawTs = serverUser.permsUpdatedAt ?? serverUser.perms?.updatedAt ?? null;
+  const permsUpdatedAt = rawTs && Number.isFinite(Number(rawTs)) ? Number(rawTs) : (typeof rawTs === 'string' && rawTs.trim() ? rawTs : null);
+  return { permissions, sections, roleKey, permsUpdatedAt };
+}
+
+export function formatServerSavedJalali(ts) {
+  if (ts === null || ts === undefined || ts === '') return '';
+  const d = typeof ts === 'number' ? new Date(ts) : new Date(Number.isFinite(Number(ts)) ? Number(ts) : String(ts));
+  if (!Number.isFinite(d.getTime()) || d.getTime() <= 0) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('en-u-ca-persian', {
+      timeZone: 'Asia/Tehran',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(d);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '';
+    const dateStr = `${get('year')}/${get('month').padStart(2, '0')}/${get('day').padStart(2, '0')}`;
+    const hr = get('hour') === '24' ? '00' : get('hour').padStart(2, '0');
+    const timeStr = `${hr}:${get('minute').padStart(2, '0')}`;
+    return formatJalaliDateTimeFa(dateStr, timeStr);
+  } catch {
+    return toFaDigits(toJalaliISO(d));
+  }
+}
+
+export function safeDownloadUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (s.startsWith('/') && !s.startsWith('//')) return s;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.href;
+  } catch { /* invalid url */ }
+  return '';
+}
+
+export function formatMemberAccessHttpError(status, json = null) {
+  const code = String(json?.code || status || 'http_error');
+  const downloadUrl = status === 426 ? safeDownloadUrl(json?.downloadUrl) : '';
+  if (status === 426) {
+    return {
+      code,
+      status: 426,
+      downloadUrl,
+      message: 'این نسخه از برنامه قدیمی است و امکان ذخیره دسترسی وجود ندارد. لطفاً نسخه جدید را دانلود و نصب کنید.',
+    };
+  }
+  if (status === 403) {
+    return {
+      code,
+      status: 403,
+      downloadUrl: '',
+      message: json?.error || 'اجازه تغییر دسترسی همکاران برای این حساب تأیید نشد (خطای ۴۰۳). لطفاً با حساب مدیر کل وارد شوید.',
+    };
+  }
+  if (status === 429) {
+    return {
+      code,
+      status: 429,
+      downloadUrl: '',
+      message: 'تعداد درخواست‌ها بیش از حد مجاز است (خطای ۴۲۹). چند لحظه صبر کنید و دوباره تلاش کنید.',
+    };
+  }
+  if (status === 401) {
+    return {
+      code,
+      status: 401,
+      downloadUrl: '',
+      message: json?.error || 'نشست شما منقضی شده است (خطای ۴۰۱). لطفاً دوباره وارد حساب شوید.',
+    };
+  }
+  if (status === 404) {
+    return {
+      code,
+      status: 404,
+      downloadUrl: '',
+      message: json?.error || 'حساب همکار روی سرور پیدا نشد (خطای ۴۰۴).',
+    };
+  }
+  return {
+    code,
+    status,
+    downloadUrl: '',
+    message: json?.error || `ذخیره روی سرور انجام نشد (HTTP ${status}).`,
+  };
+}
+
+function normSortedKeys(arr) {
+  return Array.from(new Set((Array.isArray(arr) ? arr : []).map((k) => String(k || '').trim()).filter((k) => k && k !== '*'))).sort();
+}
+
+export function compareMemberAccessWithServer(expected, serverUser) {
+  const actual = extractServerUserPerms(serverUser);
+  const expPerms = normSortedKeys(expected?.permissions);
+  const actPerms = normSortedKeys(actual.permissions);
+  const expSecs = normSortedKeys(expected?.sections);
+  const actSecs = normSortedKeys(actual.sections);
+  const expRoleKey = String(expected?.roleKey || '').trim();
+  const actRoleKey = String(actual.roleKey || '').trim();
+
+  const actPermSet = new Set(actPerms);
+  const expPermSet = new Set(expPerms);
+  const missingPerms = expPerms.filter((k) => !actPermSet.has(k));
+  const extraPerms = actPerms.filter((k) => !expPermSet.has(k));
+
+  const actSecSet = new Set(actSecs);
+  const expSecSet = new Set(expSecs);
+  const missingSecs = expSecs.filter((k) => !actSecSet.has(k));
+  const extraSecs = actSecs.filter((k) => !expSecSet.has(k));
+
+  const mismatchedFields = [];
+  if (missingPerms.length || extraPerms.length) mismatchedFields.push('permissions');
+  if (missingSecs.length || extraSecs.length) mismatchedFields.push('sections');
+  if (expRoleKey && expRoleKey !== actRoleKey) mismatchedFields.push('roleKey');
+
+  const missingKeys = [
+    ...missingPerms,
+    ...missingSecs.map((s) => `section:${s}`),
+    ...(expRoleKey && expRoleKey !== actRoleKey ? [`roleKey:${expRoleKey}→${actRoleKey || 'خالی'}`] : []),
+  ];
+
+  return {
+    ok: mismatchedFields.length === 0,
+    missingKeys,
+    extraKeys: [...extraPerms, ...extraSecs.map((s) => `section:${s}`)],
+    mismatchedFields,
+  };
+}
+
+function classifyFetchError(err) {
+  const name = String(err?.name || '');
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '').toLowerCase();
+  if (code === 'timeout' || name === 'AbortError' || msg.includes('timeout') || msg.includes('abort')) {
+    return {
+      reason: 'timeout',
+      code: 'timeout',
+      message: 'مهلت ارتباط با سرور (۲۰ ثانیه) تمام شد. اینترنت را بررسی کنید و دوباره تلاش کنید.',
+      isNetwork: false,
+    };
+  }
+  return {
+    reason: 'network',
+    code: 'network',
+    message: 'ارتباط با سرور برقرار نشد. اتصال اینترنت یا روشن بودن سرور را بررسی و دوباره تلاش کنید.',
+    isNetwork: true,
+  };
+}
+
+async function fetchWithTimeoutAndRetry(
+  fetchFn,
+  url,
+  options = {},
+  { timeoutMs = MEMBER_ACCESS_TIMEOUT_MS, retryOnNetworkError = true } = {}
+) {
+  const maxAttempts = retryOnNetworkError ? 2 : 1;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    try {
+      if (controller && timeoutMs > 0) {
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs);
+      }
+      const res = await fetchFn(url, {
+        ...options,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      return res;
+    } catch (err) {
+      lastErr = timedOut
+        ? Object.assign(new Error('timeout'), { name: 'AbortError', code: 'timeout' })
+        : err;
+      const cls = classifyFetchError(lastErr);
+      if (!cls.isNetwork || attempt >= maxAttempts) {
+        throw Object.assign(new Error(cls.message), {
+          reason: cls.reason,
+          code: cls.code,
+          isTimeout: cls.reason === 'timeout',
+          isNetwork: cls.isNetwork,
+          cause: lastErr,
+        });
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  throw lastErr;
+}
+
+export async function fetchMemberAccessFromServer(
+  store,
+  targetServerId,
+  { fetchFn = globalThis.fetch, timeoutMs = MEMBER_ACCESS_TIMEOUT_MS } = {}
+) {
+  const srvId = String(targetServerId || '').trim();
+  if (!srvId) return { ok: false, reason: 'no_id', code: 'no_id', message: 'شناسه سرور همکار نامشخص است.' };
+  const me = sessionStore.getUser();
+  if (!sessionStore.isAuthenticated() || me?.role !== 'admin' || me?.sid) {
+    return { ok: false, reason: 'not_admin', code: 'not_admin', message: 'فقط مدیر کل می‌تواند اطلاعات دسترسی را از سرور بخواند.' };
+  }
+  const apiBase = resolveServerApiBase(store);
+  const token = sessionStore.getToken();
+  const headers = {
+    'X-Requested-With': 'EmperorLeatherApp',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+  try {
+    const res = await fetchWithTimeoutAndRetry(
+      fetchFn,
+      `${apiBase}/admin/users/${encodeURIComponent(srvId)}`,
+      { method: 'GET', headers },
+      { timeoutMs, retryOnNetworkError: true }
+    );
+    const text = await res.text();
+    const json = text ? safeJsonParse(text, null) : null;
+    if (!res.ok) {
+      const info = formatMemberAccessHttpError(res.status, json);
+      return { ok: false, reason: 'http', status: info.status, code: info.code, downloadUrl: info.downloadUrl, message: info.message };
+    }
+    if (!json?.user) {
+      return { ok: false, reason: 'empty', code: 'empty', message: 'پاسخ سرور برای اطلاعات همکار خالی بود.' };
+    }
+    return { ok: true, user: json.user };
+  } catch (err) {
+    const cls = classifyFetchError(err);
+    return { ok: false, reason: cls.reason, status: 0, code: cls.code, downloadUrl: '', message: err?.message || cls.message };
+  }
+}
+
+export async function saveMemberAccessToServer(
+  store,
+  payload,
+  {
+    fetchFn = globalThis.fetch,
+    targetServerId = '',
+    timeoutMs = MEMBER_ACCESS_TIMEOUT_MS,
+    verifyAfterPatch = true,
+  } = {}
+) {
   try {
     const me = sessionStore.getUser();
     if (!sessionStore.isAuthenticated() || me?.role !== 'admin' || me?.sid) {
-      return { ok: false, reason: 'not_admin', message: 'فقط مدیر کل می‌تواند روی سرور ذخیره کند.' };
+      return { ok: false, reason: 'not_admin', code: 'not_admin', status: 403, message: 'فقط مدیر کل می‌تواند روی سرور ذخیره کند.' };
     }
     const email = String(payload?.email || '').trim().toLowerCase();
     if (!targetServerId && !email) {
-      return { ok: false, reason: 'no_email', message: 'برای ذخیره روی سرور، ایمیل عضو باید ثبت باشد.' };
+      return { ok: false, reason: 'no_email', code: 'no_email', status: 0, message: 'برای ذخیره روی سرور، ایمیل عضو باید ثبت باشد.' };
     }
     const apiBase = resolveServerApiBase(store);
     const token = sessionStore.getToken();
@@ -842,15 +1107,21 @@ export async function saveMemberAccessToServer(store, payload, { fetchFn = globa
 
     let srvId = String(targetServerId || '').trim();
     if (!srvId) {
-      const listRes = await fetchFn(`${apiBase}/admin/users`, { headers });
+      const listRes = await fetchWithTimeoutAndRetry(
+        fetchFn,
+        `${apiBase}/admin/users`,
+        { method: 'GET', headers },
+        { timeoutMs, retryOnNetworkError: true }
+      );
       const listText = await listRes.text();
       const listJson = listText ? safeJsonParse(listText, null) : null;
       if (!listRes.ok) {
-        return { ok: false, reason: 'error', message: listJson?.error || `HTTP ${listRes.status}` };
+        const info = formatMemberAccessHttpError(listRes.status, listJson);
+        return { ok: false, reason: 'http', status: info.status, code: info.code, downloadUrl: info.downloadUrl, message: info.message };
       }
       const acc = (listJson?.users || []).find((u) => String(u?.email || '').trim().toLowerCase() === email);
       if (!acc) {
-        return { ok: false, reason: 'no_account', message: 'حساب سرور با این ایمیل پیدا نشد.' };
+        return { ok: false, reason: 'no_account', code: 'no_account', status: 404, message: 'حساب سرور با این ایمیل پیدا نشد.' };
       }
       if (acc.role === 'admin') {
         return { ok: true, skipped: true, message: 'این حساب مدیر کل است و محدودیتی ندارد.' };
@@ -869,19 +1140,84 @@ export async function saveMemberAccessToServer(store, payload, { fetchFn = globa
       roleKey: safeRoleKey,
     };
 
-    const res = await fetchFn(`${apiBase}/admin/users/${encodeURIComponent(srvId)}`, {
-      method: 'PATCH',
-      headers,
-      body: JSON.stringify(patchBody),
-    });
+    const res = await fetchWithTimeoutAndRetry(
+      fetchFn,
+      `${apiBase}/admin/users/${encodeURIComponent(srvId)}`,
+      {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(patchBody),
+      },
+      { timeoutMs, retryOnNetworkError: true }
+    );
     const text = await res.text();
     const json = text ? safeJsonParse(text, null) : null;
     if (!res.ok) {
-      return { ok: false, reason: 'error', message: json?.error || `HTTP ${res.status}` };
+      const info = formatMemberAccessHttpError(res.status, json);
+      return { ok: false, reason: 'http', status: info.status, code: info.code, downloadUrl: info.downloadUrl, message: info.message };
     }
-    return { ok: true, user: json?.user || null, message: SERVER_SAVED_TEXT };
+
+    let confirmedUser = json?.user || null;
+    if (verifyAfterPatch) {
+      const getRes = await fetchWithTimeoutAndRetry(
+        fetchFn,
+        `${apiBase}/admin/users/${encodeURIComponent(srvId)}`,
+        { method: 'GET', headers },
+        { timeoutMs, retryOnNetworkError: true }
+      );
+      const getText = await getRes.text();
+      const getJson = getText ? safeJsonParse(getText, null) : null;
+      if (!getRes.ok) {
+        const info = formatMemberAccessHttpError(getRes.status, getJson);
+        return {
+          ok: false,
+          reason: 'verify_failed',
+          status: info.status,
+          code: info.code,
+          downloadUrl: info.downloadUrl,
+          message: `تغییر ارسال شد اما تأیید مجدد از سرور ناموفق بود: ${info.message}`,
+        };
+      }
+      if (!getJson?.user) {
+        return {
+          ok: false,
+          reason: 'verify_failed',
+          status: getRes.status,
+          code: 'verify_empty',
+          downloadUrl: '',
+          message: 'تغییر ارسال شد اما پاسخ بررسی مجدد سرور خالی بود.',
+        };
+      }
+      const cmp = compareMemberAccessWithServer(patchBody, getJson.user);
+      if (!cmp.ok) {
+        const listPreview = cmp.missingKeys.slice(0, 12).join('، ');
+        const extraNote = cmp.missingKeys.length > 12 ? ` و ${faNumber(cmp.missingKeys.length - 12)} مورد دیگر` : '';
+        return {
+          ok: false,
+          reason: 'mismatch',
+          status: getRes.status,
+          code: 'verify_mismatch',
+          downloadUrl: '',
+          missingKeys: cmp.missingKeys,
+          mismatchedFields: cmp.mismatchedFields,
+          user: getJson.user,
+          message: `سرور تغییر را کامل نگرفت${listPreview ? ` — کلیدهای ناقص: ${listPreview}${extraNote}` : ''}`,
+        };
+      }
+      confirmedUser = getJson.user;
+    }
+
+    return { ok: true, user: confirmedUser, message: SERVER_SAVED_TEXT };
   } catch (err) {
-    return { ok: false, reason: 'error', message: err?.message || 'خطا در ارتباط با سرور.' };
+    const cls = classifyFetchError(err);
+    return {
+      ok: false,
+      reason: cls.reason,
+      status: 0,
+      code: cls.code,
+      downloadUrl: '',
+      message: err?.message || cls.message,
+    };
   }
 }
 
@@ -1003,6 +1339,10 @@ export function buildMemberEditorHtml({
   canDeleteLocal = false,
   otherUsers = [],
   serverStatus = '',
+  serverUpdatedLabel = '',
+  serverSyncLoading = false,
+  serverDiffWarning = '',
+  saveError = null,
 } = {}) {
   const statusBadge = getMemberStatusBadge(
     hasServerUser ? serverStatus || (draftActive ? initialStatus : 'disabled') : '',
@@ -1036,8 +1376,24 @@ export function buildMemberEditorHtml({
   );
   const crmViewAllOn = draftPriv && draftPerms.has('crm.view_all');
 
+  const safeErrDlUrl = saveError?.downloadUrl ? safeDownloadUrl(saveError.downloadUrl) : '';
+
   return `
     <div class="perm-ed-scroll ua-simple-scroll">
+      ${
+        serverUpdatedLabel || serverSyncLoading
+          ? `<div class="perm-srv-meta" role="status" aria-live="polite">
+              ${serverSyncLoading ? '<span class="small muted">در حال بررسی آخرین نسخه روی سرور...</span>' : `<span class="small">آخرین ذخیره روی سرور: <strong>${esc(serverUpdatedLabel)}</strong></span>`}
+             </div>`
+          : ''
+      }
+      ${
+        serverDiffWarning
+          ? `<div class="perm-srv-warn" role="alert">
+              <span class="small">${esc(serverDiffWarning)}</span>
+             </div>`
+          : ''
+      }
       <!-- قدم ۱ — «این همکار کیست؟» (فقط ۳ فیلد + دکمه کوچک «بیشتر ⋮») -->
       <section class="ua-step-card" aria-label="قدم ۱: این همکار کیست؟">
         <div class="ua-step-head">
@@ -1340,7 +1696,27 @@ export function buildMemberEditorHtml({
     </div>
 
     ${
-      saveArmed
+      saveError
+        ? `<div class="perm-err-panel" id="up-error-panel" role="alert" aria-live="assertive">
+             <div class="perm-err-head">
+               <strong class="perm-err-title">ذخیره انجام نشد</strong>
+               <span class="perm-err-code ltr">کد: ${esc(String(saveError.code || 'error'))}</span>
+             </div>
+             <p class="perm-err-msg">${esc(saveError.message || 'خطای نامشخص هنگام ارتباط با سرور.')}</p>
+             <div class="perm-err-actions">
+               ${
+                 safeErrDlUrl
+                   ? `<a class="btn btn-sm btn-primary perm-err-dl" href="${esc(safeErrDlUrl)}" target="_blank" rel="noopener noreferrer">دانلود نسخه جدید</a>`
+                   : ''
+               }
+               <button type="button" class="btn btn-sm btn-warn" id="up-retry" ${isSaving ? 'disabled' : ''}>تلاش دوباره</button>
+             </div>
+           </div>`
+        : ''
+    }
+
+    ${
+      saveArmed && !saveError
         ? `<div class="perm-confirm-bar" role="alert">
              <span>تغییرات <strong>${esc(cleanText(draftName, 60) || draftEmail || 'این همکار')}</strong> (${esc(diff.presetLabel)}) ذخیره شود؟</span>
            </div>`
@@ -1362,7 +1738,7 @@ export function buildMemberEditorHtml({
 export function openMemberAccessEditor(
   ctx,
   targetUser,
-  { serverUser = null, onSaved = null, onServerAction = null } = {}
+  { serverUser = null, onSaved = null, onServerAction = null, fetchFn = globalThis.fetch } = {}
 ) {
   const state = ctx.store.getState();
   const roleState = ctx.store.getRoleState?.() || ctx.role;
@@ -1390,16 +1766,26 @@ export function openMemberAccessEditor(
   const initialStatus = serverUser?.status || (user.active === false ? 'disabled' : 'active');
   let srvStatusState = serverUser?.status || '';
 
-  const serverPermKeys = Array.isArray(serverUser?.perms?.keys) ? serverUser.perms.keys : null;
+  const srvExtracted = extractServerUserPerms(serverUser);
+  const serverPermKeys = srvExtracted.permissions;
+  const serverSections = srvExtracted.sections;
+  const serverRoleKey = srvExtracted.roleKey;
+  let permsUpdatedAtState = srvExtracted.permsUpdatedAt || matchedLocal?.permsUpdatedAt || null;
+  let serverUpdatedLabel = permsUpdatedAtState ? formatServerSavedJalali(permsUpdatedAtState) : '';
+  let serverSyncLoading = false;
+  let serverDiffWarning = '';
+  let saveError = null;
+  let userEdited = false;
+
   const rawInitialPerms =
-    serverPermKeys && serverPermKeys.length
+    serverPermKeys !== null
       ? new Set(serverPermKeys.filter((k) => k !== '*'))
       : matchedLocal
         ? getUserEffectivePerms(matchedLocal)
         : null;
 
   let draftRoleKey = detectMatchingPreset(
-    serverUser?.perms?.roleKey || serverUser?.roleKey || matchedLocal?.roleKey || user?.roleKey,
+    serverRoleKey || matchedLocal?.roleKey || user?.roleKey,
     rawInitialPerms,
     serverUser?.role || user?.role
   );
@@ -1411,17 +1797,19 @@ export function openMemberAccessEditor(
   let draftEmail = serverUser?.email || user.email || '';
   let draftActive = serverUser ? serverUser.status === 'active' : user.active !== false;
   let draftPerms =
-    rawInitialPerms && user.roleKey !== 'admin'
+    rawInitialPerms && (serverPermKeys !== null || user.roleKey !== 'admin')
       ? new Set(Array.from(rawInitialPerms).filter((k) => k !== '*'))
       : new Set(initialPreset.permissions);
-  let draftPriv = Boolean(
-    user.canViewPrivate ||
-      (Array.isArray(user.sections) && user.sections.includes('priv')) ||
-      (Array.isArray(serverUser?.perms?.sections) && serverUser.perms.sections.includes('priv')) ||
-      draftPerms.has('priv.view') ||
-      initialPreset.canViewPrivate
-  );
-  if (user.roleKey === 'admin' && !serverPermKeys) {
+  let draftPriv =
+    serverSections !== null
+      ? Boolean(serverSections.includes('priv') || draftPerms.has('priv.view'))
+      : Boolean(
+          user.canViewPrivate ||
+            (Array.isArray(user.sections) && user.sections.includes('priv')) ||
+            draftPerms.has('priv.view') ||
+            initialPreset.canViewPrivate
+        );
+  if (user.roleKey === 'admin' && serverPermKeys === null) {
     draftPerms = new Set(initialPreset.permissions);
     draftPriv = initialPreset.canViewPrivate;
   }
@@ -1437,16 +1825,193 @@ export function openMemberAccessEditor(
   const otherUsers = localUsers.filter((u) => !matchedLocal || u.id !== matchedLocal.id);
   const canDeleteLocal = Boolean(matchedLocal);
 
+  const checkLocalDiffFromServer = (srvUserObj) => {
+    if (!matchedLocal || !srvUserObj) return false;
+    const ext = extractServerUserPerms(srvUserObj);
+    if (ext.permissions === null) return false;
+    const localPerms = normSortedKeys(Array.from(getUserEffectivePerms(matchedLocal)));
+    const srvPerms = normSortedKeys(ext.permissions);
+    if (localPerms.join('|') !== srvPerms.join('|')) return true;
+    if (ext.sections !== null) {
+      const localSecs = normSortedKeys(matchedLocal.sections);
+      const srvSecs = normSortedKeys(ext.sections);
+      if (localSecs.join('|') !== srvSecs.join('|')) return true;
+    }
+    if (ext.roleKey && matchedLocal.roleKey && ext.roleKey !== matchedLocal.roleKey) return true;
+    return false;
+  };
+
+  if (serverUser && checkLocalDiffFromServer(serverUser)) {
+    serverDiffWarning = 'دسترسی‌های ثبت‌شده روی سرور با نسخه این دستگاه متفاوت بود؛ نسخه سرور نمایش داده می‌شود.';
+  }
+
   openDialog({
     title: `دسترسی همکار: ${draftName || draftEmail || 'عضو'}`,
     html: '<div id="perm-editor-root" class="perm-editor"></div>',
     onMount(body, close) {
       const dialog = document.getElementById('app-dialog');
+      const dialogCloseBtn = document.getElementById('dialog-close-btn');
       dialog?.classList.add('perm-editor-dialog');
-      const cleanupDialogClass = () => dialog?.classList.remove('perm-editor-dialog');
-      dialog?.addEventListener('close', cleanupDialogClass, { once: true });
+
+      const guardCancel = (e) => {
+        if (isSaving) e.preventDefault();
+      };
+      const guardBackdropClick = (e) => {
+        if (isSaving && e.target === dialog) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        }
+      };
+      const syncExitLock = () => {
+        if (dialogCloseBtn) dialogCloseBtn.disabled = isSaving;
+      };
+      dialog?.addEventListener('cancel', guardCancel);
+      dialog?.addEventListener('click', guardBackdropClick, true);
+
+      let dialogClosed = false;
+      const cleanupDialog = () => {
+        dialogClosed = true;
+        if (dialogCloseBtn) dialogCloseBtn.disabled = false;
+        dialog?.removeEventListener('cancel', guardCancel);
+        dialog?.removeEventListener('click', guardBackdropClick, true);
+        dialog?.classList.remove('perm-editor-dialog');
+      };
+      dialog?.addEventListener('close', cleanupDialog, { once: true });
 
       const editorRoot = body.querySelector('#perm-editor-root');
+
+      const runSave = async ({ skipConfirm = false } = {}) => {
+        if (isSaving) return;
+        const checkName = validateMemberName(draftName);
+        if (!checkName.ok) {
+          showToast(checkName.error, 'bad');
+          editorRoot.querySelector('#up-name')?.focus();
+          return;
+        }
+        if (!skipConfirm && !saveArmed) {
+          saveArmed = true;
+          deleteArmed = false;
+          saveError = null;
+          renderEditor();
+          return;
+        }
+
+        const finalName = checkName.value;
+        const finalJob = cleanText(draftJob, 60);
+        const finalEmail = cleanText(draftEmail, 120).toLowerCase();
+        const presetSel = draftRoleKey === 'manager' ? getManagerPresetSelection() : getPresetSelection(draftRoleKey);
+        const diffNow = diffPermsFromPreset(draftPerms, draftPriv, draftRoleKey);
+
+        let finalPermSet;
+        let finalSections;
+        if (!diffNow.isModified) {
+          finalPermSet = new Set(presetSel.permissions);
+          finalSections = [...presetSel.sections];
+        } else {
+          finalPermSet = new Set(draftPerms);
+          finalPermSet.delete('*');
+          if (!draftPriv) {
+            finalPermSet.delete('priv.view');
+            for (const sec of PERM_SECTIONS) {
+              if (sec.isPrivate) setSectionLevel(sec, finalPermSet, 0);
+            }
+          } else {
+            finalPermSet.add('priv.view');
+          }
+          finalSections = buildSectionsFromPerms(finalPermSet, draftPriv);
+        }
+        const finalPerms = Array.from(finalPermSet);
+        const serverRole = normalizeBaseRole(presetSel.serverRole || presetSel.roleKey);
+        const finalCanViewPrivate = diffNow.isModified ? draftPriv : presetSel.canViewPrivate;
+
+        const commitLocal = async (confirmedServerUser = null) => {
+          if (!matchedLocal) return;
+          const srvExt = extractServerUserPerms(confirmedServerUser);
+          const nextPerms = srvExt.permissions !== null ? srvExt.permissions.filter((k) => k !== '*') : finalPerms;
+          const nextSecs = srvExt.sections !== null ? srvExt.sections : finalSections;
+          const nextRoleKey = srvExt.roleKey || presetSel.roleKey;
+          const nextPriv = srvExt.sections !== null ? nextSecs.includes('priv') || nextPerms.includes('priv.view') : finalCanViewPrivate;
+          const nextUpdatedAt = srvExt.permsUpdatedAt || Date.now();
+
+          ctx.store.update((s) => {
+            const target = (s.users || []).find((x) => x.id === matchedLocal.id);
+            if (!target) return;
+            target.name = confirmedServerUser?.name || finalName;
+            target.job = confirmedServerUser?.title ?? finalJob;
+            target.email = confirmedServerUser?.email || finalEmail;
+            target.active = confirmedServerUser ? confirmedServerUser.status === 'active' : draftActive;
+            target.roleKey = nextRoleKey;
+            target.canViewPrivate = nextPriv;
+            target.sections = nextSecs;
+            target.permissions = nextPerms;
+            target.permsUpdatedAt = nextUpdatedAt;
+            if (confirmedServerUser?.id) target.serverUserId = confirmedServerUser.id;
+          }, `ذخیره دسترسی‌های ${finalName}`);
+
+          try {
+            const localRes = await getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users);
+            if (localRes && localRes.ok === false) {
+              console.warn('saveTeamUsers failed:', localRes);
+              showToast(localRes.message || 'به‌روزرسانی حافظه محلی همکاران انجام نشد.', 'warn');
+            }
+          } catch (persistErr) {
+            console.error('saveTeamUsers error:', persistErr);
+            showToast(`به‌روزرسانی حافظه محلی با خطا روبه‌رو شد: ${persistErr?.message || 'خطای نامشخص'}`, 'warn');
+          }
+        };
+
+        if (sessionStore.isAuthenticated()) {
+          isSaving = true;
+          saveError = null;
+          syncExitLock();
+          renderEditor();
+          showBusy('در حال ذخیره دسترسی‌ها...');
+          let r;
+          try {
+            r = await saveMemberAccessToServer(
+              ctx.store,
+              {
+                name: finalName,
+                title: finalJob,
+                email: finalEmail,
+                role: serverRole,
+                permissions: finalPerms,
+                sections: finalSections,
+                roleKey: presetSel.roleKey,
+              },
+              { targetServerId: effectiveSrvId, fetchFn }
+            );
+          } finally {
+            hideBusy();
+            isSaving = false;
+            syncExitLock();
+          }
+          if (r.ok) {
+            if (!r.skipped) {
+              await commitLocal(r.user || null);
+            }
+            if (!dialogClosed) close();
+            showToast(r.skipped ? r.message : SERVER_SAVED_TEXT, 'ok');
+            if (typeof onSaved === 'function') await onSaved(r);
+          } else {
+            // سرور تغییر را قبول نکرد یا تأیید مجدد نخواند: حافظه محلی دست‌نخورده و دیالوگ باز می‌ماند
+            saveError = {
+              code: r.status || r.code || 'error',
+              message: r.message || 'ذخیره روی سرور انجام نشد.',
+              downloadUrl: r.downloadUrl || '',
+              missingKeys: Array.isArray(r.missingKeys) ? r.missingKeys : [],
+            };
+            saveArmed = true;
+            if (!dialogClosed) renderEditor();
+            showToast(saveError.message, 'bad');
+          }
+        } else {
+          await commitLocal(null);
+          if (!dialogClosed) close();
+          showToast('دسترسی‌ها در این دستگاه ذخیره شد.', 'ok');
+          if (typeof onSaved === 'function') await onSaved({ ok: true, localOnly: true });
+        }
+      };
 
       const renderEditor = () => {
         const prevScrollEl = editorRoot.querySelector('.perm-ed-scroll');
@@ -1457,7 +2022,7 @@ export function openMemberAccessEditor(
           draftJob,
           draftActive,
           initialStatus,
-          hasServerUser: Boolean(serverUser),
+          hasServerUser: Boolean(serverUser || effectiveSrvId),
           draftRoleKey,
           draftPerms,
           draftPriv,
@@ -1471,20 +2036,28 @@ export function openMemberAccessEditor(
           canDeleteLocal,
           otherUsers,
           serverStatus: srvStatusState,
+          serverUpdatedLabel,
+          serverSyncLoading,
+          serverDiffWarning,
+          saveError,
         });
         const nextScrollEl = editorRoot.querySelector('.perm-ed-scroll');
         if (nextScrollEl && prevScrollTop > 0) nextScrollEl.scrollTop = prevScrollTop;
 
         editorRoot.querySelector('#up-name')?.addEventListener('input', (e) => {
+          userEdited = true;
           draftName = e.target.value;
         });
         editorRoot.querySelector('#up-email')?.addEventListener('input', (e) => {
+          userEdited = true;
           draftEmail = e.target.value;
         });
         editorRoot.querySelector('#up-job')?.addEventListener('input', (e) => {
+          userEdited = true;
           draftJob = e.target.value;
         });
         editorRoot.querySelector('#up-active-chk')?.addEventListener('change', (e) => {
+          userEdited = true;
           draftActive = e.target.checked;
           renderEditor();
         });
@@ -1492,6 +2065,7 @@ export function openMemberAccessEditor(
         // انتخاب یکی از ۵ کارت شغل
         editorRoot.querySelectorAll('[data-role-card]').forEach((btn) => {
           btn.addEventListener('click', () => {
+            userEdited = true;
             const cardId = btn.dataset.roleCard;
             const nextPreset = cardId === 'manager' ? getManagerPresetSelection() : getPresetSelection(cardId);
             draftRoleKey = nextPreset.roleKey;
@@ -1499,6 +2073,7 @@ export function openMemberAccessEditor(
             draftPriv = nextPreset.canViewPrivate;
             saveArmed = false;
             deleteArmed = false;
+            saveError = null;
             renderEditor();
           });
         });
@@ -1506,6 +2081,7 @@ export function openMemberAccessEditor(
         // چرخش سه‌حالته‌ی هر «خانه» (خاکستری -> طلایی -> سبز)
         editorRoot.querySelectorAll('[data-tile-cycle]').forEach((btn) => {
           btn.addEventListener('click', () => {
+            userEdited = true;
             const tile = PERM_GRID_TILES.find((t) => t.id === btn.dataset.tileCycle);
             if (!tile) return;
             const cur = getGridTileState(tile, draftPerms, draftPriv);
@@ -1514,6 +2090,7 @@ export function openMemberAccessEditor(
             draftPerms = applied.permissions;
             draftPriv = applied.canViewPrivate;
             saveArmed = false;
+            saveError = null;
             renderEditor();
           });
         });
@@ -1534,6 +2111,7 @@ export function openMemberAccessEditor(
         // انتخاب صریح محدوده تماس‌ها وقتی خانه‌ی CRM روشن است
         editorRoot.querySelectorAll('[data-crm-scope]').forEach((btn) => {
           btn.addEventListener('click', () => {
+            userEdited = true;
             if (btn.dataset.crmScope === 'all') {
               draftPriv = true;
               draftPerms.add('priv.view');
@@ -1542,6 +2120,7 @@ export function openMemberAccessEditor(
               draftPerms.delete('crm.view_all');
             }
             saveArmed = false;
+            saveError = null;
             renderEditor();
           });
         });
@@ -1554,10 +2133,12 @@ export function openMemberAccessEditor(
 
         // برگشت به قالب انتخاب‌شده
         editorRoot.querySelector('#ua-reset-preset')?.addEventListener('click', () => {
+          userEdited = true;
           const preset = draftRoleKey === 'manager' ? getManagerPresetSelection() : getPresetSelection(draftRoleKey);
           draftPerms = new Set(preset.permissions);
           draftPriv = preset.canViewPrivate;
           saveArmed = false;
+          saveError = null;
           renderEditor();
           showToast(`دسترسی‌ها به قالب «${preset.label}» برگشت.`, 'ok');
         });
@@ -1566,8 +2147,8 @@ export function openMemberAccessEditor(
         editorRoot.querySelectorAll('[data-ua-srv-act]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             const act = btn.dataset.uaSrvAct;
-            if (!serverUser || typeof onServerAction !== 'function') return;
-            const res = await onServerAction(serverUser.id, act);
+            if (!effectiveSrvId || typeof onServerAction !== 'function') return;
+            const res = await onServerAction(effectiveSrvId, act);
             if (res?.ok) {
               if (act === 'disable') {
                 srvStatusState = 'disabled';
@@ -1603,6 +2184,7 @@ export function openMemberAccessEditor(
           if (!srcId) return;
           const srcUser = otherUsers.find((u) => u.id === srcId);
           if (!srcUser) return;
+          userEdited = true;
           draftPriv = Boolean(
             srcUser.canViewPrivate ||
               (Array.isArray(srcUser.sections) && srcUser.sections.includes('priv'))
@@ -1611,11 +2193,13 @@ export function openMemberAccessEditor(
           draftPerms.delete('*');
           draftRoleKey = detectMatchingPreset(srcUser.roleKey, draftPerms);
           saveArmed = false;
+          saveError = null;
           renderEditor();
           showToast(`دسترسی‌های ${srcUser.name} کپی شد.`, 'ok');
         });
 
         editorRoot.querySelector('#up-priv-switch')?.addEventListener('click', () => {
+          userEdited = true;
           draftPriv = !draftPriv;
           const groups = getSimpleGroups();
           if (draftPriv) {
@@ -1627,6 +2211,7 @@ export function openMemberAccessEditor(
             }
           }
           saveArmed = false;
+          saveError = null;
           renderEditor();
         });
 
@@ -1635,6 +2220,7 @@ export function openMemberAccessEditor(
 
         editorRoot.querySelectorAll('[data-grp-toggle]').forEach((btn) => {
           btn.addEventListener('click', () => {
+            userEdited = true;
             const grp = findGrp(btn.dataset.grpToggle);
             if (!grp) return;
             const locked = grp.isPrivate && !draftPriv;
@@ -1649,12 +2235,14 @@ export function openMemberAccessEditor(
               for (const it of grp.items) draftPerms.add(it.key);
             }
             saveArmed = false;
+            saveError = null;
             renderEditor();
           });
         });
 
         editorRoot.querySelectorAll('[data-sec-all]').forEach((btn) => {
           btn.addEventListener('click', () => {
+            userEdited = true;
             const grp = findGrp(btn.dataset.secAll);
             if (!grp) return;
             if (grp.isPrivate && !draftPriv) {
@@ -1663,22 +2251,26 @@ export function openMemberAccessEditor(
             }
             for (const it of grp.items) draftPerms.add(it.key);
             saveArmed = false;
+            saveError = null;
             renderEditor();
           });
         });
 
         editorRoot.querySelectorAll('[data-sec-none]').forEach((btn) => {
           btn.addEventListener('click', () => {
+            userEdited = true;
             const grp = findGrp(btn.dataset.secNone);
             if (!grp) return;
             for (const it of grp.items) draftPerms.delete(it.key);
             saveArmed = false;
+            saveError = null;
             renderEditor();
           });
         });
 
         editorRoot.querySelectorAll('[data-item-key]').forEach((cb) => {
           cb.addEventListener('change', () => {
+            userEdited = true;
             const grp = findGrp(cb.dataset.itemSec);
             if (grp?.isPrivate && cb.checked && !draftPriv) {
               draftPriv = true;
@@ -1687,6 +2279,7 @@ export function openMemberAccessEditor(
             if (cb.checked) draftPerms.add(cb.dataset.itemKey);
             else draftPerms.delete(cb.dataset.itemKey);
             saveArmed = false;
+            saveError = null;
             renderEditor();
           });
         });
@@ -1704,16 +2297,18 @@ export function openMemberAccessEditor(
 
         // دکمه‌های ثابت پایین
         editorRoot.querySelector('#up-cancel')?.addEventListener('click', () => {
+          if (isSaving) return;
           if (saveArmed) {
             saveArmed = false;
+            saveError = null;
             renderEditor();
             return;
           }
           close();
         });
 
-        editorRoot.querySelector('#up-delete')?.addEventListener('click', () => {
-          if (!matchedLocal) return;
+        editorRoot.querySelector('#up-delete')?.addEventListener('click', async () => {
+          if (isSaving || !matchedLocal) return;
           if (!deleteArmed) {
             deleteArmed = true;
             saveArmed = false;
@@ -1723,140 +2318,80 @@ export function openMemberAccessEditor(
           ctx.store.update((s) => {
             s.users = (s.users || []).filter((x) => x.id !== matchedLocal.id);
           }, `حذف عضو تیم: ${matchedLocal.name}`);
-          getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
+          try {
+            const localRes = await getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users);
+            if (localRes && localRes.ok === false) {
+              console.warn('saveTeamUsers delete failed:', localRes);
+              showToast(localRes.message || 'ذخیره حذف در حافظه محلی انجام نشد.', 'warn');
+            }
+          } catch (persistErr) {
+            console.error('saveTeamUsers delete error:', persistErr);
+            showToast(`ذخیره حذف در حافظه محلی با خطا روبه‌رو شد: ${persistErr?.message || 'خطای نامشخص'}`, 'warn');
+          }
           close();
           showToast('عضو از فهرست حذف شد.', 'ok');
         });
 
-        editorRoot.querySelector('#up-save')?.addEventListener('click', async () => {
-          if (isSaving) return;
-          const checkName = validateMemberName(draftName);
-          if (!checkName.ok) {
-            showToast(checkName.error, 'bad');
-            editorRoot.querySelector('#up-name')?.focus();
-            return;
-          }
-          if (!saveArmed) {
-            saveArmed = true;
-            deleteArmed = false;
-            renderEditor();
-            return;
-          }
+        editorRoot.querySelector('#up-retry')?.addEventListener('click', () => {
+          runSave({ skipConfirm: true });
+        });
 
-          const finalName = checkName.value;
-          const finalJob = cleanText(draftJob, 60);
-          const finalEmail = cleanText(draftEmail, 120).toLowerCase();
-          const presetSel = draftRoleKey === 'manager' ? getManagerPresetSelection() : getPresetSelection(draftRoleKey);
-          const diffNow = diffPermsFromPreset(draftPerms, draftPriv, draftRoleKey);
-
-          let finalPermSet;
-          let finalSections;
-          if (!diffNow.isModified) {
-            finalPermSet = new Set(presetSel.permissions);
-            finalSections = [...presetSel.sections];
-          } else {
-            finalPermSet = new Set(draftPerms);
-            finalPermSet.delete('*');
-            if (!draftPriv) {
-              finalPermSet.delete('priv.view');
-              for (const sec of PERM_SECTIONS) {
-                if (sec.isPrivate) setSectionLevel(sec, finalPermSet, 0);
-              }
-            } else {
-              finalPermSet.add('priv.view');
-            }
-            finalSections = buildSectionsFromPerms(finalPermSet, draftPriv);
-          }
-          const finalPerms = Array.from(finalPermSet);
-          const serverRole = presetSel.serverRole;
-
-          const prevLocalSnapshot = matchedLocal
-            ? {
-                name: matchedLocal.name,
-                job: matchedLocal.job,
-                email: matchedLocal.email,
-                active: matchedLocal.active,
-                roleKey: matchedLocal.roleKey,
-                canViewPrivate: matchedLocal.canViewPrivate,
-                sections: Array.isArray(matchedLocal.sections) ? [...matchedLocal.sections] : [],
-                permissions: Array.isArray(matchedLocal.permissions) ? [...matchedLocal.permissions] : [],
-              }
-            : null;
-
-          if (matchedLocal) {
-            ctx.store.update((s) => {
-              const target = (s.users || []).find((x) => x.id === matchedLocal.id);
-              if (!target) return;
-              target.name = finalName;
-              target.job = finalJob;
-              target.email = finalEmail;
-              target.active = draftActive;
-              target.roleKey = presetSel.roleKey;
-              target.canViewPrivate = diffNow.isModified ? draftPriv : presetSel.canViewPrivate;
-              target.sections = finalSections;
-              target.permissions = finalPerms;
-            }, `ذخیره دسترسی‌های ${finalName}`);
-            getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
-          }
-
-          if (sessionStore.isAuthenticated()) {
-            isSaving = true;
-            renderEditor();
-            showBusy('در حال ذخیره دسترسی‌ها...');
-            let r;
-            try {
-              r = await saveMemberAccessToServer(
-                ctx.store,
-                {
-                  name: finalName,
-                  title: finalJob,
-                  email: finalEmail,
-                  role: serverRole,
-                  permissions: finalPerms,
-                  sections: finalSections,
-                  roleKey: presetSel.roleKey,
-                },
-                { targetServerId: effectiveSrvId }
-              );
-            } finally {
-              hideBusy();
-              isSaving = false;
-            }
-            if (r.ok) {
-              if (matchedLocal && r.user?.id && !matchedLocal.serverUserId) {
-                ctx.store.update((s) => {
-                  const target = (s.users || []).find((x) => x.id === matchedLocal.id);
-                  if (target) target.serverUserId = r.user.id;
-                }, `اتصال شناسه سرور: ${finalName}`);
-              }
-              close();
-              showToast(r.skipped ? r.message : SERVER_SAVED_TEXT, 'ok');
-              if (typeof onSaved === 'function') await onSaved(r);
-            } else if (r.reason === 'no_email' || r.reason === 'no_account') {
-              close();
-              showToast(r.message, 'warn');
-            } else {
-              if (matchedLocal && prevLocalSnapshot) {
-                ctx.store.update((s) => {
-                  const target = (s.users || []).find((x) => x.id === matchedLocal.id);
-                  if (!target) return;
-                  Object.assign(target, prevLocalSnapshot);
-                }, `بازگردانی دسترسی‌های ${prevLocalSnapshot.name || finalName}`);
-                getActiveAdapter().saveTeamUsers?.(ctx.store.getState().users).catch(() => {});
-              }
-              saveArmed = false;
-              renderEditor();
-              showToast(r.message || 'ذخیره روی سرور انجام نشد؛ تغییرات محلی به حالت قبل برگردانده شد.', 'bad');
-            }
-          } else {
-            close();
-            showToast('دسترسی‌ها در این دستگاه ذخیره شد.', 'ok');
-            if (typeof onSaved === 'function') await onSaved({ ok: true, localOnly: true });
-          }
+        editorRoot.querySelector('#up-save')?.addEventListener('click', () => {
+          runSave({ skipConfirm: false });
         });
       };
 
       renderEditor();
+
+      // سرور منبع حقیقت است: هنگام باز کردن ویرایشگر برای همکاری که شناسه سرور دارد، آخرین نسخه را از GET /admin/users/:id بخوان
+      const me = sessionStore.getUser();
+      if (effectiveSrvId && sessionStore.isAuthenticated() && me?.role === 'admin' && !me?.sid) {
+        serverSyncLoading = true;
+        renderEditor();
+        fetchMemberAccessFromServer(ctx.store, effectiveSrvId, { fetchFn }).then((res) => {
+          serverSyncLoading = false;
+          if (dialogClosed) return;
+          if (res.ok && res.user) {
+            const fresh = res.user;
+            const ext = extractServerUserPerms(fresh);
+            srvStatusState = fresh.status || srvStatusState;
+            permsUpdatedAtState = ext.permsUpdatedAt;
+            serverUpdatedLabel = ext.permsUpdatedAt
+              ? formatServerSavedJalali(ext.permsUpdatedAt)
+              : 'ثبت نشده';
+            if (!userEdited) {
+              const differs = checkLocalDiffFromServer(fresh);
+              if (differs) {
+                serverDiffWarning = 'دسترسی‌های ثبت‌شده روی سرور با نسخه این دستگاه متفاوت بود؛ نسخه سرور نمایش داده می‌شود.';
+              } else {
+                serverDiffWarning = '';
+              }
+              draftName = fresh.name || draftName;
+              draftJob = fresh.title ?? draftJob;
+              draftEmail = fresh.email || draftEmail;
+              draftActive = fresh.status === 'active';
+              if (ext.permissions !== null) {
+                const srvSet = new Set(ext.permissions.filter((k) => k !== '*'));
+                draftPerms = srvSet;
+                draftRoleKey = detectMatchingPreset(ext.roleKey, srvSet, fresh.role);
+                draftPriv = ext.sections !== null
+                  ? ext.sections.includes('priv') || srvSet.has('priv.view')
+                  : srvSet.has('priv.view');
+              } else {
+                const fallbackRole = detectMatchingPreset(ext.roleKey, null, fresh.role);
+                const fallbackPreset = fallbackRole === 'manager' ? getManagerPresetSelection() : getPresetSelection(fallbackRole);
+                draftRoleKey = fallbackRole;
+                draftPerms = new Set(fallbackPreset.permissions);
+                draftPriv = fallbackPreset.canViewPrivate;
+              }
+            }
+          } else if (res.message) {
+            serverUpdatedLabel = '';
+            serverDiffWarning = `خواندن آخرین نسخه از سرور انجام نشد: ${res.message}`;
+          }
+          renderEditor();
+        });
+      }
     },
   });
   return true;

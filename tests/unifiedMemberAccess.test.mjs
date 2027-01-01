@@ -81,6 +81,7 @@ test('SIMPLE_ROLE_CARDS exposes exactly 4 ROLE_PRESETS cards and never admin', (
   assert.equal(SIMPLE_ROLE_CARDS.some((c) => c.id === 'admin'), false);
   assert.equal(normalizeBaseRole('admin'), 'staff');
   assert.equal(normalizeBaseRole('supervisor'), 'staff');
+  assert.equal(normalizeBaseRole('packer'), 'packer');
   assert.equal(normalizeBaseRole('accountant'), 'accountant');
   assert.equal(normalizeBaseRole('viewer'), 'viewer');
   assert.equal(CRM_VIEW_ALL_HELPER_TEXT, 'خاموش = فقط تماس‌های خودش');
@@ -240,18 +241,25 @@ test('Saving unmodified preset sends exact ROLE_PRESETS permissions and reports 
       {
         targetServerId: 'usr_sara',
         fetchFn: async (_url, opts) => {
-          capturedBody = JSON.parse(opts.body);
+          if (opts?.method === 'PATCH') {
+            capturedBody = JSON.parse(opts.body);
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify({ ok: true, user: { id: 'usr_sara', ...capturedBody } }),
+            };
+          }
           return {
             ok: true,
             status: 200,
-            text: async () => JSON.stringify({ ok: true, user: { id: 'usr_sara', role: 'staff' } }),
+            text: async () => JSON.stringify({ user: { id: 'usr_sara', ...capturedBody } }),
           };
         },
       }
     );
     assert.equal(okRes.ok, true);
     assert.equal(okRes.message, SERVER_SAVED_TEXT);
-    assert.equal(capturedBody.role, 'staff');
+    assert.equal(capturedBody.role, 'packer');
     assert.equal(capturedBody.roleKey, 'packer');
     assert.deepEqual(
       [...capturedBody.permissions].sort(),
@@ -273,8 +281,11 @@ test('Saving unmodified preset sends exact ROLE_PRESETS permissions and reports 
       {
         targetServerId: 'usr_test',
         fetchFn: async (_url, opts) => {
-          adminBody = JSON.parse(opts.body);
-          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+          if (opts?.method === 'PATCH') {
+            adminBody = JSON.parse(opts.body);
+            return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, user: { id: 'usr_test', ...adminBody } }) };
+          }
+          return { ok: true, status: 200, text: async () => JSON.stringify({ user: { id: 'usr_test', ...adminBody } }) };
         },
       }
     );

@@ -75,6 +75,7 @@ const AUDIT_EVENT_LABELS = Object.freeze({
   password_change: 'تغییر رمز عبور',
   user_create: 'افزودن همکار',
   user_update: 'ویرایش مشخصات',
+  user_update_failed: 'خطا در تغییر دسترسی',
   role_change: 'تغییر دسترسی',
   user_status: 'تغییر وضعیت همکار',
   session_revoke: 'خروج از دستگاه',
@@ -648,7 +649,7 @@ export async function mountServerUsersSection({ container, ctx, openAccessEditor
             name: u.name,
             title: u.title || '',
             role: u.role || 'staff',
-            roleKey: u.perms?.roleKey || u.roleKey || u.role || 'staff',
+            roleKey: u.roleKey || u.perms?.roleKey || u.role || 'staff',
           }))
       );
       loadError = '';

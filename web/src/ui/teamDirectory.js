@@ -202,7 +202,7 @@ export async function fetchTeamDirectory(store, { fetchFn = globalThis.fetch, fo
         name: u.name,
         title: u.title || '',
         role: u.role || 'staff',
-        roleKey: u.perms?.roleKey || u.roleKey || u.role || 'staff',
+        roleKey: u.roleKey || u.perms?.roleKey || u.role || 'staff',
       }));
     const saved = writeCachedTeamDirectory(activePeople);
     return { ok: true, source: 'admin-users', people: saved };

@@ -182,7 +182,7 @@ export function createAccountsStore({
       emailVerified: Boolean(u.emailVerified), mustChangePassword: Boolean(u.mustChangePassword),
       hasPassword: Boolean(u.passwordHash), createdAt: u.createdAt, createdBy: u.createdBy,
       permissions: Array.isArray(u.perms?.keys) ? u.perms.keys : null, sections: Array.isArray(u.perms?.sections) ? u.perms.sections : null,
-      roleKey: u.perms?.roleKey || '', lastLoginAt: u.lastLoginAt || null, activeSessions: sessions.filter((s) => s.userId === u.id && !s.revokedAt && s.expiresAt > now()).length,
+      roleKey: u.perms?.roleKey || '', permsUpdatedAt: u.permsUpdatedAt || null, lastLoginAt: u.lastLoginAt || null, activeSessions: sessions.filter((s) => s.userId === u.id && !s.revokedAt && s.expiresAt > now()).length,
     };
   }
 

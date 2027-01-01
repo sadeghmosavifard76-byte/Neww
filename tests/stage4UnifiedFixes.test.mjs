@@ -132,9 +132,14 @@ test('4.4: tools.js rolls back local user on server error, uses parseNumericInpu
       toolsSrc.includes("parseNumericInput(root.querySelector('#lapsed-days-in')"),
     'tools.js باید #lapsed-days-in را با parseNumericInput بخواند'
   );
-  assert.ok(
+  assert.equal(
     toolsSrc.includes('prevLocalSnapshot'),
-    'tools.js باید در خطای سرور، تغییر محلی کاربر در openMemberAccessEditor را rollback کند'
+    false,
+    'tools.js نباید پیش از تأیید سرور حافظه محلی را تغییر دهد یا از prevLocalSnapshot استفاده کند'
+  );
+  assert.ok(
+    toolsSrc.includes('commitLocal(r.user || null)'),
+    'tools.js باید تنها پس از پاسخ موفق سرور، حافظه محلی را از روی کاربر تأییدشده سرور به‌روزرسانی کند'
   );
 
   const srvUsersSrc = fs.readFileSync('web/src/modules/serverUsersPanel.js', 'utf8');
